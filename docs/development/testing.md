@@ -139,11 +139,11 @@ It is not automatic discovery of every package containing tests.
 | `--jobs N` | Positive integer controlling concurrent target processes; `--jobs=N` also works. Cannot be combined with `--target`. An explicit value may exceed the default of two. |
 | `--target NAME` | Runs exactly one named maintained target. Unknown names fail; `--target=NAME` also works, including with `--ci`. |
 | `--ci` | Valid only with `--target`. Applies that target's CI runner arguments/concurrency policy. It is not a generic credential/environment scrub. |
-| `--shard N` | Selects one 1-based CI shard; `--shard=N` also works. Requires `--ci` and a sharded target: `adele_desktop` (1 through 4), `adele_plugin_interactions` (1 or 2), or `git_backend` (1 through 7). Missing, malformed, duplicate, out-of-range, and unsupported selections fail before preparation. |
+| `--shard N` | Selects one 1-based CI shard; `--shard=N` also works. Requires `--ci` and a sharded target: `adele_tools` (1 or 2), `adele_desktop` (1 through 4), `adele_plugin_interactions` (1 or 2), or `git_backend` (1 through 7). Missing, malformed, duplicate, out-of-range, and unsupported selections fail before preparation. |
 
 The [CI workflow](../../.github/workflows/ci.yaml) consumes `test-plan --json` and
 runs each matrix entry with `test --target NAME --ci` after `resolve-workspace`,
-adding `--shard N` for the four desktop, two interaction, and seven Git backend
+adding `--shard N` for the two tools, four desktop, two interaction, and seven Git backend
 entries. Analysis uses the same narrower preparation: the test and analysis commands
 already generate before starting workers or analyzers. The separate `generated`
 job runs full bootstrap then `generate --check` to verify the materialized parts
@@ -160,12 +160,13 @@ The local two-process default does not limit CI matrix parallelism. The aggregat
 `test` gate requires every matrix entry to pass; `fail-fast: false` lets other
 entries continue after a failure.
 
-Desktop, interaction, and Git backend shards recursively discover `*_test.dart`
-under `app/test/`, `app/plugin_interactions_test/`, and
+Tools, desktop, interaction, and Git backend shards recursively discover `*_test.dart`
+under `test/tools/`, `app/test/`, `app/plugin_interactions_test/`, and
 `plugins/git/packages/backend/test/`, respectively. New nested suites are included
-automatically; support files without that suffix are ignored. All three targets
-use duration-weighted longest-processing-time-first (LPT) allocation with one CI
-test worker per shard. Each target's `ciTestFileCosts` in `tools/adele.dart`
+automatically; support files without that suffix are ignored. All four targets
+use duration-weighted longest-processing-time-first (LPT) allocation. Desktop,
+interactions, and Git backend use one file worker per CI shard. Each target's
+`ciTestFileCosts` in `tools/adele.dart`
 contains relative hints in approximate ten-second units, not measured shard
 durations, an allowlist, or timeouts. Unlisted files cost **1**. See the
 [desktop CI replay](../research/ci-performance-2026-11-26.md#desktop-fix-the-distribution-then-move-coverage-to-its-owner)
@@ -184,6 +185,27 @@ For each target, every discovered file belongs to exactly one nonempty shard.
 Empty partitions fail before preparation rather than falling back to full-suite
 execution. Normal test annotations, skips, environment gates, timeouts, and
 assertions remain in effect.
+
+The tools shards retain Dart's default file concurrency, as do both complete
+tools commands. On the standard four-vCPU public Linux runner this means **two
+files at once per runner**, not two serial shards or a change to `--jobs`.
+When recalibrating tools, compare whole-file activity, not case counts. In
+ordinary CI runs #847, #848, #850 and [#851](https://github.com/eric1234/adele/actions/runs/46172401211),
+the first-to-last case spans for source invalidation were 134-151 seconds;
+tool cache took 94-109 seconds. Local JSON reporter timings also showed costly
+first cases in both files and in dependency discovery. Those spans overlap:
+they are neither exclusive CPU time nor additive worker wall time. The initial
+18-file allocation puts source invalidation and tool cache on different runners,
+with nine files and 51 cost units on each. Each job still prepares independently.
+
+To run the complete tools target or reproduce either CI shard from the root:
+
+```sh
+dart tools/adele.dart test --target adele_tools
+dart tools/adele.dart test --target adele_tools --ci
+dart tools/adele.dart test --target adele_tools --ci --shard 1
+dart tools/adele.dart test --target adele_tools --ci --shard 2
+```
 
 To reproduce a single CI selection locally:
 

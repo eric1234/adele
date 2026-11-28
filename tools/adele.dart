@@ -22,6 +22,23 @@ const List<TestTarget> testTargets = <TestTarget>[
     executable: 'dart',
     arguments: <String>['test'],
     testDirectory: 'test/tools',
+    ciShards: 2,
+    // Approximate 10-second file-slot costs from CI 847/848/850/851. Keep
+    // Dart's default file concurrency: two suites overlap on a hosted runner.
+    ciTestFileCosts: <String, int>{
+      'test/tools/adele_test.dart': 5,
+      'test/tools/code_editor_dependency_test.dart': 3,
+      'test/tools/desktop_backend_compile_failure_test.dart': 4,
+      'test/tools/desktop_build_inputs_test.dart': 4,
+      'test/tools/desktop_final_input_fence_test.dart': 9,
+      'test/tools/desktop_frontend_compile_failure_test.dart': 10,
+      'test/tools/desktop_identity_invalidation_test.dart': 9,
+      'test/tools/desktop_launcher_routing_test.dart': 10,
+      'test/tools/desktop_publication_recovery_test.dart': 10,
+      'test/tools/desktop_source_invalidation_test.dart': 15,
+      'test/tools/desktop_tool_cache_test.dart': 11,
+      'test/tools/stock_installation_publication_test.dart': 6,
+    },
   ),
   TestTarget(
     name: 'adele_contract',

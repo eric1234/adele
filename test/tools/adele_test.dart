@@ -13,6 +13,7 @@ import '../../tools/test_runner.dart';
 
 void main() {
   const ciShardCounts = {
+    'adele_tools': 2,
     'git_backend': 7,
     'adele_desktop': 4,
     'adele_plugin_interactions': 2,
@@ -320,7 +321,7 @@ void main() {
         ['--target=$name', '--shard=1'],
         ['--target=$name', '--ci', '--shard=${count + 1}'],
       ],
-      ['--target=adele_tools', '--ci', '--shard=1'],
+      ['--target=plugin_runtime', '--ci', '--shard=1'],
       ['--target=git_desktop_tests', '--ci', '--shard=1'],
       ['--target=adele_plugin_interactions', '--ci', '--shard=1', '--jobs=2'],
       ['--target=missing', '--ci', '--shard=1'],
@@ -502,7 +503,11 @@ exit "$CLIPPY_EXIT"
         );
         final tools = lookupTestTarget('adele_tools');
         expect(tools.path, '.');
+        expect(tools.executable, 'dart');
+        expect(tools.testDirectory, 'test/tools');
+        expect(tools.ciTestConcurrency, isNull);
         expect(tools.argumentsFor(), ['test', 'test/tools']);
+        expect(tools.argumentsFor(ci: true), ['test', 'test/tools']);
         const selected = ['test/tools/adele_test.dart'];
         expect(tools.argumentsFor(ci: true, testFiles: selected), [
           'test',
@@ -881,12 +886,14 @@ exit "$CLIPPY_EXIT"
         expect(plan, jsonDecode(testPlanJson()));
         final entries = (plan['include']! as List<Object?>)
             .cast<Map<String, Object?>>();
-        expect(
-          entries
-              .where((entry) => entry['name'] == 'adele_plugin_interactions')
-              .map((entry) => entry['shard']),
-          [1, 2],
-        );
+        for (final name in ['adele_plugin_interactions', 'adele_tools']) {
+          expect(
+            entries
+                .where((entry) => entry['name'] == name)
+                .map((entry) => entry['shard']),
+            [1, 2],
+          );
+        }
         // Execute each planned worker's workflow shell with a stand-in for Dart.
         for (final entry in [
           ...entries,
@@ -1260,34 +1267,50 @@ exit "$CLIPPY_EXIT"
       });
     }
 
-    for (final (kind, options) in [
-      ('missing', <String>[]),
-      ('empty', ['--ci']),
-      ('missing shard root', ['--ci', '--shard=1']),
-      ('too few suites', ['--ci', '--shard=2']),
+    for (final (category, name, root, unrelated) in [
+      (
+        'interactions',
+        'adele_plugin_interactions',
+        'app/$interactionRoot',
+        'app/test/unrelated_test.dart',
+      ),
+      ('tools', 'adele_tools', 'test/tools', 'test/unrelated_test.dart'),
     ]) {
-      test(
-        'CLI refuses $kind interactions discovery before preparation',
-        () async {
-          addFile('app/test/unrelated_test.dart');
-          if (kind == 'empty') {
-            addFile('app/plugin_interactions_test/nested/helper.dart');
-          } else if (kind == 'too few suites') {
-            addFile('app/$reviewPath');
-          }
-          final result = await Process.run(Platform.resolvedExecutable, [
-            File('tools/adele.dart').absolute.path,
-            'test',
-            '--target=adele_plugin_interactions',
-            ...options,
-          ], workingDirectory: fixture.path);
-          expect(result.exitCode, 1);
-          expect(result.stderr, contains('plugin_interactions_test'));
-          expect(result.stdout, isNot(contains('START test:')));
-          expect(Directory('${fixture.path}/.adele').existsSync(), isFalse);
-          expect(Directory('${fixture.path}/.dart_tool').existsSync(), isFalse);
-        },
-      );
+      for (final (kind, options) in [
+        ('missing', <String>[]),
+        ('empty', ['--ci']),
+        ('missing shard root', ['--ci', '--shard=1']),
+        ('too few suites', ['--ci', '--shard=2']),
+      ]) {
+        test(
+          'CLI refuses $kind $category discovery before preparation',
+          () async {
+            addFile(unrelated);
+            if (kind == 'empty') {
+              addFile('$root/nested/helper.dart');
+            } else if (kind == 'too few suites') {
+              addFile('$root/review/$review');
+            }
+            final result = await Process.run(Platform.resolvedExecutable, [
+              File('tools/adele.dart').absolute.path,
+              'test',
+              '--target=$name',
+              ...options,
+            ], workingDirectory: fixture.path);
+            expect(result.exitCode, 1);
+            expect(
+              result.stderr.toString().replaceAll(Platform.pathSeparator, '/'),
+              contains(root),
+            );
+            expect(result.stdout, isNot(contains('START test:')));
+            expect(Directory('${fixture.path}/.adele').existsSync(), isFalse);
+            expect(
+              Directory('${fixture.path}/.dart_tool').existsSync(),
+              isFalse,
+            );
+          },
+        );
+      }
     }
 
     test('app, hosted Git and Diff discover suites under their own roots', () {
@@ -1447,6 +1470,24 @@ exit "$CLIPPY_EXIT"
             ...files,
           ]);
         }
+      },
+    );
+
+    test(
+      'tools checkout shards cover every suite once using its cost hints',
+      () {
+        final target = lookupTestTarget('adele_tools');
+        final expected = checkoutSuites(Directory.current.path, 'test/tools');
+        final costs = target.ciTestFileCosts!;
+        expect(expected, containsAll(costs.keys));
+        final shards = shardsFor(target, Directory.current);
+        expect(shards, hasLength(2));
+        expect(shards, everyElement(isNotEmpty));
+        expect(shards.expand((files) => files), unorderedEquals(expected));
+        expect(shardsFor(target, Directory.current), shards);
+        final weights = [for (final path in expected) costs[path] ?? 1]
+          ..sort((a, b) => b.compareTo(a));
+        expect(shards.map((files) => costs[files.first] ?? 1), weights.take(2));
       },
     );
 
