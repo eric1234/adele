@@ -22,6 +22,7 @@ final class DesktopLauncherFixture {
   late final File sdkVersion;
   late final File launchArguments;
   late final Directory _appTestInvocations;
+  late final File toolsTestArguments;
   late final File gitHostedArguments;
   late final File frontendArguments;
   late final File frontendEnvironment;
@@ -297,6 +298,7 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
       );
     launchArguments = File('${logs.path}/launch-arguments.txt');
     _appTestInvocations = Directory('${logs.path}/app-tests')..createSync();
+    toolsTestArguments = File('${logs.path}/tools-test-arguments.txt');
     gitHostedArguments = File('${logs.path}/git-hosted-arguments.txt');
     frontendArguments = File('${logs.path}/frontend-arguments.txt');
     frontendEnvironment = File('${logs.path}/frontend-environment.txt');
@@ -481,6 +483,10 @@ elif [ "\$1" = format ]; then
 elif [ "\$1" = analyze ] || [ "\$1" = test ]; then
   test -f '${generatedContract.path}' || exit 95
   printf '%s|dart|%s\n' "\$1" "\$PWD" >> '${commands.path}'
+  if [ "\$1" = test ] && [ "\$PWD" = '${root.path}' ]; then
+    printf '%s\n' "\$@" > '${toolsTestArguments.path}'
+    if [ "\$ADELE_TEST_FAIL_TOOLS" = 1 ]; then exit 39; fi
+  fi
 elif [ "\$1" = tools/adele.dart ] && [ "\$2" = test-credential-store-native ]; then
   test "\$#" = 2 || exit 97
   test "\$PWD" = '${root.path}' || exit 98

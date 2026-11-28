@@ -77,6 +77,7 @@ void main() {
     'test-plan runs pre-bootstrap without generating, inspecting or compiling',
     () async {
       fixture.removeBootstrapMetadata();
+      Directory('${fixture.root.path}/test/tools').deleteSync(recursive: true);
       Directory(
         '${fixture.root.path}/app/plugin_interactions_test',
       ).deleteSync(recursive: true);
@@ -124,6 +125,20 @@ void main() {
             .map((item) => item['shard']),
         [1, 2],
       );
+      expect(entries.where((item) => item['name'] == 'adele_tools'), [
+        for (final shard in [1, 2])
+          {
+            'name': 'adele_tools',
+            'displayName': 'adele_tools ($shard/2)',
+            'shard': shard,
+            'shardCount': 2,
+            'ciTestConcurrency': null,
+            'nativeToml': false,
+            'nativeCodeEditor': false,
+            'linuxDesktopDeps': false,
+            'linuxPtyDeps': false,
+          },
+      ]);
       expect(entries.singleWhere((entry) => entry['name'] == gitHosted), {
         'name': gitHosted,
         'displayName': gitHosted,
@@ -312,6 +327,10 @@ void main() {
         fixture.contractSource.readAsStringSync(),
       );
       expect(result.stdout, contains('==> START test: adele_tools'));
+      expect(fixture.toolsTestArguments.readAsLinesSync(), [
+        'test',
+        'test/tools',
+      ]);
       expectNoNativeBuild();
     },
   );
@@ -397,6 +416,62 @@ void main() {
       },
     );
   }
+
+  test('tools CI shards pass only their selected paths to root Dart', () async {
+    final target = tooling.lookupTestTarget('adele_tools');
+    final heavy = target.ciTestFileCosts!.entries
+        .firstWhere((entry) => entry.value > 1)
+        .key;
+    const existing = 'test/tools/nested/example_test.dart';
+    const added = 'test/tools/new directory/deep/unhinted_test.dart';
+    for (final path in [
+      heavy,
+      added,
+      'test/tools/helper.dart',
+      'test/other_test.dart',
+    ]) {
+      File('${fixture.root.path}/$path').createSync(recursive: true);
+    }
+    // A single measured suite outweighs either unhinted file. No production
+    // partition result is used as the oracle for the worker's argv.
+    final shards = [
+      [heavy],
+      [existing, added],
+    ];
+    for (final (index, files) in shards.indexed) {
+      final shard = index + 1;
+      if (shard == 2) fixture.environment['ADELE_TEST_FAIL_TOOLS'] = '1';
+      final result = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '--ci',
+        '--shard=$shard',
+      ]);
+      expect(result.exitCode, shard == 1 ? 0 : 39, reason: '${result.stderr}');
+      expect(fixture.toolsTestArguments.readAsLinesSync(), ['test', ...files]);
+      final label = 'adele_tools ($shard/2)';
+      expect(
+        result.stdout,
+        contains(
+          [
+            '==> SELECT test: $label (${files.length} files)',
+            for (final file in files) '  $file',
+          ].join('\n'),
+        ),
+      );
+      expect(result.stdout, contains('==> START test: $label'));
+      if (shard == 2) {
+        expect(result.stderr, 'FAILED TEST TARGETS:\n  $label (exit 39)\n');
+      }
+    }
+    expect(fixture.commands.readAsLinesSync(), [
+      for (final _ in shards) ...[
+        'generate|path',
+        'test|dart|${fixture.root.path}',
+      ],
+    ]);
+    expectNoNativeBuild();
+  });
 
   test('desktop CI shard keeps selection and native loader', () async {
     final target = tooling.lookupTestTarget('adele_desktop');
@@ -513,6 +588,12 @@ void main() {
           ['test', 'plugin_interactions_test'],
         ]);
       }
+      if (targetName == null || targetName == 'adele_tools') {
+        expect(fixture.toolsTestArguments.readAsLinesSync(), [
+          'test',
+          'test/tools',
+        ]);
+      }
       fixture.expectGenerationArguments();
     });
   }
@@ -566,6 +647,10 @@ void main() {
         expect(result.stderr, 'FAILED TEST TARGETS:\n  $name (exit $code)\n');
         expect(fixture.appTestInvocations(), unorderedEquals(wholeAppRuns));
         expect(fixture.gitHostedArguments.readAsLinesSync(), ['test']);
+        expect(fixture.toolsTestArguments.readAsLinesSync(), [
+          'test',
+          'test/tools',
+        ]);
       },
     );
   }
