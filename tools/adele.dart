@@ -490,7 +490,9 @@ const List<TestTarget> testTargets = <TestTarget>[
       'test/core/durable_chat_session_integration_test.dart': 4,
       'test/core/model_preset_integration_test.dart': 3,
       'test/core/normal_chatgpt_run_integration_test.dart': 14,
-      'test/core/openai_record_startup_integration_test.dart': 7,
+      // Retained startup cases after moving Model Browser: 34–47s of case
+      // intervals in CI 855–857, plus the suite's four-AOT setup.
+      'test/core/openai_record_startup_integration_test.dart': 5,
       'test/core/session_evaluator_integration_test.dart': 4,
       'test/prepared_console_host_test.dart': 3,
       'test/prepared_environment_buffered_process_integration_test.dart': 3,
@@ -516,6 +518,9 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Run 823 serial-worker completion intervals in roughly 10-second units;
     // command capture includes startup. These are hints, not suite benchmarks.
     ciTestFileCosts: <String, int>{
+      // Model Browser owns a host, three backend AOTs and the compiled editor.
+      'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart':
+          4,
       'plugin_interactions_test/review/prepared_diff_git_integration_test.dart':
           20,
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart':
@@ -527,6 +532,7 @@ const List<TestTarget> testTargets = <TestTarget>[
     nativeCodeEditor: true,
     // Preparation only. Re-audit if a suite or its fixtures start an editor.
     nativeCodeEditorExemptFiles: {
+      'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart',
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
       'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
       'plugin_interactions_test/project/durable_project_git_interaction_test.dart',

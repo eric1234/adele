@@ -1,4 +1,33 @@
-part of 'openai_record_startup_integration_test.dart';
+@Timeout(Duration(minutes: 3))
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:adele_capabilities/adele_capabilities.dart';
+import 'package:adele_desktop/terminal/native_adele_runtime.dart';
+import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
+import 'package:adele_desktop/ui/settings/record_field_editor_host.dart';
+import 'package:adele_model_provider/adele_model_provider.dart';
+import 'package:adele_model_tool/adele_model_tool.dart';
+import 'package:adele_orchestration/adele_orchestration.dart';
+import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_product/adele_product.dart' show Project;
+import 'package:adele_settings/adele_settings.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:model_configuration_contract/model_configuration_contract.dart';
+import 'package:plugin_builder/plugin_builder.dart';
+
+import '../../../tools/backend_artifacts.dart';
+import '../../test/support/backend_test_sdk.dart';
+import '../../test/support/openai_provider_fixture.dart';
+import '../../test/support/project_provider.dart';
+import '../../test/support/review_execution_fixture.dart';
+import '../../test/support/selection_sessions.dart';
+import '../../tool/model_configuration_frontend_compiler.dart';
 
 const _modelConfiguration = 'dev.adele.plugin.model-configuration';
 const _browserStrategy = 'test.browser.orchestration';
@@ -7,7 +36,7 @@ const _highOnly = 'gpt-5-pro';
 const _review = 'model-presets-review';
 
 Future<void> _publishBrowserInstallations(
-  _ProviderFixture f,
+  OpenaiProviderFixture f,
   Directory repository,
 ) async {
   final root = f.installationRoot;
@@ -64,14 +93,57 @@ Future<void> _publishBrowserInstallations(
   ];
 }
 
-void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
+void main() {
+  final repository = Directory.current.parent;
+  late Directory artifacts;
+  late File hostArtifact;
+  late final sdk = backendTestSdk();
+  setUpAll(() async {
+    artifacts = await Directory.systemTemp.createTemp(
+      'adele-model-browser-aot-',
+    );
+    hostArtifact = File('${artifacts.path}/host.aot');
+    await compileAotSnapshot(
+      dartExecutable: sdk.dart,
+      workingDirectory: repository,
+      entrypoint: 'packages/plugin_backend_host/bin/adele_backend_host.dart',
+      artifact: hostArtifact,
+      stage: 'openai-model-browser',
+    );
+  });
+  tearDownAll(() => artifacts.delete(recursive: true));
+
+  Future<OpenaiProviderFixture> prepare() async {
+    final temporary = await Directory.systemTemp.createTemp(
+      'adele-configured-openai-',
+    );
+    addTearDown(() => temporary.delete(recursive: true));
+    final f = OpenaiProviderFixture(
+      temporary,
+      sdk.aotRuntime,
+      hostArtifact.path,
+    );
+    await _publishBrowserInstallations(f, repository);
+    addTearDown(f.close);
+    await f.startServers(separatePersonal: true);
+    // Work keeps the documented OpenAI route; only the final transport is
+    // redirected by the loopback backend. Personal is a custom endpoint.
+    f.startupArguments[openaiId] = [f.origin, f.personalOrigin!];
+    await f.prepareRecords(
+      repository,
+      workEndpoint: 'https://api.openai.com/v1/responses',
+    );
+    f.storage.clearCalls();
+    return f;
+  }
+
   testWidgets(
     'prepared Model Browser carries effort choices through Save, restart and Run approval',
     (tester) => tester.runAsync(() async {
       final f = await prepare();
       final collection = RecordCollectionId('model-presets');
       Map<String, String> model(String id, String name) => {
-        'provider-id': '$_recordType.$id-openai',
+        'provider-id': '$openaiRecordType.$id-openai',
         'model-id': name,
       };
       // An authored, schema-valid preference can predate better catalog data.
@@ -147,13 +219,13 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
           : Uri.parse(
               f.records[account]!.values['endpoint']! as String,
             ).authority;
-      Future<void> edit(_ProviderSettings ui) async {
+      Future<void> edit(ProviderSettings ui) async {
         await ui.section('Model Presets');
         await ui.until(
           () => ui.key('record-$_review').evaluate().isNotEmpty,
           'saved review',
         );
-        await ui._tap(find.text('Code review'));
+        await ui.tap(find.text('Code review'));
         await ui.press('record-edit-$_review');
         await ui.until(
           () => find.text('Browse models...').evaluate().isNotEmpty,
@@ -161,10 +233,10 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
         );
       }
 
-      Future<void> save(_ProviderSettings ui) async {
+      Future<void> save(ProviderSettings ui) async {
         await ui.press('record-save-$_review');
         await ui.until(
-          () => ui._enabled('record-edit-$_review'),
+          () => ui.enabled('record-edit-$_review'),
           'Save acknowledgement',
         );
         expectTraffic();
@@ -172,7 +244,7 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
 
       Finder chip(String text) => find.widgetWithText(ChoiceChip, text);
       Future<void> browse(
-        _ProviderSettings ui, {
+        ProviderSettings ui, {
         bool refresh = false,
         bool unavailable = false,
       }) async {
@@ -183,18 +255,18 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
               .map((p) => p.id.value),
           unorderedEquals([work['provider-id'], personal['provider-id']]),
         );
-        _expectCatalogAssociations(f.bootstrap, f.registry);
+        expectCatalogAssociations(f.bootstrap, f.registry);
         expectTraffic();
         final before = f.requests.length;
         final reads = f.storage.readReferences.length;
-        await ui._tap(find.text(refresh ? 'Refresh' : 'Browse models...'));
-        await ui._tap(chip('All'));
+        await ui.tap(find.text(refresh ? 'Refresh' : 'Browse models...'));
+        await ui.tap(chip('All'));
         final rows = find.descendant(
           of: find.byType(Dialog).last,
           matching: find.text(_sharedModel),
         );
         if (unavailable) {
-          await ui._tap(find.text('Provider status'));
+          await ui.tap(find.text('Provider status'));
           await ui.until(
             () =>
                 find
@@ -236,12 +308,12 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
       }
 
       Future<void> select(
-        _ProviderSettings ui,
+        ProviderSettings ui,
         String account,
         String model,
       ) async {
-        await ui._tap(chip(account));
-        await ui._tap(
+        await ui.tap(chip(account));
+        await ui.tap(
           find.descendant(
             of: find.byType(Dialog).last,
             matching: find.text(model),
@@ -249,8 +321,8 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
         );
       }
 
-      Future<void> use(_ProviderSettings ui) async {
-        await ui._tap(find.text('Use model'));
+      Future<void> use(ProviderSettings ui) async {
+        await ui.tap(find.text('Use model'));
         await ui.until(
           () => find.text('Model Browser').evaluate().isEmpty,
           'confirmed model',
@@ -258,7 +330,7 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
         expectTraffic();
       }
 
-      Future<void> cancelBrowser(_ProviderSettings ui) => ui._tap(
+      Future<void> cancelBrowser(ProviderSettings ui) => ui.tap(
         find.descendant(
           of: find.byType(Dialog).last,
           matching: find.text('Cancel'),
@@ -316,9 +388,9 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
         // both stable IDs and the owning OpenAI backend remain available.
         final old = f.capture('work');
         f.catalogModels['/work/models'] = [_sharedModel, _highOnly];
-        expect(await f.refresh(), _refreshResult('applied', 'replaced'));
+        expect(await f.refresh(), refreshResult('applied', 'replaced'));
         old.expectReplacement(f.capture('work'));
-        await ui._tap(find.text('Use model'));
+        await ui.tap(find.text('Use model'));
         expect(find.text('Model Browser'), findsOneWidget);
         expect(
           find.text('Catalog changed; refresh to browse again.'),
@@ -335,15 +407,15 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
           find.textContaining('not reported as supported'),
           findsOneWidget,
         );
-        await ui._tap(effort);
-        await ui._tap(find.text('High').last);
+        await ui.tap(effort);
+        await ui.tap(find.text('High').last);
         expectEffort('high', ['high']);
 
         // An invalid manual proposal from another account cannot replace the
         // accepted Work pair or its known effort choices, even transiently.
         await browse(ui);
-        await ui._tap(find.text('Enter manually'));
-        await ui._tap(chip('OpenAI Personal'));
+        await ui.tap(find.text('Enter manually'));
+        await ui.tap(chip('OpenAI Personal'));
         final manualModel = find.descendant(
           of: find.byType(Dialog).last,
           matching: find.byType(TextField),
@@ -351,7 +423,7 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
         const invalid = 'model\u007fid';
         await tester.enterText(manualModel, invalid);
         await tester.pump();
-        await ui._tap(find.text('Use reference'));
+        await ui.tap(find.text('Use reference'));
         expect(find.textContaining('Property model-id:'), findsOneWidget);
         expect(tester.widget<TextField>(manualModel).controller!.text, invalid);
         expect(
@@ -371,8 +443,8 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
         await use(ui);
         expect(draft(), work);
         expectEffort('high', known); // A supported explicit choice survives.
-        await ui._tap(effort);
-        await ui._tap(find.text('None').last);
+        await ui.tap(effort);
+        await ui.tap(find.text('None').last);
         expectEffort('none', known);
         expect(await saved(), values(original, 'low'));
         expect(await toml.readAsBytes(), originalBytes);
@@ -502,8 +574,8 @@ void _registerModelBrowserCases(Future<_ProviderFixture> Function() prepare) {
           await use(ui);
           const description = 'Review a proposed change';
           expect(ui.key('record-presence-$_review-description'), findsNothing);
-          await ui._enter('record-input-$_review-name', 'Personal review');
-          await ui._enter('record-input-$_review-description', description);
+          await ui.enter('record-input-$_review-name', 'Personal review');
+          await ui.enter('record-input-$_review-description', description);
           // Leave the text input before opening a dialog that restores focus.
           await tester.sendKeyEvent(LogicalKeyboardKey.tab);
           await tester.pumpAndSettle();

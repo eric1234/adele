@@ -283,12 +283,11 @@ integration coverage.
 
 For explicit interaction file selections, the launcher skips the CodeForge build
 and loader injection only if **every** selected file is audited as editor-free.
-The exact package-relative paths in `nativeCodeEditorExemptFiles` in
-[`tools/adele.dart`](../../tools/adele.dart) cover Command Output capture, stock
-portable Git review, durable Project/Git, tool Inspection, and Git/OpenAI startup.
-An unknown or renamed file requires CodeForge by default. These exemptions do
-not select tests: the decision follows the files after allocation, not a shard
-number. If a suite or shared fixture starts initializing or mounting CodeForge,
+[`nativeCodeEditorExemptFiles` in `tools/adele.dart`](../../tools/adele.dart) lists
+the exact package-relative paths. An empty selection, a whole directory, or an
+unknown or renamed file requires CodeForge. These exemptions do not select tests:
+compare the printed `SELECT` paths with the exemption set, not the shard number.
+If a suite or shared fixture starts initializing or mounting CodeForge,
 remove its exemption. Before adding one, trace setup and platform-specific paths
 and run the complete selection without a library; compiling an EVC alone is not
 evidence of native editor use.
@@ -303,11 +302,11 @@ env -u FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR \
 test ! -e .adele/dependencies/code_forge-native
 ```
 
-Check the printed `SELECT` paths: the current editor-free shard contains capture,
-portable review and durable Project/Git. Workspace resolution still needs both
-prepared editor **sources**, and the launcher still verifies them and generates
-contracts. Neither the native TOML nor the credential-store build hook uses the
-CodeForge loader.
+This checks the editor-free selection, not the other shard: the shard containing
+Diff/Git still mounts Source Editor and requires CodeForge. Workspace resolution
+still needs both prepared editor **sources**, and the launcher still verifies
+them and generates contracts. Neither the native TOML nor the credential-store
+build hook uses the CodeForge loader.
 
 `chat_strategy_frontend`, `filesystem_tools_frontend`, `command_tools_frontend`,
 `openai_frontend`, `source_editor_frontend`, and `diff_viewer_frontend` run
@@ -726,13 +725,9 @@ from `app/` to exercise the compiled proposal and form behavior boundaries,
 draft lifetime and exact owner. The Model Configuration frontend target exercises the stock presentation;
 the `adele_settings_host` target checks native subtable persistence and conflicts.
 Opening Settings or saving a preset must not authenticate or query a provider.
-For Model Browser integration, the `prepared Model Browser` case in
-`app/test/core/openai_record_startup_integration_test.dart` installs the compiled
-stock editor and real configured OpenAI backend against Work/Personal loopback
-endpoints. Use this fixture to check exact account headers, stale row rejection,
-row-specific effort choices and unsaved clears, draft versus disk, and the difference between an approval continuation and a
-fresh Run. The [local browser suite](../../plugins/model_configuration/packages/frontend/test/model_browser_eval_test.dart)
-checks the interpreted table against controlled successes, failures and delays.
+The [local browser suite](../../plugins/model_configuration/packages/frontend/test/model_browser_eval_test.dart)
+checks the interpreted table against controlled successes, failures and delays;
+use the [Model Browser interaction](#model-browser-interaction) for real OpenAI catalogs and inference.
 From `app/`, run
 `flutter test --no-pub test/core/model_preset_integration_test.dart` to cross
 the prepared frontend/backend boundary with real Settings and Project storage.
@@ -825,6 +820,36 @@ The small native ABI suite can be run from `packages/toml_document/native/` with
 `cargo test --locked`, and its formatting with `cargo fmt --check`, using that
 directory's pinned toolchain. Native ABI checks do not cover Settings semantics
 or host persistence integration.
+
+### Model Browser interaction
+
+The [Model Browser suite](../../app/plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart)
+belongs to `adele_plugin_interactions`: the compiled Model Configuration frontend
+and backend use the real OpenAI provider through loopback Work/Personal endpoints.
+The strategy driving the Run is a probe, not stock Chat. Check the account-specific headers,
+stale catalog rows and row-specific efforts in the draft, then Save and restart:
+an approval continuation retains its captured preference, while a fresh Run reads
+the current choice. No live account or keyring is needed.
+
+After bootstrap with the pinned SDK and Rust, the focused command below checks
+the Browser alone with no prepared CodeForge library or loader override. Use a
+fresh checkout for that check. Its maintained CI shard also runs Diff/Git with
+Source Editor, so it needs the [native editor prerequisites](toolchain.md#native-editor-preparation);
+a green shard does not by itself verify a Browser-only exemption.
+
+```sh
+# app/
+test ! -e ../.adele/dependencies/code_forge-native
+env -u FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR \
+  flutter test --no-pub --concurrency 1 plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart
+test ! -e ../.adele/dependencies/code_forge-native
+# Repository root
+dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 1
+```
+
+The [ordinary desktop OpenAI suite](../../app/test/core/openai_record_startup_integration_test.dart)
+still owns the stock startup, credential authority, catalog/inference, refresh and
+Global Settings apply cases below. It is not a substitute for the Browser interaction.
 
 ### Configured OpenAI provider checks
 

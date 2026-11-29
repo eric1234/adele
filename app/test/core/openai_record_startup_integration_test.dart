@@ -4,54 +4,34 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_contract/adele_contract.dart';
-import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
-import 'package:adele_desktop/core/prepared_records.dart'
-    show StartupCredentialReader;
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/record_apply_coordinator.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
-import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
 import 'package:adele_desktop/ui/settings/global_settings_dialog.dart';
 import 'package:adele_desktop/ui/settings/record_credential_controls.dart';
-import 'package:adele_desktop/ui/settings/record_field_editor_host.dart';
 import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
-import 'package:adele_model_tool/adele_model_tool.dart';
-import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
-import 'package:adele_product/adele_product.dart' show Project;
 import 'package:adele_settings/adele_settings.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:model_configuration_contract/model_configuration_contract.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../../tools/backend_artifacts.dart';
-import '../../tool/model_configuration_frontend_compiler.dart';
-import '../support/project_provider.dart';
-import '../support/review_execution_fixture.dart';
-import '../support/selection_sessions.dart';
+import '../support/openai_provider_fixture.dart';
 
-part 'openai_model_browser_cases.dart';
-
-const _openai = 'dev.adele.openai';
-const _recordType = 'dev.adele.openai.api-key';
-const _catalogProviderId = 'dev.adele.openai.model-catalog';
 const _catalogConsumer = 'test.openai.catalog-consumer';
 const _chatGpt = 'dev.adele.openai.chatgpt-experimental';
-const _configurationService = 'dev.adele.openai.configuration';
 
 void main() {
   late Directory artifacts;
@@ -104,31 +84,36 @@ void main() {
   });
   tearDownAll(() => artifacts.delete(recursive: true));
 
-  Future<_ProviderFixture> prepareProviders({
+  Future<OpenaiProviderFixture> prepareProviders({
     bool chatGpt = false,
     bool consumeCatalog = false,
-    bool modelBrowser = false,
   }) async {
     final temporary = await Directory.systemTemp.createTemp(
       'adele-configured-openai-',
     );
     addTearDown(() => temporary.delete(recursive: true));
-    final fixture = _ProviderFixture(temporary, runtime, hostArtifact.path);
-    if (modelBrowser) await _publishBrowserInstallations(fixture, repository);
+    final fixture = OpenaiProviderFixture(
+      temporary,
+      runtime,
+      hostArtifact.path,
+    );
     addTearDown(fixture.close);
     await fixture.prepare(
       repository,
       openaiArtifact,
       chatGpt: chatGpt,
       consumerArtifact: consumeCatalog ? consumerArtifact : null,
-      modelBrowser: modelBrowser,
     );
     return fixture;
   }
 
   void applicationScenario(
     String name,
-    Future<void> Function(_ProviderSettings, _ProviderFixture, List<_ReadGate>)
+    Future<void> Function(
+      ProviderSettings,
+      OpenaiProviderFixture,
+      List<ProviderReadGate>,
+    )
     exercise, {
     int heldCaptures = 0,
     bool holdBeforeScan = false,
@@ -150,8 +135,6 @@ void main() {
       }),
     );
   }
-
-  _registerModelBrowserCases(() => prepareProviders(modelBrowser: true));
 
   applicationScenario(
     'Global Settings automatically publishes, updates and deletes '
@@ -178,17 +161,17 @@ void main() {
       ).recordFile(collectionId: 'providers', fileName: 'third-account.toml');
       final id = published.load().document.readScalar(['recordId']) as String;
       expect(id, isNot('third-account'));
-      expect(before, isNot(contains(ProviderId('$_recordType.$id'))));
+      expect(before, isNot(contains(ProviderId('$openaiRecordType.$id'))));
       expect(ui.key('record-providers-$id'), findsOneWidget);
 
-      Future<_ConfiguredBinding> current() async {
+      Future<ConfiguredBinding> current() async {
         await ui.status(id, 'Applied');
         expect(fixture.connection, same(connection));
         expect(fixture.bootstrap.host, same(host));
         expect(fixture.backend.validate, returnsNormally);
         personal.expectSame(fixture.capture('personal'));
         work.expectSame(fixture.capture('work'));
-        _expectCatalogAssociations(
+        expectCatalogAssociations(
           fixture.bootstrap,
           fixture.registry,
           recordIds: [id],
@@ -296,8 +279,8 @@ void main() {
       expect(file.existsSync(), isFalse);
       await forgotten.expectRetired(fixture);
       for (final (capability, providerId) in [
-        (modelProviderCapability, '$_recordType.$id'),
-        (modelCatalogCapability, '$_catalogProviderId.$id'),
+        (modelProviderCapability, '$openaiRecordType.$id'),
+        (modelCatalogCapability, '$openaiCatalogId.$id'),
       ]) {
         expect(
           () => fixture.registry.resolve(
@@ -356,7 +339,7 @@ void main() {
       final field = 'record-input-providers-$id-display-name';
       final editor = ui.tester.widget<TextField>(ui.key(field)).controller!;
       expect(editor.text, 'Saved work');
-      await ui._enter(field, 'Unsaved work');
+      await ui.enter(field, 'Unsaved work');
       final slot = find.descendant(
         of: ui.key('record-providers-$id'),
         matching: find.byType(RecordCredentialControls),
@@ -364,7 +347,7 @@ void main() {
       final savedHandle = ui.tester
           .widget<RecordCredentialControls>(slot)
           .record;
-      await ui.press('record-apply-retry-providers-$_recordType-$id');
+      await ui.press('record-apply-retry-providers-$openaiRecordType-$id');
       await ui.status(id, 'Applied');
       expect(file.readAsBytesSync(), saved);
       expect(
@@ -380,7 +363,7 @@ void main() {
       await old.expectRetired(fixture);
       expect(fresh.inference.provider.displayName, 'Saved work');
       expect(fresh.catalog.provider.displayName, 'Saved work');
-      _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+      expectCatalogAssociations(fixture.bootstrap, fixture.registry);
       personal.expectSame(fixture.capture('personal'));
       // Even a repeated no-op update would retire the UI's worker revision.
       // Checking this slot uses that same acknowledged revision, without Reload.
@@ -461,7 +444,7 @@ void main() {
           .recordApplication!()!;
       final key = (
         collection: RecordCollectionId('providers'),
-        type: RecordTypeId(_recordType),
+        type: RecordTypeId(openaiRecordType),
         id: ConfigurationRecordId(id),
       );
       await ui.expand(id);
@@ -499,9 +482,9 @@ void main() {
       expect(exposures, hasLength(chatGpt ? 5 : 4));
       expect(
         exposures
-            .where((entry) => entry.providerId.startsWith('$_recordType.'))
+            .where((entry) => entry.providerId.startsWith('$openaiRecordType.'))
             .map((entry) => entry.providerId),
-        ['$_recordType.personal-openai', '$_recordType.work-openai'],
+        ['$openaiRecordType.personal-openai', '$openaiRecordType.work-openai'],
       );
       final contexts = _configuredContexts(connection);
       expect(exposures.map((entry) => entry.configurationContext).toSet(), {
@@ -510,7 +493,7 @@ void main() {
       });
       expect(fixture.bootstrap.backends, hasLength(1));
       expect(fixture.storage.calls, isEmpty);
-      _expectProviderRedacted(exposures.map((entry) => entry.toMap()));
+      expectProviderRedacted(exposures.map((entry) => entry.toMap()));
 
       // Creating the generated invocation does not perform a credential read.
       final work = fixture.invoke('work', model: 'personal-openai');
@@ -545,7 +528,7 @@ void main() {
       );
       expect((fixture.requests.last['body']! as Map)['model'], 'work-openai');
       for (final request in fixture.requests) {
-        _expectProviderRedacted(jsonEncode(request['body']));
+        expectProviderRedacted(jsonEncode(request['body']));
         expect(
           (request['body']! as Map).keys,
           isNot(
@@ -591,12 +574,12 @@ void main() {
     await fixture.start();
     final connection = fixture.connection;
     expect(connection.capabilityExposures, hasLength(5));
-    _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+    expectCatalogAssociations(fixture.bootstrap, fixture.registry);
     expect(await fixture.catalogCall('discover', _catalogQuery), {
       'ok': true,
       'providers': [_catalogProvider('personal'), _catalogProvider('work')],
     });
-    for (final id in [_recordType, _chatGpt, '$_catalogProviderId.absent']) {
+    for (final id in [openaiRecordType, _chatGpt, '$openaiCatalogId.absent']) {
       expect(
         await fixture.catalogCall('resolve', {
           ..._catalogQuery,
@@ -899,7 +882,7 @@ void main() {
     final fixture = await prepareProviders(consumeCatalog: true);
     await fixture.start();
     await fixture.selectCatalog('work');
-    final gate = fixture.storage.gate = _ReadGate();
+    final gate = fixture.storage.gate = ProviderReadGate();
     addTearDown(gate.release);
     final pending = fixture.listModels('work');
     await gate.entered.future;
@@ -937,7 +920,7 @@ void main() {
       await fixture.connection.close();
       final result = await pending;
       expect(result['ok'], isFalse);
-      _expectProviderRedacted(result);
+      expectProviderRedacted(result);
       await disconnected.future.timeout(const Duration(seconds: 10));
       expect((await fixture.listModels('work'))['ok'], isFalse);
       expect(fixture.requests.single['path'], '/work/models');
@@ -979,7 +962,7 @@ void main() {
             record = (await fixture.associations.forget(record, slot)).record;
             await fixture.settings.deleteRecord(record);
             record = await fixture.settings.createRecord(
-              RecordTypeId(_recordType),
+              RecordTypeId(openaiRecordType),
               ConfigurationRecordId('work-openai'),
               {
                 'display-name': 'Recreated',
@@ -1004,7 +987,7 @@ void main() {
         expect(
           oldConnection.capabilityExposures
               .singleWhere(
-                (entry) => entry.providerId == '$_recordType.work-openai',
+                (entry) => entry.providerId == '$openaiRecordType.work-openai',
               )
               .displayName,
           'OpenAI Work',
@@ -1052,7 +1035,7 @@ void main() {
         providerId: ProviderId(_chatGpt),
       );
       var third = await fixture.settings.createRecord(
-        RecordTypeId(_recordType),
+        RecordTypeId(openaiRecordType),
         ConfigurationRecordId('third-openai'),
         {
           'display-name': 'Third OpenAI',
@@ -1084,7 +1067,7 @@ void main() {
       fixture.storage.readReferences.clear();
       expect(
         await fixture.refresh('third-openai'),
-        _refreshResult('applied', 'added', cleanupPending: false),
+        refreshResult('applied', 'added', cleanupPending: false),
       );
       expect(
         fixture.registry.providersFor(modelProviderCapability),
@@ -1094,7 +1077,7 @@ void main() {
         fixture.registry.providersFor(modelCatalogCapability),
         hasLength(3),
       );
-      _expectCatalogAssociations(
+      expectCatalogAssociations(
         fixture.bootstrap,
         fixture.registry,
         recordIds: ['personal-openai', 'third-openai', 'work-openai'],
@@ -1162,7 +1145,7 @@ void main() {
     expect(fixture.requests, isEmpty);
     expect(fixture.storage.calls, isEmpty);
     expect(old.inference.provider.displayName, 'OpenAI Work');
-    expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+    expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
     final fresh = fixture.capture('work');
     old.expectReplacement(fresh);
     expect(fresh.inference.provider.displayName, 'Renamed Work');
@@ -1170,8 +1153,8 @@ void main() {
     await old.expectRetired(fixture);
     final staleCatalog = await fixture.listModels('old-work');
     expect(staleCatalog['ok'], isFalse);
-    _expectProviderRedacted(staleCatalog);
-    _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+    expectProviderRedacted(staleCatalog);
+    expectCatalogAssociations(fixture.bootstrap, fixture.registry);
     expect(await fixture.catalogCall('discover', _catalogQuery), {
       'ok': true,
       'providers': [
@@ -1258,13 +1241,13 @@ void main() {
 
     expect(
       await fixture.refresh('work-openai'),
-      _refreshResult('applied', 'replaced'),
+      refreshResult('applied', 'replaced'),
     );
     final fresh = fixture.capture('work');
     old.expectReplacement(fresh);
     await old.expectRetired(fixture);
     personal.expectSame(fixture.capture('personal'));
-    _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+    expectCatalogAssociations(fixture.bootstrap, fixture.registry);
     await fixture.expectRoutes(fresh, 'work', 'test-work-key', reference);
     expect(fixture.storage.values[reference] == protected, isTrue);
     expect(await renamed.readAsBytes(), bytes);
@@ -1276,7 +1259,7 @@ void main() {
     final fixture = await prepareProviders(consumeCatalog: true);
     await fixture.start();
     // First refresh obtains a live scope rather than the startup capture.
-    expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+    expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
     final old = fixture.capture('work');
     await fixture.selectCatalog('work', slot: 'old-work');
     _expectCompleted(await fixture.invoke('work').toList(), '/work/responses');
@@ -1299,11 +1282,11 @@ void main() {
     _expectCatalogFailure(await fixture.listModels('old-work'), 'unavailable');
     expect(fixture.storage.calls, isEmpty);
     expect(fixture.requests, hasLength(1));
-    expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+    expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
     old.expectReplacement(fixture.capture('work'));
     await old.expectRetired(fixture);
     expect((await fixture.listModels('old-work'))['ok'], isFalse);
-    _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+    expectCatalogAssociations(fixture.bootstrap, fixture.registry);
     await fixture.selectCatalog('work');
     _expectCompleted(await fixture.invoke('work').toList(), '/work/responses');
     expect(await fixture.listModels('work'), _catalogSnapshot(['work-model']));
@@ -1328,10 +1311,10 @@ void main() {
       fixture.storage.calls.clear();
       fixture.storage.readReferences.clear();
       await fixture.expectFailure('stale_configuration');
-      expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+      expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
       old.expectReplacement(fixture.capture('work'));
       await old.expectRetired(fixture);
-      _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+      expectCatalogAssociations(fixture.bootstrap, fixture.registry);
       await fixture.selectCatalog('work');
       await fixture.expectFailure('not_configured');
       _expectCatalogFailure(await fixture.listModels('work'), 'unavailable');
@@ -1364,7 +1347,7 @@ void main() {
     fixture.storage.calls.clear();
     fixture.storage.readReferences.clear();
     old.expectSame(fixture.capture('work'));
-    expect(await fixture.refresh(), _refreshResult('applied', 'retired'));
+    expect(await fixture.refresh(), refreshResult('applied', 'retired'));
     await old.expectRetired(fixture);
     expect(
       () => fixture.client('work-openai'),
@@ -1374,7 +1357,7 @@ void main() {
     expect(
       await fixture.catalogCall('resolve', {
         ..._catalogQuery,
-        'providerId': '$_catalogProviderId.work-openai',
+        'providerId': '$openaiCatalogId.work-openai',
       }),
       {'ok': true, 'provider': null},
     );
@@ -1386,14 +1369,14 @@ void main() {
       fixture.registry
           .providersFor(modelProviderCapability)
           .map((entry) => entry.id.value),
-      ['$_recordType.personal-openai'],
+      ['$openaiRecordType.personal-openai'],
     );
     expect(
       await fixture.refresh(),
-      _refreshResult('noChange', 'already_absent'),
+      refreshResult('noChange', 'already_absent'),
     );
     personal.expectSame(fixture.capture('personal'));
-    _expectCatalogAssociations(
+    expectCatalogAssociations(
       fixture.bootstrap,
       fixture.registry,
       recordIds: ['personal-openai'],
@@ -1416,7 +1399,7 @@ void main() {
       );
       expect(
         await fixture.refresh('missing-openai'),
-        _refreshResult('failed', 'incomplete_observation'),
+        refreshResult('failed', 'incomplete_observation'),
       );
       old.expectSame(fixture.capture('work'));
       // Even when the target really disappears, a partial scan is not deletion evidence.
@@ -1429,11 +1412,11 @@ void main() {
       fixture.storage.readReferences.clear();
       expect(
         await fixture.refresh(),
-        _refreshResult('failed', 'incomplete_observation'),
+        refreshResult('failed', 'incomplete_observation'),
       );
       old.expectSame(fixture.capture('work'));
       personal.expectSame(fixture.capture('personal'));
-      _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+      expectCatalogAssociations(fixture.bootstrap, fixture.registry);
       expect(await fixture.catalogCall('discover', _catalogQuery), {
         'ok': true,
         'providers': [_catalogProvider('personal'), _catalogProvider('work')],
@@ -1443,7 +1426,7 @@ void main() {
       expect(fixture.requests, isEmpty);
       expect(fixture.storage.calls, isEmpty);
       await malformed.delete();
-      expect(await fixture.refresh(), _refreshResult('applied', 'retired'));
+      expect(await fixture.refresh(), refreshResult('applied', 'retired'));
       await old.expectRetired(fixture);
     },
   );
@@ -1455,11 +1438,11 @@ void main() {
       final fixture = await prepareProviders(consumeCatalog: true);
       await fixture.start();
       // Hold work on a live captured scope, not only the startup authority.
-      expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+      expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
       final old = fixture.capture('work');
       await fixture.selectCatalog('work', slot: 'old-work');
-      final inferenceGate = _HttpGate();
-      final catalogGate = _HttpGate();
+      final inferenceGate = ProviderHttpGate();
+      final catalogGate = ProviderHttpGate();
       addTearDown(inferenceGate.release);
       addTearDown(catalogGate.release);
       fixture.responseGates['/work/responses'] = inferenceGate;
@@ -1496,11 +1479,11 @@ void main() {
       fixture.catalogModels['/fresh/models'] = ['fresh-model'];
       expect(
         await fixture.refresh().timeout(const Duration(seconds: 10)),
-        _refreshResult('applied', 'replaced', cleanupPending: true),
+        refreshResult('applied', 'replaced', cleanupPending: true),
       );
       old.expectReplacement(fixture.capture('work'));
       await old.expectRetired(fixture);
-      _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+      expectCatalogAssociations(fixture.bootstrap, fixture.registry);
       await fixture.selectCatalog('work', slot: 'fresh-work');
       _expectCompleted(
         await fixture.invoke('work').toList(),
@@ -1553,7 +1536,7 @@ void main() {
       expect(await fixture.workFile.readAsBytes(), bytes);
       fixture.storage.calls.clear();
       fixture.storage.readReferences.clear();
-      expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+      expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
       final current = fixture.capture('work');
       previous.expectReplacement(current);
       await previous.expectRetired(fixture);
@@ -1567,7 +1550,7 @@ void main() {
         ),
         isTrue,
       );
-      _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+      expectCatalogAssociations(fixture.bootstrap, fixture.registry);
       await fixture.selectCatalog('work');
       _expectCompleted(
         await fixture.invoke('work').toList(),
@@ -1616,7 +1599,7 @@ void main() {
     expect(
       () => fixture.connection.channelFor(
         fixture.connection.defaultConfigurationContext,
-        _configurationService,
+        openaiConfigurationService,
       ),
       throwsStateError,
     );
@@ -1628,14 +1611,14 @@ void main() {
     addTearDown(raw.close);
     final rawControl = raw.channelFor(
       raw.defaultConfigurationContext,
-      _configurationService,
+      openaiConfigurationService,
     );
     Future<Object?> invalidRequest(Map<String, Object?> payload) async {
       final result = await rawControl.request(
         'refreshConfiguredProvider',
         payload,
       );
-      _expectProviderRedacted(result);
+      expectProviderRedacted(result);
       return result;
     }
 
@@ -1649,7 +1632,7 @@ void main() {
     ]) {
       expect(
         await invalidRequest(payload),
-        _refreshResult('failed', 'invalid_request'),
+        refreshResult('failed', 'invalid_request'),
       );
     }
     for (final id in <Object?>[
@@ -1663,7 +1646,7 @@ void main() {
     ]) {
       expect(
         await invalidRequest({'recordId': id}),
-        _refreshResult('failed', 'invalid_record_id'),
+        refreshResult('failed', 'invalid_record_id'),
       );
     }
     old.expectSame(fixture.capture('work'));
@@ -1677,12 +1660,12 @@ void main() {
     );
     expect(
       await fixture.refresh(),
-      _refreshResult('failed', 'invalid_configuration'),
+      refreshResult('failed', 'invalid_configuration'),
     );
     old.expectSame(fixture.capture('work'));
     personal.expectSame(fixture.capture('personal'));
     expect(old.inference.provider.displayName, 'OpenAI Work');
-    _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+    expectCatalogAssociations(fixture.bootstrap, fixture.registry);
     expect(fixture.requests, isEmpty);
     expect(fixture.storage.calls, isEmpty);
     await fixture.expectFailure('stale_configuration');
@@ -1702,10 +1685,10 @@ void main() {
               ...fixture.records['work']!.values,
               'endpoint': '${fixture.origin}/work/$suffix',
             });
-        expect(await fixture.refresh(), _refreshResult('applied', 'replaced'));
+        expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
         old.expectReplacement(fixture.capture('work'));
         await old.expectRetired(fixture);
-        _expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+        expectCatalogAssociations(fixture.bootstrap, fixture.registry);
         await fixture.selectCatalog('work');
         _expectCatalogFailure(
           await fixture.listModels('work'),
@@ -1743,8 +1726,8 @@ void main() {
       expect(
         fixture.connection.capabilityExposures.map((entry) => entry.providerId),
         unorderedEquals([
-          '$_recordType.personal-openai',
-          '$_catalogProviderId.personal-openai',
+          '$openaiRecordType.personal-openai',
+          '$openaiCatalogId.personal-openai',
           _chatGpt,
         ]),
       );
@@ -1771,7 +1754,7 @@ void main() {
       final fixture = await prepareProviders();
       await fixture.start();
       await fixture.settings.createRecord(
-        RecordTypeId(_recordType),
+        RecordTypeId(openaiRecordType),
         ConfigurationRecordId('new-openai'),
         {'display-name': 'New OpenAI'},
       );
@@ -1792,7 +1775,7 @@ void main() {
         '${retire ? 'retirement' : 'cancellation'}', () async {
       final fixture = await prepareProviders();
       await fixture.start();
-      final gate = fixture.storage.gate = _ReadGate();
+      final gate = fixture.storage.gate = ProviderReadGate();
       addTearDown(gate.release);
       final events = <ModelProviderEvent>[];
       final settled = Completer<void>();
@@ -1802,7 +1785,7 @@ void main() {
             events.add,
             onError: (Object error) {
               expect(error, isA<PluginConnectionClosed>());
-              _expectProviderRedacted(error);
+              expectProviderRedacted(error);
               if (!settled.isCompleted) settled.complete();
             },
             onDone: () {
@@ -1868,7 +1851,7 @@ void main() {
       await publishStockPluginInstallation(
         repositoryRoot: repository,
         installationDirectory: installationDirectory,
-        pluginId: _openai,
+        pluginId: openaiId,
         displayName: 'OpenAI',
         backend: true,
       );
@@ -1878,16 +1861,18 @@ void main() {
       expect(catalog.issues, isEmpty);
       final installation = catalog.installations.single;
       expect(installation.backendConsumedRecordTypes, [
-        RecordTypeId(_recordType),
+        RecordTypeId(openaiRecordType),
       ]);
       expect(installation.backendConsumedCredentialSlotsToJson(), [
         {
-          'recordType': _recordType,
+          'recordType': openaiRecordType,
           'slots': ['api-key'],
         },
       ]);
-      final definition = catalog.records.definition(RecordTypeId(_recordType));
-      expect(definition.owner, PluginId(_openai));
+      final definition = catalog.records.definition(
+        RecordTypeId(openaiRecordType),
+      );
+      expect(definition.owner, PluginId(openaiId));
       expect(definition.fields.map((field) => field.id.value), [
         'display-name',
         'endpoint',
@@ -1901,7 +1886,7 @@ void main() {
         roots: roots,
       );
       addTearDown(settings.close);
-      final storage = _Storage();
+      final storage = ProviderStorage();
       final credentials = CredentialService(storage);
       addTearDown(credentials.close);
       final associations = RecordCredentialService(
@@ -1960,13 +1945,13 @@ void main() {
       final expectedRecords = <Map<String, Object?>>[
         {
           'collection': 'providers',
-          'type': _recordType,
+          'type': openaiRecordType,
           'id': 'personal-openai',
           'values': {'display-name': 'Personal'},
         },
         {
           'collection': 'providers',
-          'type': _recordType,
+          'type': openaiRecordType,
           'id': 'work-openai',
           'values': {
             'display-name': 'Work Renamed',
@@ -2031,7 +2016,7 @@ void main() {
         hostArtifactPath: hostArtifact.path,
         startupArguments: {
           if (chatGptConfigured)
-            _openai: [
+            openaiId: [
               '--chatgpt-only',
               jsonEncode({
                 'credentialFile': chatGptFile.path,
@@ -2060,7 +2045,7 @@ void main() {
         unorderedEquals([
           for (final id in ['personal', 'work'])
             {
-              'providerId': '$_recordType.$id-openai',
+              'providerId': '$openaiRecordType.$id-openai',
               'capabilityId': modelProviderCapability.id.value,
               'capabilityMajorVersion': modelProviderCapability.majorVersion,
               'serviceId': modelProviderServiceId,
@@ -2070,7 +2055,7 @@ void main() {
             },
           for (final id in ['personal', 'work'])
             {
-              'providerId': '$_catalogProviderId.$id-openai',
+              'providerId': '$openaiCatalogId.$id-openai',
               'capabilityId': modelCatalogCapability.id.value,
               'capabilityMajorVersion': modelCatalogCapability.majorVersion,
               'serviceId': modelCatalogServiceId,
@@ -2080,7 +2065,7 @@ void main() {
               'association': {
                 'capabilityId': modelProviderCapability.id.value,
                 'capabilityMajorVersion': modelProviderCapability.majorVersion,
-                'providerId': '$_recordType.$id-openai',
+                'providerId': '$openaiRecordType.$id-openai',
               },
             },
           if (chatGptConfigured)
@@ -2100,8 +2085,8 @@ void main() {
             .providersFor(modelProviderCapability)
             .map((entry) => entry.id.value),
         unorderedEquals([
-          '$_recordType.personal-openai',
-          '$_recordType.work-openai',
+          '$openaiRecordType.personal-openai',
+          '$openaiRecordType.work-openai',
           if (chatGptConfigured) _chatGpt,
         ]),
       );
@@ -2109,12 +2094,9 @@ void main() {
         registry
             .providersFor(modelCatalogCapability)
             .map((entry) => entry.id.value),
-        [
-          '$_catalogProviderId.personal-openai',
-          '$_catalogProviderId.work-openai',
-        ],
+        ['$openaiCatalogId.personal-openai', '$openaiCatalogId.work-openai'],
       );
-      _expectCatalogAssociations(bootstrap, registry);
+      expectCatalogAssociations(bootstrap, registry);
       expect(await chatGptFile.exists(), isFalse);
       expect(storage.calls, isEmpty);
 
@@ -2133,7 +2115,7 @@ void main() {
       });
       final denied = await observer.request('read', {
         'collection': 'providers',
-        'recordType': _recordType,
+        'recordType': openaiRecordType,
         'recordId': 'work-openai',
         'slot': 'api-key',
       });
@@ -2226,7 +2208,7 @@ void main() {
         final result =
             await credentialConsumer.request('read', {
                   'collection': 'providers',
-                  'recordType': _recordType,
+                  'recordType': openaiRecordType,
                   'recordId': '$id-openai',
                   'slot': 'api-key',
                 })
@@ -2245,7 +2227,7 @@ void main() {
       addTearDown(foreign.close);
       final foreignResult = await foreign.request('read', {
         'collection': 'providers',
-        'recordType': _recordType,
+        'recordType': openaiRecordType,
         'recordId': 'personal-openai',
         'slot': 'api-key',
       });
@@ -2270,145 +2252,11 @@ void _expectCredentialRedacted(Object? result) {
   }
 }
 
-final class _Storage implements CredentialStorageAdapter {
-  final values = <CredentialReference, String>{};
-  final calls = <String>[];
-  final readReferences = <CredentialReference>[];
-  _ReadGate? gate;
-  CredentialReference? failureReference;
-  Object? failure;
-  Object? writeFailure;
-
-  @override
-  Future<bool> contains(CredentialReference reference) async {
-    calls.add('contains');
-    return values.containsKey(reference);
-  }
-
-  @override
-  Future<String?> read(CredentialReference reference) async {
-    calls.add('read');
-    readReferences.add(reference);
-    final captured = values[reference];
-    final pending = gate;
-    if (pending != null) {
-      gate = null;
-      pending.entered.complete();
-      await pending.resumed.future;
-      pending.returned.complete();
-    }
-    if (reference == failureReference && failure != null) throw failure!;
-    return captured;
-  }
-
-  @override
-  Future<void> write(
-    CredentialReference reference,
-    CredentialSecret secret,
-  ) async {
-    calls.add('write');
-    values[reference] = secret.reveal();
-    if (writeFailure != null) throw writeFailure!;
-  }
-
-  @override
-  Future<void> delete(CredentialReference reference) async {
-    calls.add('delete');
-    values.remove(reference);
-  }
-}
-
-final class _ReadGate {
-  final entered = Completer<void>();
-  final resumed = Completer<void>();
-  final returned = Completer<void>();
-
-  void release() {
-    if (!resumed.isCompleted) resumed.complete();
-  }
-}
-
-final class _HttpGate {
-  final entered = Completer<void>();
-  final resumed = Completer<void>();
-
-  void release() {
-    if (!resumed.isCompleted) resumed.complete();
-  }
-}
-
-/// Only delays admission or delivery of a genuine worker capture. Nothing holds
-/// the Settings writer, fabricates a reply or substitutes for the AOT control.
-final class _HeldCaptures implements StartupCredentialReader {
-  _HeldCaptures(this.owner, List<_ReadGate> gates, {required this.beforeScan})
-    : pending = [...gates];
-  final RecordCredentialService owner;
-  final List<_ReadGate> pending;
-  final bool beforeScan;
-
-  @override
-  Future<StartupRecordsView> captureCurrentConfiguration(
-    PreparedPluginCatalog catalog,
-    PreparedPluginInstallation installation,
-  ) async {
-    Future<StartupRecordsView> read() =>
-        owner.captureCurrentConfiguration(catalog, installation);
-    if (pending.isEmpty) return read();
-    final gate = pending.removeAt(0);
-    final captured = beforeScan ? null : await read();
-    gate.entered.complete();
-    await gate.resumed.future;
-    gate.returned.complete();
-    return captured ?? await read();
-  }
-
-  @override
-  Future<void> releaseStartupRecords(StartupRecordsView snapshot) =>
-      owner.releaseStartupRecords(snapshot);
-
-  @override
-  Future<String> readStartupCredential(
-    StartupRecordsView snapshot, {
-    required String collection,
-    required String recordType,
-    required String recordId,
-    required String slot,
-    required void Function() validateGeneration,
-  }) => owner.readStartupCredential(
-    snapshot,
-    collection: collection,
-    recordType: recordType,
-    recordId: recordId,
-    slot: slot,
-    validateGeneration: validateGeneration,
-  );
-}
-
-final class _ProviderSettings {
-  _ProviderSettings(this.tester);
-  final WidgetTester tester;
-  Finder key(String value) => find.byKey(ValueKey(value));
-
-  Future<void> until(bool Function() ready, String reason) async {
-    final clock = Stopwatch()..start();
-    await tester.pump();
-    while (!ready()) {
-      if (clock.elapsed >= const Duration(seconds: 10)) {
-        fail('Timed out waiting for $reason.');
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-  }
-
-  bool _enabled(String value) =>
-      key(value).evaluate().isNotEmpty &&
-      tester.widget<ButtonStyleButton>(key(value)).onPressed != null;
-
+extension on ProviderSettings {
   Future<void> status(String id, String label) => until(
     () => find
         .descendant(
-          of: key('record-apply-providers-$_recordType-$id'),
+          of: key('record-apply-providers-$openaiRecordType-$id'),
           matching: find.text('Runtime application: $label'),
         )
         .evaluate()
@@ -2416,63 +2264,7 @@ final class _ProviderSettings {
     '$id: $label',
   );
 
-  Future<void> _tap(Finder finder) async {
-    // A focused field can still be scrolling the form to reveal its caret.
-    // Wait before positioning the target; a zero-duration pump is not enough.
-    final scroll = Scrollable.maybeOf(
-      tester.element(finder),
-      axis: Axis.vertical,
-    );
-    await until(
-      () => scroll?.position.isScrollingNotifier.value != true,
-      'scroll to settle before tapping $finder',
-    );
-    await tester.ensureVisible(finder);
-    final target = finder.hitTestable();
-    await until(() {
-      if (target.evaluate().isEmpty) return false;
-      final control = tester.widget(target);
-      return control is! ButtonStyleButton || control.enabled;
-    }, 'enabled, hit-testable $finder');
-    await tester.tap(target);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-  }
-
-  Future<void> press(String action) => _tap(key(action));
-
-  Future<void> _enter(String field, String value) async {
-    await tester.ensureVisible(key(field));
-    await tester.enterText(key(field), value);
-    await tester.pump();
-  }
-
-  Future<void> section(String label) async {
-    await press('settings-section');
-    await _tap(find.text(label).last);
-    if (label == 'Providers') {
-      await until(
-        () => _enabled('records-add-providers'),
-        'Providers collection',
-      );
-    }
-  }
-
-  Future<void> open() async {
-    await press('settings-button');
-    await until(() => _enabled('settings-reload'), 'Settings load');
-    await section('Providers');
-  }
-
-  Future<void> dismiss() async {
-    await _tap(find.byTooltip('Close Settings'));
-    await until(
-      () => find.byType(GlobalSettingsDialog).evaluate().isEmpty,
-      'Settings dismissal',
-    );
-  }
-
-  Future<void> expand(String id) => _tap(
+  Future<void> expand(String id) => tap(
     find
         .descendant(
           of: key('record-providers-$id'),
@@ -2483,17 +2275,17 @@ final class _ProviderSettings {
 
   Future<void> draftAccount(String name, String endpoint) async {
     await press('records-add-providers');
-    await _enter('record-input-providers-display-name', name);
-    await _enter('record-input-providers-endpoint', endpoint);
+    await enter('record-input-providers-display-name', name);
+    await enter('record-input-providers-endpoint', endpoint);
   }
 
   Future<void> update(String id, String name, String endpoint) async {
     await press('record-edit-providers-$id');
-    await _enter('record-input-providers-$id-display-name', name);
-    await _enter('record-input-providers-$id-endpoint', endpoint);
+    await enter('record-input-providers-$id-display-name', name);
+    await enter('record-input-providers-$id-endpoint', endpoint);
     await press('record-save-providers-$id');
     await until(
-      () => _enabled('record-edit-providers-$id'),
+      () => enabled('record-edit-providers-$id'),
       'save acknowledgement',
     );
   }
@@ -2502,7 +2294,7 @@ final class _ProviderSettings {
     await press('credential-$action-providers-$id-api-key');
     if (action != 'forget') {
       await until(
-        () => _enabled('records-reload-providers'),
+        () => enabled('records-reload-providers'),
         'credential $action',
       );
     }
@@ -2510,187 +2302,29 @@ final class _ProviderSettings {
 
   Future<void> store(String action, String id, String secret) async {
     await credential(action, id);
-    await _enter('credential-input-providers-$id-api-key', secret);
+    await enter('credential-input-providers-$id-api-key', secret);
     await credential('submit', id);
     await until(
-      () => _enabled('credential-replace-providers-$id-api-key'),
+      () => enabled('credential-replace-providers-$id-api-key'),
       'credential acknowledgement',
     );
   }
 }
 
-final class _ProviderFixture {
-  _ProviderFixture(this.directory, this.runtime, this.host);
-
-  final Directory directory;
-  final String runtime;
-  final String host;
-  final storage = _Storage();
-  final records = <String, RecordView>{};
-  final references = <String, CredentialReference>{};
-  final requests = <Map<String, Object?>>[];
-  bool proposeReviewTool = false;
-  final responseGates = <String, _HttpGate>{};
-  final catalogModels = <String, List<String>>{
-    '/work/models': ['work-model'],
-    '/personal/models': ['personal-model'],
-  };
-  int catalogStatus = HttpStatus.ok;
-  Object? catalogBody;
-  Completer<Socket>? pendingCatalogSocket;
-  final _standaloneRegistry = CapabilityRegistry();
-  CapabilityRegistry get registry => bootstrap.registry;
-  final readers = <GlobalSettingsService>[];
-  final backendAssociations = <RecordCredentialService>[];
-  late final credentials = CredentialService(storage);
-  late final PlatformStorageRoots roots;
-  late final GlobalSettingsService settings;
-  late final RecordCredentialService associations;
-  late final HttpServer server;
-  late final StreamSubscription<HttpRequest> serverSubscription;
-  HttpServer? personalServer;
-  StreamSubscription<HttpRequest>? personalServerSubscription;
-  final startupArguments = <String, List<String>>{};
-  ApplicationPluginBootstrap? _bootstrap;
-
-  ApplicationPluginBootstrap get bootstrap => _bootstrap!;
-  InstalledBackendActivation get backend => bootstrap.backends.singleWhere(
-    (entry) => entry.installation.metadata.id.value == _openai,
-  );
-  PluginBackendConnection get connection => backend.connection!;
+extension on OpenaiProviderFixture {
   PluginBackendConnection get consumer => bootstrap.backends
       .singleWhere(
         (entry) => entry.installation.metadata.id.value == _catalogConsumer,
       )
       .connection!;
-  String get origin => 'http://${server.address.address}:${server.port}';
-  String get installationRoot => '${directory.path}/installations';
-
-  CredentialReference reference(String id) => references[id]!;
-
-  File providerFile(String fileName) =>
-      File('${roots.configurationRoot}/providers/$fileName');
-  File get workFile => providerFile('openai-work.toml');
 
   Future<void> prepare(
     Directory repository,
     File artifact, {
     required bool chatGpt,
     File? consumerArtifact,
-    bool modelBrowser = false,
   }) async {
-    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    void handle(HttpRequest request) {
-      unawaited(() async {
-        final rawBody = await utf8.decoder.bind(request).join();
-        final body = request.method == 'GET' ? rawBody : jsonDecode(rawBody);
-        requests.add({
-          'method': request.method,
-          'authority': request.headers.value(HttpHeaders.hostHeader),
-          'path': request.uri.path,
-          'query': request.uri.query,
-          'authorization': request.headers.value(
-            HttpHeaders.authorizationHeader,
-          ),
-          'account': request.headers.value('ChatGPT-Account-ID'),
-          'accept': request.headers.value(HttpHeaders.acceptHeader),
-          'body': body,
-        });
-        final response = request.response;
-        final gate = responseGates.remove(request.uri.path);
-        if (gate != null) {
-          gate.entered.complete();
-          await gate.resumed.future;
-        }
-        if (request.method == 'GET') {
-          final pending = pendingCatalogSocket;
-          if (pending != null) {
-            pendingCatalogSocket = null;
-            pending.complete(await response.detachSocket(writeHeaders: false));
-            return;
-          }
-          response.statusCode = catalogStatus;
-          response.headers.contentType = ContentType.json;
-          response.write(
-            jsonEncode(
-              catalogBody ??
-                  {
-                    'object': 'list',
-                    'data': [
-                      for (final id in catalogModels[request.uri.path]!)
-                        {
-                          'object': 'model',
-                          'id': id,
-                          'created': 123,
-                          'owned_by': 'test-work-key',
-                        },
-                    ],
-                  },
-            ),
-          );
-          await response.close();
-          return;
-        }
-        response.headers.contentType = ContentType(
-          'text',
-          'event-stream',
-          charset: 'utf-8',
-        );
-        final propose =
-            proposeReviewTool && request.uri.path == '/work/responses';
-        if (propose) proposeReviewTool = false;
-        for (final event in [
-          if (propose)
-            {
-              'type': 'response.output_item.done',
-              'item': {
-                'type': 'function_call',
-                'id': 'fc_review',
-                'call_id': 'call_review',
-                'status': 'completed',
-                'name': 'review_probe',
-                'arguments': '{}',
-              },
-            }
-          else ...[
-            {
-              'type': 'response.output_text.delta',
-              'item_id': 'message',
-              'delta': request.uri.path,
-            },
-            {
-              'type': 'response.output_item.done',
-              'item': {
-                'type': 'message',
-                'id': 'message',
-                'role': 'assistant',
-                'status': 'completed',
-                'content': [
-                  {
-                    'type': 'output_text',
-                    'text': request.uri.path,
-                    'annotations': <Object?>[],
-                  },
-                ],
-              },
-            },
-          ],
-          {
-            'type': 'response.completed',
-            'response': {'id': 'response', 'model': (body as Map)['model']},
-          },
-        ]) {
-          response.write('data: ${jsonEncode(event)}\n\n');
-        }
-        await response.close();
-      }());
-    }
-
-    serverSubscription = server.listen(handle);
-    if (consumerArtifact != null || modelBrowser) {
-      personalServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      personalServerSubscription = personalServer!.listen(handle);
-    }
+    await startServers(separatePersonal: consumerArtifact != null);
     if (consumerArtifact != null) {
       final consumerDirectory = await Directory(
         '$installationRoot/catalog-consumer',
@@ -2723,67 +2357,8 @@ final class _ProviderFixture {
     final installation = await Directory(
       '$installationRoot/openai',
     ).create(recursive: true);
-    if (modelBrowser) {
-      // _publishBrowserInstallations compiled the stock entrypoint with a
-      // transport override. No endpoint other than these listeners is reachable.
-      startupArguments[_openai] = [
-        origin,
-        'http://${personalServer!.address.address}:${personalServer!.port}',
-      ];
-    } else {
-      await artifact.copy('${installation.path}/backend.aot');
-    }
-    await publishStockPluginInstallation(
-      repositoryRoot: repository,
-      installationDirectory: installation,
-      pluginId: _openai,
-      displayName: 'OpenAI',
-      backend: true,
-    );
-    final catalog = await PreparedPluginCatalog.discover(installationRoot);
-    expect(catalog.issues, isEmpty);
-    roots = PlatformStorageRoots(
-      operatingSystem: Platform.operatingSystem,
-      configurationRoot: '${directory.path}/config',
-      localStateRoot: '${directory.path}/state',
-      localDataRoot: '${directory.path}/data',
-      cacheRoot: '${directory.path}/cache',
-    );
-    settings = GlobalSettingsService(
-      catalog: catalog.settings,
-      records: catalog.records,
-      roots: roots,
-    );
-    associations = RecordCredentialService(
-      settings: settings,
-      credentials: credentials,
-    );
-    for (final id in ['work', 'personal']) {
-      final endpointOrigin = id == 'personal' && personalServer != null
-          ? 'http://${personalServer!.address.address}:${personalServer!.port}'
-          : origin;
-      final record = await settings.createRecord(
-        RecordTypeId(_recordType),
-        ConfigurationRecordId('$id-openai'),
-        {
-          'display-name': id == 'work' ? 'OpenAI Work' : 'OpenAI Personal',
-          'endpoint': modelBrowser && id == 'work'
-              ? 'https://api.openai.com/v1/responses'
-              : '$endpointOrigin/$id/responses',
-        },
-      );
-      records[id] = (await associations.attach(
-        record,
-        RecordCredentialSlotId('api-key'),
-        CredentialSecret('test-$id-key'),
-      )).record;
-      references[id] = storage.values.entries
-          .singleWhere(
-            (entry) =>
-                (jsonDecode(entry.value) as Map)['record'] == '$id-openai',
-          )
-          .key;
-    }
+    await artifact.copy('${installation.path}/backend.aot');
+    await prepareRecords(repository);
     if (chatGpt) {
       final credentialFile = File('${directory.path}/chatgpt.json');
       String encode(Object value) =>
@@ -2809,7 +2384,7 @@ final class _ProviderFixture {
           },
         }),
       );
-      startupArguments[_openai] = [
+      startupArguments[openaiId] = [
         '--chatgpt-only',
         jsonEncode({
           'credentialFile': credentialFile.path,
@@ -2820,124 +2395,7 @@ final class _ProviderFixture {
         }),
       ];
     }
-    storage.calls.clear();
-    storage.readReferences.clear();
-  }
-
-  Future<void> start() async {
-    _bootstrap = ApplicationPluginBootstrap(
-      _standaloneRegistry,
-      ExtensionRegistry(),
-      loadSettings: (catalog) async =>
-          PreparedSettingsSnapshot.resolve(catalog),
-      loadRecords: (catalog, installation) async {
-        // P3a authority belongs to this exact discovered declaration snapshot.
-        final reader = GlobalSettingsService(
-          catalog: catalog.settings,
-          records: catalog.records,
-          roots: roots,
-        );
-        readers.add(reader);
-        backendAssociations.add(
-          RecordCredentialService(settings: reader, credentials: credentials),
-        );
-        return reader.loadStartupRecords(catalog, installation);
-      },
-      credentialAssociations: () => backendAssociations.last,
-    );
-    await bootstrap.start(
-      installationRoot: installationRoot,
-      dartaotruntimeExecutable: runtime,
-      hostArtifactPath: host,
-      startupArguments: startupArguments,
-    );
-    expect(bootstrap.state, ApplicationPluginState.ready);
-    expect(
-      bootstrap.backends.where(
-        (entry) => entry.installation.metadata.id.value == _openai,
-      ),
-      hasLength(1),
-    );
-    for (final backend in bootstrap.backends) {
-      expect(
-        backend.state,
-        InstalledBackendState.active,
-        reason: '${backend.failure}',
-      );
-    }
-  }
-
-  Future<void> withApplication(
-    WidgetTester tester,
-    NativeAdeleRuntime app,
-    Future<void> Function(_ProviderSettings, List<_ReadGate>) exercise, {
-    int heldCaptures = 0,
-    bool holdBeforeScan = false,
-  }) async {
-    _bootstrap = app.plugins;
-    final gates = List.generate(heldCaptures, (_) => _ReadGate());
-    late StartupCredentialReader reader;
-    late Future<void> starting;
-    try {
-      await tester.binding.setSurfaceSize(const Size(1100, 1000));
-      await tester.pumpWidget(
-        AdeleApplication(
-          createRuntime: () => app,
-          // Only the simulated protected storage persists between app lifetimes.
-          createCredentials: () => CredentialService(storage),
-          createCredentialAssociations:
-              ({required settings, required credentials}) {
-                final owner = RecordCredentialService(
-                  settings: settings,
-                  credentials: credentials,
-                );
-                if (gates.isNotEmpty) {
-                  reader = _HeldCaptures(
-                    owner,
-                    gates,
-                    beforeScan: holdBeforeScan,
-                  );
-                }
-                return owner;
-              },
-          configurationRoots: roots,
-          readChatGptConfiguration: () => null,
-          bootstrapPlugins: (plugins) {
-            if (gates.isNotEmpty) {
-              plugins.configureCredentialAssociations(() => reader);
-            }
-            return starting = plugins.start(
-              installationRoot: installationRoot,
-              dartaotruntimeExecutable: runtime,
-              hostArtifactPath: host,
-              startupArguments: startupArguments,
-            );
-          },
-        ),
-      );
-      await starting;
-      for (final entry in bootstrap.backends) {
-        expect(
-          entry.state,
-          InstalledBackendState.active,
-          reason: '${entry.failure}',
-        );
-      }
-      final ui = _ProviderSettings(tester);
-      await ui.open();
-      await exercise(ui, gates);
-      expect(tester.takeException(), isNull);
-    } finally {
-      for (final gate in gates) {
-        gate.release();
-      }
-      if (bootstrap.state != ApplicationPluginState.closed) {
-        await tester.binding.handleRequestAppExit();
-      }
-      await tester.pumpWidget(const SizedBox.shrink());
-      await app.close();
-      await tester.binding.setSurfaceSize(null);
-    }
+    storage.clearCalls();
   }
 
   Future<Map<String, Object?>> catalogCall(
@@ -2954,7 +2412,7 @@ final class _ProviderFixture {
     expect(
       await catalogCall('resolve', {
         ..._catalogQuery,
-        'providerId': '$_catalogProviderId.$id-openai',
+        'providerId': '$openaiCatalogId.$id-openai',
         'slot': slot ?? id,
       }),
       {
@@ -2971,81 +2429,12 @@ final class _ProviderFixture {
   Future<Map<String, Object?>> listModels(String id) =>
       catalogCall('listModels', {'slot': id});
 
-  Future<Map<String, Object?>> refresh([String id = 'work-openai']) async {
-    final owner = backend;
-    final captured = connection;
-    final generation = captured.defaultConfigurationContext;
-    final host = bootstrap.host!;
-    final processId = host.processId;
-    final calls = List<String>.of(storage.calls);
-    final reads = List<CredentialReference>.of(storage.readReferences);
-    final requestCount = requests.length;
-    owner.validate();
-    final result = Map<String, Object?>.from(
-      await captured.requestRecordApply(
-            owner.installation.backendRecordApplyHandlers.single,
-            ConfigurationRecordId(id),
-          )
-          as Map,
-    );
-    expect(result.keys, unorderedEquals(['status', 'code', 'cleanupPending']));
-    expect(
-      result['status'],
-      isIn(['applied', 'noChange', 'unavailable', 'failed']),
-    );
-    expect(result['code'], matches(RegExp(r'^[a-z]+(?:_[a-z]+)*$')));
-    expect(result['cleanupPending'], isA<bool>());
-    _expectProviderRedacted(result);
-    for (final forbidden in [
-      directory.path,
-      origin,
-      'recordId',
-      'captureHandle',
-    ]) {
-      expect(jsonEncode(result), isNot(contains(forbidden)));
-    }
-    expect(storage.calls, calls, reason: 'Refresh must not access the vault.');
-    expect(storage.readReferences, reads);
-    expect(
-      requests,
-      hasLength(requestCount),
-      reason: 'Refresh must not use HTTP.',
-    );
-    expect(backend, same(owner));
-    expect(connection, same(captured));
-    expect(connection.defaultConfigurationContext, same(generation));
-    expect(bootstrap.host, same(host));
-    expect(host.processId, processId);
-    expect(host.isClosed, isFalse);
-    expect(owner.validate, returnsNormally);
-    expect(connection.validateInfrastructureContext, returnsNormally);
-    expect(
-      captured.capabilityExposures.map((entry) => entry.serviceId),
-      isNot(contains(_configurationService)),
-    );
-    return result;
-  }
-
-  _ConfiguredBinding capture(String account) =>
-      captureRecord('$account-openai');
-
-  _ConfiguredBinding captureRecord(String recordId) => _ConfiguredBinding(
-    registry.resolve(
-      modelProviderCapability,
-      providerId: ProviderId('$_recordType.$recordId'),
-    ),
-    registry.resolve(
-      modelCatalogCapability,
-      providerId: ProviderId('$_catalogProviderId.$recordId'),
-    ),
-  );
-
   ModelProviderServiceClient client(String recordId) =>
       ModelProviderServiceClient(
         registry
             .resolve(
               modelProviderCapability,
-              providerId: ProviderId('$_recordType.$recordId'),
+              providerId: ProviderId('$openaiRecordType.$recordId'),
             )
             .streamChannel,
       );
@@ -3065,7 +2454,7 @@ final class _ProviderFixture {
   ).invoke(_providerRequest('same-model'));
 
   Future<void> expectRoutes(
-    _ConfiguredBinding binding,
+    ConfiguredBinding binding,
     String path,
     String key,
     CredentialReference reference,
@@ -3116,41 +2505,13 @@ final class _ProviderFixture {
       terminal.failure!.kind,
       isNot(ModelProviderFailureKind.authentication),
     );
-    _expectProviderRedacted([
+    expectProviderRedacted([
       terminal.failure!.providerCode,
       terminal.failure!.providerMessage,
       terminal.failure!.providerDetails,
       terminal.nativeState,
       terminal.affinityState,
     ]);
-  }
-
-  Future<void> restart() async {
-    await bootstrap.close();
-    storage.calls.clear();
-    storage.readReferences.clear();
-    await start();
-  }
-
-  Future<void> close() async {
-    storage.gate?.release();
-    for (final gate in responseGates.values) {
-      gate.release();
-    }
-    await _bootstrap?.close();
-    for (final coordinator in backendAssociations.reversed) {
-      await coordinator.close();
-    }
-    for (final reader in readers.reversed) {
-      await reader.close();
-    }
-    await associations.close();
-    await settings.close();
-    await credentials.close();
-    await serverSubscription.cancel();
-    await server.close(force: true);
-    await personalServerSubscription?.cancel();
-    await personalServer?.close(force: true);
   }
 }
 
@@ -3163,8 +2524,8 @@ final _catalogQuery = {
 Map<String, Object?> _catalogProvider(String id, {String? displayName}) => {
   'capabilityId': modelCatalogCapability.id.value,
   'majorVersion': modelCatalogCapability.majorVersion,
-  'providerId': '$_catalogProviderId.$id-openai',
-  'pluginId': _openai,
+  'providerId': '$openaiCatalogId.$id-openai',
+  'pluginId': openaiId,
   'displayName':
       displayName ?? (id == 'work' ? 'OpenAI Work' : 'OpenAI Personal'),
   'serviceId': modelCatalogServiceId,
@@ -3189,42 +2550,17 @@ void _expectCatalogFailure(Map<String, Object?> result, String code) {
   expect(result['code'], code);
   expect(result['message'], isNotEmpty);
   expect(result['details'], isEmpty);
-  _expectProviderRedacted(result);
-}
-
-void _expectCatalogAssociations(
-  ApplicationPluginBootstrap bootstrap,
-  CapabilityRegistry registry, {
-  List<String> recordIds = const ['personal-openai', 'work-openai'],
-}) {
-  for (final id in recordIds) {
-    final catalog = registry.resolve(
-      modelCatalogCapability,
-      providerId: ProviderId('$_catalogProviderId.$id'),
-    );
-    final inference = registry.resolve(
-      modelProviderCapability,
-      providerId: ProviderId('$_recordType.$id'),
-    );
-    final owner = bootstrap.backendForProvider(catalog)!;
-    expect(owner.installation.metadata.id, PluginId(_openai));
-    expect(bootstrap.backendForProvider(inference), same(owner));
-    expect(
-      owner.associationFor(catalog)!.isSameRegistration(inference),
-      isTrue,
-    );
-    expect(owner.associationFor(inference), isNull);
-  }
+  expectProviderRedacted(result);
 }
 
 Map<String, String> _configuredContexts(PluginBackendConnection connection) {
   final contexts = <String, String>{};
   for (final id in ['personal', 'work']) {
     final inference = connection.capabilityExposures.singleWhere(
-      (entry) => entry.providerId == '$_recordType.$id-openai',
+      (entry) => entry.providerId == '$openaiRecordType.$id-openai',
     );
     final catalog = connection.capabilityExposures.singleWhere(
-      (entry) => entry.providerId == '$_catalogProviderId.$id-openai',
+      (entry) => entry.providerId == '$openaiCatalogId.$id-openai',
     );
     expect(
       inference.configurationContext,
@@ -3237,39 +2573,8 @@ Map<String, String> _configuredContexts(PluginBackendConnection connection) {
   return contexts;
 }
 
-Map<String, Object?> _refreshResult(
-  String status,
-  String code, {
-  bool? cleanupPending,
-}) => {
-  'status': status,
-  'code': code,
-  'cleanupPending': cleanupPending ?? isA<bool>(),
-};
-
-final class _ConfiguredBinding {
-  _ConfiguredBinding(this.inference, this.catalog)
-    : inferenceClient = ModelProviderServiceClient(inference.streamChannel),
-      catalogClient = ModelCatalogServiceClient(catalog.requestChannel);
-
-  final ProviderBinding inference;
-  final ProviderBinding catalog;
-  final ModelProviderServiceClient inferenceClient;
-  final ModelCatalogServiceClient catalogClient;
-
-  void expectSame(_ConfiguredBinding other) {
-    expect(inference.isSameRegistration(other.inference), isTrue);
-    expect(catalog.isSameRegistration(other.catalog), isTrue);
-  }
-
-  void expectReplacement(_ConfiguredBinding other) {
-    expect(inference.provider.id, other.inference.provider.id);
-    expect(catalog.provider.id, other.catalog.provider.id);
-    expect(inference.isSameRegistration(other.inference), isFalse);
-    expect(catalog.isSameRegistration(other.catalog), isFalse);
-  }
-
-  Future<void> expectRetired(_ProviderFixture fixture) async {
+extension on ConfiguredBinding {
+  Future<void> expectRetired(OpenaiProviderFixture fixture) async {
     final calls = List<String>.of(fixture.storage.calls);
     final requests = fixture.requests.length;
     for (final binding in [inference, catalog]) {
@@ -3348,30 +2653,4 @@ void _expectCompleted(List<ModelProviderEvent> events, String path) {
     hasLength(1),
   );
   expect(events.last.terminal!.settlement, ModelProviderSettlement.completed);
-}
-
-void _expectProviderRedacted(Object? value) {
-  final text = '$value';
-  for (final forbidden in [
-    'test-work-key',
-    'test-personal-key',
-    'test-replacement-key',
-    'test-third-key',
-    'test-rotation-',
-    'test-chatgpt-token',
-    'test-chatgpt-refresh',
-    'cred1_',
-    'native diagnostic',
-    'AdeleCredentialFailure',
-    'hostResponse',
-    '"secret"',
-    '"reference"',
-  ]) {
-    expect(
-      text.contains(forbidden),
-      isFalse,
-      reason:
-          'Credential detail escaped into a descriptor, payload, or failure.',
-    );
-  }
 }

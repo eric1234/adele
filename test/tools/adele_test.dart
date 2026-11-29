@@ -966,6 +966,8 @@ exit "$CLIPPY_EXIT"
     const independentPortable =
         'test/prepared_portable_git_integration_test.dart';
     const capturePath = '$interactionRoot/execution/$capture';
+    const browser = 'openai_model_browser_interaction_test.dart';
+    const browserPath = '$interactionRoot/configuration/$browser';
     late Directory fixture;
     setUp(() {
       fixture = Directory.systemTemp.createTempSync('adele-shards-');
@@ -1094,6 +1096,7 @@ exit "$CLIPPY_EXIT"
     test('only an explicit, audited selection can waive a native editor', () {
       final target = lookupTestTarget('adele_plugin_interactions');
       const exempt = [
+        browserPath,
         capturePath,
         stockPortable,
         '$interactionRoot/inspection/tool_inspection_interaction_test.dart',
@@ -1348,6 +1351,12 @@ exit "$CLIPPY_EXIT"
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
+      expect(plugin.where((path) => path.endsWith('/$browser')), [browserPath]);
+      expect(core.where((path) => path.endsWith('/$browser')), isEmpty);
+      expect(
+        core,
+        contains('test/core/openai_record_startup_integration_test.dart'),
+      );
       expect(plugin, contains(stockPortable));
       expect(core, contains(independentPortable));
       expect(
