@@ -186,6 +186,23 @@ Future<void> main() async {
         (manifest['dependencies'] as YamlMap).keys,
         unorderedEquals(allowedPackages),
       );
+      final testPackages = {
+        ...allowedPackages,
+        ...(manifest['dev_dependencies'] as YamlMap).keys,
+        manifest['name'],
+      };
+      final tests = Directory.fromUri(root.uri.resolve('test/desktop/'));
+      for (final file in tests.listSync(recursive: true).whereType<File>()) {
+        if (!file.path.endsWith('.dart')) continue;
+        for (final uri in _directiveUris(file)) {
+          if (uri.scheme != 'package') continue;
+          expect(
+            testPackages,
+            contains(uri.pathSegments.first),
+            reason: '${file.path}: $uri needs a direct dependency',
+          );
+        }
+      }
       final lib = Directory.fromUri(root.absolute.uri.resolve('lib/'));
       final files = lib
           .listSync(recursive: true)

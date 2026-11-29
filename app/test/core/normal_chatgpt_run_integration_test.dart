@@ -8724,18 +8724,19 @@ final class _PreparedProduct {
   );
 
   Future<Directory> _prepareAgent() async {
+    final repository = Directory.current.parent;
     final agent = await Directory(
       '${directory.path}/$agentConfigurationPluginId',
     ).create();
     await compileAotSnapshot(
       dartExecutable: dart,
-      workingDirectory: Directory.current.parent,
+      workingDirectory: repository,
       entrypoint:
           'plugins/agent_configuration/packages/backend/bin/agent_configuration_backend.dart',
       artifact: File('${agent.path}/backend.aot'),
       stage: 'chat-agent-selection',
     );
-    await publishAgentSelector(agent);
+    await publishAgentSelector(agent, repositoryRoot: repository);
     return agent;
   }
 

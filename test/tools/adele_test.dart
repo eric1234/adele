@@ -968,6 +968,8 @@ exit "$CLIPPY_EXIT"
     const capturePath = '$interactionRoot/execution/$capture';
     const browser = 'openai_model_browser_interaction_test.dart';
     const browserPath = '$interactionRoot/configuration/$browser';
+    const selectors = 'model_preset_selector_interaction_test.dart';
+    const selectorsPath = '$interactionRoot/configuration/$selectors';
     late Directory fixture;
     setUp(() {
       fixture = Directory.systemTemp.createTempSync('adele-shards-');
@@ -1097,6 +1099,7 @@ exit "$CLIPPY_EXIT"
       final target = lookupTestTarget('adele_plugin_interactions');
       const exempt = [
         browserPath,
+        selectorsPath,
         capturePath,
         stockPortable,
         '$interactionRoot/inspection/tool_inspection_interaction_test.dart',
@@ -1353,6 +1356,23 @@ exit "$CLIPPY_EXIT"
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
       expect(plugin.where((path) => path.endsWith('/$browser')), [browserPath]);
       expect(core.where((path) => path.endsWith('/$browser')), isEmpty);
+      const preset = 'model_preset_integration_test.dart';
+      final model = lookupTestTarget('model_configuration_frontend');
+      for (final (files, expected) in [
+        (core, <String>[]),
+        (plugin, [selectorsPath]),
+        (
+          checkoutSuites(model.path, model.testDirectory),
+          ['test/desktop/$preset'],
+        ),
+      ]) {
+        expect(
+          files.where(
+            (path) => path.endsWith('/$preset') || path.endsWith('/$selectors'),
+          ),
+          expected,
+        );
+      }
       expect(
         core,
         contains('test/core/openai_record_startup_integration_test.dart'),

@@ -728,12 +728,8 @@ Opening Settings or saving a preset must not authenticate or query a provider.
 The [local browser suite](../../plugins/model_configuration/packages/frontend/test/model_browser_eval_test.dart)
 checks the interpreted table against controlled successes, failures and delays;
 use the [Model Browser interaction](#model-browser-interaction) for real OpenAI catalogs and inference.
-From `app/`, run
-`flutter test --no-pub test/core/model_preset_integration_test.dart` to cross
-the prepared frontend/backend boundary with real Settings and Project storage.
-Its instrumented ModelProvider checks the route, model and effort after a
-Session selection, through an approval wait, and after changing or clearing the
-choice for a later Run. For the generic mount and service allowlist, select
+For stock selection, Run routing and coexistence with the Agent selector, see
+[Model Preset selection](#model-preset-selection). For the generic mount and service allowlist, select
 `test/session_accessory_host_test.dart` and `test/prepared_session_accessory_test.dart`. Select
 `test/core/remote_run_model_preference_integration_test.dart` and
 `test/core/application_plugin_bootstrap_test.dart` for generic expected-source
@@ -820,6 +816,47 @@ The small native ABI suite can be run from `packages/toml_document/native/` with
 `cargo test --locked`, and its formatting with `cargo fmt --check`, using that
 directory's pinned toolchain. Native ABI checks do not cover Settings semantics
 or host persistence integration.
+
+### Model Preset selection
+
+The [hosted Model Preset suite](../../plugins/model_configuration/packages/frontend/test/desktop/model_preset_integration_test.dart)
+belongs to `model_configuration_frontend`. It compiles the shared host and stock
+Model Configuration backend to AOT and the stock frontend to EVC. A Session can
+select a preset using real Settings and Project storage without a provider. For
+Run capture, separately compiled provider and orchestration probes check the
+exact model route through approval, recapture on the next Run, and failure
+without fallback. The probes are not stock plugins.
+
+The [mixed-selector suite](../../app/plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
+belongs to `adele_plugin_interactions`. It compiles its own host and both stock
+plugins' backends and frontends, not the Run probes. A test strategy chooses
+whether to mount the accessory location. The suite checks contribution order,
+Session navigation while acknowledgement of a committed write is held, and that
+one selector remains usable when the other backend fails or its frontend retires. The same-ID
+replacement case checks that the old Model selector cannot reach the replacement
+but Agent selection still works. Neither suite shares built artifacts with the other.
+
+On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#temporary-integrated-pin)
+and put its `bin/` on `PATH`.
+Install Rust 1.93.0 for the [native TOML](toolchain.md#native-toml-documents)
+and [credential-store](toolchain.md#native-credential-storage) build hooks.
+Bootstrap prepares both editor sources and generates the contract parts. Neither
+focused file needs the native CodeForge library or its loader override, a Linux
+desktop bundle, a Git PTY helper, model credentials or a live keyring.
+
+```sh
+# Run all commands from the repository root.
+dart tools/adele.dart bootstrap
+(cd plugins/model_configuration/packages/frontend && \
+  flutter test --no-pub test/desktop/model_preset_integration_test.dart)
+(cd app && \
+  flutter test --no-pub --concurrency 1 plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
+```
+
+For the full plugin target run `dart tools/adele.dart test --target model_configuration_frontend`
+from the root; Flutter uses its default file concurrency. For the interaction
+shards, use the [maintained commands](#maintained-test-targets): the selection
+that includes Diff/Git still needs CodeForge, regardless of the selectors.
 
 ### Model Browser interaction
 

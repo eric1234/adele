@@ -100,6 +100,11 @@ A fresh read shows the current state; it neither acknowledges the old request
 nor retries it. Leaving the Session retires the control, not a transaction
 already admitted by its backend.
 
+The [Agent and Model Preset selector interaction](../../app/plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
+tests both stock selectors together in `adele_plugin_interactions`, including
+continued Agent selection after the Model backend is replaced. For the focused
+command and prerequisites, see [Model Preset selection](../../docs/development/testing.md#model-preset-selection).
+
 ## Instructions during a Run
 
 Selecting an Agent does not start a Run and is not a model-callable operation.
