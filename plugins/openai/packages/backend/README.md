@@ -745,6 +745,9 @@ prepared OpenAI catalogs through an independently prepared public Capability con
 real host credential authority and loopback model lists, alongside Responses inference.
 The generic consumer/authority matrix remains in
 `app/test/core/backend_capability_integration_test.dart` rather than being duplicated.
+The [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction)
+separately checks how the stock Model Configuration editor uses those catalogs
+and carries the selected account, model and effort into a Run.
 
 After bootstrap/current generation, focused catalog checks are:
 

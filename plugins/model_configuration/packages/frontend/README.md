@@ -63,4 +63,6 @@ Model Catalog contract for the browser. From a bootstrapped checkout,
 run `dart tools/adele.dart test --target model_configuration_frontend` for the
 compiled widget tests, including an [editor test](test/model_reference_editor_eval_test.dart)
 with the real Settings store and no installed backend. The [desktop integration fixture](../../../../app/test/core/model_preset_integration_test.dart)
-exercises actual prepared components and Run capture.
+exercises prepared Model Configuration and Run capture with a probe provider.
+For the Browser against real configured OpenAI catalogs, including Save, restart
+and approval, use the [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction).
