@@ -62,7 +62,11 @@ generates eval clients from the plugin contract for the selector and the public
 Model Catalog contract for the browser. From a bootstrapped checkout,
 run `dart tools/adele.dart test --target model_configuration_frontend` for the
 compiled widget tests, including an [editor test](test/model_reference_editor_eval_test.dart)
-with the real Settings store and no installed backend. The [desktop integration fixture](../../../../app/test/core/model_preset_integration_test.dart)
-exercises prepared Model Configuration and Run capture with a probe provider.
+with the real Settings store and no installed backend. The same target owns the
+[hosted Model Preset suite](test/desktop/model_preset_integration_test.dart):
+it exercises the stock backend and frontend, with compiled provider and strategy
+probes for Run capture and approval. The two stock selectors together belong to
+`adele_plugin_interactions`; see [Model Preset selection](../../../../docs/development/testing.md#model-preset-selection)
+for both focused commands and native prerequisites.
 For the Browser against real configured OpenAI catalogs, including Save, restart
 and approval, use the [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction).

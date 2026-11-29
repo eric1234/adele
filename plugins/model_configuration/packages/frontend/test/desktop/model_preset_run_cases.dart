@@ -7,7 +7,6 @@ const _first = 'test.preset.first';
 const _second = 'test.preset.second';
 const _directModel = 'launch-default';
 const _sharedModel = ' Vendor/MiX:v1.2+custom ';
-const _bound = Duration(seconds: 10);
 const _firstValues = {
   'name': 'Review',
   'model': {'provider-id': _first, 'model-id': _sharedModel},
@@ -20,7 +19,7 @@ const _secondValues = {
 final _runArguments = {
   _strategyPlugin: [
     '$_strategyPlugin.registration',
-    jsonEncode({'strategyId': _strategy.value}),
+    jsonEncode({'strategyId': presetStrategyId.value}),
   ],
   _models: [
     jsonEncode({
@@ -34,36 +33,28 @@ enum _StockArtifact { healthy, corrupt, missing }
 
 Future<void> _prepareRunInstallations(
   Directory root,
-  Directory published,
-  _StockArtifact stock,
-) async {
-  final directory = await Directory(
-    '${root.path}/model-configuration',
-  ).create();
-  for (final name in [
-    'adele_plugin.installation.json',
-    'records.schema.json',
-    if (stock == _StockArtifact.healthy) 'backend.aot',
-  ]) {
-    await File(
-      '${published.path}/model-configuration/$name',
-    ).copy('${directory.path}/$name');
-  }
+  PreparedModelPreset prepared,
+  _StockArtifact stock, {
+  required bool selector,
+  required File models,
+  required File strategy,
+}) async {
+  final directory = Directory('${root.path}/model-configuration');
+  await prepared.installModel(directory, frontend: selector);
+  final backend = File('${directory.path}/backend.aot');
   if (stock == _StockArtifact.corrupt) {
-    await File(
-      '${directory.path}/backend.aot',
-    ).writeAsString('not an AOT artifact');
+    await backend.writeAsString('not an AOT artifact');
+  } else if (stock == _StockArtifact.missing) {
+    await backend.delete();
   }
   // The two probes remain real, separately routed participants even when the
   // published stock manifest points at an unusable or entirely absent artifact.
-  for (final (id, name) in [
-    (_models, 'models'),
-    (_strategyPlugin, 'strategy'),
+  for (final (id, name, artifact) in [
+    (_models, 'models', models),
+    (_strategyPlugin, 'strategy', strategy),
   ]) {
     final probe = await Directory('${root.path}/$name').create();
-    await File(
-      '${published.parent.path}/$name.aot',
-    ).copy('${probe.path}/backend.aot');
+    await artifact.copy('${probe.path}/backend.aot');
     await File('${probe.path}/adele_plugin.installation.json').writeAsString(
       jsonEncode({
         'manifestVersion': 1,
@@ -111,21 +102,21 @@ void _registerRunCases(
       final runs = await start(selector: true);
       final f = runs.fixture;
       final id = runs.owner.session.id.value;
-      final frontends = await _startFrontends(f);
+      final frontends = await startPresetFrontends(f);
       expect(
         frontends.generations.single.installation.metadata.id.value,
-        _plugin,
+        modelConfigurationPluginId,
       );
-      final pane = _SelectorPane(f);
+      final pane = SelectorPane(f);
       await pane.present(tester, runs.owner.session);
-      await _waitForText(tester, _noPreset);
+      await waitForText(tester, noModelPreset);
       const emptyMessage =
           'No Model Presets configured. Create Model Presets in Global Settings.';
       expect(find.text(emptyMessage), findsOneWidget);
       final empty = await f.catalog.readPresets();
       expect(empty.isComplete, isTrue);
       expect(empty.presets, isEmpty);
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         null,
         0,
@@ -152,22 +143,22 @@ void _registerRunCases(
         'name': 'Review',
       });
       // The same mounted selector must observe the newly authored records.
-      await _tapText(tester, 'Refresh');
-      await _until(
+      await tapText(tester, 'Refresh');
+      await pumpUntil(
         tester,
         () =>
             find.text(emptyMessage).evaluate().isEmpty &&
             find.text('Refresh').evaluate().isNotEmpty,
         'refreshed Model Preset catalog',
       );
-      expect(find.text(_noPreset), findsOneWidget);
-      await _choose(
+      expect(find.text(noModelPreset), findsOneWidget);
+      await chooseSelector(
         tester,
-        _noPreset,
+        noModelPreset,
         'Review (review)',
         'Model Preset: Review (review)',
       );
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'review',
         1,
@@ -182,13 +173,13 @@ void _registerRunCases(
       expect(f.reads, beforeA + 1);
       expect(runs.tool.executedSessions, isEmpty);
 
-      await _choose(
+      await chooseSelector(
         tester,
         'Model Preset: Review (review)',
         'Review (later)',
         'Model Preset: Review (later)',
       );
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'later',
         2,
@@ -215,12 +206,12 @@ void _registerRunCases(
       final runB = await runs.advance(RunState.completed);
       expect(runB, isNot(runA));
       expect(f.reads, afterChanges + 1);
-      await _tapText(tester, 'Model Preset: Review (later)');
-      await _waitForText(tester, 'No Model Preset');
+      await tapText(tester, 'Model Preset: Review (later)');
+      await waitForText(tester, 'No Model Preset');
       final beforeClear = f.reads;
-      await _tapText(tester, 'No Model Preset');
-      await _waitForText(tester, _noPreset);
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      await tapText(tester, 'No Model Preset');
+      await waitForText(tester, noModelPreset);
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         null,
         3,
@@ -250,10 +241,15 @@ void _registerRunCases(
     (tester) => tester.runAsync(() async {
       final runs = await start(selector: true);
       final f = runs.fixture;
-      final frontends = await _startFrontends(f);
+      final frontends = await startPresetFrontends(f);
       await f.create('review', _firstValues);
-      await _SelectorPane(f).present(tester, runs.owner.session);
-      await _choose(tester, _noPreset, 'Review', 'Model Preset: Review');
+      await SelectorPane(f).present(tester, runs.owner.session);
+      await chooseSelector(
+        tester,
+        noModelPreset,
+        'Review',
+        'Model Preset: Review',
+      );
 
       final waiting = await runs.advance(RunState.waiting);
       expect(await runs.requests(), [_firstRequest]);
@@ -261,14 +257,14 @@ void _registerRunCases(
       // Change the saved target through the compiled field editor. Neither
       // the Session selection nor the provider-local model ID changes.
       await _showPresetSettings(tester, f, frontends);
-      await _waitForText(tester, 'Review');
+      await waitForText(tester, 'Review');
       await _press(tester, find.text('Review'));
       await tester.pumpAndSettle();
       const form = 'model-presets-review';
       await _press(tester, _key('record-edit-$form'));
       await _authorReference(tester, _second, _sharedModel);
       await _press(tester, _key('record-save-$form'));
-      await _until(
+      await pumpUntil(
         tester,
         () => _key('record-edit-$form').evaluate().isNotEmpty,
         'acknowledged provider edit',
@@ -279,11 +275,10 @@ void _registerRunCases(
         (_second, _sharedModel),
       );
       final sessionId = runs.owner.session.id.value;
-      expect(_selection(await f.selections.readSessionSelection(sessionId)), (
-        sessionId,
-        'review',
-        1,
-      ));
+      expect(
+        selectionTuple(await f.selections.readSessionSelection(sessionId)),
+        (sessionId, 'review', 1),
+      );
 
       final beforeResume = f.reads;
       await runs.approve();
@@ -322,7 +317,7 @@ void _registerRunCases(
       expect(partial.presets, isEmpty);
       await runs.expectPreparationFailure(isA<RunModelPreferenceFailure>());
       final id = runs.owner.session.id.value;
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'saved',
         1,
@@ -381,9 +376,14 @@ void _registerRunCases(
       final runs = await start(selector: true);
       final f = runs.fixture;
       final record = await f.create('saved', _secondValues);
-      await _startFrontends(f);
-      await _SelectorPane(f).present(tester, runs.owner.session);
-      await _choose(tester, _noPreset, 'Review', 'Model Preset: Review');
+      await startPresetFrontends(f);
+      await SelectorPane(f).present(tester, runs.owner.session);
+      await chooseSelector(
+        tester,
+        noModelPreset,
+        'Review',
+        'Model Preset: Review',
+      );
       // An external edit can invalidate a selected preset, but must not change
       // the selection, invoke a fallback provider or repair the file.
       final file = File(
@@ -410,11 +410,10 @@ void _registerRunCases(
         ),
       );
       final sessionId = runs.owner.session.id.value;
-      expect(_selection(await f.selections.readSessionSelection(sessionId)), (
-        sessionId,
-        'saved',
-        1,
-      ));
+      expect(
+        selectionTuple(await f.selections.readSessionSelection(sessionId)),
+        (sessionId, 'saved', 1),
+      );
     }),
   );
 
@@ -424,9 +423,14 @@ void _registerRunCases(
       final runs = await start(selector: true);
       final f = runs.fixture;
       await f.create('review', _firstValues);
-      await _startFrontends(f);
-      await _SelectorPane(f).present(tester, runs.owner.session);
-      await _choose(tester, _noPreset, 'Review', 'Model Preset: Review');
+      await startPresetFrontends(f);
+      await SelectorPane(f).present(tester, runs.owner.session);
+      await chooseSelector(
+        tester,
+        noModelPreset,
+        'Review',
+        'Model Preset: Review',
+      );
       final runA = await runs.advance(RunState.waiting);
       final binding = f.runtime.registry.resolveExact(
         modelProviderCapability,
@@ -465,7 +469,7 @@ void _registerRunCases(
         final runs = await start(stock: stock, restore: session);
         final f = runs.fixture;
         final published = f.bootstrap.catalog!.installations.singleWhere(
-          (i) => i.metadata.id.value == _plugin,
+          (i) => i.metadata.id.value == modelConfigurationPluginId,
         );
         expect(published.runModelPreferenceSource?.value, _extensionId);
         expect(f.runtime.plugins.backendForInstallation(published), isNull);
@@ -504,7 +508,7 @@ void _registerRunCases(
         );
         final created = await f.create('editable');
         final edited = await f.settings.updateRecord(created, {
-          ..._values,
+          ...presetValues,
           'name': 'Edited offline',
         });
         final reloaded = (await f.settings.loadRecords(
@@ -555,14 +559,14 @@ final class _StockRuns {
     addTearDown(owner.close);
   }
 
-  final _Fixture fixture;
+  final ModelPresetFixture fixture;
   final SessionExecutionController owner;
   final tool = ReviewExecutionFixture();
 
   Future<void> select(String? preset, int expectedRevision) async {
     final id = owner.session.id.value;
     expect(
-      _selection(
+      selectionTuple(
         await fixture.selections.updateSessionSelection(
           id,
           preset,
@@ -575,7 +579,7 @@ final class _StockRuns {
 
   Future<RunId> advance(RunState expected) async {
     final run = await owner.startRun();
-    await owner.activeRunFuture?.timeout(_bound);
+    await owner.activeRunFuture?.timeout(presetWaitBound);
     expect(owner.stateForRun(run), expected, reason: '${owner.failure}');
     if (expected != RunState.failed) expect(owner.failure, isNull);
     return run;
@@ -586,7 +590,7 @@ final class _StockRuns {
       owner.resolveApproval(owner.pendingApproval!, approved: true),
       isTrue,
     );
-    await owner.activeRunFuture!.timeout(_bound);
+    await owner.activeRunFuture!.timeout(presetWaitBound);
   }
 
   Future<Object?> requests() => _probe(_models, 'requests');
@@ -614,6 +618,6 @@ final class _StockRuns {
     return connection
         .channelFor(connection.defaultConfigurationContext, 'probe')
         .request(method, const {})
-        .timeout(_bound);
+        .timeout(presetWaitBound);
   }
 }

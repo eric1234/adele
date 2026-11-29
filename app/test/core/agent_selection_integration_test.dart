@@ -1099,7 +1099,10 @@ void main() {
           '${installations.path}/$id/backend.aot',
         ).copy('${directory.path}/backend.aot');
         if (id == _plugin) {
-          await publishAgentSelector(directory);
+          await publishAgentSelector(
+            directory,
+            repositoryRoot: Directory.current.parent,
+          );
         } else {
           const manifest = 'adele_plugin.installation.json';
           await File(

@@ -3,20 +3,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
-import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
-import 'package:adele_desktop/core/backend_configuration_host.dart';
-import 'package:adele_desktop/core/global_settings_service.dart';
-import 'package:adele_desktop/core/prepared_settings.dart';
-import 'package:adele_desktop/core/product_lifecycle.dart';
-import 'package:adele_desktop/core/project_storage_host.dart';
-import 'package:adele_desktop/core/remote_inference_context_host.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
-import 'package:adele_desktop/ui/main_content/main_content_host.dart';
 import 'package:adele_desktop/ui/settings/record_collection_panel.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
@@ -24,90 +15,43 @@ import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_orchestration/remote_run_model_preference.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
-import 'package:adele_plugin_backend_support/adele_backend_configuration.dart';
-import 'package:adele_product/adele_product.dart';
 import 'package:adele_project_storage/adele_project_storage.dart';
 import 'package:adele_settings/adele_settings.dart';
-import 'package:adele_ui/adele_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:model_configuration_contract/model_configuration_contract.dart';
-import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
-import '../../../tools/backend_artifacts.dart';
-import '../../tool/model_configuration_frontend_compiler.dart';
-import '../support/agent_selector_installation.dart';
-import '../support/gated_project_storage.dart';
-import '../support/project_provider.dart';
-import '../support/review_execution_fixture.dart';
-import '../support/selection_sessions.dart';
+import '../../../../../../app/test/support/model_preset_fixture.dart';
+import '../../../../../../app/test/support/review_execution_fixture.dart';
 
 part 'model_preset_run_cases.dart';
-part 'model_preset_selector_cases.dart';
 
-const _plugin = 'dev.adele.plugin.model-configuration';
-const _extensionId = '$_plugin.run-model-preference';
-const _peer = '$_plugin.peer';
-final _type = RecordTypeId('$_plugin.preset');
-final _strategy = OrchestrationStrategyId('test.preset.strategy');
-const _offlineModel = {
-  'provider-id': 'test.preset.offline',
-  'model-id': ' Vendor/MiX:v1.2+custom ',
-};
-const _values = {'name': 'Same name', 'model': _offlineModel};
+const _extensionId = '$modelConfigurationPluginId.run-model-preference';
+const _peer = '$modelConfigurationPluginId.peer';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final prepared = PreparedModelPreset(
+    Directory.current.parent.parent.parent.parent,
+  );
   late Directory installations;
-  late File host;
-  late File selectorEvc;
-  late String aotRuntime;
-
+  late File models;
+  late File strategy;
   setUpAll(() async {
-    final repository = Directory.current.parent;
-    final artifacts = await _temporary('model-preset-aot-');
-    installations = Directory('${artifacts.path}/installations');
+    await prepared.prepare();
+    installations = Directory('${prepared.artifacts.path}/installations');
     final directory = Directory('${installations.path}/model-configuration');
-    host = File('${artifacts.path}/host.aot');
-    final dart =
-        '${Platform.environment['FLUTTER_ROOT']!}/bin/cache/dart-sdk/bin/dart';
-    aotRuntime = File(dart).parent.uri.resolve('dartaotruntime').toFilePath();
-    for (final (entrypoint, artifact) in [
-      ('packages/plugin_backend_host/bin/adele_backend_host.dart', host),
-      (
-        'plugins/model_configuration/packages/backend/bin/model_configuration_backend.dart',
-        File('${directory.path}/backend.aot'),
-      ),
-      (
-        'app/test/core/fixtures/remote_run_model_preference_probe.dart',
-        File('${artifacts.path}/models.aot'),
-      ),
-      (
-        'app/test/core/fixtures/remote_orchestration_probe.dart',
-        File('${artifacts.path}/strategy.aot'),
-      ),
-    ]) {
-      await compileAotSnapshot(
-        dartExecutable: dart,
-        workingDirectory: repository,
-        entrypoint: entrypoint,
-        artifact: artifact,
-        stage: 'model-preset-integration',
-      );
-    }
-    await publishStockPluginInstallation(
-      repositoryRoot: repository,
-      installationDirectory: directory,
-      pluginId: _plugin,
-      displayName: 'Model Configuration',
-      backend: true,
+    await prepared.installModel(directory, frontend: false);
+    models = File('${prepared.artifacts.path}/models.aot');
+    strategy = File('${prepared.artifacts.path}/strategy.aot');
+    await prepared.compileBackend(
+      'app/test/core/fixtures/remote_run_model_preference_probe.dart',
+      models,
     );
-    selectorEvc = File('${artifacts.path}/model-selector.evc');
-    await selectorEvc.writeAsBytes(
-      await Isolate.run(
-        () => compileModelConfigurationFrontend(repositoryRoot: repository),
-      ),
+    await prepared.compileBackend(
+      'app/test/core/fixtures/remote_orchestration_probe.dart',
+      strategy,
     );
 
     // A different owner can contribute the same shape to the same collection.
@@ -117,7 +61,7 @@ void main() {
     ).readAsString();
     await File(
       '${peer.path}/records.schema.json',
-    ).writeAsString(schema.replaceAll(_plugin, _peer));
+    ).writeAsString(schema.replaceAll(modelConfigurationPluginId, _peer));
     await File('${peer.path}/adele_plugin.installation.json').writeAsString(
       jsonEncode({
         'manifestVersion': 1,
@@ -131,25 +75,14 @@ void main() {
   late Directory temporary;
   late PlatformStorageRoots roots;
   setUp(() async {
-    temporary = await _temporary('model-preset-settings-');
-    roots = PlatformStorageRoots(
-      operatingSystem: Platform.operatingSystem,
-      configurationRoot: '${temporary.path}/config',
-      localStateRoot: '${temporary.path}/state',
-      localDataRoot: '${temporary.path}/data',
-      cacheRoot: '${temporary.path}/cache',
-    );
+    temporary = await temporaryDirectory('model-preset-settings-');
+    roots = presetStorageRoots(temporary);
   });
 
-  Future<_Fixture> start({bool gateStorage = false}) async {
-    final f = _Fixture(roots);
+  Future<ModelPresetFixture> start({bool gateStorage = false}) async {
+    final f = ModelPresetFixture(roots);
     addTearDown(f.close);
-    await f.start(
-      installations.path,
-      aotRuntime,
-      host.path,
-      gateStorage: gateStorage,
-    );
+    await f.start(installations, prepared, gateStorage: gateStorage);
     expect(f.bootstrap.state, ApplicationPluginState.ready);
     expect(f.bootstrap.catalog!.issues, isEmpty);
     final backend = f.bootstrap.backends.single;
@@ -159,7 +92,7 @@ void main() {
       reason: '${backend.failure}',
     );
     expect(backend.installation.frontend, isNull);
-    expect(backend.installation.backendConsumedRecordTypes, [_type]);
+    expect(backend.installation.backendConsumedRecordTypes, [presetRecordType]);
     expect(backend.installation.backendConsumedCredentialSlots, isEmpty);
     expect(backend.installation.backendConsumedCapabilities, isEmpty);
     expect(backend.installation.backendRecordApplyHandlers, isEmpty);
@@ -180,7 +113,7 @@ void main() {
     'live Settings edits preserve durable Session identity without provider execution',
     () async {
       final f = await start();
-      final source = await _temporary('model-preset-project-');
+      final source = await temporaryDirectory('model-preset-project-');
       final graph = await f.sessions(source);
       final session = graph.session.id.value;
       final other = graph.otherSession.id.value;
@@ -193,12 +126,12 @@ void main() {
         await Directory('${roots.configurationRoot}/model-presets').exists(),
         isFalse,
       );
-      expect(_selection(await selections.readSessionSelection(session)), (
+      expect(selectionTuple(await selections.readSessionSelection(session)), (
         session,
         null,
         0,
       ));
-      expect(_selection(await selections.readSessionSelection(other)), (
+      expect(selectionTuple(await selections.readSessionSelection(other)), (
         other,
         null,
         0,
@@ -213,20 +146,20 @@ void main() {
       final peer = await f.settings.createRecord(
         RecordTypeId('$_peer.preset'),
         ConfigurationRecordId('private'),
-        {..._values, 'description': 'Peer only'},
+        {...presetValues, 'description': 'Peer only'},
       );
       // Distinct initial files can carry the same label, even across owners.
       final zulu = await f.create('zulu', {
-        ..._values,
+        ...presetValues,
         'name': 'Second preset',
       });
-      await f.settings.updateRecord(zulu, _values);
+      await f.settings.updateRecord(zulu, presetValues);
       final first = await f.create('alpha', {
-        ..._values,
+        ...presetValues,
         'name': 'First preset',
       });
       final alpha = await f.settings.updateRecord(first, {
-        ..._values,
+        ...presetValues,
         'reasoning-effort': 'none',
       });
       final before = await catalog.readPresets();
@@ -244,16 +177,16 @@ void main() {
         [
           (
             'alpha',
-            _values['name'],
-            _offlineModel['provider-id'],
-            _offlineModel['model-id'],
+            presetValues['name'],
+            offlineModel['provider-id'],
+            offlineModel['model-id'],
             'none',
           ),
           (
             'zulu',
-            _values['name'],
-            _offlineModel['provider-id'],
-            _offlineModel['model-id'],
+            presetValues['name'],
+            offlineModel['provider-id'],
+            offlineModel['model-id'],
             null,
           ),
         ],
@@ -263,12 +196,12 @@ void main() {
         _failure('preset_not_found'),
       );
       expect(
-        _selection(
+        selectionTuple(
           await selections.updateSessionSelection(session, 'alpha', 0),
         ),
         (session, 'alpha', 1),
       );
-      expect(_selection(await selections.readSessionSelection(other)), (
+      expect(selectionTuple(await selections.readSessionSelection(other)), (
         other,
         null,
         0,
@@ -276,16 +209,16 @@ void main() {
 
       // Keep the original edit baseline across catalog and selection reads.
       final edited = await f.settings.updateRecord(alpha, {
-        ..._values,
+        ...presetValues,
         'name': 'Renamed',
-        'model': {..._offlineModel, 'model-id': 'Other:2'},
+        'model': {...offlineModel, 'model-id': 'Other:2'},
       });
       final updated = (await catalog.readPresets()).presets.first;
       expect(
         (updated.presetId, updated.name, updated.model.modelId),
         ('alpha', 'Renamed', 'Other:2'),
       );
-      expect(_selection(await selections.readSessionSelection(session)), (
+      expect(selectionTuple(await selections.readSessionSelection(session)), (
         session,
         'alpha',
         1,
@@ -294,7 +227,7 @@ void main() {
       final deleted = await catalog.readPresets();
       expect(deleted.isComplete, isTrue);
       expect(deleted.presets.single.presetId, 'zulu');
-      expect(_selection(await selections.readSessionSelection(session)), (
+      expect(selectionTuple(await selections.readSessionSelection(session)), (
         session,
         'alpha',
         1,
@@ -303,10 +236,12 @@ void main() {
         {'session_id': session, 'selected_preset_id': 'alpha', 'revision': 1},
       ]);
       expect(
-        _selection(await selections.updateSessionSelection(session, 'zulu', 1)),
+        selectionTuple(
+          await selections.updateSessionSelection(session, 'zulu', 1),
+        ),
         (session, 'zulu', 2),
       );
-      _expectNoInference(f, graph);
+      expectNoInference(f, graph);
       await f.close();
       final reopened = await start();
       await expectLater(
@@ -315,14 +250,14 @@ void main() {
       );
       expect((await reopened.open(source)).id, graph.project.id);
       expect(
-        _selection(await reopened.selections.readSessionSelection(session)),
+        selectionTuple(await reopened.selections.readSessionSelection(session)),
         (session, 'zulu', 2),
       );
       expect(
-        _selection(await reopened.selections.readSessionSelection(other)),
+        selectionTuple(await reopened.selections.readSessionSelection(other)),
         (other, null, 0),
       );
-      _expectNoInference(reopened, graph);
+      expectNoInference(reopened, graph);
     },
   );
 
@@ -345,16 +280,18 @@ void main() {
         _failure('catalog_incomplete'),
       );
       expect(
-        _selection(await f.selections.updateSessionSelection(id, 'visible', 0)),
+        selectionTuple(
+          await f.selections.updateSessionSelection(id, 'visible', 0),
+        ),
         (id, 'visible', 1),
       );
       await f.settings.deleteRecord(record);
       final allInvalid = await f.catalog.readPresets();
       expect(allInvalid.presets, isEmpty);
       expect(allInvalid.isComplete, isFalse);
-      await f.create('visible', {..._values, 'name': 'Recreated'});
+      await f.create('visible', {...presetValues, 'name': 'Recreated'});
       expect((await f.catalog.readPresets()).presets.single.name, 'Recreated');
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'visible',
         1,
@@ -380,10 +317,10 @@ void main() {
       );
       final reads = f.reads;
       expect(
-        _selection(await f.selections.updateSessionSelection(id, null, 1)),
+        selectionTuple(await f.selections.updateSessionSelection(id, null, 1)),
         (id, null, 2),
       );
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         null,
         2,
@@ -399,7 +336,7 @@ void main() {
       final graph = await f.sessions(temporary, volatile: true);
       final id = graph.session.id.value;
       final other = await f.sessions(
-        await _temporary('model-preset-other-'),
+        await temporaryDirectory('model-preset-other-'),
         volatile: true,
       );
       await f.create('known');
@@ -432,19 +369,14 @@ void main() {
         catalog.readPresets(),
         throwsA(isA<PluginConnectionClosed>()),
       );
-      await f.start(
-        installations.path,
-        aotRuntime,
-        host.path,
-        gateStorage: true,
-      );
-      expect(_selection(await f.selections.readSessionSelection(id)), (
+      await f.start(installations, prepared, gateStorage: true);
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'known',
         1,
       ));
       expect(
-        _selection(
+        selectionTuple(
           await f.selections.readSessionSelection(other.session.id.value),
         ),
         (other.session.id.value, null, 0),
@@ -459,7 +391,7 @@ void main() {
       final fresh = await start();
       final recreated = await fresh.sessions(temporary, volatile: true);
       expect(recreated.session.id, graph.session.id);
-      expect(_selection(await fresh.selections.readSessionSelection(id)), (
+      expect(selectionTuple(await fresh.selections.readSessionSelection(id)), (
         id,
         null,
         0,
@@ -467,43 +399,31 @@ void main() {
     },
   );
 
-  Future<void> prepareModelSelector(Directory root) async {
-    final model = await Directory('${root.path}/model-configuration').create();
-    await File(
-      '${installations.path}/model-configuration/backend.aot',
-    ).copy('${model.path}/backend.aot');
-    await _publishModelSelector(model, selectorEvc);
-  }
-
-  Future<(_Fixture, SelectionGraph)> startSelectors(Directory root) async {
-    final f = _Fixture(roots);
-    addTearDown(f.close);
-    await f.start(root.path, aotRuntime, host.path, gateStorage: true);
-    return (f, await f.sessions(temporary));
-  }
-
   testWidgets(
     'a Session selects a Settings-created Model Preset by name with no provider installed',
     (tester) => tester.runAsync(() async {
-      final root = await _temporary('generated-preset-selector-');
-      await prepareModelSelector(root);
-      final (f, graph) = await startSelectors(root);
-      _expectNoInference(f, graph);
+      final root = await temporaryDirectory('generated-preset-selector-');
+      await prepared.installModel(
+        Directory('${root.path}/model-configuration'),
+        frontend: true,
+      );
+      final (f, graph) = await prepared.startSelectors(root, temporary);
+      expectNoInference(f, graph);
       final collection = RecordCollectionId('model-presets');
-      final frontends = await _startFrontends(f);
+      final frontends = await startPresetFrontends(f);
       await _showPresetSettings(tester, f, frontends);
       final add = _key('records-add-$collection');
-      await _until(
+      await pumpUntil(
         tester,
         () => tester.widget<FilledButton>(add).onPressed != null,
         'empty Model Presets collection',
       );
       await _press(tester, add);
       const name = 'Fast';
-      final values = {..._values, 'name': name};
+      final values = {...presetValues, 'name': name};
       expect(_key('record-presence-$collection-model'), findsNothing);
       final effort = _key('record-input-$collection-reasoning-effort');
-      await _until(
+      await pumpUntil(
         tester,
         () => effort.evaluate().isNotEmpty,
         'prepared preset form',
@@ -520,8 +440,8 @@ void main() {
       await _enter(tester, _key('record-input-$collection-name'), name);
       await _authorReference(
         tester,
-        _offlineModel['provider-id']!,
-        _offlineModel['model-id']!,
+        offlineModel['provider-id']!,
+        offlineModel['model-id']!,
       );
       expect(menu().onChanged, isNotNull);
       expect(menu().items!.map((item) => item.value), [
@@ -551,7 +471,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(menu().value, isNull);
       await _press(tester, _key('record-create-$collection'));
-      await _until(
+      await pumpUntil(
         tester,
         () => find.widgetWithText(ExpansionTile, name).evaluate().isNotEmpty,
         'acknowledged preset row',
@@ -577,30 +497,30 @@ void main() {
         (
           saved.id.value,
           name,
-          _offlineModel['provider-id'],
-          _offlineModel['model-id'],
+          offlineModel['provider-id'],
+          offlineModel['model-id'],
           null,
         ),
       );
 
       final session = graph.session.id.value;
-      expect(_selection(await f.selections.readSessionSelection(session)), (
+      expect(selectionTuple(await f.selections.readSessionSelection(session)), (
         session,
         null,
         0,
       ));
-      await _SelectorPane(f).present(tester, graph.session);
-      await _choose(tester, _noPreset, name, 'Model Preset: $name');
-      expect(_selection(await f.selections.readSessionSelection(session)), (
+      await SelectorPane(f).present(tester, graph.session);
+      await chooseSelector(tester, noModelPreset, name, 'Model Preset: $name');
+      expect(selectionTuple(await f.selections.readSessionSelection(session)), (
         session,
         saved.id.value,
         1,
       ));
       const renamed = 'Renamed offline preset';
       await f.settings.updateRecord(saved, {...saved.values, 'name': renamed});
-      await _tapText(tester, 'Refresh');
-      await _waitForText(tester, 'Model Preset: $renamed');
-      expect(_selection(await f.selections.readSessionSelection(session)), (
+      await tapText(tester, 'Refresh');
+      await waitForText(tester, 'Model Preset: $renamed');
+      expect(selectionTuple(await f.selections.readSessionSelection(session)), (
         session,
         saved.id.value,
         1,
@@ -609,28 +529,9 @@ void main() {
         await file.readAsString(),
         contents.replaceFirst('name = "$name"', 'name = "$renamed"'),
       );
-      _expectNoInference(f, graph);
+      expectNoInference(f, graph);
       expect(tester.takeException(), isNull);
     }),
-  );
-
-  _registerSelectorCases(
-    prepare: (root) async {
-      await prepareModelSelector(root);
-      final agent = Directory('${root.path}/agent-configuration');
-      await compileAotSnapshot(
-        dartExecutable: File(
-          aotRuntime,
-        ).parent.uri.resolve('dart').toFilePath(),
-        workingDirectory: Directory.current.parent,
-        entrypoint:
-            'plugins/agent_configuration/packages/backend/bin/agent_configuration_backend.dart',
-        artifact: File('${agent.path}/backend.aot'),
-        stage: 'model-preset-mixed-selectors',
-      );
-      await publishAgentSelector(agent);
-    },
-    start: startSelectors,
   );
 
   _registerRunCases(({
@@ -638,15 +539,16 @@ void main() {
     restore,
     selector = false,
   }) async {
-    final root = await _temporary('model-preset-run-installations-');
-    await _prepareRunInstallations(root, installations, stock);
-    if (selector) {
-      await _publishModelSelector(
-        Directory('${root.path}/model-configuration'),
-        selectorEvc,
-      );
-    }
-    final f = _Fixture(roots);
+    final root = await temporaryDirectory('model-preset-run-installations-');
+    await _prepareRunInstallations(
+      root,
+      prepared,
+      stock,
+      selector: selector,
+      models: models,
+      strategy: strategy,
+    );
+    final f = ModelPresetFixture(roots);
     addTearDown(f.close);
     // Establish the canonical graph before installing the executable strategy.
     final Session session;
@@ -656,19 +558,14 @@ void main() {
       await f.open(temporary);
       session = f.runtime.store.session(restore)!;
     }
-    await f.start(
-      root.path,
-      aotRuntime,
-      host.path,
-      startupArguments: _runArguments,
-    );
+    await f.start(root, prepared, startupArguments: _runArguments);
     return _StockRuns(f, session);
   });
 }
 
 Future<void> _showPresetSettings(
   WidgetTester tester,
-  _Fixture fixture,
+  ModelPresetFixture fixture,
   ApplicationFrontendBootstrap frontends,
 ) => tester.pumpWidget(
   MaterialApp(
@@ -690,7 +587,7 @@ Future<void> _authorReference(
   String model,
 ) async {
   Future<void> press(String text) async {
-    await _waitForText(tester, text);
+    await waitForText(tester, text);
     await _press(tester, find.text(text));
     await tester.pump(const Duration(milliseconds: 300));
   }
@@ -721,144 +618,8 @@ Future<void> _enter(WidgetTester tester, Finder control, String value) async {
   await tester.pump();
 }
 
-final class _Fixture {
-  _Fixture(this.roots);
-  final PlatformStorageRoots roots;
-  final runtime = AdeleRuntime(ids: MonotonicProductIdSource(seed: 'preset'));
-  late final projectProvider = TestProjectProvider(runtime.registry);
-  late ApplicationPluginBootstrap bootstrap = runtime.plugins;
-  late GatedProjectStorage storage;
-  GlobalSettingsService? _settings;
-  GlobalSettingsService get settings => _settings ??= GlobalSettingsService(
-    catalog: bootstrap.catalog!.settings,
-    records: bootstrap.catalog!.records,
-    roots: roots,
-  );
-  int reads = 0;
-  Future<void>? _closing;
-
-  Future<void> start(
-    String installations,
-    String executable,
-    String host, {
-    bool gateStorage = false,
-    Map<String, List<String>> startupArguments = const {},
-  }) async {
-    await _settings?.close();
-    _settings = null;
-    // Storage and selector lifetime tests can hold a committed Model write.
-    // Runs must use the production bootstrap captured by runtime.runModelPreferences.
-    bootstrap = gateStorage
-        ? ApplicationPluginBootstrap(
-            runtime.registry,
-            runtime.extensions,
-            createInfrastructureServices: (connection) {
-              final services = projectStorageServices(
-                runtime.lifecycle,
-                connection,
-              );
-              if (connection.pluginId != _plugin) return services;
-              storage = GatedProjectStorage(services[projectStorageServiceId]!);
-              return {projectStorageServiceId: storage};
-            },
-          )
-        : runtime.plugins;
-    bootstrap.configureSettingsLoader(
-      (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
-    );
-    bootstrap.configureRecordsLoader(
-      (catalog, installation) =>
-          settings.loadStartupRecords(catalog, installation),
-    );
-    bootstrap.configureCurrentRecordsLoader(loadCurrentRecords);
-    await bootstrap.start(
-      installationRoot: installations,
-      dartaotruntimeExecutable: executable,
-      hostArtifactPath: host,
-      startupArguments: startupArguments,
-    );
-  }
-
-  Future<StartupRecordsView> loadCurrentRecords(
-    PreparedPluginCatalog catalog,
-    PreparedPluginInstallation installation,
-  ) {
-    reads++;
-    return settings.loadCurrentRecords(catalog, installation);
-  }
-
-  PluginBackendConnection get connection => bootstrap.backends
-      .singleWhere((b) => b.installation.metadata.id.value == _plugin)
-      .connection!;
-  ModelPresetSelectionServiceClient get selections =>
-      ModelPresetSelectionServiceClient(
-        connection.channelFor(
-          connection.defaultConfigurationContext,
-          modelPresetSelectionServiceId,
-        ),
-      );
-  ModelPresetCatalogServiceClient get catalog =>
-      ModelPresetCatalogServiceClient(
-        connection.channelFor(
-          connection.defaultConfigurationContext,
-          modelPresetCatalogServiceId,
-        ),
-      );
-  Future<RecordView> create(
-    String id, [
-    Map<String, Object?> values = _values,
-  ]) => settings.createRecord(_type, ConfigurationRecordId(id), values);
-  Future<Project> open(Directory source) => runtime.lifecycle.openProject(
-    sourceLocation: source.uri,
-    provider: runtime.lifecycle.resolveProjectProvider(
-      projectProvider.providerId,
-    ),
-  );
-  Future<SelectionGraph> sessions(
-    Directory source, {
-    bool volatile = false,
-  }) async => createSelectionSessions(
-    runtime,
-    volatile ? runtime.lifecycle.createProject(source.uri) : await open(source),
-    _strategy,
-  );
-  List<Map<String, Object?>> rows(Project project) => [
-    for (final row
-        in runtime.lifecycle
-            .existingDatabaseForProject(project)!
-            .queryPluginRows(
-              'SELECT * FROM adele_model_preset_selections ORDER BY session_id',
-              {},
-            ))
-      row.values,
-  ];
-
-  Future<void> close() => _closing ??= _close();
-  Future<void> _close() async {
-    await bootstrap.close();
-    await projectProvider.close();
-    await runtime.close();
-    await _settings?.close();
-  }
-}
-
-(String, String?, int) _selection(ModelPresetSelectionSnapshot s) =>
-    (s.sessionId, s.selectedPresetId, s.revision);
 Matcher _failure(String code) => throwsA(
   isA<ModelPresetSelectionFailure>()
       .having((e) => e.code, 'code', code)
       .having((e) => e.details, 'details', isEmpty),
 );
-void _expectNoInference(_Fixture f, SelectionGraph graph) {
-  expect(f.runtime.registry.providersFor(modelProviderCapability), isEmpty);
-  for (final session in [graph.session, graph.otherSession]) {
-    expect(f.runtime.store.runsForSession(session.id), isEmpty);
-    expect(f.runtime.lifecycle.runActivitiesForSession(session.id), isEmpty);
-  }
-}
-
-Future<Directory> _temporary(String prefix) async {
-  final directory = await Directory.systemTemp.createTemp(prefix);
-  addTearDown(() => directory.delete(recursive: true));
-  return directory;
-}
