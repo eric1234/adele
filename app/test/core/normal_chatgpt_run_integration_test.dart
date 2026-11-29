@@ -61,6 +61,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dart_eval/dart_eval.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:filesystem_tools_plugin/filesystem_tools_plugin.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8483,6 +8484,7 @@ final class _PreparedProduct {
   Future<Directory>? _agentInstallation;
   Future<File>? _mainContentFixture;
   Future<List<int>>? _reviewFixture;
+  Future<({File frontend, File helper})>? _terminalArtifacts;
 
   Future<File> mainContentFixture() => _mainContentFixture ??= () async {
     final artifact = File('${directory.path}/main-content.evc');
@@ -8758,6 +8760,18 @@ final class _PreparedProduct {
     return copy;
   }
 
+  Future<({File frontend, File helper})> _prepareTerminal() async {
+    // Keep optional artifacts outside the stock tree copied by every case.
+    final repository = Directory.current.parent;
+    final frontend = File('${directory.path}/terminal.evc');
+    await frontend.writeAsBytes(
+      await compileTerminalFrontend(repositoryRoot: repository),
+    );
+    final helper = File('${directory.path}/git-pty-helper');
+    await prepareGitPtyHelper(repositoryRoot: repository, output: helper);
+    return (frontend: frontend, helper: helper);
+  }
+
   Future<File> installTerminal(Directory root) async {
     final installed = await Directory(
       '${root.path}/$_terminalPluginId',
@@ -8781,14 +8795,30 @@ final class _PreparedProduct {
         },
       }),
     );
-    await File('${installed.path}/frontend.evc').writeAsBytes(
-      await compileTerminalFrontend(repositoryRoot: Directory.current.parent),
+    final artifacts = await (_terminalArtifacts ??= _prepareTerminal());
+    Future<File> privateCopy(File source, String path) async {
+      final copy = await source.copy(path);
+      expect(
+        await FileSystemEntity.type(path, followLinks: false),
+        FileSystemEntityType.file,
+      );
+      expect(await FileSystemEntity.identical(source.path, path), isFalse);
+      expect(
+        listEquals(await copy.readAsBytes(), await source.readAsBytes()),
+        isTrue,
+        reason: 'Installed bytes differ from ${source.path}: $path',
+      );
+      return copy;
+    }
+
+    await privateCopy(artifacts.frontend, '${installed.path}/frontend.evc');
+    final helper = await privateCopy(
+      artifacts.helper,
+      '${root.path}/$_gitPluginId/git-pty-helper',
     );
-    final helper = File('${root.path}/$_gitPluginId/git-pty-helper');
-    await prepareGitPtyHelper(
-      repositoryRoot: Directory.current.parent,
-      output: helper,
-    );
+    final stat = await helper.stat();
+    expect(stat.size, greaterThan(0));
+    expect(stat.mode & 0x49, isNot(0));
     return helper;
   }
 }
