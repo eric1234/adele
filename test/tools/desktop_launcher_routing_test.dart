@@ -384,17 +384,17 @@ void main() {
     },
   );
 
-  for (final shard in [1, 2]) {
+  for (final (shard, files, needsEditor) in [
+    (1, [review, inspection], true),
+    (2, [capture, stockPortable], false),
+  ]) {
     test(
-      'interaction CI shard $shard/2 runs only its files with CodeForge',
+      'interaction CI shard $shard/2 runs its files (CodeForge=$needsEditor)',
       () async {
-        final target = tooling.lookupTestTarget(interactions);
-        final files = partitionTestFiles(
-          Directory('${fixture.root.path}/app'),
-          target.ciShards,
-          testDirectory: target.testDirectory,
-          costs: target.ciTestFileCosts,
-        )[shard - 1];
+        if (!needsEditor) {
+          fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
+          fixture.environment['ADELE_TEST_EXPECT_NO_CODEFORGE'] = '1';
+        }
         final result = await fixture.invoke([
           'test',
           '--target=$interactions',
@@ -413,9 +413,34 @@ void main() {
         expect(fixture.appTestInvocations(), [
           ['test', '--concurrency', '1', ...files],
         ]);
+        if (!needsEditor) expectNoNativeBuild();
       },
     );
   }
+
+  test(
+    'new file on an otherwise exempt shard requires a working build',
+    () async {
+      const added =
+          'plugin_interactions_test/z/tool_inspection_interaction_test.dart';
+      File('${fixture.root.path}/app/$added').createSync(recursive: true);
+      fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
+      final result = await fixture.invoke([
+        'test',
+        '--target=$interactions',
+        '--ci',
+        '--shard=2',
+      ]);
+      expect(result.exitCode, 1);
+      expect(
+        result.stdout,
+        contains('  $capture\n  $stockPortable\n  $added\n'),
+      );
+      expect(result.stderr, contains('CodeForge rustup failed (35)'));
+      expect(fixture.commands.readAsLinesSync(), ['generate|path']);
+      expect(result.stdout, isNot(contains('START test:')));
+    },
+  );
 
   test('tools CI shards pass only their selected paths to root Dart', () async {
     final target = tooling.lookupTestTarget('adele_tools');
@@ -583,6 +608,7 @@ void main() {
       );
       if (targetName == null) {
         expect(fixture.appTestInvocations(), unorderedEquals(wholeAppRuns));
+        expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
       } else if (targetName == interactions) {
         expect(fixture.appTestInvocations(), [
           ['test', 'plugin_interactions_test'],
@@ -646,6 +672,7 @@ void main() {
         expect(result.stdout, contains('==> PASS test: adele_desktop ('));
         expect(result.stderr, 'FAILED TEST TARGETS:\n  $name (exit $code)\n');
         expect(fixture.appTestInvocations(), unorderedEquals(wholeAppRuns));
+        expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
         expect(fixture.gitHostedArguments.readAsLinesSync(), ['test']);
         expect(fixture.toolsTestArguments.readAsLinesSync(), [
           'test',

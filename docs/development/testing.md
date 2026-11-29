@@ -58,7 +58,7 @@ These are available operations, not a checklist to run for every edit.
 | `format --check` | Checks repository Dart formatting without rewriting files; formatting differences fail. |
 | `generate --check` | Fresh semantic generation compares current local siblings without writing or consulting incremental receipts; missing or stale output fails. |
 | `analyze` | Prepares/verifies both editor sources, regenerates current contracts, then analyzes repository tools, tool tests, and maintained Dart/Flutter analysis targets with fatal infos. |
-| `test` | Prepares/verifies both editor sources and regenerates contracts before workers; selecting any target declaring `nativeCodeEditor` builds one shared pinned native editor test library and supplies the loader environment only to those targets. |
+| `test` | Prepares/verifies both editor sources and regenerates contracts before workers. Builds the pinned native CodeForge library once if any selection requires it, and supplies its loader directory only to those workers. |
 | `check` | Runs `generate --check`, then format check, then analysis, then tests, stopping between phases on failure. |
 
 `check` does not bootstrap the workspace or run desktop builds/smokes. Its app test
@@ -273,13 +273,41 @@ runs unmigrated integration files, not just generic host tests.
 For the complete interaction target, run
 `dart tools/adele.dart test --target adele_plugin_interactions` from the root;
 add `--ci` without `--shard` to run the same directory with one Flutter worker.
-Both CI shards prepare the native CodeForge library because prerequisites are
-target-level. Open in Source needs it; portable Git review does not. For a
-direct run of the whole directory, bootstrap and configure the
-[native editor loader](#focused-editor-checks) first, then run
+Both complete modes prepare native CodeForge: Flutter discovers the whole
+directory, including the Diff/Git suite whose Open in Source cases edit and undo
+in the stock Source Editor. For a direct run of the whole directory, bootstrap
+and configure the [native editor loader](#focused-editor-checks) first, then run
 `flutter test --no-pub --concurrency 1 plugin_interactions_test` from `app/`.
 Plain `flutter test` there selects only `test/`, not all application-level
 integration coverage.
+
+For explicit interaction file selections, the launcher skips the CodeForge build
+and loader injection only if **every** selected file is audited as editor-free.
+The exact package-relative paths in `nativeCodeEditorExemptFiles` in
+[`tools/adele.dart`](../../tools/adele.dart) cover Command Output capture, stock
+portable Git review, durable Project/Git, tool Inspection, and Git/OpenAI startup.
+An unknown or renamed file requires CodeForge by default. These exemptions do
+not select tests: the decision follows the files after allocation, not a shard
+number. If a suite or shared fixture starts initializing or mounting CodeForge,
+remove its exemption. Before adding one, trace setup and platform-specific paths
+and run the complete selection without a library; compiling an EVC alone is not
+evidence of native editor use.
+
+To reproduce on a fresh Linux x64 checkout with the pinned SDK and Rust, run:
+
+```sh
+dart tools/adele.dart resolve-workspace
+test ! -e .adele/dependencies/code_forge-native
+env -u FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR \
+  dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 2
+test ! -e .adele/dependencies/code_forge-native
+```
+
+Check the printed `SELECT` paths: the current editor-free shard contains capture,
+portable review and durable Project/Git. Workspace resolution still needs both
+prepared editor **sources**, and the launcher still verifies them and generates
+contracts. Neither the native TOML nor the credential-store build hook uses the
+CodeForge loader.
 
 `chat_strategy_frontend`, `filesystem_tools_frontend`, `command_tools_frontend`,
 `openai_frontend`, `source_editor_frontend`, and `diff_viewer_frontend` run
@@ -326,7 +354,7 @@ desktop jobs. Unsharded desktop `--ci` execution also uses one worker. The non-C
 desktop target retains Flutter's normal worker default.
 
 The desktop, interaction, and Source Editor frontend targets need Rust 1.93.0
-for both CodeForge and the app's transitive native TOML hook. In the
+for the app's transitive native TOML hook even when CodeForge is not built. In the
 [review interaction suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart),
 Open in Source exercises native editing and undo. Neither it nor the
 [command capture suite](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
