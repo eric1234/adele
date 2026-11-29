@@ -18,6 +18,7 @@ final class TestTarget {
     this.linuxDesktopDeps = false,
     this.linuxPtyDeps = false,
     this.nativeCodeEditor = false,
+    this.nativeCodeEditorExemptFiles = const {},
     this.nativeToml = false,
   });
 
@@ -29,11 +30,18 @@ final class TestTarget {
   final bool linuxDesktopDeps;
   final bool linuxPtyDeps;
   final bool nativeCodeEditor;
+  final Set<String> nativeCodeEditorExemptFiles;
   final bool nativeToml;
   final String name;
   final String path;
   final String testDirectory;
   final int? testConcurrency;
+
+  bool requiresNativeCodeEditor(List<String>? testFiles) =>
+      nativeCodeEditor &&
+      (testFiles == null ||
+          testFiles.isEmpty ||
+          !testFiles.every(nativeCodeEditorExemptFiles.contains));
 
   List<String> argumentsFor({bool ci = false, List<String>? testFiles}) {
     if (testFiles != null && testFiles.isEmpty) {

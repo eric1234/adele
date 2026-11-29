@@ -525,6 +525,14 @@ const List<TestTarget> testTargets = <TestTarget>[
           8,
     },
     nativeCodeEditor: true,
+    // Preparation only. Re-audit if a suite or its fixtures start an editor.
+    nativeCodeEditorExemptFiles: {
+      'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
+      'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
+      'plugin_interactions_test/project/durable_project_git_interaction_test.dart',
+      'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart',
+      'plugin_interactions_test/startup/git_openai_startup_interaction_test.dart',
+    },
     nativeToml: true,
   ),
 ];
@@ -1339,8 +1347,10 @@ Future<int> _runTests(TestOptions options) async {
   await prepareCodeEditorSource(Directory.current);
   await prepareRichEditorSource(Directory.current);
   await runContractCodegen(repositoryRoot: Directory.current);
-  final Directory? codeEditorLibrary =
-      targets.any((target) => target.nativeCodeEditor)
+  final editorTargets = targets
+      .where((target) => target.requiresNativeCodeEditor(testFiles))
+      .toSet();
+  final Directory? codeEditorLibrary = editorTargets.isNotEmpty
       ? await buildNativeCodeEditorForTests(Directory.current)
       : null;
   return _withEditorSources(Directory.current, (source) async {
@@ -1374,7 +1384,7 @@ Future<int> _runTests(TestOptions options) async {
           mode: ProcessStartMode.inheritStdio,
           runInShell: Platform.isWindows,
           workingDirectory: target.path,
-          environment: target.nativeCodeEditor
+          environment: editorTargets.contains(target)
               ? {
                   'FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR':
                       codeEditorLibrary!.path,

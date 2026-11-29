@@ -98,8 +98,9 @@ dart tools/adele.dart build-code-editor-tests
 under `.adele/dependencies/code_forge-native/<preparation-identity>/x86_64-unknown-linux-gnu/release`.
 Maintained targets declaring `nativeCodeEditor` (`adele_desktop`,
 `adele_plugin_interactions`, and `source_editor_frontend`) share one build per
-test invocation before their workers start. The launcher supplies those workers
-with `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR`. Other targets do not
+test invocation when required. The launcher supplies only workers requiring the
+library with `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR`; [explicit interaction
+selections](testing.md#application-level-test-ownership) can be editor-free. Other targets do not
 trigger the CodeForge build; they may still need Rust for an independent hook
 such as [native TOML](#native-toml-documents).
 

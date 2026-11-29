@@ -21,6 +21,7 @@ final class DesktopLauncherFixture {
   late final File buildInputs;
   late final File sdkVersion;
   late final File launchArguments;
+  late final File nativeBuildDirectories;
   late final Directory _appTestInvocations;
   late final File toolsTestArguments;
   late final File gitHostedArguments;
@@ -297,14 +298,15 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
         }),
       );
     launchArguments = File('${logs.path}/launch-arguments.txt');
+    nativeBuildDirectories = File('${logs.path}/codeforge-build-dir');
     _appTestInvocations = Directory('${logs.path}/app-tests')..createSync();
     toolsTestArguments = File('${logs.path}/tools-test-arguments.txt');
     gitHostedArguments = File('${logs.path}/git-hosted-arguments.txt');
     frontendArguments = File('${logs.path}/frontend-arguments.txt');
     frontendEnvironment = File('${logs.path}/frontend-environment.txt');
     environment = <String, String>{
+      ...Platform.environment,
       'PATH': '${bin.path}:${Platform.environment['PATH']}',
-      'FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR': '',
       for (final suffix in [
         'CREDENTIAL_FILE',
         'CLIENT_ID',
@@ -315,7 +317,7 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
         'MODEL',
       ])
         'ADELE_OPENAI_CHATGPT_$suffix': '',
-    };
+    }..remove('FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR');
     _writeExecutables(bin, logs, packageConfig);
   }
 
@@ -366,20 +368,27 @@ elif [ "\$1" = pub ]; then
   if [ "\$ADELE_TEST_FAIL_DEPENDENCY" = pub-get ]; then exit 19; fi
 elif [ "\$1" = analyze ] || { [ "\$1" = test ] && [ "\$2" != --no-pub ]; }; then
   test -f '${generatedContract.path}' || exit 95
+  if [ "\$1" = test ]; then
+    case "\$PWD" in
+      '${root.path}/app'|'${root.path}/plugins/source_editor/packages/frontend')
+        if [ "\$ADELE_TEST_EXPECT_NO_CODEFORGE" = 1 ]; then
+          test -z "\${FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR+x}" || exit 94
+        else
+          library_dir=\$(tail -n 1 '${nativeBuildDirectories.path}') || exit 94
+          test "\$FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR" = "\$library_dir" || exit 94
+          test -s "\$library_dir/libcode_forge.so" || exit 94
+        fi ;;
+      *) test -z "\${FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR+x}" || exit 94 ;;
+    esac
+  fi
   if [ "\$1" = test ] && [ "\$PWD" = '${root.path}/app' ]; then
-    library_dir=\$(cat '${logs.path}/codeforge-build-dir') || exit 94
-    test "\$FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR" = "\$library_dir" || exit 94
-    test -s "\$FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR/libcode_forge.so" || exit 94
     printf '%s\n' "\$@" > '${_appTestInvocations.path}/'\$\$
     if [ "\$ADELE_TEST_FAIL_INTERACTION" = 1 ]; then
       for arg do
         case "\$arg" in plugin_interactions_test|plugin_interactions_test/*) exit 36 ;; esac
       done
     fi
-  elif [ "\$1" = test ] && [ "\$PWD" = '${root.path}/plugins/diff_viewer/packages/frontend' ]; then
-    test -z "\$FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR" || exit 94
   elif [ "\$1" = test ] && [ "\$PWD" = '${root.path}/plugins/git/packages/desktop_tests' ]; then
-    test -z "\$FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR" || exit 94
     printf '%s\n' "\$@" > '${gitHostedArguments.path}'
     if [ "\$ADELE_TEST_FAIL_GIT_HOSTED" = 1 ]; then exit 38; fi
   fi
@@ -505,7 +514,7 @@ test "\${11}" = --target && test "\${12}" = x86_64-unknown-linux-gnu || exit 96
 if [ "\$ADELE_TEST_FAIL_CODEFORGE_NATIVE" = 1 ]; then exit 35; fi
 mkdir -p "\${10}/\${12}/release"
 printf 'native fixture' > "\${10}/\${12}/release/libcode_forge.so"
-printf '%s\n' "\${10}/\${12}/release" > '${logs.path}/codeforge-build-dir'
+printf '%s\n' "\${10}/\${12}/release" >> '${nativeBuildDirectories.path}'
 ''');
     writeExecutableScript(File('${bin.path}/dartaotruntime'), 'exit 99');
     writeExecutableScript(File('${sdkBin.path}/dartaotruntime'), '''
@@ -650,6 +659,7 @@ printf 'compiled|%s\n' "\$entrypoint" >> '${commands.path}'
     <String>['tools/adele.dart', ...arguments],
     workingDirectory: root.path,
     environment: environment,
+    includeParentEnvironment: false,
   );
 
   List<List<String>> appTestInvocations() => [

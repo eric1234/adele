@@ -1091,6 +1091,25 @@ exit "$CLIPPY_EXIT"
       ]);
     });
 
+    test('only an explicit, audited selection can waive a native editor', () {
+      final target = lookupTestTarget('adele_plugin_interactions');
+      const exempt = [
+        capturePath,
+        stockPortable,
+        '$interactionRoot/inspection/tool_inspection_interaction_test.dart',
+        '$interactionRoot/project/durable_project_git_interaction_test.dart',
+        '$interactionRoot/startup/git_openai_startup_interaction_test.dart',
+      ];
+      expect(target.requiresNativeCodeEditor(exempt), isFalse);
+      expect(target.requiresNativeCodeEditor(null), isTrue);
+      expect(target.requiresNativeCodeEditor([]), isTrue);
+      expect(target.requiresNativeCodeEditor([...exempt, reviewPath]), isTrue);
+      for (final other in testTargets.where((t) => t != target)) {
+        expect(other.nativeCodeEditorExemptFiles, isEmpty);
+        expect(other.requiresNativeCodeEditor(exempt), other.nativeCodeEditor);
+      }
+    });
+
     test(
       'matches Flutter file-link but not directory-link discovery',
       () {
@@ -1328,6 +1347,7 @@ exit "$CLIPPY_EXIT"
       expect(shardsFor(interactions, package), shards);
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
+      expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
       expect(plugin, contains(stockPortable));
       expect(core, contains(independentPortable));
       expect(
