@@ -970,6 +970,8 @@ exit "$CLIPPY_EXIT"
     const browserPath = '$interactionRoot/configuration/$browser';
     const selectors = 'model_preset_selector_interaction_test.dart';
     const selectorsPath = '$interactionRoot/configuration/$selectors';
+    const retry = 'durable_chat_openai_retry_interaction_test.dart';
+    const retryPath = '$interactionRoot/execution/$retry';
     late Directory fixture;
     setUp(() {
       fixture = Directory.systemTemp.createTempSync('adele-shards-');
@@ -1101,6 +1103,7 @@ exit "$CLIPPY_EXIT"
         browserPath,
         selectorsPath,
         capturePath,
+        retryPath,
         stockPortable,
         '$interactionRoot/inspection/tool_inspection_interaction_test.dart',
         '$interactionRoot/project/durable_project_git_interaction_test.dart',
@@ -1354,6 +1357,22 @@ exit "$CLIPPY_EXIT"
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
+      const durableChat = 'durable_chat_session_integration_test.dart';
+      const durableSuites = {durableChat, retry};
+      final chat = lookupTestTarget('chat_strategy_frontend');
+      for (final (files, expected) in [
+        (core, <String>[]),
+        (plugin, [retryPath]),
+        (
+          checkoutSuites(chat.path, chat.testDirectory),
+          ['test/desktop/$durableChat'],
+        ),
+      ]) {
+        expect(
+          files.where((path) => durableSuites.contains(path.split('/').last)),
+          expected,
+        );
+      }
       const startupRecords = 'openai_record_startup_integration_test.dart';
       const provider = 'openai_record_provider_integration_test.dart';
       const openaiSuites = {startupRecords, provider, browser};
@@ -1457,6 +1476,7 @@ exit "$CLIPPY_EXIT"
       expect(desktop.ciTestFileCosts![independentPortable], 4);
       expect(costs[reviewPath], 20);
       expect(costs[capturePath], 12);
+      expect(costs[retryPath], 3);
       expect(
         shards.singleWhere((s) => s.contains(reviewPath)),
         isNot(contains(capturePath)),

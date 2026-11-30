@@ -19,6 +19,10 @@ void main() {
       'plugin_interactions_test/review/prepared_diff_git_integration_test.dart';
   const capture =
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart';
+  const selectors =
+      'plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart';
+  const retry =
+      'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart';
   const stockPortable =
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart';
   const inspection =
@@ -42,7 +46,14 @@ void main() {
         '${fixture.root.path}/${target.path}/${target.testDirectory}/nested/example_test.dart',
       ).createSync(recursive: true);
     }
-    for (final path in [review, capture, stockPortable, inspection]) {
+    for (final path in [
+      review,
+      capture,
+      stockPortable,
+      selectors,
+      retry,
+      inspection,
+    ]) {
       File('${fixture.root.path}/app/$path').createSync(recursive: true);
     }
   });
@@ -385,8 +396,8 @@ void main() {
   );
 
   for (final (shard, files, needsEditor) in [
-    (1, [review, inspection], true),
-    (2, [capture, stockPortable], false),
+    (1, [review, selectors, inspection], true),
+    (2, [capture, stockPortable, retry], false),
   ]) {
     test(
       'interaction CI shard $shard/2 runs its files (CodeForge=$needsEditor)',
@@ -422,7 +433,7 @@ void main() {
     'new file on an otherwise exempt shard requires a working build',
     () async {
       const added =
-          'plugin_interactions_test/z/tool_inspection_interaction_test.dart';
+          'plugin_interactions_test/z/durable_chat_openai_retry_interaction_test.dart';
       File('${fixture.root.path}/app/$added').createSync(recursive: true);
       fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
       final result = await fixture.invoke([
@@ -434,7 +445,7 @@ void main() {
       expect(result.exitCode, 1);
       expect(
         result.stdout,
-        contains('  $capture\n  $stockPortable\n  $added\n'),
+        contains('  $capture\n  $stockPortable\n  $retry\n  $added\n'),
       );
       expect(result.stderr, contains('CodeForge rustup failed (35)'));
       expect(fixture.commands.readAsLinesSync(), ['generate|path']);

@@ -360,11 +360,13 @@ incomplete-history notices, failure distinctions, and frozen terminal/interrupte
 history across live continuations and approval resume. Exact argument/effect
 factoring is checked against independently defined unoptimized events with a
 strict test-only reference expander, reordered evidence, and large-payload UTF-8
-size comparisons including observation framing. The application's
-`durable_chat_session_integration_test.dart` uses installed Chat with real terminal
-retention and interrupted running/waiting evidence across fresh-runtime Project
-reopening; `normal_chatgpt_run_integration_test.dart` also
-checks effective provider HTTP input with deterministic responses.
+size comparisons including observation framing. The [hosted durable Chat suite](../frontend/test/desktop/durable_chat_session_integration_test.dart)
+uses installed Chat to project terminal and interrupted running/waiting evidence
+after a fresh runtime reopens the Project. It runs in `chat_strategy_frontend`
+for the Flutter test host, not to exercise Chat widgets. The actual OpenAI retry
+after approval belongs to `adele_plugin_interactions`; see [focused commands for both suites](../../../../docs/development/testing.md#focused-durable-chat-checks).
+The desktop [`normal_chatgpt_run_integration_test.dart`](../../../../app/test/core/normal_chatgpt_run_integration_test.dart)
+also checks provider HTTP input with deterministic responses.
 `chat_feedback_test.dart` covers complete structured roundtrip, SQL identity/CAS
 concurrency across stores, busy reads, rollback, commit-then-lost-ack recovery,
 shutdown draining, independent Sessions/Projects, cache refresh, and byte/row

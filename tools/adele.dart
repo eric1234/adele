@@ -487,7 +487,6 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Approximate 10-second allocation hints from CI runs 800/801, replayed
     // against 802/803. Unlisted files are still discovered and cost 1.
     ciTestFileCosts: <String, int>{
-      'test/core/durable_chat_session_integration_test.dart': 4,
       'test/core/normal_chatgpt_run_integration_test.dart': 14,
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
@@ -527,6 +526,9 @@ const List<TestTarget> testTargets = <TestTarget>[
           20,
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart':
           12,
+      // Focused retry: 15s for four AOTs in setup; 14s including OpenAI in-case.
+      'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart':
+          3,
       // Stock-only share of portable Git, including its own AOT/EVC setup.
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart':
           8,
@@ -537,6 +539,7 @@ const List<TestTarget> testTargets = <TestTarget>[
       'plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart',
       'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart',
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
+      'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
       'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
       'plugin_interactions_test/project/durable_project_git_interaction_test.dart',
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart',

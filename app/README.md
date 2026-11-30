@@ -2102,8 +2102,9 @@ repeatedly accepting work against a failed cleanup future; sibling Sessions rema
 independent. Startup failures before a Run actually starts remain presentation
 failures, not invented durable terminal records.
 This does not restore live Runs/approvals or introduce a Profile system.
-[Durable Chat integration](test/core/durable_chat_session_integration_test.dart)
-exercises the persistence boundary without a paid model.
+The [hosted Chat suite](../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
+exercises Chat's persistence boundary without a live model. The host's own Run
+retention checks remain in [`durable_run_lifecycle_test.dart`](test/core/durable_run_lifecycle_test.dart).
 
 ## Model-tool hosting
 

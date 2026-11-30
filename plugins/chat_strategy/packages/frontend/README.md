@@ -185,3 +185,7 @@ Future limitation is handled by a generic settlement bridge, not Chat RPC codecs
 in the host. Missing frontend artifacts have no native Chat fallback; backend
 absence leaves backend-backed actions unavailable. See the
 [plugin overview](../../README.md) for maintained semantics.
+
+The `chat_strategy_frontend` test target also hosts the [durable Chat backend suite](test/desktop/durable_chat_session_integration_test.dart).
+That file uses Flutter for the desktop test host, not for presentation; it needs
+no Chat EVC. See [focused durable Chat checks](../../../../docs/development/testing.md#focused-durable-chat-checks).

@@ -311,9 +311,10 @@ build hook uses the CodeForge loader.
 `chat_strategy_frontend`, `filesystem_tools_frontend`, `command_tools_frontend`,
 `openai_frontend`, `source_editor_frontend`, and `diff_viewer_frontend` run
 single-plugin interpreted frontend suites with development-only host dependencies
-and shared app-side compiler support. `openai_frontend` also runs the
-[configured-provider checks](#configured-openai-provider-checks): the Flutter
-host is test infrastructure for backend behavior, not part of the provider.
+and shared app-side compiler support. `chat_strategy_frontend` also runs the
+[durable Chat checks](#focused-durable-chat-checks), and `openai_frontend` the
+[configured-provider checks](#configured-openai-provider-checks). In both cases
+the Flutter host is test infrastructure for backend behavior.
 
 Single-plugin Apply Patch and Run Command rich/compact Inspection semantics live
 in the [Filesystem frontend suite](../../plugins/filesystem_tools/packages/frontend/test/filesystem_tools_frontend_eval_test.dart)
@@ -684,8 +685,8 @@ maintained Linux profile build as well as these AOT fixtures. Real Secret Servic
 smokes remain separately isolated and opt-in.
 
 Chat's declaration and bounded execution belong to `chat_strategy_contract` and
-`chat_strategy_backend`; real prepared application composition and durable reopen
-belong to `app/test/core/durable_chat_session_integration_test.dart`. Validate
+`chat_strategy_backend`. The [hosted durable Chat suite](#focused-durable-chat-checks)
+in `chat_strategy_frontend` exercises the installed backend. Validate
 declared defaults and nondefault budgets across startup and new Runs, retained
 Run limits through continuations/approval waits, and the absence of budgets from
 Session snapshots and SQL. Native `ChatStrategyPlugin` and
@@ -763,9 +764,9 @@ for outbound Agent instructions: a continuation after approval must still carry
 the original Markdown, while a new Run observes current selection and definition.
 An unresolved selected ID fails before strategy materialization, not as a
 terminal Run or model invocation.
-`test/core/durable_chat_session_integration_test.dart` covers Chat and Project
-reopen when Agent activation fails. Declaration-only installations still need no
-executable host, as tested by `test/core/application_plugin_bootstrap_test.dart`.
+The [durable Chat suite](#focused-durable-chat-checks) checks Chat history after
+Project reopen with an unavailable Agent backend. Declaration-only installations
+still need no executable host, as tested by `test/core/application_plugin_bootstrap_test.dart`.
 
 For the generic lifetime boundary, use the `adele_orchestration` target's
 `inference_context_test.dart` (native material capture and composition) and
@@ -1123,7 +1124,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Terminal execution evidence | [`test/core/execution_evidence_test.dart`](../../app/test/core/execution_evidence_test.dart) (normalized schema, field-by-field public snapshot roundtrip, Run-local ordering/provenance validation, corruption rejection, and record/evidence rollback) |
 | Terminal Run execution/restart | [`test/core/durable_run_lifecycle_test.dart`](../../app/test/core/durable_run_lifecycle_test.dart) (completed/failed fresh-runtime snapshot restore, unstarted/waiting close without invented outcomes, approval completion, SQLite and execution-plus-storage failures without retry, deferred mechanics draining, and no ID allocation or live execution/approval recreation) |
 | Session- or Environment-addressed plugin storage host | [`test/core/project_storage_host_test.dart`](../../app/test/core/project_storage_host_test.dart) (owner schema, canonical Project routing before Sessions, scalar/query bounds, atomic batches, explicit volatile distinction, later Session mirroring, and queued-entry revocation); [`test/core/backend_capability_integration_test.dart`](../../app/test/core/backend_capability_integration_test.dart) exercises the generated client over compiled infrastructure transport, owner/backing isolation and generation retirement/replacement without Environment execution grants. |
-| Durable Chat across real backend generations | [`test/core/durable_chat_session_integration_test.dart`](../../app/test/core/durable_chat_session_integration_test.dart) (conversation/configuration/plain-text draft, user-entry Run association, atomic draft submission, fresh-runtime reopen, and completed Run/activity retention despite Chat storage failure; real Local Directory/Git/Chat AOT backends and SQLite with a deterministic native model fixture, no paid provider) |
+| Durable Chat across real backend generations; Chat/OpenAI continuation retry | [Focused durable Chat checks](#focused-durable-chat-checks): `chat_strategy_frontend` owns Chat state and history across restart; `adele_plugin_interactions` owns the loopback retry after tool approval. |
 | Session Evaluator retained evidence and ordinary prepared handoff | [`test/core/session_evaluator_integration_test.dart`](../../app/test/core/session_evaluator_integration_test.dart) (prepared Chat/Command Tools/evaluator AOT and production evaluator EVC, generated services, normal application/Task Browser/palette composition, evaluator absence, automatic copy and selectable copy-failure feedback, plugin-owned three-file publication, captured Session across navigation, cancellation, duplicate admission, partial coverage, safe failures, shutdown, retirement/replacement, read-only SQL snapshots and nonprimary Git provenance; temporary host path lookup and backend-side write gates, no paid provider); [command capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart) (real Git/Command Tools/evaluator AOT, full decoded command export beyond the model-result bound, unsealed prefix, evaluator-only reopen, and whole-export limit failure). Plugin-local summary, source/README, writer and operation lifecycle suites live under [`session_evaluator/packages/backend/test`](../../plugins/session_evaluator/packages/backend/test/); compiled completion/copy tests belong to its frontend package. See [focused checks](#focused-session-evaluator-checks); normal catalog/compiler-input/launcher selection belongs to tooling tests. |
 | Prepared Chat applicability/composer/history | [`chat_strategy_frontend/test/chat_frontend_eval_test.dart`](../../plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart) (initializer strategy match without service acquisition, local service failure, plugin-owned layout, draft saves/submission/retry, latest-save deactivation settlement, recoverable failure/pending-Send refusal, stale snapshot protection, historical activity placement, and preserving live handles during refresh) |
 | Contributed-pane services and departure settlement | [`test/session_presentation_lifecycle_bridge_test.dart`](../../app/test/session_presentation_lifecycle_bridge_test.dart), [`test/prepared_session_services_test.dart`](../../app/test/prepared_session_services_test.dart), [`test/prepared_main_content_host_test.dart`](../../app/test/prepared_main_content_host_test.dart) (exact service/affinity capture, per-pane hooks, async acceptance/failure/retry, no-hook behavior, retirement during settlement, and action revocation on unbind/reopen without closing execution) |
@@ -2111,6 +2112,50 @@ flutter test --no-pub --concurrency 1 test/durable_task_git_comparison_test.dart
 For a complete owner, run `dart tools/adele.dart test --target NAME --ci` from
 the repository root with the target name from the table and no `--shard`.
 
+### Focused durable Chat checks
+
+The [Chat-owned suite](../../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
+in `chat_strategy_frontend` checks feedback acceptance and reconciliation, budgets
+through approval, projection of interrupted and terminal Runs, and failure without
+history truncation on transport overflow. The default-40/global-80 budget case is
+Linux-only. A draft restores without starting a Run and submits
+once. A failed Chat write leaves prior entries intact without rolling back a
+completed Run. These cases use real Project SQLite storage and Git worktrees;
+the review feedback is synthetic, and the unavailable Agent backend is a failure
+fixture, not a second owner.
+
+The [Chat/OpenAI interaction](../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
+in `adele_plugin_interactions` uses the stock OpenAI backend against loopback
+Responses SSE. After one approved worktree read, the continuation ends at EOF.
+The retry must send the same request bytes without another tool execution, policy
+evaluation, history read or context capture. Each suite compiles its own host,
+Local Directory, Git and Chat AOT artifacts; only the interaction compiles OpenAI.
+Neither file compiles a frontend EVC.
+
+On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#temporary-integrated-pin)
+and put its `bin/` on `PATH` for the matching Flutter, Dart and AOT runtime. Install
+Git and Rust 1.93.0 for the [native TOML](toolchain.md#native-toml-documents) and
+[credential-store](toolchain.md#native-credential-storage) hooks. Bootstrap prepares
+both editor sources and generates the contracts. The focused files need no native
+CodeForge library or loader override, desktop bundle, Git PTY helper, live provider
+credentials or keyring. From the repository root:
+
+```sh
+dart tools/adele.dart bootstrap
+(cd plugins/chat_strategy/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/durable_chat_session_integration_test.dart)
+(cd app && \
+  flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
+```
+
+For the full Chat target run `dart tools/adele.dart test --target chat_strategy_frontend`;
+it also runs the interpreted frontend tests at Flutter's default file concurrency.
+For [interaction shards](#maintained-test-targets), check all selected paths:
+a shard with Diff/Git still requires CodeForge. To verify the focused files alone,
+run them with `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` unset and no prepared
+`.adele/dependencies/code_forge-native` directory. Generic Project persistence,
+Run retention and host orchestration remain in the desktop suites below.
+
 ### Focused persistence checks
 
 After bootstrap, regenerate contracts from the repository root when declarations
@@ -2120,21 +2165,15 @@ or transport consumers change:
 dart tools/adele.dart generate
 ```
 
-For Session/storage work, use selected tests from `app/`, rather than routinely
-running the full desktop target:
+For Session/storage work, select the relevant desktop tests from `app/`. For the
+normal Chat UI test, configure the [native editor loader](#focused-editor-checks) first:
 
 ```sh
 flutter test --no-pub test/core/project_database_test.dart test/core/durable_session_lifecycle_test.dart test/core/project_storage_host_test.dart
-flutter test --no-pub --concurrency 1 test/core/durable_chat_session_integration_test.dart
-(cd .. && dart tools/adele.dart test --target chat_strategy_frontend)
 flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
 ```
 
-The real-AOT integration needs the pinned Dart AOT toolchain and Git but no live
-provider credentials. It checks durable state across runtime/backend lifetimes,
-including exact partial-draft restoration without Run start and submission
-retention after another reopen, not interactive desktop navigation or approval
-restart. The normal Chat test uses a local fake provider and exercises prepared
+The normal Chat test uses a local fake provider and exercises prepared
 browser/breadcrumb navigation, composer-to-Run flow, and reopened terminal activity
 through the same presentation paths. Consult the test source
 for its exact cases; these commands are guidance, not recorded pass results.
@@ -2172,7 +2211,7 @@ dart analyze --fatal-infos packages/product
 ```
 
 Then run the affected database, Session, authority, execution, and restart tests
-from `app/`, plus deterministic Chat integration for its separate storage boundary:
+from `app/`:
 
 ```sh
 flutter test --no-pub \
@@ -2185,7 +2224,6 @@ flutter test --no-pub \
   test/session_execution_activity_test.dart \
   test/session_execution_bridge_test.dart \
   test/core/durable_run_lifecycle_test.dart
-flutter test --no-pub --concurrency 1 test/core/durable_chat_session_integration_test.dart
 flutter analyze --no-pub --fatal-infos \
   lib/core lib/ui/execution test/core test/session_execution_test.dart
 ```
@@ -2193,7 +2231,8 @@ flutter analyze --no-pub --fatal-infos \
 These are focused implementation checks, not a reason to run the broad
 `adele_desktop` target or launch/build the desktop for a terminal-history change.
 The Run restart fixture uses real SQLite and deterministic strategy/model/tool
-mechanics; the Chat fixture crosses real backend generations without a live model.
+mechanics; the [Chat-owned suite](#focused-durable-chat-checks) crosses real
+backend generations without a live model.
 Evidence checks cover unfinished model/tool and approval prefixes, original
 Run-local sequences/provenance, suffix-only SQL writes, immutable-prefix checks,
 INSERT/COMMIT rollback, and complete validation before restored publication. A

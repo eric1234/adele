@@ -7,22 +7,15 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
-import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
-import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
-import 'package:adele_desktop/core/project_storage_host.dart';
-import 'package:adele_desktop/core/remote_inference_context_host.dart';
-import 'package:adele_desktop/core/remote_orchestration_host.dart';
 import 'package:adele_desktop/core/run_id_source.dart';
 import 'package:adele_desktop/core/session_feedback_host.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
-import 'package:adele_environment/adele_environment.dart';
-import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_orchestration/remote_orchestration.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
@@ -33,69 +26,36 @@ import 'package:adele_settings/adele_settings.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:chat_strategy_contract/chat_strategy_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:sqlite3/sqlite3.dart' hide Session;
 
-import '../../../tools/backend_artifacts.dart';
+import '../../../../../../app/test/support/git_worktree_fixture.dart';
+import '../../../../../../app/test/support/prepared_durable_chat.dart';
+import '../../../../../../tools/backend_artifacts.dart';
 
-const _gitPluginId = 'dev.adele.plugin.git';
-const _projectPluginId = 'dev.adele.plugin.local-directory-project';
-const _chatPluginId = 'dev.adele.plugin.chat-strategy';
-const _instructions = 'Retain the conversation exactly. Answer without tools.';
 const _draftRequest =
     '  Question after restart:\n\tkeep this partial request...\n  ';
-final _projectProviderId = ProviderId('dev.adele.project.local-directory');
-final _gitProviderId = ProviderId('dev.adele.environment.git-worktree');
 
 void main() {
-  late Directory artifacts;
+  final prepared = PreparedDurableChat(
+    Directory.current.parent.parent.parent.parent,
+  );
   late Directory installations;
-  late File hostArtifact;
-  late String aotRuntime;
-
   setUpAll(() async {
-    artifacts = await Directory.systemTemp.createTemp(
-      'adele-durable-chat-aot-',
-    );
-    addTearDown(() => artifacts.delete(recursive: true));
-    final dart = _dartExecutable();
-    aotRuntime = File.fromUri(
-      File(dart).parent.uri.resolve(
-        Platform.isWindows ? 'dartaotruntime.exe' : 'dartaotruntime',
-      ),
-    ).path;
-    hostArtifact = File('${artifacts.path}/host.aot');
-    // Compile once; every runtime and Chat generation starts fresh AOT isolates.
-    for (final entry in const {
-      'host': 'packages/plugin_backend_host/bin/adele_backend_host.dart',
-      _projectPluginId:
-          'plugins/local_directory_project/packages/backend/bin/local_directory_project_backend.dart',
-      _gitPluginId: 'plugins/git/packages/backend/bin/git_backend.dart',
-      _chatPluginId:
-          'plugins/chat_strategy/packages/backend/bin/chat_strategy_backend.dart',
-    }.entries) {
-      await compileAotSnapshot(
-        dartExecutable: dart,
-        workingDirectory: Directory.current.parent,
-        entrypoint: entry.value,
-        artifact: File('${artifacts.path}/${entry.key}.aot'),
-        stage: 'durable-chat-${entry.key}',
-      );
-    }
-    installations = await Directory('${artifacts.path}/installed').create();
-    for (final id in [_projectPluginId, _gitPluginId, _chatPluginId]) {
+    await prepared.prepare();
+    installations = await Directory(
+      '${prepared.artifacts.path}/installed',
+    ).create();
+    for (final id in [projectPluginId, gitPluginId, chatPluginId]) {
       final installation = Directory('${installations.path}/$id');
       await publishStockPluginInstallation(
-        repositoryRoot: Directory.current.parent,
+        repositoryRoot: prepared.repository,
         installationDirectory: installation,
         pluginId: id,
         displayName: id,
         backend: true,
       );
-      await File(
-        '${artifacts.path}/$id.aot',
-      ).copy('${installation.path}/backend.aot');
+      await prepared.artifact(id).copy('${installation.path}/backend.aot');
     }
   });
 
@@ -121,8 +81,8 @@ void main() {
     );
     await runtime.plugins.start(
       installationRoot: installations.path,
-      dartaotruntimeExecutable: aotRuntime,
-      hostArtifactPath: hostArtifact.path,
+      dartaotruntimeExecutable: prepared.sdk.aotRuntime,
+      hostArtifactPath: prepared.hostArtifact.path,
       startupArguments: const {},
     );
     expect(runtime.plugins.state, ApplicationPluginState.ready);
@@ -147,56 +107,22 @@ void main() {
     return runtime;
   }
 
-  Future<_RuntimeBackends> start(ProductIdSource ids) async {
-    late final PluginBackendActivation git;
-    final runtime = AdeleRuntime(
-      ids: ids,
-      captureEstablishmentOwner: (binding) {
-        if (!git.ownsProvider(binding)) return null;
-        return EnvironmentEstablishmentOwner(
-          pluginId: PluginId(git.connection.pluginId),
-          validate: () {
-            if (!git.ownsProvider(binding)) {
-              throw StateError('Environment owner retired.');
-            }
-          },
-        );
-      },
-    );
-    addTearDown(runtime.close);
-    final host = await PluginBackendHost.start(
-      dartaotruntimeExecutable: aotRuntime,
-      hostArtifactPath: hostArtifact.path,
-    );
-    final backends = _RuntimeBackends(runtime, host, artifacts);
-    addTearDown(backends.close);
-    await backends.activate(_projectPluginId);
-    git = await backends.activate(_gitPluginId);
-    expect(
-      runtime.registry.providersFor(projectProviderCapability).single.id,
-      _projectProviderId,
-    );
-    expect(
-      runtime.registry.providersFor(environmentProviderCapability).single.id,
-      _gitProviderId,
-    );
-    return backends;
-  }
-
   test(
     'host-mediated review acceptance survives replacement and reopen without starting a Run',
     () async {
-      final source = await _source();
-      final original = await start(MonotonicProductIdSource(seed: 'feedback'));
-      final generationA = await original.activate(_chatPluginId);
+      final source = await createChatRepository();
+      final original = await prepared.start(
+        MonotonicProductIdSource(seed: 'feedback'),
+      );
+      final generationA = await original.activate(chatPluginId);
       final runtime = original.runtime;
-      final product = await _createSession(runtime, source);
+      final product = await createChatSession(runtime, source);
       final session = product.session;
       final other = runtime.lifecycle.createSession(
         taskId: product.task.id,
         strategyId: chatStrategyId,
       );
-      final chatA = _chatClient(generationA.connection);
+      final chatA = chatClient(generationA.connection);
       await chatA.setDraftRequest(session.id.value, _draftRequest);
       final submission = _feedback(product.environment.id.value, 'review-1');
       final target = CapturedSessionFeedbackTarget.capture(
@@ -213,8 +139,8 @@ void main() {
           product.environment.providerState!['worktreeRelativePath']! as String,
         ),
       );
-      final indexBefore = await _git(worktree, ['ls-files', '--stage']);
-      final diffBefore = await _git(worktree, ['diff', '--binary', 'HEAD']);
+      final indexBefore = await git(worktree, ['ls-files', '--stage']);
+      final diffBefore = await git(worktree, ['diff', '--binary', 'HEAD']);
       final fileBefore = await File(
         '${worktree.path}/baseline.txt',
       ).readAsBytes();
@@ -266,8 +192,8 @@ void main() {
       expect(runtime.store.runsForSession(session.id), isEmpty);
       expect(runtime.lifecycle.runActivitiesForSession(session.id), isEmpty);
       expect(_inspect(source, _coreRows), coreBefore);
-      expect(await _git(worktree, ['ls-files', '--stage']), indexBefore);
-      expect(await _git(worktree, ['diff', '--binary', 'HEAD']), diffBefore);
+      expect(await git(worktree, ['ls-files', '--stage']), indexBefore);
+      expect(await git(worktree, ['diff', '--binary', 'HEAD']), diffBefore);
       expect(
         await File('${worktree.path}/baseline.txt').readAsBytes(),
         fileBefore,
@@ -284,7 +210,7 @@ void main() {
       );
 
       await generationA.close();
-      final generationB = await original.activate(_chatPluginId);
+      final generationB = await original.activate(chatPluginId);
       await expectLater(
         target.accept(submission),
         _feedbackFailure('stale_target'),
@@ -303,22 +229,22 @@ void main() {
       );
       expect(
         _snapshot(
-          await _chatClient(generationB.connection).snapshot(session.id.value),
+          await chatClient(generationB.connection).snapshot(session.id.value),
         ),
         _snapshot(accepted),
       );
       await original.close();
 
       final ids = _NoAllocationIds();
-      final fresh = await start(ids);
+      final fresh = await prepared.start(ids);
       await fresh.runtime.lifecycle.openProject(
         sourceLocation: source.uri,
         provider: fresh.runtime.lifecycle.resolveProjectProvider(
-          _projectProviderId,
+          localDirectoryProviderId,
         ),
       );
       final restoredSession = fresh.runtime.store.session(session.id)!;
-      final generationC = await fresh.activate(_chatPluginId);
+      final generationC = await fresh.activate(chatPluginId);
       final reopened = CapturedSessionFeedbackTarget.capture(
         lifecycle: fresh.runtime.lifecycle,
         session: restoredSession,
@@ -338,12 +264,12 @@ void main() {
         isNull,
       );
       expect(_inspect(source, _feedbackRows), [stored]);
-      final chatC = _chatClient(generationC.connection);
-      final model = _Model(
+      final chatC = chatClient(generationC.connection);
+      final model = DeterministicChatModel(
         await chatC.snapshot(session.id.value),
         'Addressed captured review.',
       );
-      final run = await _createRun(
+      final run = await createChatRun(
         fresh.runtime,
         session.id,
         'review-run',
@@ -382,8 +308,8 @@ void main() {
       expect(afterRun.entries.first.runId, 'review-run');
       expect(afterRun.draftRequest, _draftRequest);
       expect(_inspect(source, _feedbackRows), [stored]);
-      expect(await _git(worktree, ['ls-files', '--stage']), indexBefore);
-      expect(await _git(worktree, ['diff', '--binary', 'HEAD']), diffBefore);
+      expect(await git(worktree, ['ls-files', '--stage']), indexBefore);
+      expect(await git(worktree, ['diff', '--binary', 'HEAD']), diffBefore);
       expect(
         await File('${worktree.path}/baseline.txt').readAsBytes(),
         fileBefore,
@@ -396,12 +322,12 @@ void main() {
   test(
     'retired waiting Run still fences new feedback on a fresh backend',
     () async {
-      final source = await _source();
-      final backends = await start(
+      final source = await createChatRepository();
+      final backends = await prepared.start(
         MonotonicProductIdSource(seed: 'feedback-busy'),
       );
-      final generationA = await backends.activate(_chatPluginId);
-      final product = await _createSession(backends.runtime, source);
+      final generationA = await backends.activate(chatPluginId);
+      final product = await createChatSession(backends.runtime, source);
       final submission = _feedback(product.environment.id.value, 'before-run');
       final first = CapturedSessionFeedbackTarget.capture(
         lifecycle: backends.runtime.lifecycle,
@@ -435,7 +361,7 @@ void main() {
       await run.start();
       expect(run.run.state, RunState.waiting);
       await generationA.close();
-      await backends.activate(_chatPluginId);
+      await backends.activate(chatPluginId);
       final replacement = CapturedSessionFeedbackTarget.capture(
         lifecycle: backends.runtime.lifecycle,
         session: product.session,
@@ -485,18 +411,18 @@ void main() {
   test(
     'lost acceptance acknowledgement reconciles actual committed SQL without replay',
     () async {
-      final source = await _source();
-      final backends = await start(
+      final source = await createChatRepository();
+      final backends = await prepared.start(
         MonotonicProductIdSource(seed: 'feedback-ack'),
       );
       late _LostFeedbackAcknowledgement fault;
       final generation = await backends.activate(
-        _chatPluginId,
+        chatPluginId,
         interceptStorage: (dispatcher) =>
             fault = _LostFeedbackAcknowledgement(dispatcher),
       );
-      final product = await _createSession(backends.runtime, source);
-      final chat = _chatClient(generation.connection);
+      final product = await createChatSession(backends.runtime, source);
+      final chat = chatClient(generation.connection);
       await chat.setDraftRequest(product.session.id.value, _draftRequest);
       final target = CapturedSessionFeedbackTarget.capture(
         lifecycle: backends.runtime.lifecycle,
@@ -517,7 +443,7 @@ void main() {
       );
       expect(fault.commits, 1);
       await generation.close();
-      final replacement = await backends.activate(_chatPluginId);
+      final replacement = await backends.activate(chatPluginId);
       final fresh = CapturedSessionFeedbackTarget.capture(
         lifecycle: backends.runtime.lifecycle,
         session: product.session,
@@ -526,7 +452,7 @@ void main() {
         (await fresh.lookup(submission.submissionId))!.receipt.occurrenceId,
         record.receipt.occurrenceId,
       );
-      final snapshot = await _chatClient(
+      final snapshot = await chatClient(
         replacement.connection,
       ).snapshot(product.session.id.value);
       expect(snapshot.entries, hasLength(1));
@@ -568,7 +494,7 @@ void main() {
   test(
     'backend-only prepared Chat enforces default 40 then global 80 on the same durable Session',
     () async {
-      final source = await _source();
+      final source = await createChatRepository();
       final global = await Directory.systemTemp.createTemp(
         'chat-global-settings-',
       );
@@ -586,7 +512,7 @@ void main() {
       for (final limit in [40, 80]) {
         final runtime = await startPrepared(roots: roots);
         final backend = runtime.plugins.backends.singleWhere(
-          (backend) => backend.installation.metadata.id.value == _chatPluginId,
+          (backend) => backend.installation.metadata.id.value == chatPluginId,
         );
         final settings = await runtime.plugins.settingsForCatalog(
           runtime.plugins.catalog!,
@@ -594,17 +520,17 @@ void main() {
         expect(settings.valuesForInstallation(backend.installation), {
           chatMaxModelInvocationsSettingId: limit,
         });
-        final chat = _chatClient(backend.connection!);
+        final chat = chatClient(backend.connection!);
         if (sessionId == null) {
-          sessionId = (await _createSession(runtime, source)).session.id;
-          await chat.configureSession(sessionId.value, _instructions);
+          sessionId = (await createChatSession(runtime, source)).session.id;
+          await chat.configureSession(sessionId.value, chatInstructions);
           await chat.setDraftRequest(sessionId.value, _draftRequest);
           coreRows = _inspect(source, _coreRows);
         } else {
           await runtime.lifecycle.openProject(
             sourceLocation: source.uri,
             provider: runtime.lifecycle.resolveProjectProvider(
-              _projectProviderId,
+              localDirectoryProviderId,
             ),
           );
           expect(runtime.store.session(sessionId)!.id, sessionId);
@@ -617,8 +543,8 @@ void main() {
         );
         final model = _LoopModel();
         final tool = _LoopTool();
-        final policy = _LoopPolicy();
-        final run = await _createRun(
+        final policy = CountingToolPolicy();
+        final run = await createChatRun(
           runtime,
           sessionId,
           'global-limit-$limit',
@@ -662,13 +588,13 @@ void main() {
           // A fresh Run gets all 80 slots, including a final non-tool answer.
           final completingModel = _LoopModel(completeAt: limit);
           final completingTool = _LoopTool();
-          final completing = await _createRun(
+          final completing = await createChatRun(
             runtime,
             sessionId,
             'global-limit-final-answer',
             completingModel,
             toolCatalog: _loopCatalog(completingTool),
-            policy: _LoopPolicy(),
+            policy: CountingToolPolicy(),
           );
           await completing.start();
           expect(completing.run.state, RunState.completed);
@@ -681,7 +607,7 @@ void main() {
           await completing.close();
         }
         retained = _snapshot(await chat.snapshot(sessionId.value));
-        expect(retained['instructions'], _instructions);
+        expect(retained['instructions'], chatInstructions);
         expect(retained['draftRequest'], _draftRequest);
         expect(_inspect(source, _coreRows), coreRows);
         _inspect(source, _expectSchema);
@@ -716,22 +642,22 @@ void main() {
   test(
     'backend-only prepared Chat keeps its startup budget across approval waits',
     () async {
-      final source = await _source();
+      final source = await createChatRepository();
       final overrides = <SettingId, Object?>{};
       final runtime = await startPrepared(globalOverrides: overrides);
-      final session = (await _createSession(runtime, source)).session;
+      final session = (await createChatSession(runtime, source)).session;
       final backend = runtime.plugins.backends.singleWhere(
-        (backend) => backend.installation.metadata.id.value == _chatPluginId,
+        (backend) => backend.installation.metadata.id.value == chatPluginId,
       );
       final settings = await runtime.plugins.settingsForCatalog(
         runtime.plugins.catalog!,
       );
-      final chat = _chatClient(backend.connection!);
+      final chat = chatClient(backend.connection!);
       await chat.appendUserMessage(session.id.value, 'Loop through approvals.');
       final model = _LoopModel();
       final tool = _LoopTool();
-      final policy = _LoopPolicy(askAt: {1, 39});
-      final run = await _createRun(
+      final policy = CountingToolPolicy(askAt: {1, 39});
+      final run = await createChatRun(
         runtime,
         session.id,
         'global-limit-approval',
@@ -756,11 +682,11 @@ void main() {
         )[chatMaxModelInvocationsSettingId] = 80,
         throwsUnsupportedError,
       );
-      await _approve(run);
+      await approve(run);
       expect(run.run.state, RunState.waiting);
       expect(model.calls, 39);
       expect(tool.calls, 38);
-      await _approve(run);
+      await approve(run);
       expect(run.run.state, RunState.failed);
       expect(model.calls, 40);
       expect(tool.calls, 39);
@@ -797,15 +723,15 @@ void main() {
           'The first read succeeded, but the investigation is unfinished.';
       const secondNarration = 'I will check the updated baseline.';
       const finalAnswer = 'The continued investigation is complete.';
-      final source = await _source();
+      final source = await createChatRepository();
       final original = await startPrepared();
-      final product = await _createSession(original, source);
+      final product = await createChatSession(original, source);
       final sessionId = product.session.id;
-      final chat = _chatClient(
+      final chat = chatClient(
         original.plugins.backends
             .singleWhere(
               (backend) =>
-                  backend.installation.metadata.id.value == _chatPluginId,
+                  backend.installation.metadata.id.value == chatPluginId,
             )
             .connection!,
       );
@@ -817,30 +743,30 @@ void main() {
         ),
       );
       final file = File('${worktree.path}/baseline.txt');
-      final tool = _RecordingReadTool(file);
-      final policy = _LoopPolicy();
+      final tool = RecordingReadTool(file);
+      final policy = CountingToolPolicy();
       final firstModel = _RecordingModel([
         _readTurn('first', firstNarration),
         [ModelTextOutput(partial)],
       ], failLast: true);
       // Deliberately reverse lexical Run order: canonical occurrences own order.
-      final first = await _createRun(
+      final first = await createChatRun(
         original,
         sessionId,
         'z-first-failed',
         firstModel,
-        toolCatalog: _readCatalog(tool),
+        toolCatalog: readCatalog(tool),
         policy: policy,
       );
       await first.start();
       expect(first.run.state, RunState.failed);
       expect(firstModel.requests, hasLength(2));
       final firstInput = await chat.snapshot(sessionId.value);
-      _expectHistory(firstInput, [
+      expectChatHistory(firstInput, [
         ('user', firstPrompt),
       ], instructions: instructions);
       expect(firstInput.entries.single.runId, first.run.id.value);
-      _expectModelInput(firstModel.requests.first, firstInput);
+      expectChatModelInput(firstModel.requests.first, firstInput);
       _expectReadContinuation(
         firstModel.requests.last,
         firstInput,
@@ -875,12 +801,12 @@ void main() {
           ModelTextOutput('is complete.'),
         ],
       ]);
-      final second = await _createRun(
+      final second = await createChatRun(
         original,
         sessionId,
         'a-second-completed',
         secondModel,
-        toolCatalog: _readCatalog(tool),
+        toolCatalog: readCatalog(tool),
         policy: policy,
       );
       await second.start();
@@ -893,7 +819,7 @@ void main() {
         expectedToolContent: 'baseline.txt:\nDurable Chat fixture.\n',
       );
       final histories = {first.run.id.value: firstHistory};
-      _expectModelInput(
+      expectChatModelInput(
         secondModel.requests.first,
         secondInput,
         histories: histories,
@@ -913,7 +839,7 @@ void main() {
       expect(secondActivity.models, hasLength(2));
       expect(secondActivity.tools, hasLength(1));
       final saved = await chat.snapshot(sessionId.value);
-      _expectHistory(saved, [
+      expectChatHistory(saved, [
         ('user', firstPrompt),
         ('user', secondPrompt),
         ('assistant', finalAnswer),
@@ -942,7 +868,7 @@ void main() {
       const agentId = 'dev.adele.plugin.agent-configuration';
       final agents = Directory('${installations.path}/agent-configuration');
       await publishStockPluginInstallation(
-        repositoryRoot: Directory.current.parent,
+        repositoryRoot: prepared.repository,
         installationDirectory: agents,
         pluginId: agentId,
         displayName: 'Agent Configuration',
@@ -953,13 +879,15 @@ void main() {
       final reopened = await startPrepared(expectedFailedBackend: agentId);
       await reopened.lifecycle.openProject(
         sourceLocation: source.uri,
-        provider: reopened.lifecycle.resolveProjectProvider(_projectProviderId),
+        provider: reopened.lifecycle.resolveProjectProvider(
+          localDirectoryProviderId,
+        ),
       );
-      final restoredChat = _chatClient(
+      final restoredChat = chatClient(
         reopened.plugins.backends
             .singleWhere(
               (backend) =>
-                  backend.installation.metadata.id.value == _chatPluginId,
+                  backend.installation.metadata.id.value == chatPluginId,
             )
             .connection!,
       );
@@ -986,13 +914,13 @@ void main() {
       final thirdModel = _RecordingModel([
         [ModelTextOutput('Both earlier attempts are accounted for.')],
       ]);
-      final reopenedTool = _RecordingReadTool(file);
-      final third = await _createRun(
+      final reopenedTool = RecordingReadTool(file);
+      final third = await createChatRun(
         reopened,
         sessionId,
         'third-after-reopen',
         thirdModel,
-        toolCatalog: _readCatalog(reopenedTool),
+        toolCatalog: readCatalog(reopenedTool),
       );
       await third.start();
       expect(third.run.state, RunState.completed);
@@ -1005,7 +933,7 @@ void main() {
         expectedToolContent: 'baseline.txt:\nContinuation read content.\n',
         canonicalEntryId: 'entry-2',
       );
-      _expectModelInput(
+      expectChatModelInput(
         request,
         thirdInput,
         histories: {...histories, second.run.id.value: secondHistory},
@@ -1022,7 +950,7 @@ void main() {
       expect(reopenedTool.runIds, isEmpty);
       expect(policy.calls, 2);
       final finalSnapshot = await restoredChat.snapshot(sessionId.value);
-      _expectHistory(finalSnapshot, [
+      expectChatHistory(finalSnapshot, [
         ('user', firstPrompt),
         ('user', secondPrompt),
         ('assistant', finalAnswer),
@@ -1064,15 +992,15 @@ void main() {
         const partial =
             'The first read succeeded; further investigation is pending.';
         const answer = 'The earlier observations remain incomplete.';
-        final source = await _source();
+        final source = await createChatRepository();
         final original = await startPrepared();
-        final product = await _createSession(original, source);
+        final product = await createChatSession(original, source);
         final sessionId = product.session.id;
-        final chat = _chatClient(
+        final chat = chatClient(
           original.plugins.backends
               .singleWhere(
                 (backend) =>
-                    backend.installation.metadata.id.value == _chatPluginId,
+                    backend.installation.metadata.id.value == chatPluginId,
               )
               .connection!,
         );
@@ -1086,8 +1014,8 @@ void main() {
           ),
         );
         final file = File('${worktree.path}/baseline.txt');
-        final tool = _RecordingReadTool(file);
-        final policy = _LoopPolicy(askAt: {2});
+        final tool = RecordingReadTool(file);
+        final policy = CountingToolPolicy(askAt: {2});
         final entered = Completer<void>();
         final release = Completer<void>();
         final firstModel = _RecordingModel(
@@ -1099,12 +1027,12 @@ void main() {
                   await release.future;
                 },
         );
-        final first = await _createRun(
+        final first = await createChatRun(
           original,
           sessionId,
           'z-interrupted',
           firstModel,
-          toolCatalog: _readCatalog(tool),
+          toolCatalog: readCatalog(tool),
           policy: policy,
         );
         addTearDown(() {
@@ -1126,7 +1054,7 @@ void main() {
         expect(tool.runIds, [first.run.id.value]);
         expect(policy.calls, waiting ? 2 : 1);
         final saved = await chat.snapshot(sessionId.value);
-        _expectHistory(saved, [
+        expectChatHistory(saved, [
           ('user', firstPrompt),
         ], instructions: instructions);
         expect(saved.entries.single.runId, first.run.id.value);
@@ -1178,7 +1106,7 @@ void main() {
         final project = await reopened.lifecycle.openProject(
           sourceLocation: source.uri,
           provider: reopened.lifecycle.resolveProjectProvider(
-            _projectProviderId,
+            localDirectoryProviderId,
           ),
         );
         expect(project.id, product.project.id);
@@ -1236,11 +1164,11 @@ void main() {
         expect(controller.isAdvancing, isFalse);
         expect(controller.pendingApproval, isNull);
         expect(controller.stateForRun(first.run.id), isNull);
-        final restoredChat = _chatClient(
+        final restoredChat = chatClient(
           reopened.plugins.backends
               .singleWhere(
                 (backend) =>
-                    backend.installation.metadata.id.value == _chatPluginId,
+                    backend.installation.metadata.id.value == chatPluginId,
               )
               .connection!,
         );
@@ -1259,14 +1187,14 @@ void main() {
         final nextModel = _RecordingModel([
           [ModelTextOutput(answer)],
         ]);
-        final nextTool = _RecordingReadTool(file);
-        final nextPolicy = _LoopPolicy();
-        final next = await _createRun(
+        final nextTool = RecordingReadTool(file);
+        final nextPolicy = CountingToolPolicy();
+        final next = await createChatRun(
           reopened,
           sessionId,
           'a-after-restart',
           nextModel,
-          toolCatalog: _readCatalog(nextTool),
+          toolCatalog: readCatalog(nextTool),
           policy: nextPolicy,
         );
         expect(next.run.state, RunState.created);
@@ -1294,7 +1222,7 @@ void main() {
           recovered.activity,
           expectedText: [narration, partial],
         );
-        _expectModelInput(
+        expectChatModelInput(
           request,
           nextInput,
           histories: {first.run.id.value: history},
@@ -1310,7 +1238,7 @@ void main() {
           next.run.id,
         ]);
         final completed = await restoredChat.snapshot(sessionId.value);
-        _expectHistory(completed, [
+        expectChatHistory(completed, [
           ('user', firstPrompt),
           ('user', nextPrompt),
           ('assistant', answer),
@@ -1331,333 +1259,17 @@ void main() {
   }
 
   test(
-    'installed OpenAI retries continuation EOF without replaying approved tool work',
-    () async {
-      const openAiPluginId = 'dev.adele.openai';
-      const prompt = 'Read baseline.txt once after approval, then answer.';
-      const answer = 'The already completed read was not repeated.';
-      const bound = Duration(seconds: 15);
-      await compileAotSnapshot(
-        dartExecutable: _dartExecutable(),
-        workingDirectory: Directory.current.parent,
-        entrypoint:
-            'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
-        artifact: File('${artifacts.path}/$openAiPluginId.aot'),
-        stage: 'durable-chat-openai-retry',
-      );
-      final source = await _source();
-      final backends = await start(MonotonicProductIdSource(seed: 'retry'));
-      final observer = _HistoryReadObservingAdapter();
-      final chatBackend = await backends.activate(
-        _chatPluginId,
-        maxModelInvocations: 2,
-        adapters: RemoteExtensionAdapterRegistry([observer]),
-      );
-      final runtime = backends.runtime;
-      final product = await _createSession(runtime, source);
-      final sessionId = product.session.id;
-      final chat = _chatClient(chatBackend.connection);
-      await chat.configureSession(sessionId.value, prompt);
-      await chat.appendUserMessage(
-        sessionId.value,
-        'Remember the prior answer.',
-      );
-      final seed = await _createRun(
-        runtime,
-        sessionId,
-        'before-retry',
-        _Model(await chat.snapshot(sessionId.value), 'Prior answer.'),
-      );
-      await seed.start().timeout(bound);
-      expect(seed.run.state, RunState.completed);
-      await seed.close();
-      await chat.appendUserMessage(sessionId.value, prompt);
-
-      var captures = 0;
-      final contextSource = runtime.extensions.register(
-        point: inferenceContextSources,
-        id: ExtensionId('test.retry.context'),
-        value: InferenceContextSourceContribution(
-          failureMode: InferenceContextFailureMode.required,
-          snapshot: (context) async {
-            expect(context.session.id, sessionId);
-            expect(context.runId, RunId('retry-continuation'));
-            return [
-              InferenceInstructionMaterial(
-                key: 'capture',
-                text: 'Context capture ${++captures}.',
-              ),
-            ];
-          },
-        ),
-      );
-      addTearDown(contextSource.close);
-      final worktree = Directory.fromUri(
-        source.uri.resolve(
-          product.environment.providerState!['worktreeRelativePath']! as String,
-        ),
-      );
-      final tool = _RecordingReadTool(File('${worktree.path}/baseline.txt'));
-      final policy = _LoopPolicy(askAt: {1});
-      final outbound = <String>[];
-      final failures = <(Object, StackTrace)>[];
-      final retryArrived = Completer<void>();
-      final releaseRetry = Completer<void>();
-      late SessionOrchestrationRun run;
-      late List<ExecutionEventRecord> beforeRetry;
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final subscription = server.listen((request) async {
-        try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          expect(
-            request.headers.value(HttpHeaders.authorizationHeader),
-            'Bearer retry-fixture-access-token',
-          );
-          outbound.add(await utf8.decoder.bind(request).join());
-          final body = jsonDecode(outbound.last) as Map<String, Object?>;
-          expect(body['model'], 'gpt-6-astra');
-          final input = (body['input']! as List).cast<Map<String, Object?>>();
-          final history = input
-              .where(
-                (item) => jsonEncode(item).contains('Historical Run JSON:'),
-              )
-              .single;
-          expect(jsonEncode(history), contains(seed.run.id.value));
-          request.response.headers.contentType = ContentType(
-            'text',
-            'event-stream',
-            charset: 'utf-8',
-          );
-          void event(Map<String, Object?> value) =>
-              request.response.write('data: ${jsonEncode(value)}\n\n');
-          event({'type': 'response.created'});
-          if (outbound.length == 1) {
-            expect(body['instructions'], contains('Context capture 1.'));
-            expect(tool.runIds, isEmpty);
-            event({
-              'type': 'response.output_item.done',
-              'item': {
-                'type': 'function_call',
-                'id': 'read-item',
-                'call_id': 'read-call',
-                'name': 'read_fixture',
-                'arguments': jsonEncode({'path': 'baseline.txt'}),
-                'status': 'completed',
-              },
-            });
-          } else {
-            expect(outbound.length, lessThanOrEqualTo(3));
-            expect(body['instructions'], contains('Context capture 2.'));
-            expect(tool.runIds, [run.run.id.value]);
-            expect(policy.calls, 1);
-            expect(
-              input.where((item) => item['type'] == 'function_call_output'),
-              [
-                {
-                  'type': 'function_call_output',
-                  'call_id': 'read-call',
-                  'output': 'baseline.txt:\nDurable Chat fixture.\n',
-                },
-              ],
-            );
-            if (outbound.length == 2) {
-              // Valid HTTP/SSE, but EOF before semantic output or a terminal.
-              // The earlier tool outcome has already crossed the real Chat RPC.
-              beforeRetry = run.run.journal.records;
-              return;
-            }
-            expect(outbound[2], outbound[1]);
-            retryArrived.complete();
-            await releaseRetry.future;
-            event({
-              'type': 'response.output_item.done',
-              'item': {
-                'type': 'message',
-                'id': 'final-answer',
-                'role': 'assistant',
-                'status': 'completed',
-                'content': [
-                  {
-                    'type': 'output_text',
-                    'text': answer,
-                    'annotations': <Object?>[],
-                  },
-                ],
-              },
-            });
-          }
-          event({
-            'type': 'response.completed',
-            'response': {
-              'id': 'response-${outbound.length}',
-              'model': 'gpt-6-astra',
-            },
-          });
-        } on Object catch (error, stack) {
-          failures.add((error, stack));
-          if (!retryArrived.isCompleted) retryArrived.complete();
-        } finally {
-          await request.response.close();
-        }
-      });
-      addTearDown(() async {
-        await server.close(force: true);
-        await subscription.cancel();
-      });
-      final credentials = File('${source.path}/retry-credentials.json');
-      String encode(Object value) =>
-          base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
-      await credentials.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'instances': {
-            'retry-fixture': {
-              'revision': 1,
-              'credential': {
-                'idToken':
-                    '${encode({'alg': 'none'})}.${encode({
-                      'https://api.openai.com/auth': {'chatgpt_account_id': 'retry-account'},
-                    })}.',
-                'accessToken': 'retry-fixture-access-token',
-                'refreshToken': 'retry-fixture-refresh-never-used',
-                'accountId': 'retry-account',
-                'fedRamp': false,
-              },
-            },
-          },
-        }),
-      );
-      final origin = 'http://${server.address.address}:${server.port}';
-      await backends.activate(
-        openAiPluginId,
-        arguments: [
-          '--chatgpt-only',
-          jsonEncode({
-            'credentialFile': credentials.path,
-            'clientId': 'retry-fixture',
-            'instanceId': 'retry-fixture',
-            'issuer': origin,
-            'endpoint': '$origin/backend-api/codex/responses',
-          }),
-        ],
-      );
-      final model = ModelProviderCapabilityAdapter(
-        runtime.registry.resolve(
-          modelProviderCapability,
-          providerId: ProviderId('dev.adele.openai.chatgpt-experimental'),
-        ),
-        selectedModel: 'gpt-6-astra',
-      );
-      run = await _createRun(
-        runtime,
-        sessionId,
-        'retry-continuation',
-        model,
-        toolCatalog: _readCatalog(tool),
-        policy: policy,
-      );
-      addTearDown(() {
-        if (!releaseRetry.isCompleted) releaseRetry.complete();
-      });
-      await run.start().timeout(bound);
-      expect(run.run.state, RunState.waiting);
-      expect(tool.runIds, isEmpty);
-      expect(policy.calls, 1);
-      expect(captures, 1);
-      expect(outbound, hasLength(1));
-      final advancing = _approve(run);
-      final settled = expectLater(advancing, completes);
-      await retryArrived.future.timeout(bound);
-      if (failures.isNotEmpty) {
-        final (error, stack) = failures.first;
-        Error.throwWithStackTrace(error, stack);
-      }
-      expect(outbound, hasLength(3));
-      expect(run.run.state, RunState.running);
-      expect(run.run.journal.records, orderedEquals(beforeRetry));
-      final continuedInvocation = beforeRetry
-          .map((record) => record.event)
-          .whereType<ModelInvocationStarted>()
-          .last
-          .invocationId;
-      expect(model.invocationCount, 2);
-      expect(captures, 2);
-      expect(observer.hosts, hasLength(2));
-      expect(observer.hosts.last.historyReads, [seed.run.id]);
-      expect(runtime.store.runRecord(run.run.id), isNull);
-      final waiting = await chat.snapshot(sessionId.value);
-      expect(waiting.entries.map((entry) => entry.runId), [
-        seed.run.id.value,
-        null,
-        run.run.id.value,
-      ]);
-      releaseRetry.complete();
-      await settled.timeout(bound);
-
-      expect(run.run.state, RunState.completed);
-      expect(run.run.failure, isNull);
-      expect(run.run.interruptions, isEmpty);
-      expect(model.invocationCount, 2);
-      expect(captures, 2);
-      expect(observer.hosts, hasLength(2));
-      expect(observer.hosts.last.historyReads, [seed.run.id]);
-      expect(tool.runIds, [run.run.id.value]);
-      expect(policy.calls, 1);
-      expect(outbound, hasLength(3));
-      expect(failures, isEmpty);
-      final events = run.run.journal.records.map((record) => record.event);
-      expect(events.whereType<RunStarted>(), hasLength(1));
-      expect(events.whereType<RunCompleted>(), hasLength(1));
-      expect(events.whereType<RunFailed>(), isEmpty);
-      expect(events.whereType<ModelInvocationStarted>(), hasLength(2));
-      expect(events.whereType<ModelInvocationSettled>(), hasLength(2));
-      expect(events.whereType<ModelInvocationFailed>(), isEmpty);
-      expect(events.whereType<ToolInvocationPrepared>(), hasLength(1));
-      expect(events.whereType<ToolPolicyEvaluated>(), hasLength(1));
-      expect(events.whereType<RunInterrupted>(), hasLength(1));
-      expect(events.whereType<RunInterruptionResolved>(), hasLength(1));
-      expect(events.whereType<ToolExecutionStarted>(), hasLength(1));
-      expect(events.whereType<ToolExecutionCompleted>(), hasLength(1));
-      expect(events.whereType<ToolInvocationCompleted>(), isEmpty);
-      final activity = runtime.lifecycle.runActivity(run.run.id)!;
-      expect(activity.models.map((model) => model.id).toSet(), hasLength(2));
-      expect(activity.models.last.id, continuedInvocation);
-      expect(activity.tools.single.providerCallId, 'read-call');
-      expect(
-        activity.tools.single.outcome!.disposition,
-        ToolOutcomeDisposition.success,
-      );
-      expect(
-        runtime.store.runsForSession(sessionId).map((record) => record.id),
-        unorderedEquals([seed.run.id, run.run.id]),
-      );
-      final completed = await chat.snapshot(sessionId.value);
-      _expectHistory(completed, [
-        ('user', 'Remember the prior answer.'),
-        ('assistant', 'Prior answer.'),
-        ('user', prompt),
-        ('assistant', answer),
-      ], instructions: prompt);
-      expect(
-        completed.entries.take(3).map((entry) => (entry.id, entry.runId)),
-        waiting.entries.map((entry) => (entry.id, entry.runId)),
-      );
-    },
-  );
-
-  test(
     'installed Chat fails aggregate transport overflow without dropping history',
     () async {
-      final source = await _source();
+      final source = await createChatRepository();
       final runtime = await startPrepared();
-      final product = await _createSession(runtime, source);
+      final product = await createChatSession(runtime, source);
       final sessionId = product.session.id;
-      final chat = _chatClient(
+      final chat = chatClient(
         runtime.plugins.backends
             .singleWhere(
               (backend) =>
-                  backend.installation.metadata.id.value == _chatPluginId,
+                  backend.installation.metadata.id.value == chatPluginId,
             )
             .connection!,
       );
@@ -1669,7 +1281,7 @@ void main() {
         final model = _RecordingModel([
           [ModelTextOutput(partial)],
         ], failLast: true);
-        final run = await _createRun(
+        final run = await createChatRun(
           runtime,
           sessionId,
           'large-history-$index',
@@ -1701,7 +1313,7 @@ void main() {
       final model = _RecordingModel([
         [ModelTextOutput('Must not be invoked with discarded history.')],
       ]);
-      final overflow = await _createRun(
+      final overflow = await createChatRun(
         runtime,
         sessionId,
         'aggregate-overflow',
@@ -1732,20 +1344,20 @@ void main() {
   test(
     'durable Chat history and draft survive generation replacement and restart, then submit once',
     () async {
-      final source = await _source();
-      final original = await start(
+      final source = await createChatRepository();
+      final original = await prepared.start(
         MonotonicProductIdSource(seed: 'durable-chat'),
       );
-      final generationA = await original.activate(_chatPluginId);
+      final generationA = await original.activate(chatPluginId);
       final runtime = original.runtime;
-      final product = await _createSession(runtime, source);
+      final product = await createChatSession(runtime, source);
       final session = product.session;
       final authority = runtime.store.requireSessionAuthority(session.id);
       expect(authority.sessionId, session.id);
       expect(authority.taskId, product.task.id);
       expect(authority.environmentId, product.environment.id);
       final coreBefore = _inspect(source, _coreRows);
-      final chatA = _chatClient(generationA.connection);
+      final chatA = chatClient(generationA.connection);
       final initial = await chatA.snapshot(session.id.value);
       expect(initial.entries, isEmpty);
       expect(initial.draftRequest, '');
@@ -1757,23 +1369,23 @@ void main() {
           'draft_request': '',
         },
       ]);
-      await chatA.configureSession(session.id.value, _instructions);
+      await chatA.configureSession(session.id.value, chatInstructions);
       final firstUser = await chatA.appendUserMessage(
         session.id.value,
         'First durable question.',
       );
       final firstInput = await chatA.snapshot(session.id.value);
-      final firstRun = await _createRun(
+      final firstRun = await createChatRun(
         runtime,
         session.id,
         'first-run',
-        _Model(firstInput, 'First durable answer.'),
+        DeterministicChatModel(firstInput, 'First durable answer.'),
       );
       await firstRun.start();
       expect(firstRun.run.state, RunState.completed);
       expect(firstRun.run.journal.records.last.event, isA<RunCompleted>());
       final first = await chatA.snapshot(session.id.value);
-      _expectHistory(first, [
+      expectChatHistory(first, [
         ('user', 'First durable question.'),
         ('assistant', 'First durable answer.'),
       ]);
@@ -1794,7 +1406,7 @@ void main() {
       expect(firstRows['sessions'], [
         {
           'session_id': session.id.value,
-          'instructions': _instructions,
+          'instructions': chatInstructions,
           'next_entry': 2,
           'draft_request': _draftRequest,
         },
@@ -1824,8 +1436,8 @@ void main() {
       );
       expect(_inspect(source, _chatRows), firstRows);
 
-      final generationB = await original.activate(_chatPluginId);
-      final chatB = _chatClient(generationB.connection);
+      final generationB = await original.activate(chatPluginId);
+      final chatB = chatClient(generationB.connection);
       expect(generationB.connection, isNot(same(generationA.connection)));
       final replacement = runtime.lifecycle.resolveSessionStrategy(session.id);
       expect(replacement.binding, isNot(same(retained.binding)));
@@ -1843,11 +1455,11 @@ void main() {
         session.id.value,
         'Second durable question.',
       );
-      final secondRun = await _createRun(
+      final secondRun = await createChatRun(
         runtime,
         session.id,
         'second-run',
-        _Model(
+        DeterministicChatModel(
           await chatB.snapshot(session.id.value),
           'Second durable answer.',
           histories: {
@@ -1862,7 +1474,7 @@ void main() {
       expect(secondRun.run.state, RunState.completed);
       final saved = await chatB.snapshot(session.id.value);
       expect(saved.draftRequest, _draftRequest);
-      _expectHistory(saved, [
+      expectChatHistory(saved, [
         ('user', 'First durable question.'),
         ('assistant', 'First durable answer.'),
         ('user', 'Second durable question.'),
@@ -1880,7 +1492,7 @@ void main() {
       );
       expect(_inspect(source, _coreRows), coreBefore);
       final savedRows = _inspect(source, _chatRows);
-      final inventory = await _git(source, ['worktree', 'list', '--porcelain']);
+      final inventory = await git(source, ['worktree', 'list', '--porcelain']);
       final worktree = Directory.fromUri(
         source.uri.resolve(
           product.environment.providerState!['worktreeRelativePath']! as String,
@@ -1896,7 +1508,7 @@ void main() {
       expect(_inspect(source, _chatRows), savedRows);
 
       final ids = _NoAllocationIds();
-      final fresh = await start(ids);
+      final fresh = await prepared.start(ids);
       final reopenedRuntime = fresh.runtime;
       expect(reopenedRuntime.store, isNot(same(runtime.store)));
       expect(fresh.host, isNot(same(original.host)));
@@ -1909,7 +1521,7 @@ void main() {
       final reopened = await reopenedRuntime.lifecycle.openProject(
         sourceLocation: source.uri,
         provider: reopenedRuntime.lifecycle.resolveProjectProvider(
-          _projectProviderId,
+          localDirectoryProviderId,
         ),
       );
       expect(reopened.id, product.project.id);
@@ -1923,7 +1535,7 @@ void main() {
       expect(environment.id, product.environment.id);
       expect(environment.taskId, task.id);
       expect(environment.role, EnvironmentRole.primary);
-      expect(environment.providerId, _gitProviderId);
+      expect(environment.providerId, gitProviderId);
       expect(environment.providerState, product.environment.providerState);
       final restoredSession = reopenedRuntime.store.session(session.id)!;
       expect(restoredSession, isNot(same(session)));
@@ -1963,14 +1575,11 @@ void main() {
       // Core loading must not initialize, adopt, reset, or migrate absent Chat.
       expect(_inspect(source, _coreRows), coreBefore);
       expect(_inspect(source, _chatRows), savedRows);
-      expect(
-        await _git(source, ['worktree', 'list', '--porcelain']),
-        inventory,
-      );
+      expect(await git(source, ['worktree', 'list', '--porcelain']), inventory);
       expect(await File('${worktree.path}/.git').readAsBytes(), marker);
 
-      final reactivated = await fresh.activate(_chatPluginId);
-      final chat = _chatClient(reactivated.connection);
+      final reactivated = await fresh.activate(chatPluginId);
+      final chat = chatClient(reactivated.connection);
       expect(reactivated.connection, isNot(same(generationB.connection)));
       expect(
         _snapshot(await chat.snapshot(session.id.value)),
@@ -1991,7 +1600,7 @@ void main() {
       expect(nextUser.runId, isNull);
       final submitted = await chat.snapshot(session.id.value);
       expect(submitted.draftRequest, '');
-      _expectHistory(submitted, [
+      expectChatHistory(submitted, [
         ('user', 'First durable question.'),
         ('assistant', 'First durable answer.'),
         ('user', 'Second durable question.'),
@@ -2002,7 +1611,7 @@ void main() {
       expect(submittedRows['sessions'], [
         {
           'session_id': session.id.value,
-          'instructions': _instructions,
+          'instructions': chatInstructions,
           'next_entry': 5,
           'draft_request': '',
         },
@@ -2022,7 +1631,7 @@ void main() {
         _snapshot(submitted),
       );
       expect(_inspect(source, _chatRows), submittedRows);
-      final continuedModel = _Model(
+      final continuedModel = DeterministicChatModel(
         submitted,
         'Answer after restart.',
         histories: {
@@ -2036,7 +1645,7 @@ void main() {
           ),
         },
       );
-      final continued = await _createRun(
+      final continued = await createChatRun(
         reopenedRuntime,
         session.id,
         'fresh-run',
@@ -2051,7 +1660,7 @@ void main() {
       expect(continuedModel.calls, 1);
       final finalSnapshot = await chat.snapshot(session.id.value);
       expect(finalSnapshot.draftRequest, '');
-      _expectHistory(finalSnapshot, [
+      expectChatHistory(finalSnapshot, [
         ('user', 'First durable question.'),
         ('assistant', 'First durable answer.'),
         ('user', 'Second durable question.'),
@@ -2084,16 +1693,16 @@ void main() {
       expect(fresh.host.isClosed, isTrue);
       expect(reactivated.connection.isClosed, isTrue);
       final thirdIds = _NoAllocationIds();
-      final third = await start(thirdIds);
+      final third = await prepared.start(thirdIds);
       await third.runtime.lifecycle.openProject(
         sourceLocation: source.uri,
         provider: third.runtime.lifecycle.resolveProjectProvider(
-          _projectProviderId,
+          localDirectoryProviderId,
         ),
       );
       expect(_inspect(source, _chatRows), finalRows);
-      final thirdGeneration = await third.activate(_chatPluginId);
-      final restored = await _chatClient(
+      final thirdGeneration = await third.activate(chatPluginId);
+      final restored = await chatClient(
         thirdGeneration.connection,
       ).snapshot(session.id.value);
       expect(_snapshot(restored), _snapshot(finalSnapshot));
@@ -2123,17 +1732,17 @@ void main() {
   test(
     'real SQLite rollback preserves Chat cache, rows, and IDs without mutating core identities or associations',
     () async {
-      final source = await _source();
-      final backends = await start(
+      final source = await createChatRepository();
+      final backends = await prepared.start(
         MonotonicProductIdSource(seed: 'chat-rollback'),
       );
-      final generation = await backends.activate(_chatPluginId);
+      final generation = await backends.activate(chatPluginId);
       final runtime = backends.runtime;
-      final product = await _createSession(runtime, source);
+      final product = await createChatSession(runtime, source);
       final sessionId = product.session.id;
       final coreBefore = _inspect(source, _coreRows);
-      final chat = _chatClient(generation.connection);
-      await chat.configureSession(sessionId.value, _instructions);
+      final chat = chatClient(generation.connection);
+      await chat.configureSession(sessionId.value, chatInstructions);
       await chat.appendUserMessage(sessionId.value, 'Retained before failure.');
       await chat.setDraftRequest(sessionId.value, _draftRequest);
       final before = await chat.snapshot(sessionId.value);
@@ -2141,7 +1750,7 @@ void main() {
       expect(rowsBefore['sessions'], [
         {
           'session_id': sessionId.value,
-          'instructions': _instructions,
+          'instructions': chatInstructions,
           'next_entry': 1,
           'draft_request': _draftRequest,
         },
@@ -2231,11 +1840,11 @@ void main() {
       expect(_inspect(source, _chatRows), rowsBefore);
       expect(_inspect(source, _coreRows), coreBefore);
 
-      final failed = await _createRun(
+      final failed = await createChatRun(
         runtime,
         sessionId,
         'assistant-persistence-fails',
-        _Model(before, 'Must not enter durable history.'),
+        DeterministicChatModel(before, 'Must not enter durable history.'),
       );
       // Association is its own acknowledged write at materialization; failure of
       // the later assistant INSERT must not erase this initiating occurrence.
@@ -2310,11 +1919,11 @@ void main() {
           DROP TRIGGER reject_chat_draft;
         '''),
       );
-      final retry = await _createRun(
+      final retry = await createChatRun(
         runtime,
         sessionId,
         'assistant-persistence-retry',
-        _Model(
+        DeterministicChatModel(
           associated,
           'Committed after retry.',
           histories: {
@@ -2334,7 +1943,7 @@ void main() {
       await retry.start();
       expect(retry.run.state, RunState.completed);
       final retried = await chat.snapshot(sessionId.value);
-      _expectHistory(retried, [
+      expectChatHistory(retried, [
         ('user', 'Retained before failure.'),
         ('assistant', 'Committed after retry.'),
       ]);
@@ -2357,7 +1966,7 @@ void main() {
       expect(accepted.content, _draftRequest);
       final recovered = await chat.snapshot(sessionId.value);
       expect(recovered.draftRequest, '');
-      _expectHistory(recovered, [
+      expectChatHistory(recovered, [
         ('user', 'Retained before failure.'),
         ('assistant', 'Committed after retry.'),
         ('user', _draftRequest),
@@ -2366,10 +1975,10 @@ void main() {
       expect(_inspect(source, _coreRows), coreBefore);
       final recoveredRows = _inspect(source, _chatRows);
       await generation.close();
-      final replacement = await backends.activate(_chatPluginId);
+      final replacement = await backends.activate(chatPluginId);
       expect(
         _snapshot(
-          await _chatClient(replacement.connection).snapshot(sessionId.value),
+          await chatClient(replacement.connection).snapshot(sessionId.value),
         ),
         _snapshot(recovered),
       );
@@ -2377,7 +1986,7 @@ void main() {
       expect(_inspect(source, _coreRows), coreBefore);
       await backends.close();
       final ids = _NoAllocationIds();
-      final fresh = await start(ids);
+      final fresh = await prepared.start(ids);
       expect(
         fresh.runtime.extensions.discover(orchestrationStrategyContributions),
         isEmpty,
@@ -2385,7 +1994,7 @@ void main() {
       await fresh.runtime.lifecycle.openProject(
         sourceLocation: source.uri,
         provider: fresh.runtime.lifecycle.resolveProjectProvider(
-          _projectProviderId,
+          localDirectoryProviderId,
         ),
       );
       final restoredRecord = fresh.runtime.store.runRecord(failed.run.id)!;
@@ -2454,246 +2063,6 @@ void main() {
   );
 }
 
-final class _RuntimeBackends {
-  _RuntimeBackends(this.runtime, this.host, this.artifacts);
-  final AdeleRuntime runtime;
-  final PluginBackendHost host;
-  final Directory artifacts;
-  final activations = <PluginBackendActivation>[];
-  Future<void>? _closing;
-
-  Future<PluginBackendActivation> activate(
-    String pluginId, {
-    AdeleBackendDispatcher Function(AdeleBackendDispatcher)? interceptStorage,
-    List<String> arguments = const [],
-    int maxModelInvocations = 8,
-    RemoteExtensionAdapterRegistry? adapters,
-  }) async {
-    final connection = await host.startPlugin(
-      pluginId: pluginId,
-      artifactUri: File('${artifacts.path}/$pluginId.aot').uri,
-      arguments: arguments,
-      settings: {
-        if (pluginId == _chatPluginId)
-          chatMaxModelInvocationsSettingId: maxModelInvocations,
-      },
-      createInfrastructureServices: (connection) {
-        final services = projectStorageServices(runtime.lifecycle, connection);
-        if (interceptStorage != null) {
-          services[projectStorageServiceId] = interceptStorage(
-            services[projectStorageServiceId]!,
-          );
-        }
-        return services;
-      },
-    );
-    final activation = await PluginBackendActivation.registerAdvertised(
-      connection: connection,
-      capabilities: runtime.registry,
-      extensions: runtime.extensions,
-      adapters: adapters ?? createRemoteExtensionAdapters(),
-    );
-    activations.add(activation);
-    expect(connection.isClosed, isFalse);
-    return activation;
-  }
-
-  Future<void> close() => _closing ??= _close();
-
-  Future<void> _close() async {
-    try {
-      for (final activation in activations.reversed) {
-        await activation.close();
-      }
-    } finally {
-      try {
-        await host.close();
-      } finally {
-        await runtime.close();
-      }
-    }
-  }
-}
-
-/// Observe history reads without replacing the real AOT strategy or host work.
-final class _HistoryReadObservingAdapter
-    implements RemoteExtensionAdapter<OrchestrationStrategyContribution> {
-  final hosts = <_HistoryReadObservingHost>[];
-
-  @override
-  ExtensionPoint<OrchestrationStrategyContribution> get point =>
-      orchestrationStrategyContributions;
-
-  @override
-  OrchestrationStrategyContribution createContribution(
-    RemoteExtensionContext remote,
-  ) {
-    final delegate = const RemoteOrchestrationStrategyAdapter()
-        .createContribution(remote);
-    return OrchestrationStrategyContribution(
-      strategyId: delegate.strategyId,
-      displayName: delegate.displayName,
-      feedbackTarget: delegate.feedbackTarget,
-      materialize: (context) {
-        final host = _HistoryReadObservingHost(context.host);
-        hosts.add(host);
-        return delegate.materialize(
-          OrchestrationStrategyHostContext(
-            session: context.session,
-            host: host,
-            expectedFeedback: context.expectedFeedback,
-          ),
-        );
-      },
-    );
-  }
-}
-
-final class _HistoryReadObservingHost implements OrchestrationExecutionHost {
-  _HistoryReadObservingHost(this.delegate);
-  final OrchestrationExecutionHost delegate;
-  final historyReads = <RunId>[];
-
-  @override
-  RunId get id => delegate.id;
-  @override
-  SessionId get sessionId => delegate.sessionId;
-  @override
-  RunState get state => delegate.state;
-  @override
-  void validateBinding() => delegate.validateBinding();
-  @override
-  void start() => delegate.start();
-  @override
-  void complete() => delegate.complete();
-  @override
-  void fail(Object error) => delegate.fail(error);
-  @override
-  Future<HistoricalRunEvidence> readHistoricalRun(RunId runId) {
-    historyReads.add(runId);
-    return delegate.readHistoricalRun(runId);
-  }
-
-  @override
-  Future<StrategyModelTurn> invokeModel(StrategyInferenceMaterial material) =>
-      delegate.invokeModel(material);
-  @override
-  Future<StrategyToolResult> processProposal({
-    required StrategyToolSnapshot tools,
-    required ProviderToolProposal proposal,
-  }) => delegate.processProposal(tools: tools, proposal: proposal);
-  @override
-  Future<SemanticToolOutcomeInput> resolveApproval(
-    ToolApprovalResolution resolution,
-  ) => delegate.resolveApproval(resolution);
-}
-
-Future<({Project project, Task task, Environment environment, Session session})>
-_createSession(AdeleRuntime runtime, Directory source) async {
-  final project = await runtime.lifecycle.openProject(
-    sourceLocation: source.uri,
-    provider: runtime.lifecycle.resolveProjectProvider(_projectProviderId),
-  );
-  final created = await runtime.lifecycle.createTask(
-    projectId: project.id,
-    title: 'Durable Chat Task',
-  );
-  final session = runtime.lifecycle.createSession(
-    taskId: created.task.id,
-    strategyId: chatStrategyId,
-  );
-  return (
-    project: project,
-    task: created.task,
-    environment: created.environment,
-    session: session,
-  );
-}
-
-ChatSessionServiceClient _chatClient(PluginBackendConnection connection) =>
-    ChatSessionServiceClient(
-      connection.channelFor(
-        connection.defaultConfigurationContext,
-        chatSessionServiceId,
-      ),
-    );
-
-Future<SessionOrchestrationRun> _createRun(
-  AdeleRuntime runtime,
-  SessionId sessionId,
-  String runId,
-  ModelPort model, {
-  ToolCatalog? toolCatalog,
-  ToolPolicy policy = const _NoTools(),
-}) async {
-  final run = await createSessionOrchestrationRun(
-    lifecycle: runtime.lifecycle,
-    sessionId: sessionId,
-    runId: RunId(runId),
-    contextComposer: runtime.contextComposer,
-    model: model,
-    toolCatalog: toolCatalog ?? ToolCatalog(),
-    policy: policy,
-  );
-  addTearDown(run.close);
-  return run;
-}
-
-/// Only the model is native. Chat sequencing, history, and storage cross AOT RPC.
-final class _Model implements ModelPort {
-  _Model(this.expected, this.answer, {this.histories = const {}});
-  final ChatSessionSnapshot expected;
-  final String answer;
-  final Map<String, String> histories;
-  int calls = 0;
-
-  @override
-  Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
-    expect(++calls, 1);
-    _expectModelInput(request, expected, histories: histories);
-    yield ModelOutputItemCompleted(
-      invocationId: request.invocationId,
-      item: ModelTextOutput(answer),
-    );
-    yield ModelInvocationSettledEvent(
-      invocationId: request.invocationId,
-      settlement: ModelSettlement.completed,
-      metadata: ModelTerminalMetadata(
-        effectiveModel: 'durable-chat-deterministic',
-      ),
-    );
-  }
-}
-
-void _expectModelInput(
-  SemanticModelRequest request,
-  ChatSessionSnapshot expected, {
-  Map<String, String> histories = const {},
-  int runLocalItems = 0,
-}) {
-  expect(request.instructions, contains(expected.instructions));
-  final messages = [
-    for (final entry in expected.entries) ...[
-      (entry.role, entry.content),
-      if (histories.containsKey(entry.runId))
-        ('assistant', histories[entry.runId]!),
-    ],
-  ];
-  expect(request.input, hasLength(messages.length + runLocalItems));
-  final prefix = request.input.take(messages.length).toList();
-  expect(prefix, everyElement(isA<SemanticMessageInput>()));
-  expect(
-    prefix.cast<SemanticMessageInput>().map(
-      (item) => (item.role.name, item.content),
-    ),
-    messages,
-  );
-  for (final item in prefix.cast<SemanticMessageInput>()) {
-    expect(item.providerItemId, isNull);
-    expect(item.providerNativeMetadata, isNull);
-  }
-}
-
 void _expectReadContinuation(
   SemanticModelRequest request,
   ChatSessionSnapshot expected,
@@ -2702,7 +2071,12 @@ void _expectReadContinuation(
   String toolContent, {
   Map<String, String> histories = const {},
 }) {
-  _expectModelInput(request, expected, histories: histories, runLocalItems: 4);
+  expectChatModelInput(
+    request,
+    expected,
+    histories: histories,
+    runLocalItems: 4,
+  );
   final current = request.input.skip(request.input.length - 4).toList();
   expect(current[0], isA<SemanticNativeInput>());
   final native = current[0] as SemanticNativeInput;
@@ -3226,73 +2600,6 @@ final class _RecordingModel implements ModelPort {
   }
 }
 
-ToolCatalog _readCatalog(_RecordingReadTool tool) => ToolCatalog()
-  ..register(
-    ToolRegistration(
-      definition: ToolDefinition(
-        id: ToolId('dev.adele.test.read-fixture'),
-        description: 'Read baseline.txt.',
-      ),
-      modelDefinition: ModelToolDefinition(
-        alias: 'read_fixture',
-        description: 'Read baseline.txt.',
-        argumentsSchema: const {'type': 'object'},
-      ),
-      executable: tool,
-    ),
-  );
-
-final class _RecordingReadTool implements ToolExecutable {
-  _RecordingReadTool(this.file);
-  final File file;
-  final runIds = <String>[];
-
-  @override
-  void validateBinding() {}
-
-  @override
-  CanonicalToolArguments validateAndNormalize(Map<String, Object?> arguments) {
-    expect(arguments, {'path': 'baseline.txt'});
-    return CanonicalToolArguments(arguments);
-  }
-
-  @override
-  Future<EffectDescription> describe(
-    CanonicalToolArguments arguments,
-    ToolExecutionContext context,
-  ) async => EffectDescription(
-    effects: const [ToolEffect.sourceRead],
-    targets: const [],
-    summary: 'Read baseline.txt.',
-  );
-
-  @override
-  Stream<ToolExecutionEvent> execute(
-    CanonicalToolArguments arguments,
-    ToolExecutionContext context,
-  ) async* {
-    expect(runIds, isNot(contains(context.runId.value)));
-    runIds.add(context.runId.value);
-    yield ToolExecutionProgress(ToolProgress(content: 'Reading baseline.txt.'));
-    yield ToolExecutionTerminal(
-      ToolOutcome(
-        disposition: ToolOutcomeDisposition.success,
-        effectCertainty: EffectCertainty.knownOccurred,
-        modelContent: 'baseline.txt:\n${await file.readAsString()}',
-        hostData: const {'private': 'host-secret'},
-      ),
-    );
-  }
-}
-
-final class _NoTools implements ToolPolicy {
-  const _NoTools();
-  @override
-  ToolPolicyDecision evaluate(ToolPolicyInput input) => throw StateError(
-    'This deterministic conversation must not invoke tools.',
-  );
-}
-
 final class _ReviewWaitingModel implements ModelPort {
   @override
   Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
@@ -3337,18 +2644,6 @@ final class _Ask implements ToolPolicy {
   const _Ask();
   @override
   ToolPolicyDecision evaluate(ToolPolicyInput input) => ToolPolicyDecision.ask;
-}
-
-Future<void> _approve(SessionOrchestrationRun run) {
-  final pending =
-      run.run.interruptions.values.single as ToolApprovalInterruption;
-  return run.resolveApproval(
-    ToolApprovalResolution(
-      interruptionId: pending.id,
-      toolInvocationId: pending.toolInvocationId,
-      approved: true,
-    ),
-  );
 }
 
 final class _LoopModel implements ModelPort {
@@ -3442,17 +2737,6 @@ final class _LoopTool implements ToolExecutable {
   }
 }
 
-final class _LoopPolicy implements ToolPolicy {
-  _LoopPolicy({this.askAt = const {}});
-  final Set<int> askAt;
-  int calls = 0;
-
-  @override
-  ToolPolicyDecision evaluate(ToolPolicyInput input) => askAt.contains(++calls)
-      ? ToolPolicyDecision.ask
-      : ToolPolicyDecision.allow;
-}
-
 Map<String, Object?> _snapshot(ChatSessionSnapshot snapshot) => {
   'instructions': snapshot.instructions,
   'draftRequest': snapshot.draftRequest,
@@ -3466,18 +2750,6 @@ Map<String, Object?> _snapshot(ChatSessionSnapshot snapshot) => {
       },
   ],
 };
-
-void _expectHistory(
-  ChatSessionSnapshot snapshot,
-  List<(String, String)> entries, {
-  String instructions = _instructions,
-}) {
-  expect(snapshot.instructions, instructions);
-  expect(snapshot.entries.map((entry) => (entry.role, entry.content)), entries);
-  expect(snapshot.entries.map((entry) => entry.id), [
-    for (var index = 0; index < entries.length; index++) 'entry-$index',
-  ]);
-}
 
 T _inspect<T>(Directory source, T Function(Database) read) {
   final database = sqlite3.open('${source.path}/.adele/data.db');
@@ -3538,8 +2810,8 @@ void _expectSchema(Database database) {
     _rows(database, 'SELECT * FROM adele_schema_versions ORDER BY owner_id'),
     [
       {'owner_id': 'dev.adele.execution', 'version': 1},
-      {'owner_id': _chatPluginId, 'version': 1},
-      {'owner_id': _gitPluginId, 'version': 1},
+      {'owner_id': chatPluginId, 'version': 1},
+      {'owner_id': gitPluginId, 'version': 1},
       {'owner_id': 'dev.adele.product', 'version': 1},
     ],
   );
@@ -3673,53 +2945,4 @@ final class _NoAllocationIds implements ProductIdSource, RunIdSource {
   SessionId nextSessionId() => _allocate();
   @override
   RunId nextRunId() => _allocate();
-}
-
-Future<Directory> _source() async {
-  final source = await Directory.systemTemp.createTemp(
-    'adele-durable-chat-project-',
-  );
-  addTearDown(() => source.delete(recursive: true));
-  await File(
-    '${source.path}/baseline.txt',
-  ).writeAsString('Durable Chat fixture.\n');
-  await _git(source, ['init', '--initial-branch=main']);
-  await _git(source, ['add', 'baseline.txt']);
-  await _git(source, ['commit', '-m', 'Fixture baseline']);
-  return source;
-}
-
-Future<String> _git(Directory directory, List<String> arguments) async {
-  final result = await Process.run('git', [
-    '-c',
-    'user.name=ADELE Test',
-    '-c',
-    'user.email=adele-test@example.invalid',
-    '-c',
-    'commit.gpgsign=false',
-    ...arguments,
-  ], workingDirectory: directory.path);
-  if (result.exitCode != 0) {
-    throw StateError('git ${arguments.join(' ')} failed: ${result.stderr}');
-  }
-  return result.stdout.toString();
-}
-
-String _dartExecutable() {
-  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null) {
-    final executable = File.fromUri(
-      Directory(flutterRoot).uri.resolve(
-        'bin/cache/dart-sdk/bin/${Platform.isWindows ? 'dart.exe' : 'dart'}',
-      ),
-    );
-    if (executable.existsSync()) return executable.path;
-  }
-  final executable = File(Platform.resolvedExecutable);
-  if (executable.parent.path.endsWith(
-    '${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin',
-  )) {
-    return executable.path;
-  }
-  throw StateError('Unable to locate the Dart SDK executable for AOT tests.');
 }
