@@ -1354,8 +1354,23 @@ exit "$CLIPPY_EXIT"
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
-      expect(plugin.where((path) => path.endsWith('/$browser')), [browserPath]);
-      expect(core.where((path) => path.endsWith('/$browser')), isEmpty);
+      const startupRecords = 'openai_record_startup_integration_test.dart';
+      const provider = 'openai_record_provider_integration_test.dart';
+      const openaiSuites = {startupRecords, provider, browser};
+      final openai = lookupTestTarget('openai_frontend');
+      for (final (files, expected) in [
+        (core, ['test/core/$startupRecords']),
+        (plugin, [browserPath]),
+        (
+          checkoutSuites(openai.path, openai.testDirectory),
+          ['test/desktop/$provider'],
+        ),
+      ]) {
+        expect(
+          files.where((path) => openaiSuites.contains(path.split('/').last)),
+          expected,
+        );
+      }
       const preset = 'model_preset_integration_test.dart';
       final model = lookupTestTarget('model_configuration_frontend');
       for (final (files, expected) in [
@@ -1373,10 +1388,6 @@ exit "$CLIPPY_EXIT"
           expected,
         );
       }
-      expect(
-        core,
-        contains('test/core/openai_record_startup_integration_test.dart'),
-      );
       expect(plugin, contains(stockPortable));
       expect(core, contains(independentPortable));
       expect(

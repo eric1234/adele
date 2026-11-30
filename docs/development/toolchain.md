@@ -633,10 +633,10 @@ OpenAI follows `plugins/openai/packages/{contract,backend,frontend}`:
 projection, bounds, and native-preservation tests belong to
 `openai_model_provider_backend`. Contract identity tests and Backend tests have
 workspace membership and maintained analysis/test discovery in `tools/adele.dart`.
-`openai_frontend` is a Flutter analysis target whose EVC compilation and product
-integration belong to app build-time/test tooling. The regression scope uses real
-prepared artifacts with local fake Responses for mixed
-reasoning/tool approvals. That scope
+`openai_frontend` is a Flutter analysis and test target. Its [local suites](../../plugins/openai/packages/frontend/README.md#validation-scope)
+use app-side test tooling for prepared activity presentation and host-backed
+configured-provider behavior. Normal Chat integration separately uses real
+prepared artifacts with local fake Responses for mixed reasoning/tool approvals. That scope
 does not establish live-provider summary support or broader SDK/platform
 compatibility. Generated safe-presentation transport, generic adapter mapping, and
 safe Chat activity without rich activity frontend activation are separate regression boundaries.

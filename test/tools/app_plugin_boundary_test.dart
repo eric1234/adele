@@ -165,10 +165,21 @@ Future<void> main() async {
     }
   });
 
-  test(
-    'Model Preset frontend uses only its public presentation dependencies',
-    () {
-      final root = Directory('plugins/model_configuration/packages/frontend');
+  for (final (label, plugin, allowedPackages) in [
+    (
+      'Model Preset',
+      'model_configuration',
+      {
+        'adele_model_provider',
+        'adele_ui',
+        'flutter',
+        'model_configuration_contract',
+      },
+    ),
+    ('OpenAI', 'openai', {'adele_ui', 'flutter'}),
+  ]) {
+    test('$label frontend uses only its public presentation dependencies', () {
+      final root = Directory('plugins/$plugin/packages/frontend');
       final manifest =
           loadYaml(
                 File.fromUri(
@@ -176,12 +187,6 @@ Future<void> main() async {
                 ).readAsStringSync(),
               )
               as YamlMap;
-      const allowedPackages = {
-        'adele_model_provider',
-        'adele_ui',
-        'flutter',
-        'model_configuration_contract',
-      };
       expect(
         (manifest['dependencies'] as YamlMap).keys,
         unorderedEquals(allowedPackages),
@@ -210,43 +215,32 @@ Future<void> main() async {
           .where((file) => file.path.endsWith('.dart'));
       expect(files, isNotEmpty);
       for (final file in files) {
-        final unit = parseString(content: file.readAsStringSync()).unit;
-        for (final directive
-            in unit.directives.whereType<UriBasedDirective>()) {
-          for (final literal in [
-            directive.uri,
-            if (directive is NamespaceDirective)
-              ...directive.configurations.map(
-                (configuration) => configuration.uri,
-              ),
-          ]) {
-            final uri = Uri.parse(literal.stringValue!);
-            final allowed = switch (uri.scheme) {
-              'package' when uri.pathSegments.first == 'adele_model_provider' =>
-                uri.path == 'adele_model_provider/adele_model_catalog.dart',
-              'package' =>
-                allowedPackages.contains(uri.pathSegments.first) ||
-                    uri.pathSegments.first == manifest['name'],
-              'dart' => {
-                'core',
-                'async',
-                'collection',
-                'math',
-              }.contains(uri.path),
-              '' =>
-                file.uri.resolveUri(uri).isAbsolute &&
-                    file.uri
-                        .resolveUri(uri)
-                        .toString()
-                        .startsWith(lib.uri.toString()),
-              _ => false,
-            };
-            expect(allowed, isTrue, reason: '${file.path}: $uri');
-          }
+        for (final uri in _directiveUris(file)) {
+          final allowed = switch (uri.scheme) {
+            'package' when uri.pathSegments.first == 'adele_model_provider' =>
+              allowedPackages.contains('adele_model_provider') &&
+                  uri.path == 'adele_model_provider/adele_model_catalog.dart',
+            'package' =>
+              allowedPackages.contains(uri.pathSegments.first) ||
+                  uri.pathSegments.first == manifest['name'],
+            'dart' => {
+              'core',
+              'async',
+              'collection',
+              'math',
+            }.contains(uri.path),
+            '' =>
+              file.uri
+                  .resolveUri(uri)
+                  .toString()
+                  .startsWith(lib.uri.toString()),
+            _ => false,
+          };
+          expect(allowed, isTrue, reason: '${file.path}: $uri');
         }
       }
-    },
-  );
+    });
+  }
 
   test(
     'plugin production code cannot access the internal credential store',

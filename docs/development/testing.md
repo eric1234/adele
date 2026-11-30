@@ -311,7 +311,9 @@ build hook uses the CodeForge loader.
 `chat_strategy_frontend`, `filesystem_tools_frontend`, `command_tools_frontend`,
 `openai_frontend`, `source_editor_frontend`, and `diff_viewer_frontend` run
 single-plugin interpreted frontend suites with development-only host dependencies
-and shared app-side compiler support.
+and shared app-side compiler support. `openai_frontend` also runs the
+[configured-provider checks](#configured-openai-provider-checks): the Flutter
+host is test infrastructure for backend behavior, not part of the provider.
 
 Single-plugin Apply Patch and Run Command rich/compact Inspection semantics live
 in the [Filesystem frontend suite](../../plugins/filesystem_tools/packages/frontend/test/filesystem_tools_frontend_eval_test.dart)
@@ -583,9 +585,8 @@ protected associations through the real coordinator with a deterministic adapter
 and starts the actual OpenAI AOT backend. It checks independently advertised
 configured providers, stable record IDs and zero credential operations during
 projection/startup. The generic observer verifies exact decoded values without
-adding inspection APIs to production OpenAI. The stock suite also exercises actual
-provider HTTP against loopback synthetic Responses SSE, as described
-[below](#configured-openai-provider-checks); no external provider is contacted.
+adding inspection APIs to production OpenAI. For account-specific inference and
+catalog HTTP, run the [plugin-owned provider suite](#configured-openai-provider-checks).
 
 Public decoder limits, strict shape, duplicates, immutable copies and bounded
 value-free errors belong to `adele_plugin_backend_support`. Raw malformed-frame
@@ -862,7 +863,10 @@ that includes Diff/Git still needs CodeForge, regardless of the selectors.
 
 The [Model Browser suite](../../app/plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart)
 belongs to `adele_plugin_interactions`: the compiled Model Configuration frontend
-and backend use the real OpenAI provider through loopback Work/Personal endpoints.
+and backend use OpenAI's configured catalogs and inference. Its
+[test entrypoint](../../app/test/core/fixtures/openai_model_browser_loopback.dart)
+calls the stock OpenAI entrypoint but redirects the final HTTP requests to
+loopback, so Work can exercise the documented public route without contacting it.
 The strategy driving the Run is a probe, not stock Chat. Check the account-specific headers,
 stale catalog rows and row-specific efforts in the draft, then Save and restart:
 an approval continuation retains its captured preference, while a fresh Run reads
@@ -883,10 +887,6 @@ test ! -e ../.adele/dependencies/code_forge-native
 # Repository root
 dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 1
 ```
-
-The [ordinary desktop OpenAI suite](../../app/test/core/openai_record_startup_integration_test.dart)
-still owns the stock startup, credential authority, catalog/inference, refresh and
-Global Settings apply cases below. It is not a substitute for the Browser interaction.
 
 ### Configured OpenAI provider checks
 
@@ -911,11 +911,14 @@ safe pre-HTTP failure terminals, independent streams, pause/resume, pending-read
 active-SSE cancellation, and generation retirement/replacement. The existing combined
 environment API-key/ChatGPT scenario remains a distinct compatibility check.
 
-`app/test/core/openai_record_startup_integration_test.dart` owns the full
-configuration-to-HTTP path: maintained stock installation metadata, actual TOML
-records, real association coordinator/protected envelopes and generation-scoped host
-authorization, actual compiled host/OpenAI artifacts, and local Responses SSE.
-The injected protected-storage adapter is deterministic, not a real keyring. Cases
+The [host-backed provider suite](../../plugins/openai/packages/frontend/test/desktop/openai_record_provider_integration_test.dart)
+in `openai_frontend` checks the full configuration-to-HTTP path. It compiles the
+shared host, the [stock backend entrypoint](../../plugins/openai/packages/backend/bin/openai_model_provider_backend.dart)
+and a test catalog consumer. It uses the stock installation declarations for
+record consumption, the `api-key` slot and the Settings apply handler, real TOML
+records, and the host's credential coordinator. Protected storage is deterministic
+and HTTP stays on loopback. The consumer is a probe, not Model Browser; no
+OpenAI activity frontend is needed. Cases
 check independent Work/Personal keys and endpoints in one generation, no startup or
 uninvoked-sibling reads, payload/model IDs unable to select an account, safe missing,
 invalid, unavailable and reconciliation-required outcomes without fallback, and
@@ -923,28 +926,52 @@ stale-after-edit/Replace/Forget/delete-recreate behavior followed by either expl
 refresh or a fresh generation. Live-refresh cases verify add/edit/delete, unchanged
 nonsecret bytes after credential replacement, Forget, partial-observation refusal,
 held HTTP on old routes, exact inference/catalog associations and repeated refresh
-without capture accumulation. Pending credential gates check cancellation/retirement before HTTP and
-continued Settings I/O; they do not establish a bound on OS unlock prompts.
+without capture accumulation. The Global Settings account CRUD case checks that
+acknowledged edits and credential changes actually replace the account's inference
+and catalog routes on the same connection. Pending credential gates check
+cancellation/retirement before HTTP and continued Settings I/O; they do not
+establish a bound on OS unlock prompts.
 
-For Global Settings apply, `record_settings_dialog_test.dart` and
-`record_credential_settings_dialog_test.dart` isolate which acknowledgements
-trigger apply and which actions must not. `core/record_apply_coordinator_test.dart`
-checks exact-owner dispatch, coalescing, safe outcomes and retirement with a
-controlled transport. In `core/openai_record_startup_integration_test.dart`, run
-the Global Settings cases for the UI-to-AOT path, not just the explicit refresh
-helper. These app paths are relative to `app/test/`.
+The [desktop startup and Settings suite](../../app/test/core/openai_record_startup_integration_test.dart)
+in `adele_desktop` checks stock advertisements alongside nonsecret startup
+projection, with and without ChatGPT configured. A compiled observer tests exact
+credential grants and foreign denials under the same stock declarations. Its
+Settings cases check retry without re-saving or losing the draft, ordered
+acknowledgements across dialog dismissal, and accepted exit while a capture is
+pending. This suite compiles its own host and stock OpenAI backend rather than
+reusing artifacts built in `openai_frontend`. The dialog and apply-coordinator
+suites below isolate acknowledgement rules, exact-owner dispatch, coalescing and
+retirement.
 
-After bootstrap/current generation, use the pinned toolchain:
+For focused runs, bootstrap with the pinned `FLUTTER_ROOT` and Rust for the
+[native TOML](toolchain.md#native-toml-documents) and
+[credential-store](toolchain.md#native-credential-storage) build hooks. Neither
+focused file requires a native CodeForge library, a PTY, live credentials or a
+keyring. Run these from the repository root:
+
+```sh
+dart tools/adele.dart bootstrap
+(cd plugins/openai/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/openai_record_provider_integration_test.dart)
+(cd app && \
+  flutter test --no-pub --concurrency 1 test/core/openai_record_startup_integration_test.dart)
+```
+
+Use the [Model Browser command](#model-browser-interaction) for the interaction.
+The full `openai_frontend` target also discovers its prepared activity EVC suite.
+It is unsharded and uses Flutter's default file concurrency. For the complete
+plugin targets and related host checks:
 
 ```sh
 # Repository root
-dart tools/adele.dart test --target plugin_runtime
+dart tools/adele.dart test --target openai_frontend
 dart tools/adele.dart test --target openai_model_provider_backend
+dart tools/adele.dart test --target plugin_runtime
 dart tools/adele.dart test --target adele_capabilities
 dart test test/tools/app_plugin_boundary_test.dart test/tools/stock_installation_publication_test.dart test/tools/adele_test.dart
 # app/
 flutter test --no-pub --concurrency 1 test/record_settings_dialog_test.dart test/record_credential_settings_dialog_test.dart test/core/record_apply_coordinator_test.dart
-flutter test --no-pub --concurrency 1 test/core/openai_record_startup_integration_test.dart test/core/backend_credential_integration_test.dart test/core/startup_credential_authority_test.dart test/session_execution_test.dart
+flutter test --no-pub --concurrency 1 test/core/backend_credential_integration_test.dart test/core/startup_credential_authority_test.dart test/session_execution_test.dart
 ```
 
 Keep the existing experimental ChatGPT authorization regressions and generic runtime
