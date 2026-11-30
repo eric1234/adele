@@ -731,9 +731,12 @@ output before completion, two identical invocations, simultaneous card/console
 views, two warm output tabs with hidden committed output and unchanged
 tab/mount/emulator identity, selected interactive Terminal coexistence, Session
 departure revocation and cold historical reconstruction, and fresh Project/backend
-reopen without Git. The [command capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
-checks the full-volume foreground process transcript, interpreted observation
-and Session Evaluator export across durable reopen. From the repository root,
+reopen without Git. The [Command Output capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
+checks the full-volume foreground transcript, interpreted observation, Evaluator
+refusal above its export bound, and exact export across durable reopen. The
+separate [evidence interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+checks that an Evaluator handoff for a Chat Session contains the retained stdout/stderr even
+when the model-facing command result is truncated. From the repository root,
 run `dart tools/adele.dart test --target adele_plugin_interactions`. See the maintained
 [validation map](../../docs/development/testing.md#focused-command-output-checks)
 for proportional commands and evidence boundaries.

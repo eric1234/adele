@@ -532,6 +532,12 @@ restore after restart or a whole-Project move. See [focused durable Git Task che
 for the suite paths, commands and prerequisites. Stock Diff's process-only grants
 belong to the separate review interaction suites.
 
+For the read-only consumer of Git provenance, the [Session Evaluator interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+checks that the handoff uses the reopened Session's nonprimary Environment,
+nested source scope and corresponding SQL anchor, not the Task primary. It
+compares Git state before and after export and checks that neither Environment
+was materialized on reopen.
+
 ### Comment Comparison Identity
 
 `ChangedFile.commentComparisonIdentity` is a required nullable snapshot field for

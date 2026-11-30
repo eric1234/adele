@@ -44,7 +44,7 @@ with no presentations. The host supplies only generic Session Command capture,
 exact owning-backend routing, and independently opted-in clipboard-write/feedback
 bridges. Production `app/lib` imports no evaluator contract or implementation;
 evaluator runtime behavior stays plugin-local, with ordinary build integration and
-app-hosting tests outside the plugin.
+development-only host dependencies for its integration tests.
 
 The backend obtains the public `ProjectStorageService` through its exact
 generation's infrastructure context. It calls only `queryForSession`, in `durable`
@@ -584,28 +584,29 @@ as proof of a complete, isolated, or reproducible evaluation.
 
 Use the [pinned toolchain](../../docs/development/toolchain.md) and repository
 bootstrap/generation. Prepared checkout paths are not portable release packaging.
-`app/test/core/session_evaluator_integration_test.dart`
-compiles the real shared host, Chat, Command Tools, and evaluator AOT entrypoints,
-plus the production evaluator frontend EVC. It assembles explicit temporary
-installations and uses normal application/frontend bootstrap plus the real Project
-storage host. Its deterministic local model/tools produce actual retained Chat and
-Run data without paid provider calls.
-The prepared handoff path includes command captures from a compiled local child
-executed through the fixture's deterministic Environment adapter. The test
-caller and ordinary Command Palette workflow use temporary output roots and check
-exact evidence bytes, summary/evidence consistency and fixture counts, the companion
-README, completion path and automatic clipboard acknowledgement/failure,
-read-only state, Session isolation, valid partial coverage, cancellation, failure,
-pending work, navigation, shutdown, and generation retirement.
-A stock Git AOT fixture exercises a nonprimary Session Environment with nested
-source scope, retained baseline/branch hints, and unchanged Git state without
-materializing the reopened Environment.
-The [command capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
-adds real Git/Command Tools/evaluator AOT and socket-gated process output: exact decoded transcripts
-beyond the model-result bound, an unsealed committed prefix, evaluator-only Project
-reopen without Command Tools activation, and an over-budget transcript that fails
-without emitting a successful prefix. These are separate from Chat strategy support
-and from a claim of process liveness.
+
+The [hosted Evaluator suite](packages/frontend/test/desktop/session_evaluator_integration_test.dart)
+runs in `session_evaluator_frontend`. It checks the real AOT service and prepared
+Command: route rejection, captured selection across navigation, pending palette
+admission, publication to a temporary local-state root, automatic copy and safe
+feedback. For cancellation, retirement and accepted window shutdown, a gate in
+the backend holds a real file write. The tests distinguish cleanup of an
+unpublished handoff from loss of feedback after a completed filesystem effect.
+Chat data and a Browser-selected Session can supply setup without owning those
+assertions.
+
+The [evidence interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+instead compares the export with what the installed producers actually retained:
+Chat and Run records, full Command Tools output beyond the model result, and the
+stock Git anchor for the selected nonprimary Environment. It checks the evidence
+bytes, deterministic summary and README, the ordinary Task Browser-to-palette
+path (including Evaluator absence), and unchanged storage and Git state.
+The separate [Command Output capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
+checks socket-gated process output in a Git worktree, an unsealed prefix,
+evaluator-only reopen, and over-budget refusal before emitting any JSON. Both
+interaction files run in `adele_plugin_interactions`; neither is a generic
+application lifecycle suite.
+
 `packages/backend/test/session_evaluation_summary_test.dart` owns deterministic projection,
 null/zero/partial field coverage, Run-local ordering and reused IDs, exact mechanical
 counts, unavailable/empty storage, missing provenance/activity, bounded references,
@@ -625,11 +626,9 @@ publication failure without adding a public output-root parameter. Real AOT test
 use child-side write gates for cancellation and retirement rather than app-isolate
 file overrides. The [frontend suite](packages/frontend/README.md#validation) owns
 compiled generated-service use and strict completion/copy/feedback behavior.
-Application-owned cases compose evaluator and Task Browser EVC through the normal
-window, including evaluator absence and accepted shutdown. Generic Session Command
-and bridge tests own capture, independent opt-ins, bounds, and lifetime fencing.
-Tooling tests own ordinary catalog, compiler-input discovery, and launcher target
-selection. These are validation responsibilities, not recorded passing results.
+Generic Session Command and bridge tests in `adele_desktop` own capture,
+independent opt-ins, bounds, and lifetime fencing. Tooling tests own ordinary
+catalog, compiler-input discovery, and launcher target selection.
 
 From the repository root:
 
@@ -638,20 +637,8 @@ dart tools/adele.dart bootstrap
 dart tools/adele.dart test --target session_evaluator_contract
 dart tools/adele.dart test --target session_evaluator_backend
 dart tools/adele.dart test --target session_evaluator_frontend
-dart tools/adele.dart test --target adele_core_extensions
-dart tools/adele.dart test --target adele_tools
-dart tools/adele.dart test --target adele_desktop --ci
-dart tools/adele.dart test --target adele_plugin_interactions --ci
-dart tools/adele.dart generate --check
 ```
 
-After current generation, from `app/`:
-
-```sh
-flutter test --no-pub --concurrency 1 test/core/session_evaluator_integration_test.dart plugin_interactions_test/execution/command_output_capture_integration_test.dart test/prepared_session_command_test.dart test/command_bridge_test.dart test/application_test.dart
-```
-
-The packages participate in maintained analysis/test targets. Command capture
-runs in `adele_plugin_interactions`; the other app files above remain in
-`adele_desktop`. See the
-[testing map](../../docs/development/testing.md) for repository/CI policy.
+See [focused Session Evaluator checks](../../docs/development/testing.md#focused-session-evaluator-checks)
+for the direct file commands, interaction CI shards, native prerequisites, and
+generic host and tooling checks.

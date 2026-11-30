@@ -315,6 +315,8 @@ and shared app-side compiler support. `chat_strategy_frontend` also runs the
 [durable Chat checks](#focused-durable-chat-checks), and `openai_frontend` the
 [configured-provider checks](#configured-openai-provider-checks). In both cases
 the Flutter host is test infrastructure for backend behavior.
+`session_evaluator_frontend` uses the same ownership rule for its
+[hosted service, Command, and handoff writer checks](#focused-session-evaluator-checks).
 
 Single-plugin Apply Patch and Run Command rich/compact Inspection semantics live
 in the [Filesystem frontend suite](../../plugins/filesystem_tools/packages/frontend/test/filesystem_tools_frontend_eval_test.dart)
@@ -1125,7 +1127,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Terminal Run execution/restart | [`test/core/durable_run_lifecycle_test.dart`](../../app/test/core/durable_run_lifecycle_test.dart) (completed/failed fresh-runtime snapshot restore, unstarted/waiting close without invented outcomes, approval completion, SQLite and execution-plus-storage failures without retry, deferred mechanics draining, and no ID allocation or live execution/approval recreation) |
 | Session- or Environment-addressed plugin storage host | [`test/core/project_storage_host_test.dart`](../../app/test/core/project_storage_host_test.dart) (owner schema, canonical Project routing before Sessions, scalar/query bounds, atomic batches, explicit volatile distinction, later Session mirroring, and queued-entry revocation); [`test/core/backend_capability_integration_test.dart`](../../app/test/core/backend_capability_integration_test.dart) exercises the generated client over compiled infrastructure transport, owner/backing isolation and generation retirement/replacement without Environment execution grants. |
 | Durable Chat across real backend generations; Chat/OpenAI continuation retry | [Focused durable Chat checks](#focused-durable-chat-checks): `chat_strategy_frontend` owns Chat state and history across restart; `adele_plugin_interactions` owns the loopback retry after tool approval. |
-| Session Evaluator retained evidence and ordinary prepared handoff | [`test/core/session_evaluator_integration_test.dart`](../../app/test/core/session_evaluator_integration_test.dart) (prepared Chat/Command Tools/evaluator AOT and production evaluator EVC, generated services, normal application/Task Browser/palette composition, evaluator absence, automatic copy and selectable copy-failure feedback, plugin-owned three-file publication, captured Session across navigation, cancellation, duplicate admission, partial coverage, safe failures, shutdown, retirement/replacement, read-only SQL snapshots and nonprimary Git provenance; temporary host path lookup and backend-side write gates, no paid provider); [command capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart) (real Git/Command Tools/evaluator AOT, full decoded command export beyond the model-result bound, unsealed prefix, evaluator-only reopen, and whole-export limit failure). Plugin-local summary, source/README, writer and operation lifecycle suites live under [`session_evaluator/packages/backend/test`](../../plugins/session_evaluator/packages/backend/test/); compiled completion/copy tests belong to its frontend package. See [focused checks](#focused-session-evaluator-checks); normal catalog/compiler-input/launcher selection belongs to tooling tests. |
+| Session Evaluator handoff and retained evidence | [Focused Session Evaluator checks](#focused-session-evaluator-checks): `session_evaluator_frontend` owns hosted handoff behavior; `adele_plugin_interactions` owns producer-to-Evaluator evidence and the separate Command Output capture suite. Generic Command and application lifecycle stay in `adele_desktop`. |
 | Prepared Chat applicability/composer/history | [`chat_strategy_frontend/test/chat_frontend_eval_test.dart`](../../plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart) (initializer strategy match without service acquisition, local service failure, plugin-owned layout, draft saves/submission/retry, latest-save deactivation settlement, recoverable failure/pending-Send refusal, stale snapshot protection, historical activity placement, and preserving live handles during refresh) |
 | Contributed-pane services and departure settlement | [`test/session_presentation_lifecycle_bridge_test.dart`](../../app/test/session_presentation_lifecycle_bridge_test.dart), [`test/prepared_session_services_test.dart`](../../app/test/prepared_session_services_test.dart), [`test/prepared_main_content_host_test.dart`](../../app/test/prepared_main_content_host_test.dart) (exact service/affinity capture, per-pane hooks, async acceptance/failure/retry, no-hook behavior, retirement during settlement, and action revocation on unbind/reopen without closing execution) |
 | Session execution/approval | [`test/session_execution_test.dart`](../../app/test/session_execution_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (passive retained-owner lookup, independent Session advancement, shared IDs, exact approval isolation, semantic readiness, and all-owner shutdown) |
@@ -1158,6 +1160,8 @@ targets from the repository root:
 dart tools/adele.dart test --target session_evaluator_contract
 dart tools/adele.dart test --target session_evaluator_backend
 dart tools/adele.dart test --target session_evaluator_frontend
+dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 1
+dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 2
 dart tools/adele.dart generate --check
 ```
 
@@ -1179,12 +1183,7 @@ with a scripted service channel and mocked platform clipboard. It owns exact
 path/cardinality/EOF validation, malformed generated items, automatic copy only
 after successful EOF, OS acknowledgement, distinct preparation/copy failure,
 safe feedback, and retirement. Its native-helper compilation case records the
-pinned `StreamIterator` constraint; the workaround stays plugin-local. Generic
-Session capture and per-registration admission belong to
-`app/test/prepared_session_command_test.dart`; default-denied independent bridge
-opt-ins, bounds, and lifetime fencing belong to `app/test/command_bridge_test.dart`.
-These isolated checks do not replace normal application composition or real AOT
-publication below.
+pinned `StreamIterator` constraint; the workaround stays plugin-local.
 
 The plugin-owned [summary suite](../../plugins/session_evaluator/packages/backend/test/session_evaluation_summary_test.dart) owns
 deterministic factual projections, null/zero/partial usage coverage, Run-local
@@ -1198,36 +1197,67 @@ comparisons, and diagnostic reads must not initialize backing or schema. The
 allocation, exact three-file output (`README.md`, `summary.json`, `evidence.json`),
 incomplete-write cleanup, revocation, and size bounds. Backend operation tests add
 lazy bounded admission, cancellation and shutdown around collection/publication.
-Prepared Command integration uses the generic host path lookup with an injected
-temporary local-state resolver, not real user storage or a handoff request parameter; a
-rejecting Save-picker spy verifies that no picker is invoked. It checks complete
-handoff publication, automatic clipboard copying, and selectable safe copy-failure feedback
-without changing the evidence schema or collector limits. Its real stock Git AOT
-fixture uses a reopened nonprimary Session Environment with a nested Project source
-and compares Git state before and after preparation without materialization.
-These are deterministic source/integration checks, not a human desktop or
-macOS/Windows acceptance claim.
 
-For collector/handoff integration changes, run from `app/`, serializing Flutter
-invocations sharing its build directory:
+The 38 cases from the combined desktop suite described in the historical
+[ownership audit](../research/ci-desktop-test-ownership-2026-11-26.md) now have
+two owners. Each suite compiles its own AOT backends and EVC frontends, uses
+generated services and temporary Project storage, and needs no paid model.
+
+- **Evaluator-owned (23):** the [hosted suite](../../plugins/session_evaluator/packages/frontend/test/desktop/session_evaluator_integration_test.dart)
+  exercises exact service and Session routing, Command availability, captured
+  selection, three-file publication, automatic clipboard copy and selectable
+  fallback, without a Save dialog. It checks safe failure, duplicate admission,
+  cancellation, retirement and recovery. Accepted application shutdown belongs
+  here: Task Browser supplies the selection, but a gate in the real backend
+  holds the final write so the test can check cleanup and rule out a late copy
+  or completion message.
+- **Evidence interoperability (15):** eight [retained-evidence cases](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+  compare Evaluator's reads to actual Chat writes. They check Session and Run
+  provenance, absent versus uninitialized versus empty history, pagination
+  beyond 1,000 messages, and rejection of corrupt or over-limit results.
+  Seven prepared handoff cases in the same suite cover Task Browser selection
+  (including absent Evaluator), exact Chat/Run evidence and full Command output
+  without collecting drafts or changing storage, partial evidence for a waiting
+  Run, and nonprimary Git provenance after reopen without materializing or
+  modifying a checkout. Retiring Chat leaves the same Evaluator Command registered.
+
+Two other boundaries are not part of that split. The separate
+[Command Output capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
+runs a socket-gated child in a real Git worktree. T3a checks full-volume capture
+and Evaluator's `collection_limit` with no JSON emitted or database writes;
+E3 checks the unsealed prefix, exact v2 command transcript and evaluator-only
+reopen. Neither case requires Chat.
+
+`adele_desktop` still owns generic Session Command capture and admission, bridge
+opt-ins and lifetime fencing, application exit, and the path-only local-state
+service. Those tests do not exercise the Evaluator writer.
+
+For focused reproduction on Linux after bootstrap, use the pinned `FLUTTER_ROOT`,
+Git, and Rust for the app's [native TOML](toolchain.md#native-toml-documents) and
+[credential-store](toolchain.md#native-credential-storage) build hooks. Neither
+receiver mounts CodeForge or uses the Git PTY helper. A complete interaction
+run still prepares CodeForge for Diff/Git; see the [file selection rules](#application-level-test-ownership).
+The maintained Evaluator frontend target uses Flutter's default file concurrency;
+each interaction CI shard uses one file worker. For direct iteration run the
+following from the repository root, serializing commands that share `app/`:
 
 ```sh
-flutter test --no-pub --concurrency 1 test/core/session_evaluator_integration_test.dart plugin_interactions_test/execution/command_output_capture_integration_test.dart test/core/backend_local_state_host_test.dart
+# Evaluator service, Command and writer
+(cd plugins/session_evaluator/packages/frontend && flutter test --no-pub --concurrency 1 test/desktop/session_evaluator_integration_test.dart)
+# Cross-plugin evidence; separate Command Output capture and evaluator-only reopen
+(cd app && flutter test --no-pub --concurrency 1 plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+(cd app && flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/command_output_capture_integration_test.dart)
+# Generic host lifecycle, native bridges and local-state lookup
+(cd app && flutter test --no-pub --concurrency 1 test/prepared_session_command_test.dart test/command_bridge_test.dart test/application_test.dart test/core/backend_local_state_host_test.dart)
 ```
 
-`adele_plugin_interactions` owns command capture; `adele_desktop` and its shards
-discover the other two files. The `session_evaluator_backend` and
-`session_evaluator_frontend` targets discover their plugin-local suites.
-For generic Command hosting changes, additionally run
-`test/prepared_session_command_test.dart` and `test/command_bridge_test.dart` from
-`app/`, plus the affected `adele_core_extensions`, `adele_ui`, and `plugin_runtime`
-targets. Public bridge stubs belong to `packages/ui/test/command_bridge_test.dart`;
-catalog acceptance, rejection, and roundtrip tests belong to
+For generic Command hosting changes, also select the affected `adele_core_extensions`,
+`adele_ui`, and `plugin_runtime` targets. Public bridge stubs belong to
+`packages/ui/test/command_bridge_test.dart`; catalog acceptance, rejection, and roundtrip tests belong to
 `packages/plugin_runtime/test/prepared_plugin_catalog_test.dart`.
 The path-only infrastructure contract belongs to `adele_plugin_backend_support`,
 its host/liveness checks to the app, and OS path policy to `adele_platform_storage`.
-Command
-writer/schema changes require their own [Command Output checks](#focused-command-output-checks);
+Command writer/schema changes require their own [Command Output checks](#focused-command-output-checks);
 the evaluator is a passive reader and must not initialize or migrate that schema.
 Catalog/launcher, compiler-input discovery, or dependency-boundary changes
 additionally use `adele_tools`, in particular `stock_installation_publication_test.dart`,

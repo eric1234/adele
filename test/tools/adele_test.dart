@@ -972,6 +972,9 @@ exit "$CLIPPY_EXIT"
     const selectorsPath = '$interactionRoot/configuration/$selectors';
     const retry = 'durable_chat_openai_retry_interaction_test.dart';
     const retryPath = '$interactionRoot/execution/$retry';
+    const evaluator = 'session_evaluator_integration_test.dart';
+    const evidence = 'session_evaluator_interaction_test.dart';
+    const evidencePath = '$interactionRoot/evidence/$evidence';
     late Directory fixture;
     setUp(() {
       fixture = Directory.systemTemp.createTempSync('adele-shards-');
@@ -1102,6 +1105,7 @@ exit "$CLIPPY_EXIT"
       const exempt = [
         browserPath,
         selectorsPath,
+        evidencePath,
         capturePath,
         retryPath,
         stockPortable,
@@ -1357,6 +1361,33 @@ exit "$CLIPPY_EXIT"
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
+      final evaluatorFrontend = lookupTestTarget('session_evaluator_frontend');
+      expect(evaluatorFrontend.argumentsFor(ci: true), ['test']);
+      for (final (files, expected) in [
+        (core, <String>[]),
+        (plugin, [evidencePath, capturePath]),
+        (
+          checkoutSuites(
+            evaluatorFrontend.path,
+            evaluatorFrontend.testDirectory,
+          ),
+          [
+            'test/desktop/$evaluator',
+            'test/session_evaluator_frontend_eval_test.dart',
+          ],
+        ),
+      ]) {
+        const suites = {
+          evaluator,
+          evidence,
+          capture,
+          'session_evaluator_frontend_eval_test.dart',
+        };
+        expect(
+          files.where((path) => suites.contains(path.split('/').last)),
+          unorderedEquals(expected),
+        );
+      }
       const durableChat = 'durable_chat_session_integration_test.dart';
       const durableSuites = {durableChat, retry};
       final chat = lookupTestTarget('chat_strategy_frontend');
@@ -1476,6 +1507,7 @@ exit "$CLIPPY_EXIT"
       expect(desktop.ciTestFileCosts![independentPortable], 4);
       expect(costs[reviewPath], 20);
       expect(costs[capturePath], 12);
+      expect(costs[evidencePath], 10);
       expect(costs[retryPath], 3);
       expect(
         shards.singleWhere((s) => s.contains(reviewPath)),

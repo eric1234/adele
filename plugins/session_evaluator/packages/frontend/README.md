@@ -63,8 +63,12 @@ is pending; global preparation admission remains backend-owned.
 actual EVC execution with generated service decoding and mocked platform clipboard.
 It owns path/cardinality/EOF validation, copy acknowledgement and failure, safe
 feedback, retirement fencing, and the pinned native-helper compilation constraint.
-It does not replace real backend/file publication or normal application-hosting
-integration in `app/test/core/session_evaluator_integration_test.dart`.
+The [hosted integration suite](test/desktop/session_evaluator_integration_test.dart)
+uses the same Flutter package to check the actual Evaluator backend, prepared
+Command and file writer, including cleanup on accepted application shutdown.
+Task Browser selection and collection from real Chat, Command Tools and Git
+producers are checked together in the separate
+[evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart).
 
 After repository bootstrap, from the repository root:
 
