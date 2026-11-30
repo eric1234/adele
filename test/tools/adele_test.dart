@@ -975,6 +975,9 @@ exit "$CLIPPY_EXIT"
     const evaluator = 'session_evaluator_integration_test.dart';
     const evidence = 'session_evaluator_interaction_test.dart';
     const evidencePath = '$interactionRoot/evidence/$evidence';
+    const availability = 'normal_product_availability_interaction_test.dart';
+    const availabilityPath = '$interactionRoot/startup/$availability';
+    const normalChat = 'normal_chatgpt_run_integration_test.dart';
     late Directory fixture;
     setUp(() {
       fixture = Directory.systemTemp.createTempSync('adele-shards-');
@@ -1116,7 +1119,13 @@ exit "$CLIPPY_EXIT"
       expect(target.requiresNativeCodeEditor(exempt), isFalse);
       expect(target.requiresNativeCodeEditor(null), isTrue);
       expect(target.requiresNativeCodeEditor([]), isTrue);
-      expect(target.requiresNativeCodeEditor([...exempt, reviewPath]), isTrue);
+      for (final nativeSuite in [reviewPath, availabilityPath]) {
+        expect(target.requiresNativeCodeEditor([nativeSuite]), isTrue);
+        expect(
+          target.requiresNativeCodeEditor([...exempt, nativeSuite]),
+          isTrue,
+        );
+      }
       for (final other in testTargets.where((t) => t != target)) {
         expect(other.nativeCodeEditorExemptFiles, isEmpty);
         expect(other.requiresNativeCodeEditor(exempt), other.nativeCodeEditor);
@@ -1539,10 +1548,17 @@ exit "$CLIPPY_EXIT"
           '$interactionRoot/inspection/tool_inspection_interaction_test.dart';
       expect(plugin, contains(inspection));
       expect(costs[inspection], isNull);
-      expect(
-        core,
-        contains('test/core/normal_chatgpt_run_integration_test.dart'),
-      );
+      for (final (files, owned) in [
+        (core, 'test/core/$normalChat'),
+        (plugin, availabilityPath),
+      ]) {
+        expect(
+          files.where(
+            (path) => {normalChat, availability}.contains(path.split('/').last),
+          ),
+          [owned],
+        );
+      }
       expect(core, containsAll(desktop.ciTestFileCosts!.keys));
     });
 
