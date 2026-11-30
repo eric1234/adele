@@ -1519,12 +1519,12 @@ exit "$CLIPPY_EXIT"
       expect(core, isNot(contains(gitService)));
       expect(costs[stockPortable], 8);
       expect(desktop.ciTestFileCosts![independentPortable], 4);
-      expect(desktop.ciTestFileCosts!['test/core/$normalChat'], 6);
+      expect(desktop.ciTestFileCosts!['test/core/$normalChat'], 5);
       expect(costs[reviewPath], 25);
       expect(costs[capturePath], 7);
       expect(costs[evidencePath], 3);
       expect(costs[retryPath], 2);
-      expect(costs[workbenchPath], 15);
+      expect(costs[workbenchPath], 16);
       expect(
         shards.singleWhere((s) => s.contains(reviewPath)),
         isNot(contains(capturePath)),

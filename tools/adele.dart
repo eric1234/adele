@@ -487,9 +487,9 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Approximate 10-second allocation hints from CI runs 800/801, replayed
     // against 802/803. Unlisted files are still discovered and cost 1.
     ciTestFileCosts: <String, int>{
-      // About 61s from suite setup through the six retained cases in a focused
-      // run. Desktop still prepares the stock catalog, but not gated Chat.
-      'test/core/normal_chatgpt_run_integration_test.dart': 6,
+      // The full stock catalog and additive startup still take about 45s
+      // after worker startup (CI 876); only the shutdown cases moved.
+      'test/core/normal_chatgpt_run_integration_test.dart': 5,
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
       'test/core/openai_record_startup_integration_test.dart': 2,
@@ -530,10 +530,10 @@ const List<TestTarget> testTargets = <TestTarget>[
           25,
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart':
           8,
-      // CI 872/873: 110-129s after worker startup + 31-32s of moved Chat
-      // cases. The moved interval already includes lazy Agent/accessory builds.
+      // Add one unit for the five shutdown cases: 10s on desktop in CI 876,
+      // including a Review compile the workbench no longer needs to repeat.
       'plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart':
-          15,
+          16,
     },
     linuxPtyDeps: true,
     nativeCodeEditor: true,

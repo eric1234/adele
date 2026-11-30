@@ -2113,11 +2113,12 @@ This does not restore live Runs/approvals or introduce a Profile system.
 The [hosted Chat suite](../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
 exercises Chat's persistence boundary without a live model. The host's own Run
 retention checks remain in [`durable_run_lifecycle_test.dart`](test/core/durable_run_lifecycle_test.dart).
-For replay across approvals and read-only interrupted activity after Project
-reopen, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
+For replay across approvals, read-only interrupted activity after Project reopen,
+and shutdown with work in a hidden Session, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
 It drives the stock Chat frontend, backend and OpenAI provider; the Responses
-server is local. The [desktop Chat suite](test/core/normal_chatgpt_run_integration_test.dart)
-checks additive discovery and shutdown with work in a hidden Session. Navigation
+server is local. The [desktop normal Chat suite](test/core/normal_chatgpt_run_integration_test.dart)
+checks only startup with unrelated frontend contributions. Generic application
+exit and Session lifecycle tests remain in `adele_desktop`. Navigation
 while the latest draft save is pending or rejected belongs to the
 [Chat frontend suite](../docs/development/testing.md#focused-chat-draft-navigation-checks).
 
