@@ -489,9 +489,9 @@ const List<TestTarget> testTargets = <TestTarget>[
     ciTestFileCosts: <String, int>{
       'test/core/durable_chat_session_integration_test.dart': 4,
       'test/core/normal_chatgpt_run_integration_test.dart': 14,
-      // Retained startup cases after moving Model Browser: 34–47s of case
-      // intervals in CI 855–857, plus the suite's four-AOT setup.
-      'test/core/openai_record_startup_integration_test.dart': 5,
+      // Retained Settings and startup authority: 11s for three AOTs, 13s for
+      // the five cases in a focused run (excludes Flutter load/native hooks).
+      'test/core/openai_record_startup_integration_test.dart': 2,
       'test/core/session_evaluator_integration_test.dart': 4,
       'test/prepared_console_host_test.dart': 3,
       'test/prepared_environment_buffered_process_integration_test.dart': 3,

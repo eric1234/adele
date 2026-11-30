@@ -730,33 +730,35 @@ semantics.
 
 ## Validation Scope
 
-`test/openai_configured_refresh_test.dart` owns controller lifecycle checks. The app's
-`test/core/openai_record_startup_integration_test.dart` exercises Global Settings
-and explicit control against the prepared backend, with real inference/catalog
-publication, credential capture and route replacement.
+[`openai_configured_refresh_test.dart`](test/openai_configured_refresh_test.dart)
+owns controller lifecycle checks. The
+[host-backed provider suite](../frontend/test/desktop/openai_record_provider_integration_test.dart)
+in `openai_frontend` checks how explicit refresh and Global Settings account edits
+change the stock backend's inference and catalog routes. The test uses real TOML
+records, host credential authorization, deterministic protected storage and
+loopback HTTP. It needs the desktop host under Flutter test, not OpenAI's presentation EVC.
 
-`test/openai_model_catalog_test.dart` covers finite HTTP decoding, exact IDs and
+[`openai_model_catalog_test.dart`](test/openai_model_catalog_test.dart) covers finite HTTP decoding, exact IDs and
 bounds, documented public-route efforts versus unknowns, safe failures, endpoint
 derivation, no fallback, fresh reads and cleanup using controlled HTTP/credential
 fixtures. The configured startup/AOT suites also
 assert the complete inference/catalog exposure sets and explicit associations.
-The app's `test/core/openai_record_startup_integration_test.dart` invokes the real
-prepared OpenAI catalogs through an independently prepared public Capability consumer,
-real host credential authority and loopback model lists, alongside Responses inference.
-The generic consumer/authority matrix remains in
-`app/test/core/backend_capability_integration_test.dart` rather than being duplicated.
+The host-backed provider suite invokes the prepared catalogs through an
+independently compiled public Capability consumer, alongside Responses inference.
+The [generic consumer and authority tests](../../../../app/test/core/backend_capability_integration_test.dart)
+remain in `adele_desktop`.
 The [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction)
 separately checks how the stock Model Configuration editor uses those catalogs
 and carries the selected account, model and effort into a Run.
 
-After bootstrap/current generation, focused catalog checks are:
+After bootstrap, run these from the repository root. `openai_frontend` uses
+Flutter for its hosted and presentation tests; the other targets use plain Dart.
 
 ```sh
-# Repository root
 dart tools/adele.dart test --target openai_model_provider_backend
+dart tools/adele.dart test --target openai_frontend
+dart tools/adele.dart test --target openai_contract
 dart tools/adele.dart test --target adele_model_provider
-# app/
-flutter test --no-pub --concurrency 1 test/core/openai_record_startup_integration_test.dart test/core/backend_capability_integration_test.dart
 ```
 
 `test/openai_streaming_reliability_test.dart` uses controlled HTTP objects, explicit
@@ -769,22 +771,15 @@ an approved tool turn, preserving the model budget, history/context capture, and
 one tool outcome. `test/session_execution_test.dart` covers failed-Run presentation
 from public activity, including Run/Session isolation and remote failure conversion.
 
-The maintained pure-Dart targets are:
-
-```sh
-dart tools/adele.dart test --target openai_model_provider_backend
-dart tools/adele.dart test --target openai_contract
-```
-
-Run these from the repository root. Contract tests cover stable identities, not
+OpenAI Contract tests cover stable identities, not
 algorithms. `test/openai_configured_provider_test.dart` owns record interpretation,
 endpoint validation, safe credential failures and per-invocation resource lifecycle.
 Configured-record startup and real AOT routing belong to
 `test/openai_record_startup_test.dart` and
-`test/openai_configuration_context_integration_test.dart`. The app's
-`test/core/openai_record_startup_integration_test.dart` additionally uses maintained
-stock metadata, real TOML records and protected associations through host credential
-authorization, with deterministic storage and loopback HTTP. See
+`test/openai_configuration_context_integration_test.dart`. The
+[desktop startup suite](../../../../app/test/core/openai_record_startup_integration_test.dart)
+keeps stock advertisements paired with generic startup projection and observer
+credential checks, plus Settings retry, overlapping saves, dismissal and exit. See
 [configured-provider checks](../../../../docs/development/testing.md#configured-openai-provider-checks)
 for ownership, lifecycle/failure coverage and commands; these are not live OpenAI or
 real Secret Service tests.

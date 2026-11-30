@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
+import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/credential_service.dart';
@@ -19,14 +20,108 @@ import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../../tools/backend_artifacts.dart';
+import 'backend_test_sdk.dart';
 
 const openaiId = 'dev.adele.openai';
 const openaiRecordType = 'dev.adele.openai.api-key';
 const openaiCatalogId = 'dev.adele.openai.model-catalog';
 const openaiConfigurationService = 'dev.adele.openai.configuration';
+const openaiChatGptId = 'dev.adele.openai.chatgpt-experimental';
+
+/// A fresh host and stock OpenAI backend per suite. Each suite compiles its
+/// own independent observer or consumer alongside them.
+final class PreparedOpenaiProvider {
+  PreparedOpenaiProvider(this.repository);
+
+  final Directory repository;
+  late final _sdk = backendTestSdk();
+  String get runtime => _sdk.aotRuntime;
+  late final Directory _artifacts;
+  late final File host;
+  late final File openai;
+
+  Future<void> prepare() async {
+    _artifacts = await Directory.systemTemp.createTemp(
+      'adele-openai-record-aot-',
+    );
+    addTearDown(() => _artifacts.delete(recursive: true));
+    host = await compileBackend(
+      'packages/plugin_backend_host/bin/adele_backend_host.dart',
+      'host.aot',
+    );
+    openai = await compileBackend(
+      'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
+      'openai.aot',
+    );
+  }
+
+  Future<File> compileBackend(String entrypoint, String name) async {
+    final artifact = File('${_artifacts.path}/$name');
+    await compileAotSnapshot(
+      dartExecutable: _sdk.dart,
+      workingDirectory: repository,
+      entrypoint: entrypoint,
+      artifact: artifact,
+      stage: 'openai-record-startup-integration',
+    );
+    return artifact;
+  }
+
+  Future<OpenaiProviderFixture> prepareFixture({
+    Future<void> Function(String installationRoot)? installConsumer,
+  }) async {
+    final temporary = await Directory.systemTemp.createTemp(
+      'adele-configured-openai-',
+    );
+    addTearDown(() => temporary.delete(recursive: true));
+    final fixture = OpenaiProviderFixture(temporary, runtime, host.path);
+    addTearDown(fixture.close);
+    await fixture.startServers(separatePersonal: installConsumer != null);
+    if (installConsumer != null) {
+      await installConsumer(fixture.installationRoot);
+    }
+    final installation = await Directory(
+      '${fixture.installationRoot}/openai',
+    ).create(recursive: true);
+    await openai.copy('${installation.path}/backend.aot');
+    await fixture.prepareRecords(repository);
+    fixture.storage.clearCalls();
+    return fixture;
+  }
+
+  void applicationScenario(
+    String name,
+    Future<void> Function(
+      ProviderSettings,
+      OpenaiProviderFixture,
+      List<ProviderReadGate>,
+    )
+    exercise, {
+    int heldCaptures = 0,
+    bool holdBeforeScan = false,
+  }) {
+    testWidgets(
+      name,
+      (tester) => tester.runAsync(() async {
+        final fixture = await prepareFixture();
+        final app = NativeAdeleRuntime(
+          localStateRoot: () => fixture.roots.localStateRoot,
+        );
+        await fixture.withApplication(
+          tester,
+          app,
+          (ui, gates) => exercise(ui, fixture, gates),
+          heldCaptures: heldCaptures,
+          holdBeforeScan: holdBeforeScan,
+        );
+      }),
+    );
+  }
+}
 
 final class ProviderStorage implements CredentialStorageAdapter {
   final values = <CredentialReference, String>{};
@@ -225,6 +320,47 @@ final class ProviderSettings {
       () => find.byType(GlobalSettingsDialog).evaluate().isEmpty,
       'Settings dismissal',
     );
+  }
+
+  Future<void> status(String id, String label) => until(
+    () => find
+        .descendant(
+          of: key('record-apply-providers-$openaiRecordType-$id'),
+          matching: find.text('Runtime application: $label'),
+        )
+        .evaluate()
+        .isNotEmpty,
+    '$id: $label',
+  );
+
+  Future<void> expand(String id) => tap(
+    find
+        .descendant(
+          of: key('record-providers-$id'),
+          matching: find.byType(ListTile),
+        )
+        .first,
+  );
+
+  Future<void> update(String id, String name, String endpoint) async {
+    await press('record-edit-providers-$id');
+    await enter('record-input-providers-$id-display-name', name);
+    await enter('record-input-providers-$id-endpoint', endpoint);
+    await press('record-save-providers-$id');
+    await until(
+      () => enabled('record-edit-providers-$id'),
+      'save acknowledgement',
+    );
+  }
+
+  Future<void> credential(String action, String id) async {
+    await press('credential-$action-providers-$id-api-key');
+    if (action != 'forget') {
+      await until(
+        () => enabled('records-reload-providers'),
+        'credential $action',
+      );
+    }
   }
 }
 
@@ -644,6 +780,43 @@ final class OpenaiProviderFixture {
     await start();
   }
 
+  Future<void> expectRoutes(
+    ConfiguredBinding binding,
+    String path,
+    String key,
+    CredentialReference reference,
+  ) async {
+    final before = requests.length;
+    final reads = storage.readReferences.length;
+    final models = catalogModels.putIfAbsent(
+      '/$path/models',
+      () => ['$path-model'],
+    );
+    expectProviderCompleted(
+      await binding.inferenceClient
+          .invoke(providerRequest('same-model'))
+          .toList(),
+      '/$path/responses',
+    );
+    expect(
+      (await binding.catalogClient.listModels()).models.map(
+        (model) => model.modelId,
+      ),
+      models,
+    );
+    expect(requests.skip(before).map((request) => request['path']), [
+      '/$path/responses',
+      '/$path/models',
+    ]);
+    expect(
+      requests
+          .skip(before)
+          .every((request) => request['authorization'] == 'Bearer $key'),
+      isTrue,
+    );
+    expect(storage.readReferences.skip(reads), [reference, reference]);
+  }
+
   Future<void> close() async {
     storage.gate?.release();
     for (final gate in responseGates.values) {
@@ -722,6 +895,33 @@ final class ConfiguredBinding {
     expect(inference.isSameRegistration(other.inference), isFalse);
     expect(catalog.isSameRegistration(other.catalog), isFalse);
   }
+
+  Future<void> expectRetired(OpenaiProviderFixture fixture) async {
+    final calls = List<String>.of(fixture.storage.calls);
+    final requests = fixture.requests.length;
+    for (final binding in [inference, catalog]) {
+      expect(
+        () => binding.requestChannel,
+        throwsA(
+          isA<ProviderUnavailable>().having((e) => e.stale, 'stale', isTrue),
+        ),
+      );
+    }
+    expect(
+      () => fixture.backend.associationFor(catalog),
+      throwsA(isA<ProviderUnavailable>()),
+    );
+    await expectLater(
+      inferenceClient.invoke(providerRequest('old-route')).toList(),
+      throwsA(isA<AdeleRemoteFailure>()),
+    );
+    await expectLater(
+      catalogClient.listModels(),
+      throwsA(isA<AdeleRemoteFailure>()),
+    );
+    expect(fixture.storage.calls, calls);
+    expect(fixture.requests, hasLength(requests));
+  }
 }
 
 void expectProviderRedacted(Object? value) {
@@ -748,4 +948,77 @@ void expectProviderRedacted(Object? value) {
           'Credential detail escaped into a descriptor, payload, or failure.',
     );
   }
+}
+
+Map<String, String> configuredContexts(PluginBackendConnection connection) {
+  final contexts = <String, String>{};
+  for (final id in ['personal', 'work']) {
+    final inference = connection.capabilityExposures.singleWhere(
+      (entry) => entry.providerId == '$openaiRecordType.$id-openai',
+    );
+    final catalog = connection.capabilityExposures.singleWhere(
+      (entry) => entry.providerId == '$openaiCatalogId.$id-openai',
+    );
+    expect(
+      inference.configurationContext,
+      matches(RegExp(r'^dynamic:[0-9]+$')),
+    );
+    expect(catalog.configurationContext, inference.configurationContext);
+    contexts[id] = inference.configurationContext;
+  }
+  expect(contexts.values.toSet(), hasLength(contexts.length));
+  return contexts;
+}
+
+ModelProviderRequest providerRequest(
+  String model, {
+  ModelReasoningEffort? reasoningEffort,
+}) => ModelProviderRequest(
+  model: model,
+  reasoningEffort: reasoningEffort,
+  instructions: 'Use only the exact capability binding.',
+  input: [
+    ModelProviderInput(
+      kind: ModelProviderInputKind.message,
+      message: ModelProviderMessage(
+        role: ModelProviderMessageRole.user,
+        content: [
+          ModelProviderContent(
+            kind: ModelProviderContentKind.text,
+            text: 'Synthetic request',
+          ),
+        ],
+      ),
+      toolProposal: null,
+      toolOutcome: null,
+      itemId: null,
+      nativeMetadata: null,
+    ),
+  ],
+  tools: const [],
+  toolChoice: ModelProviderToolChoice.none,
+  maxOutputTokens: null,
+  providerOptions: const {},
+  nativeState: null,
+  affinity: null,
+);
+
+void expectProviderCompleted(List<ModelProviderEvent> events, String path) {
+  expect(
+    events.where((event) => event.kind == ModelProviderEventKind.observation),
+    isNotEmpty,
+  );
+  expect(
+    events
+        .where((event) => event.kind == ModelProviderEventKind.output)
+        .single
+        .output!
+        .text,
+    path,
+  );
+  expect(
+    events.where((event) => event.kind == ModelProviderEventKind.terminal),
+    hasLength(1),
+  );
+  expect(events.last.terminal!.settlement, ModelProviderSettlement.completed);
 }

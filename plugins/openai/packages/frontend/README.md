@@ -137,15 +137,25 @@ and portable packaging remain deferred.
 
 ## Validation Scope
 
-The package is a Flutter workspace analysis target. Pure-Dart classification,
-projection, bounds, and native-preservation tests belong to Backend; prepared-EVC
-and product tests belong to the app. The regression boundary includes real prepared
-artifacts with a local fake Responses endpoint, mixed reasoning/tool activity across approvals,
-safe-map-only display, exact native/encrypted replay, a separate reasoning-only
-final response, generation retirement/replacement, and bounded failure paths.
-Chat and adapter tests separately cover safe activity without this frontend,
-generic DTO mapping, and raw-only replay.
-This deterministic scope does not establish live-provider summary support.
+Run `dart tools/adele.dart test --target openai_frontend` from the repository
+root. It discovers two kinds of coverage under `test/`:
+
+- The [activity presentation suite](test/openai_activity_frontend_eval_test.dart)
+  compiles the OpenAI EVC and mounts the compact and rich views. It checks safe
+  data and escaping, fallbacks, and retirement of one role without losing the other.
+- The [host-backed provider suite](test/desktop/openai_record_provider_integration_test.dart)
+  tests the stock **backend**, not the activity widgets. It uses the existing
+  development-only desktop host to check account-specific inference, catalogs,
+  refresh and Settings-driven route changes against loopback HTTP. See
+  [configured-provider checks](../../../../docs/development/testing.md#configured-openai-provider-checks)
+  for focused commands, prerequisites and the cases retained by desktop.
+
+Pure-Dart classification, projection, bounds and native preservation belong to
+[Backend](../backend/README.md#validation-scope). Normal Chat application tests
+separately exercise reasoning/tool activity across approvals and native replay.
+The [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction)
+checks Model Configuration using OpenAI, not OpenAI activity presentation.
+None of these deterministic suites establishes live-provider summary support.
 
 Hidden chain-of-thought and encrypted reasoning are never user-presented.
 Reasoning deltas, compaction/configuration UI, arbitrary plugin
