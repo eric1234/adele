@@ -323,10 +323,10 @@ credential-store build hook uses the CodeForge loader.
 `chat_strategy_frontend`, `filesystem_tools_frontend`, `command_tools_frontend`,
 `openai_frontend`, `source_editor_frontend`, and `diff_viewer_frontend` run
 single-plugin interpreted frontend suites with development-only host dependencies
-and shared app-side compiler support. `chat_strategy_frontend` also runs the
-[durable Chat checks](#focused-durable-chat-checks), and `openai_frontend` the
-[configured-provider checks](#configured-openai-provider-checks). In both cases
-the Flutter host is test infrastructure for backend behavior.
+and shared app-side compiler support. `chat_strategy_frontend` also owns
+[draft navigation](#focused-chat-draft-navigation-checks) through the Task Browser
+and the [durable Chat backend checks](#focused-durable-chat-checks).
+`openai_frontend` uses the Flutter host for its [configured-provider checks](#configured-openai-provider-checks).
 `session_evaluator_frontend` uses the same ownership rule for its
 [hosted service, Command, and handoff writer checks](#focused-session-evaluator-checks).
 
@@ -1093,7 +1093,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Changed boundary | Representative app test paths |
 | --- | --- |
 | Zero-plugin runtime/shell | [`test/core/adele_runtime_test.dart`](../../app/test/core/adele_runtime_test.dart), [`test/application_test.dart`](../../app/test/application_test.dart) |
-| Window Session Context | [`test/core/window_session_context_test.dart`](../../app/test/core/window_session_context_test.dart) (snapshot/revision, observer isolation, independent windows and native Command invocation capture); [`test/application_test.dart`](../../app/test/application_test.dart) (canonical Main Content/Console selection and palette admission); the [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart) (Session and Console selection through pending/rejected draft saves, departure and shutdown). For Inspection clearing when browsing retained Sessions or concurrent Runs across worktrees, use the [workbench interaction](#focused-normal-product-workbench-checks). |
+| Window Session Context | [`test/core/window_session_context_test.dart`](../../app/test/core/window_session_context_test.dart) (snapshot/revision, observer isolation, independent windows and native Command invocation capture); [`test/application_test.dart`](../../app/test/application_test.dart) (canonical Main Content/Console selection and palette admission). For Session and Console selection through pending or rejected Chat draft saves, see [Chat draft navigation](#focused-chat-draft-navigation-checks); for Inspection clearing when browsing retained Sessions or concurrent Runs across worktrees, see the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Global Commands/Command Palette | [`test/command_palette_test.dart`](../../app/test/command_palette_test.dart), [`test/application_test.dart`](../../app/test/application_test.dart) (AppBar and fixed platform-shortcut dispatch across shell states, text-field focus restoration, modal isolation, repeat suppression, focus/search/keyboard/empty states, live conflicts and exact stale selection, safe failures, Session-only console toggling/navigation fencing, and application retirement); pure-Dart identity/resolution/admission belongs to the maintained `adele_core_extensions` target and [`commands_test.dart`](../../packages/core_extensions/test/commands_test.dart) |
 | Context-free remote Commands | [`test/core/remote_command_integration_test.dart`](../../app/test/core/remote_command_integration_test.dart) (real shared-host/probe AOT, strict backend-ready metadata, local availability, exact route/generation, retirement and admitted completion, and backend-only prepared installation through the actual application palette before Project opening); generated client/dispatcher payload and completion tests belong to [`remote_command_test.dart`](../../packages/core_extensions/test/remote_command_test.dart) in `adele_core_extensions` |
 | Context-free prepared frontend Commands | [`test/prepared_command_palette_test.dart`](../../app/test/prepared_command_palette_test.dart) (actual compiled EVC, normal frontend-only/no-presentation startup before Project opening, safe invocation failure, and live palette retirement/replacement); [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) covers operation validation, no-authority invocation/return shape, rollback, exact retirement and evaluator lifetime; the remote integration suite above proves native/backend/frontend coexistence. Strict descriptor parsing belongs to the maintained `plugin_runtime` catalog tests. |
@@ -1144,7 +1144,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Scoped activity reacquisition | [`test/session_execution_activity_test.dart`](../../app/test/session_execution_activity_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (live/waiting/preparing and historical Session validation, fresh read-only opaque handles, permanent old-view revocation, unchanged activity/Inspection paths, and no execution authority) |
 | Prepared Git Task creation, Git/OpenAI startup, or shared host lifecycle | See [normal Git Task and startup checks](#focused-normal-git-task-and-startup-checks) for the three suites and their owners. |
 | Stock component failure and retained Session opening | [Normal product workbench interaction](#focused-normal-product-workbench-checks): missing/corrupt Chat components, failed tool startup with healthy siblings, and actual Task Browser selection with an independent editor, unavailable backend or zero panes. |
-| Prepared normal Chat composition, no live model | [Desktop](../../app/test/core/normal_chatgpt_run_integration_test.dart) checks additive frontend discovery, draft navigation and hidden-Session shutdown. The [workbench interaction](#focused-normal-product-workbench-checks) checks stock Chat/OpenAI replay and recovery, Agent instructions, exact Markdown input, and Chat/Command execution and output. |
+| Prepared normal Chat composition, no live model | [Desktop](../../app/test/core/normal_chatgpt_run_integration_test.dart) checks additive frontend discovery and hidden-Session shutdown. [Chat draft navigation](#focused-chat-draft-navigation-checks) belongs to `chat_strategy_frontend`. The [workbench interaction](#focused-normal-product-workbench-checks) checks stock Chat/OpenAI replay and recovery, Agent instructions, exact Markdown input, and Chat/Command execution and output. |
 | Environment-authorized agent integration | [`test/development/agent/environment_read_agent_integration_test.dart`](../../app/test/development/agent/environment_read_agent_integration_test.dart) (remote context/tools, source reads/mutations, and commands in distinct Task worktrees with deterministic model fixtures) |
 
 Application dependency-boundary checks belong to
@@ -1660,7 +1660,7 @@ Then, from `app/`:
 ```sh
 flutter test --no-pub --concurrency 1 test/main_content_editor_test.dart
 flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart --name 'normal catalog editor panes|normal navigation completes after a contributed pane cleanup failure'
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart --name 'hidden installed Session|prepared Chat navigation'
+flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart --plain-name 'hidden installed Session'
 flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart --plain-name 'actual Task Browser opens retained'
 ```
 
@@ -1674,7 +1674,8 @@ owns open/title/order/focus/remove requests; the shared
 independent native editor bindings. Assertions compare retained Chat presentation,
 composer, Session/Run, and editor identities before and during a gated local fake
 Responses invocation. Neighbor operations must retain the actual Chat EVC, not a
-native stand-in. The desktop suite checks per-pane draft settlement/retry and
+native stand-in. [Chat draft navigation](#focused-chat-draft-navigation-checks)
+checks draft settlement and retry without CodeForge. The desktop suite checks
 frontend retirement while core execution survives. The [workbench suite](#focused-normal-product-workbench-checks)
 also checks retained opening with absent frontend, unavailable backend, or no Main
 Content. The synthetic editors may release their owners on Session departure;
@@ -2054,6 +2055,42 @@ bounded predicate/frame advancement for mounted terminals, not unbounded
 and actual Linux AOT/process boundaries, not native desktop/profile or cross-platform
 support. They complement rather than replace the low-level terminal checks above.
 
+### Focused Chat draft navigation checks
+
+[`chat_draft_navigation_integration_test.dart`](../../plugins/chat_strategy/packages/frontend/test/desktop/chat_draft_navigation_integration_test.dart)
+belongs to `chat_strategy_frontend`: leaving via a breadcrumb asks Chat to save
+the latest draft before returning to the Task Browser. The suite compiles the
+shared host, a gated Chat backend and stock Local Directory Project, Git and
+OpenAI backends to AOT. It loads
+only the Chat, Task Browser and Local Directory Project selector EVCs. The
+[shared native composer helpers](../../app/test/support/normal_product_chat.dart)
+edit and read the real AppFlowy document.
+
+One case holds successive draft writes: leaving must wait for the latest write,
+and reopening the Session must restore its exact draft. The other rejects the
+latest write: the window and Console keep the same Session selected, the composer
+keeps the edit, and retrying navigation saves it. Neither case submits a message
+or starts a Run.
+
+On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#temporary-integrated-pin)
+and put its `bin/` on `PATH` so Flutter and the bundled Dart compiler match the
+SDK's `dartaotruntime`. Install Git for Task worktrees and Rust 1.93.0 for the
+[native TOML](toolchain.md#native-toml-documents) and
+[credential-store](toolchain.md#native-credential-storage) hooks. From the repository root:
+
+```sh
+dart tools/adele.dart bootstrap
+# Both navigation cases only.
+(cd plugins/chat_strategy/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/chat_draft_navigation_integration_test.dart)
+# Complete maintained owner (ordinary Flutter discovery, no shard).
+dart tools/adele.dart test --target chat_strategy_frontend
+```
+
+Bootstrap prepares both editor sources and generates current contract parts.
+Neither the focused file nor the Chat target needs a native CodeForge library or
+loader override, a Git PTY helper, a desktop bundle, or live credentials.
+
 ### Focused normal product workbench checks
 
 The [normal product workbench suite](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
@@ -2083,22 +2120,21 @@ not an individual library, for these interactions:
 
 The remaining [normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart)
 stays in `adele_desktop`. Additive startup checks discovery and ambiguity with
-extra frontend contributions. The two draft-navigation cases hold a gated Chat
-write: departure waits for the latest draft, or a failed save keeps the Session
-and Console selected until an explicit retry. The five hidden-Session cases
+extra frontend contributions. The five hidden-Session cases
 check cooperative drain after frontend retirement, forced exit at the deadline,
 Keep Working with the same Run, and abandonment of a waiting approval on disposal
-or confirmed exit. These are host navigation and lifecycle assertions, not
-provider replay tests. For pane release ordering alone, see the [host checks](#focused-main-content-checks).
+or confirmed exit. For pending or rejected draft writes, use the separate
+[Chat draft navigation suite](#focused-chat-draft-navigation-checks); for pane
+release ordering alone, see the [host checks](#focused-main-content-checks).
 
-Each file uses [`PreparedNormalProduct`](../../app/test/support/prepared_normal_product.dart)
-to prepare its own stock catalog once: the shared host AOT, nine stock backend AOTs
+The workbench and retained desktop suites use [`PreparedNormalProduct`](../../app/test/support/prepared_normal_product.dart).
+Each prepares its own stock catalog once: the shared host AOT, nine stock backend AOTs
 and seven stock frontend EVCs. In the workbench suite, the retained-Session editor
 and both catalog-pane variants reuse one lazy Main Content EVC. The desktop suite
 has no consumer of that fixture. Source and T2 install the same lazy [Review
 EVC](../../app/test/support/review_workspace_fixture.dart) with different exit
 descriptors (ordinary or stalled); desktop compiles its own Review for hidden-Session
-shutdown. Only desktop prepares gated Chat. The workbench lazily prepares one
+shutdown. The workbench lazily prepares one
 stock Agent backend AOT, selector EVC and installation schema for the two Agent
 consumers, each with a private copy. The rich Markdown case compiles its own
 accessory probe; neither clipboard case installs Agent. Only the workbench
@@ -2171,11 +2207,11 @@ For focused host and navigation iteration from `app/`, with generated parts curr
 flutter test --no-pub test/window_task_browser_source_test.dart test/task_browser_bridge_test.dart test/task_browser_presentation_host_test.dart
 flutter test --no-pub test/prepared_task_browser_host_test.dart
 flutter test --no-pub test/session_presentation_lifecycle_bridge_test.dart test/prepared_session_services_test.dart
-(cd .. && dart tools/adele.dart test --target chat_strategy_frontend)
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart --plain-name 'prepared Chat navigation'
 ```
 
-Use the [workbench interaction](#focused-normal-product-workbench-checks) for
+Use the [Chat draft navigation commands](#focused-chat-draft-navigation-checks)
+for Browser departure while a Chat save is pending or rejected. Use the
+[workbench interaction](#focused-normal-product-workbench-checks) for
 the Browser's retained Session choices under missing stock components, and its
 F3g replay cases for browsing multiple retained Tasks and Sessions by ID after
 reopen. Browser reads/opening are checked separately from Task establishment
