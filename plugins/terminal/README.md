@@ -68,7 +68,10 @@ toggle, or creation actions. Sessions sharing the Environment can revisit the sa
 resources with fresh view access. Restart restores neither terminals nor console
 state.
 
-Future retained read-only command output is separate contributed console content
-with invocation provenance, not a Terminal child or interactive shell. Command
-Inspection integration is not implemented here. Validation commands and integration
-scope live in [testing](../../docs/development/testing.md#focused-console-checks).
+[Command Tools](../command_tools/README.md) contributes read-only Command Output
+with invocation provenance. It is neither a Terminal child nor an interactive
+shell. The [normal product workbench](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+in `adele_plugin_interactions` checks both contributions together (T3b) and the
+stock palette/`+` path through real Git PTYs, Session navigation and shutdown
+(T2). Use the [desktop Console checks](../../docs/development/testing.md#focused-console-checks)
+for host admission and lifecycle independently of that stock path.

@@ -671,7 +671,11 @@ exit "$CLIPPY_EXIT"
           testTargets
               .where((target) => target.linuxPtyDeps)
               .map((target) => target.name),
-          unorderedEquals(['git_backend', 'adele_desktop']),
+          unorderedEquals([
+            'git_backend',
+            'adele_desktop',
+            'adele_plugin_interactions',
+          ]),
         );
         expect(
           <String, Object?>{
@@ -1514,12 +1518,12 @@ exit "$CLIPPY_EXIT"
       expect(core, isNot(contains(gitService)));
       expect(costs[stockPortable], 8);
       expect(desktop.ciTestFileCosts![independentPortable], 4);
-      expect(desktop.ciTestFileCosts!['test/core/$normalChat'], 12);
+      expect(desktop.ciTestFileCosts!['test/core/$normalChat'], 7);
       expect(costs[reviewPath], 25);
       expect(costs[capturePath], 7);
       expect(costs[evidencePath], 3);
       expect(costs[retryPath], 2);
-      expect(costs[workbenchPath], 5);
+      expect(costs[workbenchPath], 10);
       expect(
         shards.singleWhere((s) => s.contains(reviewPath)),
         isNot(contains(capturePath)),
@@ -1798,7 +1802,7 @@ exit "$CLIPPY_EXIT"
       expect(target.nativeToml, isTrue);
       expect(target.nativeCodeEditor, isTrue);
       expect(target.linuxDesktopDeps, isFalse);
-      expect(target.linuxPtyDeps, isFalse);
+      expect(target.linuxPtyDeps, isTrue);
       for (final ci in [false, true]) {
         final prefix = [
           'test',

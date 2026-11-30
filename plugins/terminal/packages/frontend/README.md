@@ -38,6 +38,7 @@ The harness [`compile_terminal_frontend.dart`](../../../../app/tool/compile_term
 uses the unchanged repository [toolchain](../../../../docs/development/toolchain.md).
 The package participates in workspace membership and maintained `terminal_frontend`
 analysis/test discovery. [`terminal_frontend_test.dart`](test/terminal_frontend_test.dart)
-targets actual EVC policy transfer, safe failure, and content-only mounting; full
-normal app/Git integration belongs to the
-[console validation map](../../../../docs/development/testing.md#focused-console-checks).
+targets actual EVC policy transfer, safe failure, and content-only mounting.
+For stock Terminal creating real Git shells or coexisting with Command Output,
+run the [normal workbench interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks),
+not the standalone frontend target.

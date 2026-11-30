@@ -37,9 +37,10 @@ const _reviewMessage =
     'Your review session is still open. Leave it now?\n'
     'Context: 0; arguments: 0; active: true; pane: .';
 
-void registerSourceWorkbenchCases(PreparedNormalProduct prepared) {
-  final reviewFixture = ReviewWorkspaceFixture(prepared.repositoryRoot);
-
+void registerSourceWorkbenchCases(
+  PreparedNormalProduct prepared,
+  ReviewWorkspaceFixture reviewFixture,
+) {
   testWidgets(
     'normal Source Editor retains Environment documents without Chat, a model or a Run',
     (tester) => tester.runAsync(() async {

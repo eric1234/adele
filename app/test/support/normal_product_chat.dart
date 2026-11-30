@@ -109,3 +109,24 @@ void writeResponseOutput(HttpResponse response, Map<String, Object?> item) =>
     });
 void writeResponseEvent(HttpResponse response, Map<String, Object?> event) =>
     response.write('data: ${jsonEncode(event)}\n\n');
+
+Map<String, Object?> responseFunctionCall(
+  String callId,
+  String name,
+  Map<String, Object?> arguments,
+) => {
+  'type': 'function_call',
+  'id': 'fc_$callId',
+  'call_id': callId,
+  'name': name,
+  'arguments': jsonEncode(arguments),
+  'status': 'completed',
+};
+
+String toolOutput(Map<String, Object?> body, String callId) =>
+    (body['input']! as List<Object?>).cast<Map<String, Object?>>().singleWhere(
+          (item) =>
+              item['type'] == 'function_call_output' &&
+              item['call_id'] == callId,
+        )['output']!
+        as String;

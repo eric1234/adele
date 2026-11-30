@@ -728,16 +728,17 @@ The [normal product workbench interaction](../../docs/development/testing.md#foc
 checks that a failed Command backend removes both its model-tools and output-search
 registrations without disabling Chat, Filesystem or Search.
 
-The normal-application test in `app/test/core/normal_chatgpt_run_integration_test.dart`
-uses local deterministic model responses and socket-gated Command/Git AOT
-output before completion, two identical invocations, simultaneous card/console
-views, two warm output tabs with hidden committed output and unchanged
-tab/mount/emulator identity, selected interactive Terminal coexistence, Session
-departure revocation and cold historical reconstruction, and fresh Project/backend
-reopen without Git. The [Command Output capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
+The same workbench suite checks independent Chat Runs and captures in separate
+Git worktrees. S2b checks explicit approval of raw shell text, search of its
+captured output, literal direct argv and denial without side effects. T3b checks
+simultaneous Inspection/Console readers, hidden committed output with unchanged
+tab/mount/emulator identity, and cold reconstruction after Project reopen without
+Git. Its interactive Terminal uses a real PTY; Command captures foreground pipes.
+
+The separate [Command Output capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
 checks the full-volume foreground transcript, interpreted observation, Evaluator
 refusal above its export bound, and exact export across durable reopen. The
-separate [evidence interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+[evidence interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
 checks that an Evaluator handoff for a Chat Session contains the retained stdout/stderr even
 when the model-facing command result is truncated. From the repository root,
 run `dart tools/adele.dart test --target adele_plugin_interactions`. See the maintained
