@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:adele_desktop/frontend/contribution_bridge.dart';
 import 'package:adele_desktop/frontend/environment_access_bridge.dart';
 import 'package:adele_desktop/frontend/main_content_bridge.dart';
 import 'package:dart_eval/dart_eval.dart';
 import 'package:flutter_eval/flutter_eval.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 const reviewWorkspacePluginId = 'test.review-workspace';
 const _reviewLibrary = 'package:review_workspace/main.dart';
@@ -84,6 +87,21 @@ final class ReviewWorkspaceFixture {
     );
   }
 }
+
+Future<AppExitResponse> requestExitWithStalledCheck(WidgetTester tester) =>
+    runZoned(
+      tester.binding.handleRequestAppExit,
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          // Hold only the fixture's interpreted wait forever, without a live
+          // timer. Native preflight and accepted-exit deadlines run normally.
+          if (duration == const Duration(days: 1)) {
+            return parent.createTimer(zone, Duration.zero, () {})..cancel();
+          }
+          return parent.createTimer(zone, duration, callback);
+        },
+      ),
+    );
 
 const _reviewSource = r'''
 import 'package:flutter/material.dart';

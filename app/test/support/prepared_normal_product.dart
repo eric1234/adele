@@ -684,3 +684,78 @@ String _idToken(String accountId) {
     'https://api.openai.com/auth': {'chatgpt_account_id': accountId},
   })}.';
 }
+
+Future<void> expectActiveWorkExitConfirmation(WidgetTester tester) async {
+  await terminalUntil(
+    tester,
+    () => find.text('Exit with active work?').evaluate().isNotEmpty,
+    'host confirmation for retained active or uncertain work',
+  );
+  expect(find.byType(AlertDialog), findsOneWidget);
+  expect(find.text('Keep Working'), findsOneWidget);
+  expect(find.text('Exit ADELE'), findsOneWidget);
+}
+
+Future<void> expectIncompleteExitConfirmation(WidgetTester tester) async {
+  await terminalUntil(
+    tester,
+    () => find.text('Exit Anyway').evaluate().isNotEmpty,
+    'recoverable non-human preflight wait',
+  );
+  expect(find.byType(AlertDialog), findsOneWidget);
+  expect(
+    find.text('The exit check is taking longer than expected'),
+    findsOneWidget,
+  );
+  expect(
+    find.textContaining('Unsaved changes or pending operations'),
+    findsOneWidget,
+  );
+  expect(
+    find.textContaining('No interrupted Run will automatically resume'),
+    findsOneWidget,
+  );
+  expect(find.text('Keep Working'), findsOneWidget);
+}
+
+Future<Map<String, Object?>> sourceSnapshot(
+  Directory repository, {
+  required Directory taskWorktree,
+}) async {
+  repository = Directory(await repository.resolveSymbolicLinks());
+  final taskPath = await taskWorktree.resolveSymbolicLinks();
+  final files = <String, Object?>{};
+  Future<void> visit(Directory directory) async {
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity.path == '${repository.path}/.git') continue;
+      if (entity.path == taskPath) continue;
+      // Session and Chat persistence may change only the Project database here.
+      final relativePath = entity.path.substring(repository.path.length + 1);
+      if (const {
+        '.adele/data.db',
+        '.adele/data.db-wal',
+        '.adele/data.db-shm',
+        '.adele/data.db-journal',
+      }.contains(relativePath)) {
+        continue;
+      }
+      if (entity is Directory) {
+        await visit(entity);
+      } else if (entity is File) {
+        files[entity.path.substring(repository.path.length + 1)] = await entity
+            .readAsBytes();
+      } else {
+        throw StateError('Unexpected fixture entity ${entity.path}.');
+      }
+    }
+  }
+
+  await visit(repository);
+  return {
+    'files': files,
+    'head': await git(repository, ['rev-parse', 'HEAD']),
+    'status': await git(repository, ['status', '--porcelain=v1', '-z']),
+    'diff': await git(repository, ['diff', '--binary', 'HEAD']),
+    'staged': await git(repository, ['diff', '--cached', '--binary']),
+  };
+}

@@ -487,8 +487,9 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Approximate 10-second allocation hints from CI runs 800/801, replayed
     // against 802/803. Unlisted files are still discovered and cost 1.
     ciTestFileCosts: <String, int>{
-      // Same base catalog; four workbench cases moved out of this worker.
-      'test/core/normal_chatgpt_run_integration_test.dart': 12,
+      // CI 870/871: the execution/console cases take about 40% of this
+      // file after worker startup. Keep the remaining share of its old hint.
+      'test/core/normal_chatgpt_run_integration_test.dart': 7,
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
       'test/core/openai_record_startup_integration_test.dart': 2,
@@ -529,11 +530,12 @@ const List<TestTarget> testTargets = <TestTarget>[
           25,
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart':
           8,
-      // One stock catalog: the availability file plus the four moved case
-      // intervals project to 45-49s in CI runs 868/869, not two file setups.
+      // CI 870/871: 38-42s workbench + 60-62s moved cases, plus the child AOT
+      // in setup. Lazy Terminal/PTY preparation is already in the case interval.
       'plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart':
-          5,
+          10,
     },
+    linuxPtyDeps: true,
     nativeCodeEditor: true,
     // Preparation only. Re-audit if a suite or its fixtures start an editor.
     nativeCodeEditorExemptFiles: {

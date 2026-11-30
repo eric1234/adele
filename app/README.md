@@ -1350,9 +1350,13 @@ not independent execution, capture, terminal resources, or retained lightweight
 tabs. No tabs, titles, selection, or terminal transcripts are persisted by the
 console host.
 
-Focused host/bridge/widget tests and the real stock EVC/Git AOT case in
-[`normal_chatgpt_run_integration_test.dart`](test/core/normal_chatgpt_run_integration_test.dart)
-are mapped in [console validation](../docs/development/testing.md#focused-console-checks).
+Use the [desktop Console tests](../docs/development/testing.md#focused-console-checks)
+for host admission, selection and cleanup. The [normal workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
+in `adele_plugin_interactions` checks stock Command Output readers alongside a
+real Terminal and opens Git PTY shells from the palette and `+` menu. The same
+suite checks concurrent Chat commands in separate Task worktrees and approval,
+search and denial of raw shell commands. See the [focused workbench commands and
+native prerequisites](../docs/development/testing.md#focused-normal-product-workbench-checks).
 
 ### ChatGPT source-checkout configuration
 

@@ -152,9 +152,11 @@ without repairing them.
 Each matrix entry gets an independent runner and its target's normal setup. The
 registry declares `linuxDesktopDeps`, `linuxPtyDeps`, `nativeCodeEditor`, and
 `nativeToml` according to what the selected suites need, not the use of Flutter
-or the presence of a plugin in a fixture. All Git backend and desktop shards
-declare the Linux PTY prerequisites. Update the receiving target's requirements
-when moving a suite that introduces new dependencies. Shards are
+or the presence of a plugin in a fixture. CI installs `gcc` and `libc6-dev`
+on all Git backend, desktop, and interaction shards. `linuxPtyDeps` is a
+target-level flag: both interaction runners get the prerequisites, but only the
+workbench suite builds the helper, when a case requests Terminal. Neither
+interaction runner requests Linux desktop bundle dependencies. Shards are
 emitted first to encourage early scheduling, not to guarantee runner launch order.
 The local two-process default does not limit CI matrix parallelism. The aggregate
 `test` gate requires every matrix entry to pass; `fail-fast: false` lets other
@@ -283,7 +285,8 @@ add `--ci` without `--shard` to run the same directory with one Flutter worker.
 Both complete modes prepare native CodeForge: Diff/Git edits and undoes in the
 stock Source Editor, and the [normal product workbench](#focused-normal-product-workbench-checks)
 mounts both stock Source documents and independent native editor panes. For a direct run of
-the whole directory, bootstrap and configure the [native editor loader](#focused-editor-checks), then run
+the whole directory, bootstrap, configure the [native editor loader](#focused-editor-checks)
+and meet the [Git PTY requirements](toolchain.md#git-pty-preparation), then run
 `flutter test --no-pub --concurrency 1 plugin_interactions_test` from `app/`.
 Plain `flutter test` there selects only `test/`, not all application-level
 integration coverage.
@@ -361,10 +364,11 @@ for the app's transitive native TOML hook even when CodeForge is not built. In t
 Open in Source exercises native editing and undo. Neither it nor the
 [command capture suite](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
 uses the Git PTY helper: review uses Git worktrees and buffered processes;
-command capture uses foreground pipes and `setsid`. The interaction target runs
-Flutter widget tests, not a Linux desktop bundle. Neither it nor Source Editor
-requests the desktop or PTY prerequisites. Frontend targets with a development
-dependency on the app also declare `nativeToml`; `diff_viewer_frontend` needs
+command capture uses foreground pipes and `setsid`. The [normal workbench
+Terminal cases](#focused-normal-product-workbench-checks) use the native helper.
+The Source Editor frontend target needs neither desktop bundle nor PTY
+prerequisites. Frontend targets with a development dependency on the app also
+declare `nativeToml`; `diff_viewer_frontend` needs
 that hook but no CodeForge library, even for its host-backed test. Source-only
 bootstrap and tooling tests do not require Rust.
 The standalone credential package and its `adele_credential_store_native` Rust
@@ -1083,12 +1087,12 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Changed boundary | Representative app test paths |
 | --- | --- |
 | Zero-plugin runtime/shell | [`test/core/adele_runtime_test.dart`](../../app/test/core/adele_runtime_test.dart), [`test/application_test.dart`](../../app/test/application_test.dart) |
-| Window Session Context | [`test/core/window_session_context_test.dart`](../../app/test/core/window_session_context_test.dart) (pure-Dart snapshot/revision, observer isolation/cleanup, independent windows, and native Command invocation capture); [`test/application_test.dart`](../../app/test/application_test.dart) (canonical Main Content/Console selection, palette admission, and cleanup without external context attachment); existing prepared navigation, concurrent Session, and shutdown cases in [`test/core/normal_chatgpt_run_integration_test.dart`](../../app/test/core/normal_chatgpt_run_integration_test.dart) (pending/rejected preflight, committed departure, Inspection clearing, background Run isolation, and shutdown). These app files are discovered by the maintained desktop target. |
+| Window Session Context | [`test/core/window_session_context_test.dart`](../../app/test/core/window_session_context_test.dart) (snapshot/revision, observer isolation, independent windows and native Command invocation capture); [`test/application_test.dart`](../../app/test/application_test.dart) (canonical Main Content/Console selection and palette admission); the [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart) (pending/rejected preflight, committed departure, Inspection clearing and shutdown). For concurrent Runs in separate Task worktrees across navigation, use the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Global Commands/Command Palette | [`test/command_palette_test.dart`](../../app/test/command_palette_test.dart), [`test/application_test.dart`](../../app/test/application_test.dart) (AppBar and fixed platform-shortcut dispatch across shell states, text-field focus restoration, modal isolation, repeat suppression, focus/search/keyboard/empty states, live conflicts and exact stale selection, safe failures, Session-only console toggling/navigation fencing, and application retirement); pure-Dart identity/resolution/admission belongs to the maintained `adele_core_extensions` target and [`commands_test.dart`](../../packages/core_extensions/test/commands_test.dart) |
 | Context-free remote Commands | [`test/core/remote_command_integration_test.dart`](../../app/test/core/remote_command_integration_test.dart) (real shared-host/probe AOT, strict backend-ready metadata, local availability, exact route/generation, retirement and admitted completion, and backend-only prepared installation through the actual application palette before Project opening); generated client/dispatcher payload and completion tests belong to [`remote_command_test.dart`](../../packages/core_extensions/test/remote_command_test.dart) in `adele_core_extensions` |
 | Context-free prepared frontend Commands | [`test/prepared_command_palette_test.dart`](../../app/test/prepared_command_palette_test.dart) (actual compiled EVC, normal frontend-only/no-presentation startup before Project opening, safe invocation failure, and live palette retirement/replacement); [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) covers operation validation, no-authority invocation/return shape, rollback, exact retirement and evaluator lifetime; the remote integration suite above proves native/backend/frontend coexistence. Strict descriptor parsing belongs to the maintained `plugin_runtime` catalog tests. |
 | Prepared Session Commands and native operations | [`test/prepared_session_command_test.dart`](../../app/test/prepared_session_command_test.dart) (actual EVC/AOT, canonical invocation capture, exact installation/backend routing, hidden/disabled/pending availability, registration versus generation retirement, navigation and shutdown); [`test/command_bridge_test.dart`](../../app/test/command_bridge_test.dart) (native and interpreted independent opt-ins, UTF-16 bounds, write-only clipboard acknowledgement/failure, retirement fencing, and safe feedback). Public native-stub denial belongs to `adele_ui`; strict descriptor parsing/roundtrip belongs to `plugin_runtime`. |
-| Contextual Console-action Commands | [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) (same-component target validation before publication); [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (canonical authority, availability without EVC, shared creation/policy, safe warning, rollback, and asymmetric exact retirement); [`test/console_controller_test.dart`](../../app/test/console_controller_test.dart) (fresh post-reveal admission and owner/action pending state across context changes); stock palette/PTY evidence is in the Terminal case of [`test/core/normal_chatgpt_run_integration_test.dart`](../../app/test/core/normal_chatgpt_run_integration_test.dart). |
+| Contextual Console-action Commands | [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) (same-component target validation before publication); [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (canonical authority, availability without EVC, shared creation/policy, safe warning, rollback, and asymmetric exact retirement); [`test/console_controller_test.dart`](../../app/test/console_controller_test.dart) (fresh post-reveal admission and owner/action pending state across context changes). For the actual stock palette and `+` menu launching Git PTYs, use T2 in the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Contextual Main Content input-action Commands | [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) (exact sibling targets and synchronous rollback); [`test/prepared_main_content_host_test.dart`](../../app/test/prepared_main_content_host_test.dart) (availability and asymmetric registration/replacement lifetime); [`test/main_content_controller_test.dart`](../../app/test/main_content_controller_test.dart) and [`test/main_content_host_test.dart`](../../app/test/main_content_host_test.dart) (exact action/current attachment, single input route, shared button/Command presentation, safe factory failure, and navigation). Stock Source EVC/no-read-before-submit belongs to the Source frontend target; normal global palette behavior belongs to the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Prepared backend/frontend bootstrap | [`test/core/application_plugin_bootstrap_test.dart`](../../app/test/core/application_plugin_bootstrap_test.dart), [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart), [`test/prepared_frontend_failure_test.dart`](../../app/test/prepared_frontend_failure_test.dart) |
 | Prepared backend callable Capability consumption | [`test/core/backend_capability_integration_test.dart`](../../app/test/core/backend_capability_integration_test.dart) owns independent prepared consumer/provider AOT through normal catalog/bootstrap and the public generated semantic client; [`test/core/backend_capability_host_test.dart`](../../app/test/core/backend_capability_host_test.dart) owns exact binding, handle bounds, release/retirement, and admitted unary settlement. Public facade/mediation contract tests belong to `adele_plugin_backend_support`; strict backend declarations and generation infrastructure belong to `plugin_runtime`. See [focused checks](#focused-backend-capability-checks). |
@@ -1134,7 +1138,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Scoped activity reacquisition | [`test/session_execution_activity_test.dart`](../../app/test/session_execution_activity_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (live/waiting/preparing and historical Session validation, fresh read-only opaque handles, permanent old-view revocation, unchanged activity/Inspection paths, and no execution authority) |
 | Prepared Git Task creation, Git/OpenAI startup, or shared host lifecycle | See [normal Git Task and startup checks](#focused-normal-git-task-and-startup-checks) for the three suites and their owners. |
 | Stock component failure and retained Session opening | [Normal product workbench interaction](#focused-normal-product-workbench-checks): missing/corrupt Chat components, failed tool startup with healthy siblings, and actual Task Browser selection with an independent editor, unavailable backend or zero panes. |
-| Prepared normal Chat composition, no live model | [`test/core/normal_chatgpt_run_integration_test.dart`](../../app/test/core/normal_chatgpt_run_integration_test.dart) (local fake Responses/credentials and picker; additive frontend discovery, frontend retirement without Run closure, concurrent Session commands in separate Task worktrees through shared AOT hosting, warm Command Output switching and cold Session history return, browser running/attention status, live/terminal Chat/activity reentry, stale approval callbacks, delayed/failed draft settlement, Inspection clearing, and hidden-owner shutdown; not interactive native-picker proof) |
+| Prepared normal Chat composition, no live model | [`test/core/normal_chatgpt_run_integration_test.dart`](../../app/test/core/normal_chatgpt_run_integration_test.dart) (additive frontend discovery, Chat/OpenAI replay, Agent instructions, rich Markdown, delayed/failed draft settlement, Inspection clearing and hidden-Session shutdown). The [workbench suite](#focused-normal-product-workbench-checks) owns concurrent Chat/Command execution, shell/argv approval, warm Command Output tabs and cold history. |
 | Environment-authorized agent integration | [`test/development/agent/environment_read_agent_integration_test.dart`](../../app/test/development/agent/environment_read_agent_integration_test.dart) (remote context/tools, source reads/mutations, and commands in distinct Task worktrees with deterministic model fixtures) |
 
 Application dependency-boundary checks belong to
@@ -1871,7 +1875,6 @@ flutter test --no-pub --concurrency 1 test/tool_inspection_frontend_eval_test.da
 flutter test --no-pub --concurrency 1 plugin_interactions_test/inspection/tool_inspection_interaction_test.dart
 flutter test --no-pub --concurrency 1 test/terminal_projection_bridge_test.dart test/native_terminal_surface_test.dart test/terminal_surface_bridge_test.dart
 flutter test --no-pub --concurrency 1 test/console_bridge_test.dart test/console_controller_test.dart test/prepared_console_host_test.dart test/workbench_console_test.dart
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
 flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/command_output_capture_integration_test.dart
 flutter test --no-pub --concurrency 1 test/core/remote_model_tool_host_test.dart test/core/remote_model_tool_integration_test.dart
 flutter test --no-pub --concurrency 1 test/core/project_storage_host_test.dart test/core/project_database_test.dart test/core/product_lifecycle_test.dart
@@ -1879,11 +1882,16 @@ flutter test --no-pub --concurrency 1 test/core/project_storage_host_test.dart t
 flutter test --no-pub --concurrency 1 test/prepared_session_services_test.dart test/session_execution_bridge_test.dart
 ```
 
+For concurrent Session capture, shell approval/search, or output tabs alongside
+Terminal, select the [normal workbench cases](#focused-normal-product-workbench-checks)
+instead. For evidence export from a Chat Session, select the [Evaluator handoff
+suite](#focused-session-evaluator-checks).
+
 The early stream fixture compiles a generated `Stream<DTO>` client and mounts its
 EVC through `PreparedFrontend.load/createPresentation`, proving the evaluator
-projection and generic host bridge separately from Command behavior. The decisive
-command fixture crosses real shared-host/Git/Command AOT, generated authorized
-process transport in both hops, and the Project storage grant into SQLite. Its
+projection and generic host bridge separately from Command behavior. T3a in the
+dedicated capture suite crosses real shared-host/Git/Command AOT, generated
+authorized process transport in both hops, and the Project storage grant into SQLite. Its
 socket-gated process emits more than 12 Mi UTF-16 code units per pipe, including
 known beginning/middle/late markers and terminal controls, then waits for release.
 Bounded pages establish live marker availability and exact full reconstruction
@@ -1915,7 +1923,7 @@ frame boundaries, not only widget presence or the final rendered buffer. The sto
 EVC cases cover finite high-water restoration under continued output, no ordinary
 live-page flicker, and repeated hide/remount while a historical prefix is rebuilding.
 
-The normal-application Command case in `normal_chatgpt_run_integration_test.dart`
+The T3b Command case in the [workbench interaction](#focused-normal-product-workbench-checks)
 uses the ordinary Chat activity click, stock Inspection/console EVCs, real Command
 and Git AOT backends, SQLite, and deterministic local model responses. Its opt-in
 mode in the existing socket-gated process fixture supplies ANSI, CR repainting,
@@ -1945,11 +1953,9 @@ integration uses identity/lifetime evidence rather than adding production Comman
 read counters; deterministic stock EVC fixtures cover precise read/watch accounting.
 The native process fixture is local and deterministic; these checks use
 no paid/live model or desktop/profile run. Command capture
-uses foreground pipes, not a PTY; the normal application's separate interactive
-Terminal coexistence check does run the stock PTY path.
-Run `dart tools/adele.dart test --target adele_plugin_interactions` from the root
-for the maintained cross-plugin capture suite. The normal application suite is
-still in `adele_desktop`.
+uses foreground pipes, not a PTY, even when T3b displays that capture alongside
+a live interactive Terminal. The capture, evidence and normal workbench files
+all belong to `adele_plugin_interactions`, not the desktop host target.
 
 ### Focused terminal checks
 
@@ -1970,10 +1976,11 @@ layout changes. Fixed frame advancement accounts for the terminal's gesture and
 cursor behavior; do not use unbounded `pumpAndSettle` with blinking cursors.
 
 The Environment owner tests cover lifetime and captured authority separately from
-the presentation-only regressions. The real integration prepares the same frontend
-fixture and crosses the native owner, generated Environment transport, shared AOT
-host, and actual Git backend. Its local process fixture uses bounded handshakes,
-not credentials, network, or model calls. A widget-only or standalone native PTY
+the presentation-only regressions. `environment_terminal_integration_test.dart`
+uses an interpreted **probe**, not the stock Terminal frontend, to exercise the
+native owner, generated Environment transport, shared AOT host and actual Git PTY.
+Its local process fixture uses bounded handshakes, not credentials, network, or
+model calls. A widget-only or standalone native PTY
 test is not a substitute for that combined path.
 
 From the repository root, the owning public/backend and preparation checks are:
@@ -1988,9 +1995,10 @@ dart tools/adele.dart generate --check
 The low-level terminal app files are automatically included by the unrestricted
 `adele_desktop` target and its CI selection; their probe EVC needs no stock frontend
 preparation. Stock console composition is a separate check below. The Git backend
-target includes native PTY/shared-host and provider resource tests. CI explicitly
-installs `gcc` and `libc6-dev` for the native Git/app checks. Keep Flutter compiler/test
-invocations sharing the app build directory serialized. These checks target debug
+target includes native PTY/shared-host and provider resource tests. For local runs
+that build and execute the helper, see [Git PTY preparation](toolchain.md#git-pty-preparation).
+Keep Flutter compiler/test invocations sharing the app build directory serialized.
+These checks target debug
 widget/evaluator behavior on the pin, not native desktop/profile or cross-platform
 runtime support.
 The [application map](../../app/README.md#native-terminal-surface) owns the
@@ -2004,7 +2012,6 @@ current contract generation, run the focused host checks from `app/`:
 ```sh
 flutter test --no-pub --concurrency 1 test/console_controller_test.dart test/workbench_console_test.dart test/prepared_console_host_test.dart
 flutter test --no-pub --concurrency 1 test/prepared_frontend_activation_test.dart test/command_palette_test.dart test/prepared_command_palette_test.dart
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
 ```
 
 From the repository root, select the public contract, descriptor, stock EVC, and
@@ -2017,7 +2024,8 @@ dart tools/adele.dart test --target terminal_frontend
 dart tools/adele.dart test --target adele_tools
 ```
 
-The stock Terminal case reuses the normal application integration fixture: prepared
+For stock Terminal, run T2 in the [normal workbench interaction](#focused-normal-product-workbench-checks),
+not the desktop host suites above. It uses prepared
 Local Directory/Task Browser/Chat/Terminal EVC, real shared-host and Git AOT,
 SQLite, and the prepared Git PTY helper. It targets Session-only chrome (no Task
 Browser panel/toggle/actions), hidden New Terminal outside a Session, palette
@@ -2028,7 +2036,7 @@ exit/removal, conservative close, and shutdown. It needs Linux x64/devpts and th
 native prerequisites above, not credentials or a paid model.
 
 The real-shell fixture launches the unchanged shared host through a controlled
-environment wrapper with temporary `HOME`, `SHELL=/bin/sh`, and fixed `PATH`;
+environment wrapper with temporary `HOME`, `SHELL=/bin/sh`, fixed `PATH` and `LANG=C.UTF-8`;
 personal startup files do not determine test behavior. Provider-only default-shell
 cases and their narrower environment seam belong to the
 [Git provider](../../plugins/git/README.md#interactive-terminals).
@@ -2043,8 +2051,9 @@ support. They complement rather than replace the low-level terminal checks above
 ### Focused normal product workbench checks
 
 The [normal product workbench suite](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
-runs ten availability cases and four workbench cases from one entrypoint in
-`adele_plugin_interactions`. Select it for these interactions:
+is one entrypoint in `adele_plugin_interactions`: ten component availability
+cases, four Source/Main Content cases, and four [Command/Console cases](../../app/plugin_interactions_test/workbench/command_console_workbench_cases.dart).
+Select it for these interactions:
 
 | Cases | What distinguishes the interaction |
 | --- | --- |
@@ -2054,10 +2063,14 @@ runs ten availability cases and four workbench cases from one entrypoint in
 | Source without Chat (1) | Chat is removed and model configuration disabled. Stock Source edits native documents in real Git worktrees; their identities, undo and contents survive Session navigation within an Environment, while saves and external revision conflicts stay scoped to the right worktree. No Run is created. |
 | Source and Review exit (1) | A dirty hidden Source document vetoes exit. On another attempt Source accepts but an independent **synthetic Review** contribution vetoes. Settings drafts, editor ownership and the original Chat Run survive; releasing the held OpenAI loopback response completes that Run. The case also reopens the Session without an Environment provider. Review is not the stock Diff Viewer. |
 | Catalog panes (2 variants) | Synthetic Main Content panes exercise native edit/undo alongside the real Chat draft and OpenAI request. In the cleanup-failure variant, navigation still completes, old pane handles are revoked and reopening the same Session creates fresh panes. Both variants check one request, the original Run and its exact Chat history. |
+| Concurrent Sessions | Chat and OpenAI route independent continuations while Command Tools runs real processes in separate Git worktrees. Navigating away leaves the hidden Session's approval and output intact; returning reacquires the same Run and capture, not authority for a stale callback. |
+| Raw shell and direct argv (S2b) | A Chat Run through loopback OpenAI executes the exact quoted pipeline in the Git worktree only after approval, then searches its Command capture. Direct argv stays literal; denying a later shell proposal prevents its side effect. |
+| Warm output tabs and cold history (T3b) | Stock Command Inspection and Console readers show live foreground output. A hidden reader advances while a real Terminal is selected; reopening the Project without Git reconstructs historical output without restoring an Environment or rerunning the command. |
+| Real Terminal (T2) | The palette and `+` menu open independent Git PTY shells without a Run. Native input, geometry, hidden output, navigation, exit confirmation and PID cleanup are checked with actual shells, not just Console tab state. |
 
 The remaining [normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart)
-stays in `adele_desktop`: additive startup, Terminal/Command Output, model execution
-and replay, draft navigation, and hidden-Session shutdown. For pane release ordering
+stays in `adele_desktop`: additive startup, model execution and replay, Agent and
+Markdown cases, draft navigation, and hidden-Session shutdown. For pane release ordering
 alone, use the focused [host checks](#focused-main-content-checks); they do not
 exercise the active Chat Run.
 
@@ -2065,17 +2078,20 @@ Each file uses [`PreparedNormalProduct`](../../app/test/support/prepared_normal_
 to prepare its own stock catalog once: the shared host AOT, nine stock backend AOTs
 and seven stock frontend EVCs. In the workbench suite, the retained-Session editor
 and both catalog-pane variants reuse one lazy Main Content EVC. The desktop suite
-has no remaining consumer of that fixture. Each suite uses [`ReviewWorkspaceFixture`](../../app/test/support/review_workspace_fixture.dart)
-to compile its own Review EVC on demand: ordinary exit for the workbench, stalled
-exit for desktop Terminal and hidden-Session checks. Only desktop needs the gated
-Chat backend, Command Output child, Agent selector and lazy Terminal EVC/Git PTY
-helper. Cases mutate private installation copies and own their worktrees, Settings,
-runtimes, editors and loopback gates; only immutable artifacts are reused within
-a suite. No binary crosses suites.
+has no consumer of that fixture. Source and T2 install the same lazy [Review
+EVC](../../app/test/support/review_workspace_fixture.dart) with different exit
+descriptors (ordinary or stalled); desktop compiles its own Review for hidden-Session
+shutdown. Only desktop prepares gated Chat and the Agent installation. Only the
+workbench prepares the Command Output child, once, and compiles the stock Terminal
+EVC and Git PTY helper on first request. T3b and T2 get private regular-file
+copies with an executable helper in each Git installation. Cases own their
+worktrees, Settings, runtimes, editors and loopback gates. No binary crosses suites.
 
 For direct runs on Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md)
 and put its `bin/` on `PATH`. Use Git and pinned Rust for CodeForge and the native
-TOML and credential-store hooks. From the repository root:
+TOML and credential-store hooks. For the Command/Console cases, install util-linux
+(`setsid`); T3b and T2 also need the [Git PTY build and runtime prerequisites](toolchain.md#git-pty-preparation),
+including `cc`, libc headers/libutil and working `devpts`. From the repository root:
 
 ```sh
 dart tools/adele.dart bootstrap
@@ -2091,12 +2107,20 @@ flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_
 flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
 ```
 
-The workbench requires native CodeForge, not a Linux desktop bundle. Its Git
-worktrees and Console chrome do not start a Terminal or need a Git PTY helper;
-the retained desktop Terminal cases do need the [PTY prerequisites](#focused-terminal-checks).
-Neither file needs a live model or keyring. To reproduce CI, use the
-[maintained interaction shard commands](#maintained-test-targets); they handle
-generation and native preparation. Read the `SELECT` paths: any shard containing
+For just the four Linux x64 Command/Console cases, use the same `app/` working
+directory and loader. Pass the **entrypoint**, not a case registration library:
+
+```sh
+flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
+  --name 'normal application concurrently runs separate Sessions|S2b normal Chat|T3b normal Chat|T2 installed Terminal'
+```
+
+The complete workbench file requires native CodeForge, not a Linux desktop
+bundle. The retained normal Chat file does not build the PTY helper; the
+desktop target still needs it for other tests, including the native owner probe.
+Neither file needs a live model or keyring. With the OS prerequisites installed,
+the [maintained shard commands](#maintained-test-targets) handle contract
+generation and native editor preparation. Read the `SELECT` paths: any shard containing
 the workbench file must have the editor loader, independent of its other files.
 
 ### Focused browser checks
@@ -2137,14 +2161,15 @@ and production app dependency boundaries are tooling concerns, not established b
 a plugin widget test alone. These paths and commands are a validation map, not
 recorded pass results or cross-platform desktop proof.
 
-The concurrent Session case routes deterministic model continuation by each
+The [workbench concurrent Session case](#focused-normal-product-workbench-checks)
+routes deterministic model continuation by each
 Session's own prompt/tool context, not a global call count. Socket handshakes hold
 A's command while B emits real output in a separate worktree; returning to A
 checks retained Run/capture identity, hidden approval, exact resolution, and final
 canonical history. Failed-test cleanup releases the processes before application
-shutdown drains them. For application-wide ownership/navigation changes, follow
-focused checks with the maintained `dart tools/adele.dart test --target
-adele_desktop --ci`; preserve its single Flutter-worker policy.
+shutdown drains them. For application-wide ownership/navigation changes, select
+both `adele_desktop` and `adele_plugin_interactions` with the [maintained
+commands](#maintained-test-targets); `--ci` keeps one Flutter worker per target.
 
 ### Focused normal Git Task and startup checks
 

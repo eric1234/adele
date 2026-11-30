@@ -1232,10 +1232,13 @@ the same result rather than targeting a recycled native identity.
 The maintained Git backend target discovers `terminal_resources_test.dart` and
 `pty_host_test.dart`. The latter independently compiles the selected native helper
 and AOT backend/host, loading through normal `PluginBackendHost.startPlugin`.
-The [application integration](../../app/test/environment_terminal_integration_test.dart)
-additionally crosses the actual Git backend and generated Environment transport
-from the prepared native terminal fixture. Other operating systems remain
-unvalidated. Stock [Terminal](../terminal/README.md) owns the frontend and controls.
+The [desktop host integration](../../app/test/environment_terminal_integration_test.dart)
+drives the native owner and generated Environment transport against Git through a
+probe frontend, not stock Terminal. The [normal workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+uses stock [Terminal](../terminal/README.md) with Git PTYs: T2 checks palette and
+menu launches, input, resize and actual shell/helper cleanup; T3b keeps a shell
+usable beside read-only Command Output. S2b instead exercises noninteractive shell
+and argv execution through foreground pipes. Other operating systems remain unvalidated.
 
 ## Current limitations
 

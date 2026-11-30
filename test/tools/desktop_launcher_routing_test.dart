@@ -132,12 +132,20 @@ void main() {
           'source_editor_frontend',
         ]),
       );
-      expect(
-        entries
-            .where((item) => item['name'] == interactions)
-            .map((item) => item['shard']),
-        [1, 2],
-      );
+      expect(entries.where((item) => item['name'] == interactions), [
+        for (final shard in [1, 2])
+          {
+            'name': interactions,
+            'displayName': '$interactions ($shard/2)',
+            'shard': shard,
+            'shardCount': 2,
+            'ciTestConcurrency': 1,
+            'nativeToml': true,
+            'nativeCodeEditor': true,
+            'linuxDesktopDeps': false,
+            'linuxPtyDeps': true,
+          },
+      ]);
       expect(entries.where((item) => item['name'] == 'adele_tools'), [
         for (final shard in [1, 2])
           {
