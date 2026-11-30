@@ -45,8 +45,12 @@ preserves the saved draft and that pane cleanup failure does not replace the Run
 or repeat the OpenAI request. Select that suite for concurrent Chat Sessions
 with separate Command captures and approvals, shell versus direct argv through
 OpenAI continuations, and opening live or historical Command Output from Chat.
-Chat/OpenAI replay, Markdown, draft navigation and hidden-Session shutdown remain
-in the [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart).
+The workbench also checks what OpenAI actually sends: replay across approvals,
+semantic history after an interruption, captured Agent instructions, and the
+exact user input from edited or pasted Markdown. The Responses endpoint and
+credentials are local fixtures, not a substitute provider. For navigation while a
+draft save is pending or rejected, or shutdown with work in a hidden Session, use the
+[desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart).
 
 Create a canonical Session from an exact executable strategy registration in
 `orchestrationStrategyContributions`, independently of frontend availability.

@@ -184,6 +184,17 @@ initialization where visible, but keep each suite's own catalog compilation and
 case execution with the file. Replay candidate hints against other runs and
 check the resulting native requirements before changing the map.
 
+For the [normal product workbench](#focused-normal-product-workbench-checks),
+count lazy compilation inside the case that first requests it. On the PR #299
+tree the seven replay, recovery, Agent and Markdown cases took **31.7 s** between
+consecutive [desktop reporter results](https://github.com/eric1234/adele/actions/runs/46494660228/job/142116596888),
+including the Agent AOT, selector and accessory EVCs. The existing
+[workbench file](https://github.com/eric1234/adele/actions/runs/46494660228/job/142116597029)
+took **110.2 s** from the reporter's startup spacer to its last result. The
+allocator now places that combined work on one shard. These baseline intervals
+are not a measured duration for the expanded suite. Before splitting it, compare
+ordinary worker times and account for the cost of preparing another catalog.
+
 Whole files are considered by descending cost, then ascending package-relative
 path (with `/` separators). Each goes to the least-loaded shard, with the lower
 1-based shard id breaking load ties. Identical inventories and hints produce
@@ -438,16 +449,15 @@ the compiled frontend and normal application checks below.
 
 For rich Chat integration, run
 `dart tools/adele.dart test --target chat_strategy_frontend` from the root,
-plus the prepared Main Content/catalog and
-normal Chat application suites. The frontend suite retains its draft queue,
-acceptance, navigation, history, and retirement checks with actual AppFlowy input;
-it also exercises formatting, code, serialization refusal, composition, and native
-owner replacement. `app/test/core/normal_chatgpt_run_integration_test.dart` checks
-normal prepared Chat activation, durable draft restoration, and Run settlement
-against loopback Responses. For Chat draft and active-Run continuity while native
-editor panes change, run the [workbench interaction](#focused-normal-product-workbench-checks)
-with the CodeForge library and loader, unlike the focused rich-editor tests.
-Neither normal suite needs paid model credentials.
+plus the [prepared Main Content checks](#focused-main-content-checks) and the
+[normal product workbench](#focused-normal-product-workbench-checks). The frontend
+suite retains its draft queue, acceptance, navigation, history, and retirement
+checks with actual AppFlowy input; it also exercises formatting, code, serialization refusal, composition, and native
+owner replacement. The workbench checks the next boundary: restored, edited or
+pasted Markdown becomes the exact user input sent by stock OpenAI to loopback
+Responses. It also checks Chat draft and active-Run continuity while other native
+editor panes change. The whole workbench file needs the CodeForge library and
+loader, unlike the focused rich-editor tests. Neither needs paid credentials.
 Descriptor validation belongs to `plugin_runtime`; preparation/compiler source
 inventories and production import boundaries belong to `adele_tools`.
 
@@ -761,14 +771,10 @@ while a committed write is awaiting acknowledgement. These tests use isolated
 Settings roots and no Chat Run.
 Run `dart tools/adele.dart test --target agent_configuration_frontend` from the
 repository root for the compiled selector's loading, live refresh, revision and
-unacknowledged-write behavior. The `normal Chat restores rich Markdown` case in
-`test/core/normal_chatgpt_run_integration_test.dart` installs the stock selector
-beside a second accessory: a choice created through Global Settings survives
-departure/return without changing the submitted Draft Request. Check this suite
-for outbound Agent instructions: a continuation after approval must still carry
-the original Markdown, while a new Run observes current selection and definition.
-An unresolved selected ID fails before strategy materialization, not as a
-terminal Run or model invocation.
+unacknowledged-write behavior. For Agent selection and instructions reaching
+OpenAI through stock Chat, use the [normal product workbench](#focused-normal-product-workbench-checks),
+not the selector-only tests. Its rich Markdown case uses a real Agent selector
+beside an independent fixture accessory.
 The [durable Chat suite](#focused-durable-chat-checks) checks Chat history after
 Project reopen with an unavailable Agent backend. Declaration-only installations
 still need no executable host, as tested by `test/core/application_plugin_bootstrap_test.dart`.
@@ -1087,7 +1093,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Changed boundary | Representative app test paths |
 | --- | --- |
 | Zero-plugin runtime/shell | [`test/core/adele_runtime_test.dart`](../../app/test/core/adele_runtime_test.dart), [`test/application_test.dart`](../../app/test/application_test.dart) |
-| Window Session Context | [`test/core/window_session_context_test.dart`](../../app/test/core/window_session_context_test.dart) (snapshot/revision, observer isolation, independent windows and native Command invocation capture); [`test/application_test.dart`](../../app/test/application_test.dart) (canonical Main Content/Console selection and palette admission); the [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart) (pending/rejected preflight, committed departure, Inspection clearing and shutdown). For concurrent Runs in separate Task worktrees across navigation, use the [workbench interaction](#focused-normal-product-workbench-checks). |
+| Window Session Context | [`test/core/window_session_context_test.dart`](../../app/test/core/window_session_context_test.dart) (snapshot/revision, observer isolation, independent windows and native Command invocation capture); [`test/application_test.dart`](../../app/test/application_test.dart) (canonical Main Content/Console selection and palette admission); the [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart) (Session and Console selection through pending/rejected draft saves, departure and shutdown). For Inspection clearing when browsing retained Sessions or concurrent Runs across worktrees, use the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Global Commands/Command Palette | [`test/command_palette_test.dart`](../../app/test/command_palette_test.dart), [`test/application_test.dart`](../../app/test/application_test.dart) (AppBar and fixed platform-shortcut dispatch across shell states, text-field focus restoration, modal isolation, repeat suppression, focus/search/keyboard/empty states, live conflicts and exact stale selection, safe failures, Session-only console toggling/navigation fencing, and application retirement); pure-Dart identity/resolution/admission belongs to the maintained `adele_core_extensions` target and [`commands_test.dart`](../../packages/core_extensions/test/commands_test.dart) |
 | Context-free remote Commands | [`test/core/remote_command_integration_test.dart`](../../app/test/core/remote_command_integration_test.dart) (real shared-host/probe AOT, strict backend-ready metadata, local availability, exact route/generation, retirement and admitted completion, and backend-only prepared installation through the actual application palette before Project opening); generated client/dispatcher payload and completion tests belong to [`remote_command_test.dart`](../../packages/core_extensions/test/remote_command_test.dart) in `adele_core_extensions` |
 | Context-free prepared frontend Commands | [`test/prepared_command_palette_test.dart`](../../app/test/prepared_command_palette_test.dart) (actual compiled EVC, normal frontend-only/no-presentation startup before Project opening, safe invocation failure, and live palette retirement/replacement); [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) covers operation validation, no-authority invocation/return shape, rollback, exact retirement and evaluator lifetime; the remote integration suite above proves native/backend/frontend coexistence. Strict descriptor parsing belongs to the maintained `plugin_runtime` catalog tests. |
@@ -1138,7 +1144,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Scoped activity reacquisition | [`test/session_execution_activity_test.dart`](../../app/test/session_execution_activity_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (live/waiting/preparing and historical Session validation, fresh read-only opaque handles, permanent old-view revocation, unchanged activity/Inspection paths, and no execution authority) |
 | Prepared Git Task creation, Git/OpenAI startup, or shared host lifecycle | See [normal Git Task and startup checks](#focused-normal-git-task-and-startup-checks) for the three suites and their owners. |
 | Stock component failure and retained Session opening | [Normal product workbench interaction](#focused-normal-product-workbench-checks): missing/corrupt Chat components, failed tool startup with healthy siblings, and actual Task Browser selection with an independent editor, unavailable backend or zero panes. |
-| Prepared normal Chat composition, no live model | [`test/core/normal_chatgpt_run_integration_test.dart`](../../app/test/core/normal_chatgpt_run_integration_test.dart) (additive frontend discovery, Chat/OpenAI replay, Agent instructions, rich Markdown, delayed/failed draft settlement, Inspection clearing and hidden-Session shutdown). The [workbench suite](#focused-normal-product-workbench-checks) owns concurrent Chat/Command execution, shell/argv approval, warm Command Output tabs and cold history. |
+| Prepared normal Chat composition, no live model | [Desktop](../../app/test/core/normal_chatgpt_run_integration_test.dart) checks additive frontend discovery, draft navigation and hidden-Session shutdown. The [workbench interaction](#focused-normal-product-workbench-checks) checks stock Chat/OpenAI replay and recovery, Agent instructions, exact Markdown input, and Chat/Command execution and output. |
 | Environment-authorized agent integration | [`test/development/agent/environment_read_agent_integration_test.dart`](../../app/test/development/agent/environment_read_agent_integration_test.dart) (remote context/tools, source reads/mutations, and commands in distinct Task worktrees with deterministic model fixtures) |
 
 Application dependency-boundary checks belong to
@@ -2051,9 +2057,11 @@ support. They complement rather than replace the low-level terminal checks above
 ### Focused normal product workbench checks
 
 The [normal product workbench suite](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
-is one entrypoint in `adele_plugin_interactions`: ten component availability
-cases, four Source/Main Content cases, and four [Command/Console cases](../../app/plugin_interactions_test/workbench/command_console_workbench_cases.dart).
-Select it for these interactions:
+is one entrypoint in `adele_plugin_interactions`. The [Command/Console](../../app/plugin_interactions_test/workbench/command_console_workbench_cases.dart),
+[Chat execution](../../app/plugin_interactions_test/workbench/chat_execution_workbench_cases.dart) and
+[Chat configuration](../../app/plugin_interactions_test/workbench/chat_configuration_workbench_cases.dart)
+registration libraries use that file's prepared catalog. Run the entrypoint,
+not an individual library, for these interactions:
 
 | Cases | What distinguishes the interaction |
 | --- | --- |
@@ -2067,12 +2075,21 @@ Select it for these interactions:
 | Raw shell and direct argv (S2b) | A Chat Run through loopback OpenAI executes the exact quoted pipeline in the Git worktree only after approval, then searches its Command capture. Direct argv stays literal; denying a later shell proposal prevents its side effect. |
 | Warm output tabs and cold history (T3b) | Stock Command Inspection and Console readers show live foreground output. A hidden reader advances while a real Terminal is selected; reopening the Project without Git reconstructs historical output without restoring an Environment or rerunning the command. |
 | Real Terminal (T2) | The palette and `+` menu open independent Git PTY shells without a Run. Native input, geometry, hidden output, navigation, exit confirmation and PID cleanup are checked with actual shells, not just Console tab state. |
+| Execution and replay (F3g: Allow once / Deny) | Stock Chat runs through OpenAI against loopback Responses. Across separate patch and command approvals the cases compare serialized input prefixes, complete tool definitions, native reasoning replay and Session affinity headers. Only the Task worktree is patched; the command output distinguishes execution from denial. After exit, browsing retained Sessions by ID restores their own drafts, history and inspectable activity without allocating IDs, materializing Environments or sending another request. |
+| Interrupted activity | A real read finishes before a command waits for approval. Reopening the Project shows its committed, unsealed activity in Inspection, not a terminal outcome or actionable approval. The stale callback cannot run the command; a fresh Run sends semantic history, not the old tool or private reasoning replay. |
+| Agent instructions | The compiled Agent selector changes the Project-backed selection while a Chat Run awaits approval. The next OpenAI request retains the captured Agent Markdown but sees fresh worktree `AGENTS.md`. Later Runs use the current selection and definition; deleting the selected Agent makes the next attempt fail before strategy materialization or HTTP. |
+| Rich Markdown and Agent selection | A Settings-created Agent keeps its ID and selection through rename. Its selector mounts beside a synthetic accessory. An AppFlowy edit to a restored fenced-code draft survives departure/return; the selected Agent instructions and exact edited user input reach OpenAI separately in one Run. |
+| Clipboard input (2 variants) | Native paste imports structured Markdown or keeps prose-first identifiers literal. Each case compares saved and submitted text with an independent expected string in the actual HTTP body, checks one Run, and confirms undo on the fresh composer does not resurrect the submitted draft. |
 
 The remaining [normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart)
-stays in `adele_desktop`: additive startup, model execution and replay, Agent and
-Markdown cases, draft navigation, and hidden-Session shutdown. For pane release ordering
-alone, use the focused [host checks](#focused-main-content-checks); they do not
-exercise the active Chat Run.
+stays in `adele_desktop`. Additive startup checks discovery and ambiguity with
+extra frontend contributions. The two draft-navigation cases hold a gated Chat
+write: departure waits for the latest draft, or a failed save keeps the Session
+and Console selected until an explicit retry. The five hidden-Session cases
+check cooperative drain after frontend retirement, forced exit at the deadline,
+Keep Working with the same Run, and abandonment of a waiting approval on disposal
+or confirmed exit. These are host navigation and lifecycle assertions, not
+provider replay tests. For pane release ordering alone, see the [host checks](#focused-main-content-checks).
 
 Each file uses [`PreparedNormalProduct`](../../app/test/support/prepared_normal_product.dart)
 to prepare its own stock catalog once: the shared host AOT, nine stock backend AOTs
@@ -2081,16 +2098,19 @@ and both catalog-pane variants reuse one lazy Main Content EVC. The desktop suit
 has no consumer of that fixture. Source and T2 install the same lazy [Review
 EVC](../../app/test/support/review_workspace_fixture.dart) with different exit
 descriptors (ordinary or stalled); desktop compiles its own Review for hidden-Session
-shutdown. Only desktop prepares gated Chat and the Agent installation. Only the
-workbench prepares the Command Output child, once, and compiles the stock Terminal
-EVC and Git PTY helper on first request. T3b and T2 get private regular-file
-copies with an executable helper in each Git installation. Cases own their
-worktrees, Settings, runtimes, editors and loopback gates. No binary crosses suites.
+shutdown. Only desktop prepares gated Chat. The workbench lazily prepares one
+stock Agent backend AOT, selector EVC and installation schema for the two Agent
+consumers, each with a private copy. The rich Markdown case compiles its own
+accessory probe; neither clipboard case installs Agent. Only the workbench
+prepares the Command Output child, once, and compiles the stock Terminal EVC and
+Git PTY helper on first request. T3b and T2 get private regular-file copies with
+an executable helper in each Git installation. Cases own their worktrees,
+Settings, runtimes, editors and loopback gates. No binary crosses suites.
 
 For direct runs on Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md)
-and put its `bin/` on `PATH`. Use Git and pinned Rust for CodeForge and the native
-TOML and credential-store hooks. For the Command/Console cases, install util-linux
-(`setsid`); T3b and T2 also need the [Git PTY build and runtime prerequisites](toolchain.md#git-pty-preparation),
+and put its `bin/` on `PATH`. Install Git, util-linux (`setsid` for worktree
+processes), and pinned Rust for CodeForge and the native TOML and credential-store
+hooks. T3b and T2 also need the [Git PTY build and runtime prerequisites](toolchain.md#git-pty-preparation),
 including `cc`, libc headers/libutil and working `devpts`. From the repository root:
 
 ```sh
@@ -2107,10 +2127,14 @@ flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_
 flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
 ```
 
-For just the four Linux x64 Command/Console cases, use the same `app/` working
-directory and loader. Pass the **entrypoint**, not a case registration library:
+For focused runs, use the same `app/` working directory and loader. Pass the
+**entrypoint**, not a registration library:
 
 ```sh
+# Replay (both approval outcomes), interrupted recovery, Agent capture, rich draft and both clipboard cases.
+flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
+  --name 'F3g installed Chat replays|prepared Chat reopens interrupted activity|normal Chat freezes Agent instructions|normal Chat restores rich Markdown|sends exact model input in one Run'
+# The four Linux x64 Command/Console cases.
 flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
   --name 'normal application concurrently runs separate Sessions|S2b normal Chat|T3b normal Chat|T2 installed Terminal'
 ```
@@ -2148,16 +2172,15 @@ flutter test --no-pub test/window_task_browser_source_test.dart test/task_browse
 flutter test --no-pub test/prepared_task_browser_host_test.dart
 flutter test --no-pub test/session_presentation_lifecycle_bridge_test.dart test/prepared_session_services_test.dart
 (cd .. && dart tools/adele.dart test --target chat_strategy_frontend)
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
+flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart --plain-name 'prepared Chat navigation'
 ```
 
 Use the [workbench interaction](#focused-normal-product-workbench-checks) for
-the Browser's retained Session choices under missing stock components. The desktop
-integration uses prepared AOT/EVC components and real SQLite/Git with
-local fake Responses and credentials, not a live paid model. Browser reads/opening
-are checked separately from Task establishment and Run execution. Workspace,
-analysis/test discovery, frontend compilation, frontend-only installation assembly,
-and production app dependency boundaries are tooling concerns, not established by
+the Browser's retained Session choices under missing stock components, and its
+F3g replay cases for browsing multiple retained Tasks and Sessions by ID after
+reopen. Browser reads/opening are checked separately from Task establishment
+and Run execution. Workspace and analysis/test discovery, frontend compilation,
+frontend-only installation assembly and production app dependency boundaries are tooling concerns, not established by
 a plugin widget test alone. These paths and commands are a validation map, not
 recorded pass results or cross-platform desktop proof.
 
@@ -2281,18 +2304,18 @@ or transport consumers change:
 dart tools/adele.dart generate
 ```
 
-For Session/storage work, select the relevant desktop tests from `app/`. For the
-normal Chat UI test, configure the [native editor loader](#focused-editor-checks) first:
+For Session/storage work, select the relevant tests from `app/`. For stock
+Chat reopen, configure the [workbench prerequisites](#focused-normal-product-workbench-checks) first:
 
 ```sh
 flutter test --no-pub test/core/project_database_test.dart test/core/durable_session_lifecycle_test.dart test/core/project_storage_host_test.dart
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
+flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
+  --name 'F3g installed Chat replays|prepared Chat reopens interrupted activity'
 ```
 
-The normal Chat test uses a local fake provider and exercises prepared
-browser/breadcrumb navigation, composer-to-Run flow, and reopened terminal activity
-through the same presentation paths. Consult the test source
-for its exact cases; these commands are guidance, not recorded pass results.
+These workbench cases use stock OpenAI against loopback Responses and real
+Project SQLite storage. They distinguish restored terminal activity from an
+unsealed, interrupted prefix that remains read-only even after a fresh Run.
 
 The public contract's value/transport checks belong to
 `dart tools/adele.dart test --target adele_project_storage`. Chat-owned store and

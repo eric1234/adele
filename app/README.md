@@ -2113,6 +2113,12 @@ This does not restore live Runs/approvals or introduce a Profile system.
 The [hosted Chat suite](../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
 exercises Chat's persistence boundary without a live model. The host's own Run
 retention checks remain in [`durable_run_lifecycle_test.dart`](test/core/durable_run_lifecycle_test.dart).
+For replay across approvals and read-only interrupted activity after Project
+reopen, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
+It drives the stock Chat frontend, backend and OpenAI provider; the Responses
+server is local. The [desktop Chat suite](test/core/normal_chatgpt_run_integration_test.dart)
+instead checks additive discovery, navigation while the latest draft save is
+pending or rejected, and shutdown with work in a hidden Session.
 
 ## Model-tool hosting
 

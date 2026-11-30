@@ -151,8 +151,10 @@ root. It discovers two kinds of coverage under `test/`:
   for focused commands, prerequisites and the cases retained by desktop.
 
 Pure-Dart classification, projection, bounds and native preservation belong to
-[Backend](../backend/README.md#validation-scope). Normal Chat application tests
-separately exercise reasoning/tool activity across approvals and native replay.
+[Backend](../backend/README.md#validation-scope). The
+[normal product workbench interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+exercises safe reasoning/tool Inspection after reopening a Chat Session; the raw
+native items are checked separately in the actual continuation request.
 The [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction)
 checks Model Configuration using OpenAI, not OpenAI activity presentation.
 None of these deterministic suites establishes live-provider summary support.

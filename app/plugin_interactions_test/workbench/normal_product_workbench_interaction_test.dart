@@ -28,6 +28,8 @@ import 'package:plugin_builder/plugin_builder.dart';
 import '../../test/support/prepared_normal_product.dart';
 import '../../test/support/review_workspace_fixture.dart';
 import '../../tool/main_content_fixture.dart';
+import 'chat_configuration_workbench_cases.dart';
+import 'chat_execution_workbench_cases.dart';
 import 'command_console_workbench_cases.dart';
 import 'main_content_workbench_cases.dart';
 import 'source_workbench_cases.dart';
@@ -471,6 +473,8 @@ void main() {
   registerSourceWorkbenchCases(prepared, reviewFixture);
   registerMainContentWorkbenchCases(prepared);
   registerCommandConsoleWorkbenchCases(prepared, reviewFixture);
+  registerChatExecutionWorkbenchCases(prepared);
+  registerChatConfigurationWorkbenchCases(prepared);
 }
 
 final class _UnusedCredentialStorage extends Fake
