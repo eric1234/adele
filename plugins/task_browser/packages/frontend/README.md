@@ -123,6 +123,10 @@ responsive navigation and selected-Task reopening, discarded titles, and
 unsubscribe/late-settlement handling. They do not
 prove real Environment establishment, persistence, strategy activation, native
 desktop navigation, or installation discovery; those are host/tooling checks.
+The [evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+uses the stock Browser to open a retained Session in the application, then checks
+the Evaluator handoff for that selection and the absence of its Command when
+Evaluator is not installed. The Browser does not prepare the handoff.
 
 Broader workbench state persistence, advanced Task metadata, Session history
 summaries, and Environment controls are outside this presentation subset. See the

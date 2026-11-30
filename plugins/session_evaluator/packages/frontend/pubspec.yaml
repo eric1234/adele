@@ -15,9 +15,12 @@ dependencies:
 
 dev_dependencies:
   adele_contract: ^0.1.0
+  adele_core_extensions: ^0.1.0
   adele_desktop: ^0.1.0
+  adele_plugin_api: ^0.1.0
   dart_eval: 0.8.5
   flutter:
     sdk: flutter
   flutter_test:
     sdk: flutter
+  session_evaluator_backend: ^0.1.0

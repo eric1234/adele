@@ -2351,6 +2351,14 @@ belongs to `adele_desktop`; the [mixed Filesystem and Command presenter tests](p
 belong to `adele_plugin_interactions`. Single-plugin rendering stays in the
 respective frontend suites. See [test ownership and commands](../docs/development/testing.md#application-level-test-ownership).
 
+Generic Session Command capture, admission and bridge lifetime belong to
+[`prepared_session_command_test.dart`](test/prepared_session_command_test.dart)
+and [`command_bridge_test.dart`](test/command_bridge_test.dart). The actual
+Evaluator writer, including cancellation on application exit, is tested in
+`session_evaluator_frontend`. Task Browser selection and export of other plugins'
+retained evidence belong to `adele_plugin_interactions`, as does the separate
+Command Output capture suite. See [focused Session Evaluator checks](../docs/development/testing.md#focused-session-evaluator-checks).
+
 The [prepared Diff/Git review suite](plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
 runs in `adele_plugin_interactions`, including Open in Source and Diff-to-Chat
 feedback. The [stock portable review suite](plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart)

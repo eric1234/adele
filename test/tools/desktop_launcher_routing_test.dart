@@ -539,19 +539,27 @@ void main() {
     ]);
   });
 
-  test('Diff frontend CI runs its package without building CodeForge', () async {
-    final result = await fixture.invoke([
-      'test',
-      '--target=diff_viewer_frontend',
-      '--ci',
-    ]);
-    expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(fixture.commands.readAsLinesSync(), [
-      'generate|path',
-      'test|flutter|${fixture.root.path}/plugins/diff_viewer/packages/frontend',
-    ]);
-    expectNoNativeBuild();
-  });
+  for (final (label, plugin) in [
+    ('Diff', 'diff_viewer'),
+    ('Session Evaluator', 'session_evaluator'),
+  ]) {
+    test(
+      '$label frontend CI runs its package without building CodeForge',
+      () async {
+        final result = await fixture.invoke([
+          'test',
+          '--target=${plugin}_frontend',
+          '--ci',
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(fixture.commands.readAsLinesSync(), [
+          'generate|path',
+          'test|flutter|${fixture.root.path}/plugins/$plugin/packages/frontend',
+        ]);
+        expectNoNativeBuild();
+      },
+    );
+  }
 
   for (final ci in [false, true]) {
     test(

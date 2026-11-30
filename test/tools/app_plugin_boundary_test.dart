@@ -182,6 +182,11 @@ Future<void> main() async {
       },
     ),
     ('OpenAI', 'openai', {'adele_ui', 'flutter'}),
+    (
+      'Session Evaluator',
+      'session_evaluator',
+      {'adele_ui', 'session_evaluator_contract'},
+    ),
   ]) {
     test('$label frontend uses only its public presentation dependencies', () {
       final root = Directory('plugins/$plugin/packages/frontend');

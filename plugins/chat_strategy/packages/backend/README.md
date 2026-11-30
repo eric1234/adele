@@ -365,6 +365,9 @@ uses installed Chat to project terminal and interrupted running/waiting evidence
 after a fresh runtime reopens the Project. It runs in `chat_strategy_frontend`
 for the Flutter test host, not to exercise Chat widgets. The actual OpenAI retry
 after approval belongs to `adele_plugin_interactions`; see [focused commands for both suites](../../../../docs/development/testing.md#focused-durable-chat-checks).
+The [evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
+checks that Session Evaluator reads actual retained Chat entries and Run
+associations without initializing missing history or collecting a draft.
 The desktop [`normal_chatgpt_run_integration_test.dart`](../../../../app/test/core/normal_chatgpt_run_integration_test.dart)
 also checks provider HTTP input with deterministic responses.
 `chat_feedback_test.dart` covers complete structured roundtrip, SQL identity/CAS

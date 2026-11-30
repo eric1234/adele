@@ -491,7 +491,6 @@ const List<TestTarget> testTargets = <TestTarget>[
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
       'test/core/openai_record_startup_integration_test.dart': 2,
-      'test/core/session_evaluator_integration_test.dart': 4,
       'test/prepared_console_host_test.dart': 3,
       'test/prepared_environment_buffered_process_integration_test.dart': 3,
       'test/prepared_environment_capability_integration_test.dart': 2,
@@ -522,6 +521,9 @@ const List<TestTarget> testTargets = <TestTarget>[
       // Model Browser owns a host, three backend AOTs and the compiled editor.
       'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart':
           4,
+      // Focused file: 41s for six AOTs + two EVCs and setup, 64s for cases.
+      'plugin_interactions_test/evidence/session_evaluator_interaction_test.dart':
+          10,
       'plugin_interactions_test/review/prepared_diff_git_integration_test.dart':
           20,
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart':
@@ -538,6 +540,7 @@ const List<TestTarget> testTargets = <TestTarget>[
     nativeCodeEditorExemptFiles: {
       'plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart',
       'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart',
+      'plugin_interactions_test/evidence/session_evaluator_interaction_test.dart',
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
       'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
