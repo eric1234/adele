@@ -27,6 +27,8 @@ import 'package:plugin_builder/plugin_builder.dart';
 
 import '../../test/support/prepared_normal_product.dart';
 import '../../tool/main_content_fixture.dart';
+import 'main_content_workbench_cases.dart';
+import 'source_workbench_cases.dart';
 
 void main() {
   final prepared = PreparedNormalProduct(Directory.current.parent);
@@ -462,6 +464,9 @@ void main() {
       },
     );
   }
+
+  registerSourceWorkbenchCases(prepared);
+  registerMainContentWorkbenchCases(prepared);
 }
 
 final class _UnusedCredentialStorage extends Fake

@@ -975,8 +975,8 @@ exit "$CLIPPY_EXIT"
     const evaluator = 'session_evaluator_integration_test.dart';
     const evidence = 'session_evaluator_interaction_test.dart';
     const evidencePath = '$interactionRoot/evidence/$evidence';
-    const availability = 'normal_product_availability_interaction_test.dart';
-    const availabilityPath = '$interactionRoot/startup/$availability';
+    const workbench = 'normal_product_workbench_interaction_test.dart';
+    const workbenchPath = '$interactionRoot/workbench/$workbench';
     const normalChat = 'normal_chatgpt_run_integration_test.dart';
     late Directory fixture;
     setUp(() {
@@ -1119,7 +1119,7 @@ exit "$CLIPPY_EXIT"
       expect(target.requiresNativeCodeEditor(exempt), isFalse);
       expect(target.requiresNativeCodeEditor(null), isTrue);
       expect(target.requiresNativeCodeEditor([]), isTrue);
-      for (final nativeSuite in [reviewPath, availabilityPath]) {
+      for (final nativeSuite in [reviewPath, workbenchPath]) {
         expect(target.requiresNativeCodeEditor([nativeSuite]), isTrue);
         expect(
           target.requiresNativeCodeEditor([...exempt, nativeSuite]),
@@ -1514,15 +1514,20 @@ exit "$CLIPPY_EXIT"
       expect(core, isNot(contains(gitService)));
       expect(costs[stockPortable], 8);
       expect(desktop.ciTestFileCosts![independentPortable], 4);
-      expect(costs[reviewPath], 20);
-      expect(costs[capturePath], 12);
-      expect(costs[evidencePath], 10);
-      expect(costs[retryPath], 3);
+      expect(desktop.ciTestFileCosts!['test/core/$normalChat'], 12);
+      expect(costs[reviewPath], 25);
+      expect(costs[capturePath], 7);
+      expect(costs[evidencePath], 3);
+      expect(costs[retryPath], 2);
+      expect(costs[workbenchPath], 5);
       expect(
         shards.singleWhere((s) => s.contains(reviewPath)),
         isNot(contains(capturePath)),
       );
       for (final files in shards) {
+        if (files.contains(reviewPath) || files.contains(workbenchPath)) {
+          expect(interactions.requiresNativeCodeEditor(files), isTrue);
+        }
         expect(interactions.argumentsFor(ci: true, testFiles: files), [
           'test',
           '--concurrency',
@@ -1550,11 +1555,15 @@ exit "$CLIPPY_EXIT"
       expect(costs[inspection], isNull);
       for (final (files, owned) in [
         (core, 'test/core/$normalChat'),
-        (plugin, availabilityPath),
+        (plugin, workbenchPath),
       ]) {
         expect(
           files.where(
-            (path) => {normalChat, availability}.contains(path.split('/').last),
+            (path) => {
+              normalChat,
+              workbench,
+              'normal_product_availability_interaction_test.dart',
+            }.contains(path.split('/').last),
           ),
           [owned],
         );

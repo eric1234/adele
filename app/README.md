@@ -1618,7 +1618,7 @@ request one through the existing core owner collection. Opening an existing Sess
 preserves its identity and Environment association; browsing/opening does not
 materialize an Environment or start a Run. Missing model configuration, strategy
 backend, frontend, or Main Content contributions does not prevent opening that
-canonical Session. The [normal product availability interaction](../docs/development/testing.md#focused-normal-product-availability-checks)
+canonical Session. The [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks)
 checks that distinction through the stock Browser after a fresh runtime reopens
 the Project, including the independent editor and empty-workspace variants.
 
@@ -1900,7 +1900,9 @@ Document/view UX remains
 [product direction](../docs/product/development-workflow/README.md#39-document-versus-editor-view).
 Compilation stays in
 [`main_content_frontend_compiler.dart`](tool/main_content_frontend_compiler.dart),
-outside production startup. See [focused checks](../docs/development/testing.md#focused-main-content-checks)
+outside production startup. See [focused host checks](../docs/development/testing.md#focused-main-content-checks),
+the [workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
+for stock Chat draft and Run continuity across pane changes and failed cleanup,
 and the [normal-workspace manual route](../docs/development/testing.md#manual-grouped-workspace).
 
 ### Source Editor hosting

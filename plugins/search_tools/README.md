@@ -175,5 +175,5 @@ Both packages are maintained analysis/test targets in
 by the [stock publication suite](../../test/tools/stock_installation_publication_test.dart); generic
 activation and captured authority are covered by the app's
 [remote model-tool integration tests](../../app/test/core/remote_model_tool_integration_test.dart).
-The [normal product availability interaction](../../docs/development/testing.md#focused-normal-product-availability-checks)
+The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
 checks that a rejected Search startup leaves Chat and the other stock tools active.

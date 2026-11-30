@@ -122,8 +122,8 @@ read-only background status and coalesced status refresh,
 responsive navigation and selected-Task reopening, discarded titles, and
 unsubscribe/late-settlement handling. They do not
 prove real Environment establishment, persistence, strategy activation, native
-desktop navigation, or installation discovery. The [normal product availability
-interaction](../../../../docs/development/testing.md#focused-normal-product-availability-checks)
+desktop navigation, or installation discovery. The [normal product workbench
+interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
 uses the actual Browser to reopen a canonical Chat Session without a Chat
 frontend, without its backend, or with no Main Content. New Session choices
 still require an executable strategy.

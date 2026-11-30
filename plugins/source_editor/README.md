@@ -153,10 +153,12 @@ The [Diff/Git review suite](../../app/plugin_interactions_test/review/prepared_d
 in `adele_plugin_interactions` checks Open in Source against a real nonprimary
 Git Environment, including focus, retained dirty text, and native undo. See
 [focused Diff checks](../../docs/development/testing.md#focused-diff-checks) to run it independently.
-The Source cases in `app/test/core/normal_chatgpt_run_integration_test.dart` cover
-the stock Command through the actual application palette and real Git worktrees,
-including hidden pre-Project/Task Browser availability, enabled Session input,
-the retained button path, and document ownership without Chat or a Run.
+The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+checks the stock Command through the application palette and real Git worktrees:
+hidden before Session selection, enabled in a Session, with retained documents
+even when Chat is absent. Its exit case keeps a hidden dirty Source document and
+the original Chat Run alive through both Source cancellation and a later veto by
+an independent synthetic Review contribution, not the stock Diff Viewer.
 The app-side compiler and native/host bridges remain outside this plugin and are
 used through development-only integration dependencies; descriptors and repository
 discovery also remain with repository tooling. Follow the

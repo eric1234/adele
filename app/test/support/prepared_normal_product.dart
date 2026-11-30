@@ -11,6 +11,7 @@ import 'package:adele_desktop/editor/native_rich_document_editor.dart';
 import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
 import 'package:adele_desktop/plugins/temporary_chatgpt_selection.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
+import 'package:adele_desktop/ui/execution/run_execution_status.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
 import 'package:adele_desktop/ui/shell/adele_shell.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
@@ -289,6 +290,9 @@ final class NormalProductFixture {
 
   AdeleShell shell(WidgetTester tester) =>
       tester.widget<AdeleShell>(find.byType(AdeleShell));
+
+  RunExecutionStatus status(WidgetTester tester) =>
+      tester.widget<RunExecutionStatus>(find.byType(RunExecutionStatus));
 
   Future<void> launch(
     WidgetTester tester,
@@ -659,6 +663,11 @@ Future<void> openSession(WidgetTester tester, SessionId id) async {
   await tester.ensureVisible(row);
   await tester.tap(row);
   await composerFrames(tester);
+}
+
+Future<void> selectSettingsSection(WidgetTester tester, String label) async {
+  await terminalTap(tester, find.byKey(const ValueKey('settings-section')));
+  await terminalTap(tester, find.text(label).last);
 }
 
 Future<void> breadcrumb(WidgetTester tester, String key) async {
