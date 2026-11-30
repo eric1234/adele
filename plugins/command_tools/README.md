@@ -724,7 +724,7 @@ in `adele_desktop` keeps the real Command presenter available but shows the
 unexecuted `run_command` as a proposal, not a Command result. Tests that render
 Command alongside Filesystem belong to the [Inspection interaction suite](../../app/plugin_interactions_test/inspection/tool_inspection_interaction_test.dart)
 in `adele_plugin_interactions`.
-The [normal product availability interaction](../../docs/development/testing.md#focused-normal-product-availability-checks)
+The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
 checks that a failed Command backend removes both its model-tools and output-search
 registrations without disabling Chat, Filesystem or Search.
 

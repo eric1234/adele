@@ -487,8 +487,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Approximate 10-second allocation hints from CI runs 800/801, replayed
     // against 802/803. Unlisted files are still discovered and cost 1.
     ciTestFileCosts: <String, int>{
-      // The retained catalog and execution cases lose only the availability tail.
-      'test/core/normal_chatgpt_run_integration_test.dart': 13,
+      // Same base catalog; four workbench cases moved out of this worker.
+      'test/core/normal_chatgpt_run_integration_test.dart': 12,
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
       'test/core/openai_record_startup_integration_test.dart': 2,
@@ -513,32 +513,26 @@ const List<TestTarget> testTargets = <TestTarget>[
     testDirectory: 'plugin_interactions_test',
     ciTestConcurrency: 1,
     ciShards: 2,
-    // Run 823 serial-worker completion intervals in roughly 10-second units;
-    // command capture includes startup. These are hints, not suite benchmarks.
+    // Run 867 serial file-completion intervals in roughly 10-second units.
+    // Exclude worker startup through the reporter spacer; the first file still
+    // includes suite loading. Unlisted files cost 1.
     ciTestFileCosts: <String, int>{
-      // Compiled Agent/Model selectors: 23s setup + 6s across the five cases.
-      'plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart':
-          3,
-      // Model Browser owns a host, three backend AOTs and the compiled editor.
       'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart':
-          4,
-      // Focused file: 41s for six AOTs + two EVCs and setup, 64s for cases.
+          2,
       'plugin_interactions_test/evidence/session_evaluator_interaction_test.dart':
-          10,
-      'plugin_interactions_test/review/prepared_diff_git_integration_test.dart':
-          20,
-      'plugin_interactions_test/execution/command_output_capture_integration_test.dart':
-          12,
-      // Focused retry: 15s for four AOTs in setup; 14s including OpenAI in-case.
-      'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart':
           3,
-      // Stock-only share of portable Git, including its own AOT/EVC setup.
+      'plugin_interactions_test/execution/command_output_capture_integration_test.dart':
+          7,
+      'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart':
+          2,
+      'plugin_interactions_test/review/prepared_diff_git_integration_test.dart':
+          25,
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart':
           8,
-      // A second stock catalog (host, nine backends, seven EVCs), plus the
-      // independent editor EVC and the availability cases. No Terminal/PTY.
-      'plugin_interactions_test/startup/normal_product_availability_interaction_test.dart':
-          6,
+      // One stock catalog: the availability file plus the four moved case
+      // intervals project to 45-49s in CI runs 868/869, not two file setups.
+      'plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart':
+          5,
     },
     nativeCodeEditor: true,
     // Preparation only. Re-audit if a suite or its fixtures start an editor.
