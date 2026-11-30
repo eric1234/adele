@@ -797,10 +797,12 @@ projection, processing bounds, preservation, all seven explicit effort values an
 null across both profiles and summary/non-summary models, exact request bodies and
 auth headers, rejected options, HTTP 400 without retries, guarded summary lowering,
 ordered native/encrypted replay, safe projection, malformed/unsupported/empty
-summaries, and compact/full display bounds. The separate app
-`test/core/normal_chatgpt_run_integration_test.dart` uses real host/Git/OpenAI
-artifacts and prepared frontends against local fake Responses for mixed
-reasoning/tool approvals and a separate reasoning-only final response.
+summaries, and compact/full display bounds. The F3g cases in the
+[normal product workbench interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+pair installed OpenAI with Chat against loopback Responses. They compare
+serialized request prefixes through separate patch and command approvals,
+including ordered native reasoning and tool results, and inspect the restored
+activity without displaying private reasoning or encrypted content.
 
 Backend affinity tests use local fake HTTP/OAuth endpoints to check first-token
 retention, scope/model/endpoint/account isolation, auth recovery, cancellation and
@@ -809,8 +811,10 @@ across both profiles and semantic settlements. They do not assert real cache hit
 Metadata fixtures cover both profiles before/between/after output, inactive and
 valid active safety-buffering forms, explicit terminals and premature EOF,
 malformed safety and unknown typed payloads, and unchanged strict output validation
-and replay. The normal Chat AOT fixture also includes safety-buffering notifications
-without changing its expected history, tool approvals, or HTTP affinity.
+and replay. The workbench F3g cases inject safety-buffering metadata and check
+that it does not enter requests or retained activity. They also check that the
+first turn-state header survives continuations but not a new Run, while routing
+IDs distinguish Sessions.
 
 Local fake endpoints and temporary fake credentials require no live account or
 API key. Existing opt-in live smokes remain separate and do not establish summary

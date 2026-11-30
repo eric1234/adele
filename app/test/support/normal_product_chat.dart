@@ -9,6 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'prepared_normal_product.dart';
 
+const gitDiffCheckArguments = <String, Object?>{
+  'program': 'git',
+  'arguments': ['diff', '--check'],
+  'workingDirectory': '',
+  'timeoutSeconds': 5,
+};
+
 NativeRichDocumentEditor composerOwner(WidgetTester tester) =>
     tester.widget<NativeRichDocumentEditorView>(composer()).editor;
 

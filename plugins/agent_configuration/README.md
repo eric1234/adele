@@ -125,6 +125,13 @@ be read, or if the selected definition cannot be read or found, preparation
 fails before strategy materialization. Nothing clears the stored preference,
 substitutes another Agent, or reuses previous instructions.
 
+The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+exercises this through the compiled selector, stock Chat and OpenAI. It compares
+Agent instructions in the actual HTTP request before and after approval, then
+starts fresh Runs after selection and definition edits. A separate rich Markdown
+case checks that renaming the selected Agent preserves its ID: its instructions
+reach OpenAI separately from the user's edited draft.
+
 Stock default records and their one-time provisioning and Model Preset references
 remain deferred. Collections may remain empty; no records are provisioned,
 reserved, or recreated after deletion. Agents currently have no provider, model,

@@ -368,8 +368,10 @@ after approval belongs to `adele_plugin_interactions`; see [focused commands for
 The [evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
 checks that Session Evaluator reads actual retained Chat entries and Run
 associations without initializing missing history or collecting a draft.
-The desktop [`normal_chatgpt_run_integration_test.dart`](../../../../app/test/core/normal_chatgpt_run_integration_test.dart)
-also checks provider HTTP input with deterministic responses.
+The [normal product workbench cases](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+check the actual OpenAI HTTP input: an approval continuation replays ordered
+native items and tool results, whereas a new Run after interruption receives
+semantic history, not the previous Run's native items or actionable approval.
 `chat_feedback_test.dart` covers complete structured roundtrip, SQL identity/CAS
 concurrency across stores, busy reads, rollback, commit-then-lost-ack recovery,
 shutdown draining, independent Sessions/Projects, cache refresh, and byte/row
