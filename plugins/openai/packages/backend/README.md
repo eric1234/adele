@@ -764,11 +764,11 @@ dart tools/adele.dart test --target adele_model_provider
 `test/openai_streaming_reliability_test.dart` uses controlled HTTP objects, explicit
 gates, and short deadlines for inactivity, opening waits, retry/publication bounds,
 pause/resume, late completion, cleanup faults, concurrent invocations, authentication
-recovery, affinity, and safe diagnostics. The desktop
-`test/core/durable_chat_session_integration_test.dart` additionally exercises real
-AOT Chat/OpenAI and host authorization through a local HTTP continuation retry after
-an approved tool turn, preserving the model budget, history/context capture, and
-one tool outcome. `test/session_execution_test.dart` covers failed-Run presentation
+recovery, affinity, and safe diagnostics. The [Chat/OpenAI retry interaction](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
+in `adele_plugin_interactions` exercises the stock AOT implementations against
+loopback Responses SSE. A premature EOF retries the same continuation request,
+not the approved worktree read or the orchestration turn. See [focused commands and prerequisites](../../../../docs/development/testing.md#focused-durable-chat-checks).
+The desktop `test/session_execution_test.dart` covers failed-Run presentation
 from public activity, including Run/Session isolation and remote failure conversion.
 
 OpenAI Contract tests cover stable identities, not

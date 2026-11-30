@@ -167,6 +167,11 @@ Future<void> main() async {
 
   for (final (label, plugin, allowedPackages) in [
     (
+      'Chat',
+      'chat_strategy',
+      {'adele_ui', 'chat_strategy_contract', 'flutter'},
+    ),
+    (
       'Model Preset',
       'model_configuration',
       {
