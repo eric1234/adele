@@ -65,10 +65,9 @@ const sourcePath = 'lib/task_answer.dart';
 const taskText = 'const taskAnswer = "task-worktree-only";\n';
 const agentsText = 'Inspect source before proposing an edit and validation.\n';
 
-/// Suite-scoped compiled artifacts. Each case creates its own runtime and
-/// copies the stock installations before modifying them.
-class PreparedNormalProduct {
-  PreparedNormalProduct(this.repositoryRoot);
+/// An immutable prepared installation tree and its specific readiness contract.
+abstract class PreparedApplication {
+  PreparedApplication(this.repositoryRoot);
 
   final Directory repositoryRoot;
   late final sdk = backendTestSdk();
@@ -77,6 +76,32 @@ class PreparedNormalProduct {
   String get dartaotruntime => sdk.aotRuntime;
   File get host => File('${directory.path}/host.aot');
   File backend(String id) => File('${root.path}/$id/backend.aot');
+
+  Future<void> createInstallationRoot(String prefix) async {
+    directory = await Directory.systemTemp.createTemp(prefix);
+    addTearDown(() => directory.delete(recursive: true));
+    root = await Directory('${directory.path}/installed').create();
+  }
+
+  Future<void> verifyStartup(WidgetTester tester, NativeAdeleRuntime runtime);
+
+  Future<void> start(
+    AdeleRuntime runtime, {
+    Directory? installationRoot,
+    String? dartaotruntimeExecutable,
+    Map<String, List<String>>? startupArguments,
+  }) => runtime.plugins.start(
+    installationRoot: (installationRoot ?? root).path,
+    dartaotruntimeExecutable: dartaotruntimeExecutable ?? dartaotruntime,
+    hostArtifactPath: host.path,
+    startupArguments: startupArguments,
+  );
+}
+
+/// Suite-scoped stock artifacts. Cases copy the installations before modifying them.
+class PreparedNormalProduct extends PreparedApplication {
+  PreparedNormalProduct(super.repositoryRoot);
+
   Future<File>? _mainContentFixture;
 
   Future<File> mainContentFixture() => _mainContentFixture ??= () async {
@@ -89,11 +114,7 @@ class PreparedNormalProduct {
   }();
 
   Future<void> prepare() async {
-    directory = await Directory.systemTemp.createTemp(
-      'adele-normal-chatgpt-aot-',
-    );
-    addTearDown(() => directory.delete(recursive: true));
-    root = await Directory('${directory.path}/installed').create();
+    await createInstallationRoot('adele-normal-chatgpt-aot-');
     const entrypoints = {
       gitPluginId: 'plugins/git/packages/backend/bin/git_backend.dart',
       _agentsMdPluginId:
@@ -221,160 +242,11 @@ class PreparedNormalProduct {
     }
   }
 
-  Future<void> start(
-    AdeleRuntime runtime, {
-    Directory? installationRoot,
-    String? dartaotruntimeExecutable,
-    Map<String, List<String>>? startupArguments,
-  }) => runtime.plugins.start(
-    installationRoot: (installationRoot ?? root).path,
-    dartaotruntimeExecutable: dartaotruntimeExecutable ?? dartaotruntime,
-    hostArtifactPath: host.path,
-    startupArguments: startupArguments,
-  );
-
-  Future<Directory> copyInstallations(
-    Directory parent, {
-    Future<Directory> Function()? extraInstallation,
-  }) async {
-    final copy = await Directory('${parent.path}/installed').create();
-    for (final directory in [
-      ...await root.list().cast<Directory>().toList(),
-      if (extraInstallation != null) await extraInstallation(),
-    ]) {
-      final installed = await Directory(
-        '${copy.path}/${directory.uri.pathSegments.where((s) => s.isNotEmpty).last}',
-      ).create();
-      await for (final file in directory.list()) {
-        await (file as File).copy(
-          '${installed.path}/${file.uri.pathSegments.last}',
-        );
-      }
-    }
-    return copy;
-  }
-}
-
-final class NormalProductFixture {
-  NormalProductFixture._(this.directory, this.source);
-  final Directory directory;
-  final Directory source;
-  final runtime = NativeAdeleRuntime(
-    ids: MonotonicProductIdSource(seed: 'f3g-product'),
-  );
-  final runIds = NormalRunIds();
-  late final configurationRoots = PlatformStorageRoots(
-    operatingSystem: Platform.operatingSystem,
-    configurationRoot: '${directory.path}/config',
-    localStateRoot: '${directory.path}/state',
-    localDataRoot: '${directory.path}/data',
-    cacheRoot: '${directory.path}/cache',
-  );
-
-  static Future<NormalProductFixture> create() async {
-    final directory = await Directory.systemTemp.createTemp(
-      'adele-normal-chatgpt-run-',
-    );
-    addTearDown(() => directory.delete(recursive: true));
-    final source = Directory('${directory.path}/project');
-    await Directory('${source.path}/lib').create(recursive: true);
-    await File('${source.path}/$sourcePath').writeAsString(taskText);
-    await File('${source.path}/AGENTS.md').writeAsString(agentsText);
-    await git(source, ['init', '--initial-branch=main']);
-    await git(source, ['add', '.']);
-    await git(source, ['commit', '-m', 'Fixture baseline']);
-    final fixture = NormalProductFixture._(directory, source);
-    addTearDown(fixture.runtime.close);
-    return fixture;
-  }
-
-  AdeleShell shell(WidgetTester tester) =>
-      tester.widget<AdeleShell>(find.byType(AdeleShell));
-
-  RunExecutionStatus status(WidgetTester tester) =>
-      tester.widget<RunExecutionStatus>(find.byType(RunExecutionStatus));
-
-  Future<void> launch(
+  @override
+  Future<void> verifyStartup(
     WidgetTester tester,
-    PreparedNormalProduct prepared, {
-    Directory? root,
-    String? dartaotruntimeExecutable,
-    HttpServer? endpoint,
-    NativeAdeleRuntime? usingRuntime,
-    RunIdSource? usingRunIds,
-    PreparedMainContentHost? mainContentHost,
-    bool configureModel = true,
-    Duration exitTimeout = const Duration(seconds: 30),
-    Duration exitPreflightThreshold = const Duration(seconds: 5),
-    Map<String, List<String>> startupArguments = const {},
-  }) async {
-    final runtime = usingRuntime ?? this.runtime;
-    expect(
-      runtime.extensions.discover(orchestrationStrategyContributions),
-      isEmpty,
-    );
-    expect(runtime.extensions.discover(modelToolContributions), isEmpty);
-    final previousPicker = FileSelectorPlatform.instance;
-    final picker = _DirectoryPicker(source.path);
-    FileSelectorPlatform.instance = picker;
-    addTearDown(() => FileSelectorPlatform.instance = previousPicker);
-    final startup = <String, List<String>>{...startupArguments};
-    if (endpoint != null) {
-      final credentials = File('${directory.path}/credentials.json');
-      await credentials.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'instances': {
-            'fixture': {
-              'revision': 1,
-              'credential': {
-                'idToken': _idToken('f3g-fixture-account'),
-                'accessToken': 'f3g-fake-access-token',
-                'refreshToken': 'f3g-fake-refresh-never-used',
-                'accountId': 'f3g-fixture-account',
-                'fedRamp': false,
-              },
-            },
-          },
-        }),
-      );
-      startup[openAiPluginId] = [
-        '--chatgpt-only',
-        jsonEncode({
-          'credentialFile': credentials.path,
-          'clientId': 'fixture',
-          'instanceId': 'fixture',
-          'issuer': 'http://${endpoint.address.address}:${endpoint.port}',
-          'endpoint':
-              'http://${endpoint.address.address}:${endpoint.port}/backend-api/codex/responses',
-        }),
-      ];
-    }
-    late Future<void> starting;
-    await tester.pumpWidget(
-      AdeleApplication(
-        createRuntime: () => runtime,
-        configurationRoots: configurationRoots,
-        readChatGptConfiguration: () => configureModel
-            ? const StockChatGptConfiguration(model: 'gpt-6-astra')
-            : null,
-        runIds: usingRunIds ?? runIds,
-        mainContentHost: mainContentHost,
-        exitTimeout: exitTimeout,
-        exitPreflightThreshold: exitPreflightThreshold,
-        bootstrapPlugins: (_) => starting = prepared.start(
-          runtime,
-          installationRoot: root,
-          dartaotruntimeExecutable: dartaotruntimeExecutable,
-          startupArguments: startup,
-        ),
-      ),
-    );
-    addTearDown(() async {
-      await tester.binding.handleRequestAppExit();
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-    await starting;
+    NativeAdeleRuntime runtime,
+  ) async {
     final hasSource = runtime.plugins.catalog!.installations.any(
       (entry) => entry.metadata.id.value == sourceEditorPluginId,
     );
@@ -460,6 +332,151 @@ final class NormalProductFixture {
     } on Object catch (error) {
       fail('Invalid startup registrations: $error\n${startupDiagnostics()}');
     }
+  }
+
+  Future<Directory> copyInstallations(
+    Directory parent, {
+    Future<Directory> Function()? extraInstallation,
+  }) async {
+    final copy = await Directory('${parent.path}/installed').create();
+    for (final directory in [
+      ...await root.list().cast<Directory>().toList(),
+      if (extraInstallation != null) await extraInstallation(),
+    ]) {
+      final installed = await Directory(
+        '${copy.path}/${directory.uri.pathSegments.where((s) => s.isNotEmpty).last}',
+      ).create();
+      await for (final file in directory.list()) {
+        await (file as File).copy(
+          '${installed.path}/${file.uri.pathSegments.last}',
+        );
+      }
+    }
+    return copy;
+  }
+}
+
+final class NormalProductFixture {
+  NormalProductFixture._(this.directory, this.source);
+  final Directory directory;
+  final Directory source;
+  final runtime = NativeAdeleRuntime(
+    ids: MonotonicProductIdSource(seed: 'f3g-product'),
+  );
+  final runIds = NormalRunIds();
+  late final configurationRoots = PlatformStorageRoots(
+    operatingSystem: Platform.operatingSystem,
+    configurationRoot: '${directory.path}/config',
+    localStateRoot: '${directory.path}/state',
+    localDataRoot: '${directory.path}/data',
+    cacheRoot: '${directory.path}/cache',
+  );
+
+  static Future<NormalProductFixture> create() async {
+    final directory = await Directory.systemTemp.createTemp(
+      'adele-normal-chatgpt-run-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final source = Directory('${directory.path}/project');
+    await Directory('${source.path}/lib').create(recursive: true);
+    await File('${source.path}/$sourcePath').writeAsString(taskText);
+    await File('${source.path}/AGENTS.md').writeAsString(agentsText);
+    await git(source, ['init', '--initial-branch=main']);
+    await git(source, ['add', '.']);
+    await git(source, ['commit', '-m', 'Fixture baseline']);
+    final fixture = NormalProductFixture._(directory, source);
+    addTearDown(fixture.runtime.close);
+    return fixture;
+  }
+
+  AdeleShell shell(WidgetTester tester) =>
+      tester.widget<AdeleShell>(find.byType(AdeleShell));
+
+  RunExecutionStatus status(WidgetTester tester) =>
+      tester.widget<RunExecutionStatus>(find.byType(RunExecutionStatus));
+
+  Future<void> launch(
+    WidgetTester tester,
+    PreparedApplication prepared, {
+    Directory? root,
+    String? dartaotruntimeExecutable,
+    HttpServer? endpoint,
+    NativeAdeleRuntime? usingRuntime,
+    RunIdSource? usingRunIds,
+    PreparedMainContentHost? mainContentHost,
+    bool configureModel = true,
+    Duration exitTimeout = const Duration(seconds: 30),
+    Duration exitPreflightThreshold = const Duration(seconds: 5),
+    Map<String, List<String>> startupArguments = const {},
+  }) async {
+    final runtime = usingRuntime ?? this.runtime;
+    expect(
+      runtime.extensions.discover(orchestrationStrategyContributions),
+      isEmpty,
+    );
+    expect(runtime.extensions.discover(modelToolContributions), isEmpty);
+    final previousPicker = FileSelectorPlatform.instance;
+    final picker = _DirectoryPicker(source.path);
+    FileSelectorPlatform.instance = picker;
+    addTearDown(() => FileSelectorPlatform.instance = previousPicker);
+    final startup = <String, List<String>>{...startupArguments};
+    if (endpoint != null) {
+      final credentials = File('${directory.path}/credentials.json');
+      await credentials.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'instances': {
+            'fixture': {
+              'revision': 1,
+              'credential': {
+                'idToken': _idToken('f3g-fixture-account'),
+                'accessToken': 'f3g-fake-access-token',
+                'refreshToken': 'f3g-fake-refresh-never-used',
+                'accountId': 'f3g-fixture-account',
+                'fedRamp': false,
+              },
+            },
+          },
+        }),
+      );
+      startup[openAiPluginId] = [
+        '--chatgpt-only',
+        jsonEncode({
+          'credentialFile': credentials.path,
+          'clientId': 'fixture',
+          'instanceId': 'fixture',
+          'issuer': 'http://${endpoint.address.address}:${endpoint.port}',
+          'endpoint':
+              'http://${endpoint.address.address}:${endpoint.port}/backend-api/codex/responses',
+        }),
+      ];
+    }
+    late Future<void> starting;
+    await tester.pumpWidget(
+      AdeleApplication(
+        createRuntime: () => runtime,
+        configurationRoots: configurationRoots,
+        readChatGptConfiguration: () => configureModel
+            ? const StockChatGptConfiguration(model: 'gpt-6-astra')
+            : null,
+        runIds: usingRunIds ?? runIds,
+        mainContentHost: mainContentHost,
+        exitTimeout: exitTimeout,
+        exitPreflightThreshold: exitPreflightThreshold,
+        bootstrapPlugins: (_) => starting = prepared.start(
+          runtime,
+          installationRoot: root,
+          dartaotruntimeExecutable: dartaotruntimeExecutable,
+          startupArguments: startup,
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await tester.binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+    await starting;
+    await prepared.verifyStartup(tester, runtime);
     expect(picker.calls, 0);
     if (usingRunIds == null) expect(runIds.values, isEmpty);
   }

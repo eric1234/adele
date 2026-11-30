@@ -487,8 +487,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Approximate 10-second allocation hints from CI runs 800/801, replayed
     // against 802/803. Unlisted files are still discovered and cost 1.
     ciTestFileCosts: <String, int>{
-      // CI 872/873: about 56-61s after excluding worker startup and the seven
-      // Chat workbench cases. The retained file still prepares its own catalog.
+      // About 61s from suite setup through the six retained cases in a focused
+      // run. Desktop still prepares the stock catalog, but not gated Chat.
       'test/core/normal_chatgpt_run_integration_test.dart': 6,
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).

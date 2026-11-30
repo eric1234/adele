@@ -49,8 +49,9 @@ The workbench also checks what OpenAI actually sends: replay across approvals,
 semantic history after an interruption, captured Agent instructions, and the
 exact user input from edited or pasted Markdown. The Responses endpoint and
 credentials are local fixtures, not a substitute provider. For navigation while a
-draft save is pending or rejected, or shutdown with work in a hidden Session, use the
-[desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart).
+draft save is pending or rejected, use the [Chat frontend's draft navigation checks](../../docs/development/testing.md#focused-chat-draft-navigation-checks).
+Additive frontend discovery and shutdown with work in a hidden Session remain in
+the [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart).
 
 Create a canonical Session from an exact executable strategy registration in
 `orchestrationStrategyContributions`, independently of frontend availability.

@@ -1402,19 +1402,20 @@ exit "$CLIPPY_EXIT"
         );
       }
       const durableChat = 'durable_chat_session_integration_test.dart';
-      const durableSuites = {durableChat, retry};
+      const draftNavigation = 'chat_draft_navigation_integration_test.dart';
+      const chatSuites = {durableChat, draftNavigation, retry};
       final chat = lookupTestTarget('chat_strategy_frontend');
       for (final (files, expected) in [
         (core, <String>[]),
         (plugin, [retryPath]),
         (
           checkoutSuites(chat.path, chat.testDirectory),
-          ['test/desktop/$durableChat'],
+          ['test/desktop/$durableChat', 'test/desktop/$draftNavigation'],
         ),
       ]) {
         expect(
-          files.where((path) => durableSuites.contains(path.split('/').last)),
-          expected,
+          files.where((path) => chatSuites.contains(path.split('/').last)),
+          unorderedEquals(expected),
         );
       }
       const startupRecords = 'openai_record_startup_integration_test.dart';
