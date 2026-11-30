@@ -11,14 +11,11 @@ import 'dart:ui' show AppExitResponse, IsolateNameServer;
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
-import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
-import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
-import 'package:adele_desktop/core/run_id_source.dart';
 import 'package:adele_desktop/editor/native_code_editor.dart';
 import 'package:adele_desktop/editor/native_rich_document_editor.dart';
 import 'package:adele_desktop/editor/rich_document_markdown.dart';
@@ -27,7 +24,6 @@ import 'package:adele_desktop/frontend/environment_access_bridge.dart';
 import 'package:adele_desktop/frontend/main_content_bridge.dart';
 import 'package:adele_desktop/frontend/prepared_frontend.dart';
 import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
-import 'package:adele_desktop/plugins/temporary_chatgpt_selection.dart';
 import 'package:adele_desktop/terminal/environment_terminal_owner.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/commands/command_palette.dart';
@@ -42,9 +38,7 @@ import 'package:adele_desktop/ui/settings/global_settings_dialog.dart';
 import 'package:adele_desktop/ui/shell/adele_shell.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
-import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
-import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:adele_settings/adele_settings.dart';
@@ -59,7 +53,6 @@ import 'package:command_tools_contract/command_tools_contract.dart';
 import 'package:command_tools_plugin/command_tools_plugin.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dart_eval/dart_eval.dart';
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:filesystem_tools_plugin/filesystem_tools_plugin.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
@@ -73,57 +66,38 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:search_tools_plugin/search_tools_plugin.dart';
 import 'package:xterm2/xterm.dart';
 
-import '../../../tools/backend_artifacts.dart';
 import '../../../tools/git_pty_artifact.dart';
 import '../../../tools/stock_frontend_descriptors.dart';
-import '../../tool/chat_frontend_compiler.dart';
-import '../../tool/local_directory_project_frontend_compiler.dart';
 import '../../tool/main_content_fixture.dart';
-import '../../tool/main_content_frontend_compiler.dart';
-import '../../tool/openai_activity_frontend_compiler.dart';
-import '../../tool/source_editor_frontend_compiler.dart';
-import '../../tool/task_browser_frontend_compiler.dart';
 import '../../tool/terminal_frontend_compiler.dart';
-import '../../tool/tool_inspection_frontend_compiler.dart';
 import '../support/agent_selector_installation.dart';
 import '../support/git_worktree_fixture.dart';
 import '../support/markdown_paste_fixture.dart';
+import '../support/prepared_normal_product.dart' as normal;
 import '../support/session_accessory_frontend_fixture.dart';
 
-const _gitPluginId = 'dev.adele.plugin.git';
-const _agentsMdPluginId = 'dev.adele.plugin.agents-md';
-const _searchPluginId = 'dev.adele.plugin.search-tools';
-const _filesystemPluginId = 'dev.adele.plugin.filesystem-tools';
-const _commandPluginId = 'dev.adele.plugin.command-tools';
-const _policyPluginId = 'dev.adele.plugin.conservative-tool-policy';
-const _openAiPluginId = 'dev.adele.openai';
-const _chatPluginId = 'dev.adele.plugin.chat-strategy';
-const _localDirectoryProjectPluginId =
-    'dev.adele.plugin.local-directory-project';
-const _taskBrowserPluginId = 'dev.adele.plugin.task-browser';
+// Keep the retained scenarios' shorthand for these frequently used fixtures.
+const _chatPluginId = normal.chatPluginId;
+const _sourcePath = normal.sourcePath;
+const _taskText = normal.taskText;
+const _session = normal.currentSession;
+const _terminalUntil = normal.terminalUntil;
+const _terminalTap = normal.terminalTap;
+const _pumpUntil = normal.pumpUntil;
+const _tap = normal.tap;
+const _composer = normal.composer;
+const _sessionRow = normal.sessionRow;
+const _breadcrumb = normal.breadcrumb;
+
 const _terminalPluginId = 'dev.adele.plugin.terminal';
-const _sourceEditorPluginId = 'dev.adele.source-editor';
-const _requiredToolInspections = {
-  'dev.adele.plugin.filesystem-tools.read-file':
-      'dev.adele.plugin.filesystem-tools.read-file-inspection',
-  'dev.adele.plugin.filesystem-tools.apply-patch':
-      'dev.adele.plugin.filesystem-tools.inspection',
-  'dev.adele.plugin.command-tools.run-command':
-      'dev.adele.plugin.command-tools.inspection',
-};
-const _reasoningPresentationKind = 'openai.responses.reasoning-summary.v1';
-const _reasoningInspectionId = 'dev.adele.plugin.openai.activity-presentation';
-const _foldingSetting = '$_sourceEditorPluginId.enable-folding';
+const _foldingSetting = '${normal.sourceEditorPluginId}.enable-folding';
 const _reviewPluginId = 'test.review-workspace';
 const _reviewLibrary = 'package:review_workspace/main.dart';
 const _reviewTitle = 'Leave the review workspace?';
 const _reviewMessage =
     'Your review session is still open. Leave it now?\n'
     'Context: 0; arguments: 0; active: true; pane: .';
-const _sourcePath = 'lib/task_answer.dart';
-const _taskText = 'const taskAnswer = "task-worktree-only";\n';
 const _patchedText = 'const taskAnswer = "approved-task-value";\n';
-const _agentsText = 'Inspect source before proposing an edit and validation.\n';
 const _projectText = 'const projectAnswer = "project-source-only"; \t\n';
 const _projectAgentsText = 'Project-only guidance must not be used.\n';
 const _initialPrompt = '  Explain the approval workflow\twithout tools.  ';
@@ -148,10 +122,10 @@ const _commandArguments = <String, Object?>{
 };
 
 void main() {
-  late _PreparedProduct prepared;
+  final prepared = _PreparedProduct(Directory.current.parent);
   setUpAll(() async {
     try {
-      prepared = await _PreparedProduct.prepare();
+      await prepared.prepare();
     } on PluginBuildFailure catch (error) {
       fail(
         '$error\n${error.diagnostic?.stdoutText}\n${error.diagnostic?.stderrText}',
@@ -162,7 +136,7 @@ void main() {
   testWidgets(
     'normal startup accepts additional unrelated frontend contributions',
     (tester) => tester.runAsync(() async {
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final additionalSource = fixture.runtime.extensions.register(
         point: displaySourceFileContributions,
         id: ExtensionId('test.additional-source'),
@@ -178,7 +152,7 @@ void main() {
       // launch can observe the required Task Browser registration.
       for (final (owner, presentation) in [
         (
-          _filesystemPluginId,
+          normal.filesystemPluginId,
           {
             'role': 'toolActivity',
             'library':
@@ -192,7 +166,7 @@ void main() {
           },
         ),
         (
-          _openAiPluginId,
+          normal.openAiPluginId,
           {
             'role': 'modelNativeActivity',
             'library': 'package:openai_frontend/openai_frontend.dart',
@@ -245,7 +219,7 @@ void main() {
           ).resolve('test.additional-model-kind').id.value,
           'test.additional-model.inspection',
         );
-        _expectRequiredActivityPresentations(extensions);
+        normal.expectRequiredActivityPresentations(extensions);
         expect(find.text('Open Local Directory...'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {
@@ -260,7 +234,7 @@ void main() {
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1800, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final root = await prepared.copyInstallations(fixture.directory);
       await Directory('${root.path}/$_chatPluginId').delete(recursive: true);
       final runtime = fixture.runtime;
@@ -274,12 +248,12 @@ void main() {
         expect(runtime.plugins.catalog!.issues, isEmpty);
         final sourceInstallation = runtime.plugins.catalog!.installations
             .singleWhere(
-              (entry) => entry.metadata.id.value == _sourceEditorPluginId,
+              (entry) => entry.metadata.id.value == normal.sourceEditorPluginId,
             );
         expect(sourceInstallation.backendArtifactUri, isNull);
         expect(
           sourceInstallation.frontend!.artifactUri,
-          File('${root.path}/$_sourceEditorPluginId/frontend.evc').uri,
+          File('${root.path}/${normal.sourceEditorPluginId}/frontend.evc').uri,
         );
         expect(
           runtime.extensions.discover(orchestrationStrategyContributions),
@@ -290,11 +264,11 @@ void main() {
           runtime.extensions
               .discover(mainContentContributions)
               .map((entry) => entry.id),
-          [ExtensionId('$_sourceEditorPluginId.main-content')],
+          [ExtensionId('${normal.sourceEditorPluginId}.main-content')],
         );
         final sourceCommand = CommandResolver(
           runtime.extensions,
-        ).resolve(CommandId('$_sourceEditorPluginId.open-source'));
+        ).resolve(CommandId('${normal.sourceEditorPluginId}.open-source'));
         expect(sourceCommand.label, 'Open Source...');
 
         Future<void> expectHiddenOpenSource() async {
@@ -408,7 +382,7 @@ void main() {
         final display = DisplaySourceFileResolver(runtime.extensions);
         Future<Map<String, Object?>> show(String path) => display.display(
           path,
-          select: ExtensionId('$_sourceEditorPluginId.main-content'),
+          select: ExtensionId('${normal.sourceEditorPluginId}.main-content'),
         );
         final second = await show(secondPath);
         expect(second['ok'], isTrue, reason: '$second');
@@ -817,7 +791,7 @@ void main() {
           await File('${worktreeB.path}/$_sourcePath').readAsString(),
           textB,
         );
-        expect(await _git(fixture.source, ['diff', '--binary', 'HEAD']), '');
+        expect(await git(fixture.source, ['diff', '--binary', 'HEAD']), '');
 
         await _sourceAction(tester, _sourcePath, 'Close');
         await _expectSourceConfirmation(
@@ -936,7 +910,7 @@ void main() {
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1800, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final root = await prepared.copyInstallations(fixture.directory);
       await prepared.installReview(root);
       final release = Completer<void>();
@@ -1011,11 +985,13 @@ void main() {
                   backend.installation.metadata.id.value == _chatPluginId,
             )
             .connection!;
-        final chat = _chatClient(connection);
+        final chat = normal.chatClient(connection);
         final opened = await DisplaySourceFileResolver(runtime.extensions)
             .display(
               _sourcePath,
-              select: ExtensionId('$_sourceEditorPluginId.main-content'),
+              select: ExtensionId(
+                '${normal.sourceEditorPluginId}.main-content',
+              ),
             );
         expect(opened['ok'], isTrue, reason: '$opened');
         await _terminalUntil(
@@ -1385,8 +1361,8 @@ void main() {
 
         // Restore the same canonical Session without any Environment provider.
         // Identity-only initialization/view/probe must not materialize it.
-        await Directory('${root.path}/$_gitPluginId').delete(recursive: true);
-        final ids = _NoReopenIds();
+        await Directory('${root.path}/$gitPluginId').delete(recursive: true);
+        final ids = normal.NoReopenIds();
         final fresh = NativeAdeleRuntime(ids: ids, runIds: ids);
         addTearDown(fresh.close);
         try {
@@ -1442,7 +1418,7 @@ void main() {
       (tester) => tester.runAsync(() async {
         await tester.binding.setSurfaceSize(const Size(1800, 1100));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final fixture = await _ProductFixture.create();
+        final fixture = await normal.NormalProductFixture.create();
         final root = await prepared.copyInstallations(fixture.directory);
         await installMainContentFixture(
           installationRoot: root,
@@ -1566,7 +1542,7 @@ void main() {
                 .map((entry) => entry.id),
             unorderedEquals([
               ExtensionId('$_chatPluginId.presentation'),
-              ExtensionId('$_sourceEditorPluginId.main-content'),
+              ExtensionId('${normal.sourceEditorPluginId}.main-content'),
               mainContentFixtureDescriptor.extensionId,
             ]),
           );
@@ -1581,7 +1557,7 @@ void main() {
             'stock Chat and initialized prepared editor A',
           );
           final session = _session(tester);
-          final chat = _chatClient(
+          final chat = normal.chatClient(
             runtime.plugins.backends
                 .singleWhere(
                   (backend) =>
@@ -1589,7 +1565,7 @@ void main() {
                 )
                 .connection!,
           );
-          final chatView = _chatView();
+          final chatView = normal.chatView();
           final chatElement = tester.element(chatView);
           final chatWidget = tester.widget<$StatefulWidget$bridge>(chatView);
           final chatState = tester.state(chatView);
@@ -1849,7 +1825,7 @@ void main() {
               'fresh Chat and editor access on return',
             );
             expect(_session(tester), same(session));
-            expect(tester.state(_chatView()), isNot(same(chatState)));
+            expect(tester.state(normal.chatView()), isNot(same(chatState)));
             expect(
               resources.editor(session.id, 'editor-a'),
               isNot(same(editorA)),
@@ -1917,7 +1893,7 @@ void main() {
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1600, 1200));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final processServer = await ServerSocket.bind(
         InternetAddress.loopbackIPv4,
         0,
@@ -2054,7 +2030,7 @@ void main() {
       final runtime = fixture.runtime;
       expect(runtime.plugins.catalog!.issues, isEmpty);
       expect(runtime.plugins.host, isA<PluginBackendHost>());
-      for (final id in [_chatPluginId, _commandPluginId, _gitPluginId]) {
+      for (final id in [_chatPluginId, normal.commandPluginId, gitPluginId]) {
         final backend = runtime.plugins.backends.singleWhere(
           (backend) => backend.installation.metadata.id.value == id,
         );
@@ -2064,7 +2040,7 @@ void main() {
           prepared.backend(id).uri,
         );
       }
-      final chat = _chatClient(
+      final chat = normal.chatClient(
         runtime.plugins.backends
             .singleWhere(
               (backend) =>
@@ -2075,7 +2051,8 @@ void main() {
       final commandConnection = runtime.plugins.backends
           .singleWhere(
             (backend) =>
-                backend.installation.metadata.id.value == _commandPluginId,
+                backend.installation.metadata.id.value ==
+                normal.commandPluginId,
           )
           .connection!;
       final command = CommandOutputServiceClient(
@@ -2122,7 +2099,7 @@ void main() {
         int index,
       ) async {
         final compact = find.descendant(
-          of: _chatView(),
+          of: normal.chatView(),
           matching: find.textContaining('Run Command:'),
         );
         await _terminalUntil(
@@ -2533,9 +2510,9 @@ void main() {
       }
       expect(
         await File('${fixture.source.path}/AGENTS.md').readAsString(),
-        _agentsText,
+        normal.agentsText,
       );
-      expect(await _git(fixture.source, ['diff', '--binary', 'HEAD']), '');
+      expect(await git(fixture.source, ['diff', '--binary', 'HEAD']), '');
       await browse();
       expect(find.textContaining('1 waiting'), findsNothing);
       await open(taskA, sessionA);
@@ -2578,7 +2555,7 @@ void main() {
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1600, 1200));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final interpreter = await File('/bin/sh').resolveSymbolicLinks();
       final processServer = await ServerSocket.bind(
         InternetAddress.loopbackIPv4,
@@ -2786,7 +2763,8 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(runtime.plugins.catalog!.issues, isEmpty);
       expect(runtime.plugins.host, isA<PluginBackendHost>());
       final commandBackend = runtime.plugins.backends.singleWhere(
-        (backend) => backend.installation.metadata.id.value == _commandPluginId,
+        (backend) =>
+            backend.installation.metadata.id.value == normal.commandPluginId,
       );
       expect(commandBackend.state, InstalledBackendState.active);
       final command = CommandOutputServiceClient(
@@ -2829,7 +2807,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       );
       _rethrowEndpointFailure(endpointFailures);
       final shellApproval = fixture.status(tester).pendingApproval!;
-      expect(shellApproval.toolId, '$_commandPluginId.run-command');
+      expect(shellApproval.toolId, '${normal.commandPluginId}.run-command');
       expect(shellApproval.toolAlias, 'run_command');
       expect(jsonDecode(shellApproval.canonicalArgumentsJson), shellArguments);
       expect(shellApproval.effects, {ToolEffect.processExecution});
@@ -2870,7 +2848,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           .ancestor(
             of: find
                 .descendant(
-                  of: _chatView(),
+                  of: normal.chatView(),
                   matching: find.textContaining('Run Command (shell):'),
                 )
                 .last,
@@ -3124,7 +3102,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1600, 1200));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final root = await prepared.copyInstallations(fixture.directory);
       final helper = await prepared.installTerminal(root);
       final processServer = await ServerSocket.bind(
@@ -3216,7 +3194,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         dartaotruntimeExecutable: await fixture.isolatedRuntime(prepared),
         endpoint: server,
         startupArguments: {
-          _gitPluginId: ['--pty-helper=${helper.path}'],
+          gitPluginId: ['--pty-helper=${helper.path}'],
         },
       );
       // Kill only fixture children on failed assertions, before application exit
@@ -3234,7 +3212,8 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(runtime.plugins.catalog!.issues, isEmpty);
       expect(runtime.plugins.host, isA<PluginBackendHost>());
       final commandBackend = runtime.plugins.backends.singleWhere(
-        (backend) => backend.installation.metadata.id.value == _commandPluginId,
+        (backend) =>
+            backend.installation.metadata.id.value == normal.commandPluginId,
       );
       expect(commandBackend.state, InstalledBackendState.active);
       final command = CommandOutputServiceClient(
@@ -3302,7 +3281,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         _rethrowEndpointFailure(endpointFailures);
         final compactText = find
             .descendant(
-              of: _chatView(),
+              of: normal.chatView(),
               matching: find.textContaining('Run Command:'),
             )
             .last;
@@ -3879,7 +3858,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(residents.every((resident) => !resident.access.isActive), isTrue);
       expect(fixture.runIds.values, [runId]);
       expect(children, hasLength(2));
-      final inventory = await _git(fixture.source, [
+      final inventory = await git(fixture.source, [
         'worktree',
         'list',
         '--porcelain',
@@ -3899,10 +3878,8 @@ printf '%s\n' 'S2B_SHELL_DONE'
         '${fixture.directory.path}/fresh',
       ).create();
       final freshRoot = await prepared.copyInstallations(freshRootParent);
-      await Directory(
-        '${freshRoot.path}/$_gitPluginId',
-      ).delete(recursive: true);
-      final ids = _NoReopenIds();
+      await Directory('${freshRoot.path}/$gitPluginId').delete(recursive: true);
+      final ids = normal.NoReopenIds();
       final fresh = NativeAdeleRuntime(ids: ids, runIds: ids);
       addTearDown(fresh.close);
       await fixture.launch(
@@ -3919,7 +3896,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(fresh.registry.providersFor(modelProviderCapability), isEmpty);
       expect(
         fresh.plugins.backends.any(
-          (backend) => backend.installation.metadata.id.value == _gitPluginId,
+          (backend) => backend.installation.metadata.id.value == gitPluginId,
         ),
         isFalse,
       );
@@ -3928,13 +3905,13 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(fixture.shell(tester).project!.id, project.id);
       expect(fixture.shell(tester).project, isNot(same(project)));
       await _tap(tester, task.title);
-      await _openSession(tester, session.id);
+      await normal.openSession(tester, session.id);
       await _terminalUntil(
         tester,
         () =>
             find
                 .descendant(
-                  of: _chatView(),
+                  of: normal.chatView(),
                   matching: find.textContaining('Run Command:'),
                 )
                 .evaluate()
@@ -3947,7 +3924,8 @@ printf '%s\n' 'S2B_SHELL_DONE'
           .controller;
       expect(freshConsole.eligibleTabs, isEmpty);
       final replacement = fresh.plugins.backends.singleWhere(
-        (backend) => backend.installation.metadata.id.value == _commandPluginId,
+        (backend) =>
+            backend.installation.metadata.id.value == normal.commandPluginId,
       );
       expect(replacement.connection, isNot(same(commandBackend.connection)));
       for (var index = 0; index < 2; index++) {
@@ -3957,7 +3935,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
               .ancestor(
                 of: find
                     .descendant(
-                      of: _chatView(),
+                      of: normal.chatView(),
                       matching: find.textContaining('Run Command:'),
                     )
                     .at(index),
@@ -4045,7 +4023,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       );
       expect(fresh.terminals.forEnvironment(environment.id), isEmpty);
       expect(
-        await _git(fixture.source, ['worktree', 'list', '--porcelain']),
+        await git(fixture.source, ['worktree', 'list', '--porcelain']),
         inventory,
       );
       expect(await File('$worktree/.git').readAsBytes(), marker);
@@ -4062,7 +4040,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1400, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final root = await prepared.copyInstallations(fixture.directory);
       final helper = await prepared.installTerminal(root);
       await prepared.installReview(root, stalledExit: true);
@@ -4075,7 +4053,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         dartaotruntimeExecutable: launcher,
         exitPreflightThreshold: const Duration(milliseconds: 100),
         startupArguments: {
-          _gitPluginId: ['--pty-helper=${helper.path}'],
+          gitPluginId: ['--pty-helper=${helper.path}'],
         },
       );
       final runtime = fixture.runtime;
@@ -4556,7 +4534,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       (tester) => tester.runAsync(() async {
         await tester.binding.setSurfaceSize(const Size(1400, 1100));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final fixture = await _ProductFixture.create();
+        final fixture = await normal.NormalProductFixture.create();
         final answer = allowCommand
             ? 'Patched the Task file and git diff --check exited with code 0.'
             : 'Patched the Task file. The validation command was denied and did not run.';
@@ -4681,7 +4659,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
               );
             }
             expect(body['model'], 'gpt-6-astra');
-            expect(body['instructions'], contains(_agentsText));
+            expect(body['instructions'], contains(normal.agentsText));
             expect(body['instructions'], isNot(contains(_projectAgentsText)));
             final tools = (body['tools']! as List<Object?>)
                 .cast<Map<String, Object?>>();
@@ -4959,7 +4937,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         expect(presentation.id.value, '$_chatPluginId.presentation');
         // Pin the generated client to this installed backend, never capability
         // default routing or in-process state substituted by the test.
-        final chat = _chatClient(connection);
+        final chat = normal.chatClient(connection);
         expect(fixture.runIds.values, isEmpty);
         expect(outbound, isEmpty);
 
@@ -5114,7 +5092,10 @@ printf '%s\n' 'S2B_SHELL_DONE'
         );
         _rethrowEndpointFailure(endpointFailures);
         final patchApproval = fixture.status(tester).pendingApproval!;
-        expect(patchApproval.toolId, '$_filesystemPluginId.apply-patch');
+        expect(
+          patchApproval.toolId,
+          '${normal.filesystemPluginId}.apply-patch',
+        );
         expect(
           jsonDecode(patchApproval.canonicalArgumentsJson),
           patchArguments,
@@ -5157,7 +5138,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           if (breadcrumb == 'project-breadcrumb') {
             await _tap(tester, task.title);
           }
-          await _openSession(tester, session.id);
+          await normal.openSession(tester, session.id);
           await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
           oldApprovalView.onDecision(patchApproval, true);
           oldApprovalView.onDecision(patchApproval, false);
@@ -5176,7 +5157,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           tester,
           () =>
               fixture.status(tester).pendingApproval?.toolId ==
-              '$_commandPluginId.run-command',
+              '${normal.commandPluginId}.run-command',
         );
         final commandApproval = fixture.status(tester).pendingApproval!;
         expect(commandApproval, isNot(same(patchApproval)));
@@ -5217,7 +5198,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           if (breadcrumb == 'project-breadcrumb') {
             await _tap(tester, task.title);
           }
-          await _openSession(tester, session.id);
+          await normal.openSession(tester, session.id);
           await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
           expect(_session(tester), same(session));
           expect(fixture.status(tester).isAdvancing, isTrue);
@@ -5377,7 +5358,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           (await chat.snapshot(otherSession.id.value)).draftRequest,
           _plainMarkdown(otherDraft),
         );
-        final inventory = await _git(fixture.source, [
+        final inventory = await git(fixture.source, [
           'worktree',
           'list',
           '--porcelain',
@@ -5424,7 +5405,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
 
         // Reopen through the actual application and prepared Project selector.
         // No credentials are supplied; browsing cannot create execution authority.
-        final ids = _NoReopenIds();
+        final ids = normal.NoReopenIds();
         final fresh = NativeAdeleRuntime(ids: ids, runIds: ids);
         addTearDown(fresh.close);
         await fixture.launch(
@@ -5506,7 +5487,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
             )
             .connection!;
         expect(freshChatConnection, isNot(same(connection)));
-        final freshChat = _chatClient(freshChatConnection);
+        final freshChat = normal.chatClient(freshChatConnection);
         final restoredChat = await freshChat.snapshot(session.id.value);
         expect(
           restoredChat.entries.map(
@@ -5516,7 +5497,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
             (entry) => (entry.id, entry.role, entry.content, entry.runId),
           ),
         );
-        await _openSession(tester, session.id);
+        await normal.openSession(tester, session.id);
         await _pumpUntil(
           tester,
           () => find.text(_narration).evaluate().isNotEmpty,
@@ -5573,7 +5554,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           isNull,
         );
         expect(
-          await _git(fixture.source, ['worktree', 'list', '--porcelain']),
+          await git(fixture.source, ['worktree', 'list', '--porcelain']),
           inventory,
         );
         expect(await File('${worktree.path}/.git').readAsBytes(), marker);
@@ -5598,7 +5579,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         );
         expect(fixture.shell(tester).task!.id, task.id);
         expect(find.byType(InspectionHost), findsNothing);
-        await _openSession(tester, sibling.id);
+        await normal.openSession(tester, sibling.id);
         await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
         expect(_session(tester), same(fresh.store.session(sibling.id)));
         expect(_composerMarkdown(tester), _plainMarkdown(siblingDraft));
@@ -5640,7 +5621,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         expect(_sessionRow(otherSession.id), findsOneWidget);
         expect(_sessionRow(session.id), findsNothing);
         expect(_sessionRow(sibling.id), findsNothing);
-        await _openSession(tester, otherSession.id);
+        await normal.openSession(tester, otherSession.id);
         await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
         expect(_session(tester), same(fresh.store.session(otherSession.id)));
         expect(_composerMarkdown(tester), _plainMarkdown(otherDraft));
@@ -5721,7 +5702,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         'workingDirectory': '',
         'timeoutSeconds': 5,
       };
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final outbound = <Map<String, Object?>>[];
       final failures = <(Object, StackTrace)>[];
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -5834,7 +5815,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           gitWorktreeFixturePath(project, environment),
         );
         final marker = File('${worktree.path}/$markerName');
-        final chat = _chatClient(
+        final chat = normal.chatClient(
           runtime.plugins.backends
               .singleWhere(
                 (backend) =>
@@ -5864,7 +5845,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         final runId = fixture.runIds.values.single;
         final liveStatus = fixture.status(tester);
         final approval = liveStatus.pendingApproval!;
-        expect(approval.toolId, '$_commandPluginId.run-command');
+        expect(approval.toolId, '${normal.commandPluginId}.run-command');
         expect(find.text('Allow once'), findsOneWidget);
         expect(find.text('Deny'), findsOneWidget);
         final saved = await chat.snapshot(session.id.value);
@@ -5905,7 +5886,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         expect(runtime.store.runRecord(runId), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
 
-        final ids = _NoReopenIds();
+        final ids = normal.NoReopenIds();
         final reopened = fresh = NativeAdeleRuntime(ids: ids);
         await fixture.launch(
           tester,
@@ -5931,7 +5912,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         expect(reopened.store.runsForSession(session.id), isEmpty);
         expect(reopened.lifecycle.runActivitiesForSession(session.id), isEmpty);
         expect(reopened.lifecycle.recoveredRunsForSession(sibling.id), isEmpty);
-        final restoredChat = _chatClient(
+        final restoredChat = normal.chatClient(
           reopened.plugins.backends
               .singleWhere(
                 (backend) =>
@@ -5944,13 +5925,13 @@ printf '%s\n' 'S2B_SHELL_DONE'
           tester,
           () => _sessionRow(session.id).evaluate().isNotEmpty,
         );
-        await _openSession(tester, session.id);
+        await normal.openSession(tester, session.id);
         await _pumpUntil(
           tester,
           () => find.text(interrupted).evaluate().isNotEmpty,
         );
         expect(_session(tester), same(restoredSession));
-        expect(_chatView(), findsOneWidget);
+        expect(normal.chatView(), findsOneWidget);
         expect(find.text(_plainMarkdown(prompt)), findsOneWidget);
         expect(find.text(narration), findsOneWidget);
         expect(
@@ -6036,7 +6017,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           () => find.byType(MainContentHost).evaluate().isEmpty,
         );
         expect(find.byType(InspectionHost), findsNothing);
-        await _openSession(tester, sibling.id);
+        await normal.openSession(tester, sibling.id);
         await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
         expect(_session(tester), same(reopened.store.session(sibling.id)));
         expect(find.text(_siblingPrompt), findsOneWidget);
@@ -6053,7 +6034,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           tester,
           () => find.byType(MainContentHost).evaluate().isEmpty,
         );
-        await _openSession(tester, session.id);
+        await normal.openSession(tester, session.id);
         await _pumpUntil(
           tester,
           () => find.text(interrupted).evaluate().isNotEmpty,
@@ -6063,7 +6044,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         // The retired approval callback cannot acquire the fresh Session owner.
         liveStatus.onDecision(approval, true);
         liveStatus.onDecision(approval, false);
-        await _composerFrames(tester);
+        await normal.composerFrames(tester);
         expect(outbound, hasLength(1));
         expect(fixture.runIds.values, [runId]);
         expect(ids.calls, 0);
@@ -6132,10 +6113,10 @@ printf '%s\n' 'S2B_SHELL_DONE'
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1800, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       final root = await prepared.copyInstallations(
         fixture.directory,
-        withAgent: true,
+        extraInstallation: prepared.agentInstallation,
       );
       const original =
           '\n# reviewer-v1\r\n\r\n```dart\r\n  check();\r\n```\r\n  ';
@@ -6307,7 +6288,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         final first = outbound.single;
         final firstWire = jsonEncode(first);
         expect(first['input'], [_userInput(firstPrompt)]);
-        expectWire(original, _agentsText);
+        expectWire(original, normal.agentsText);
 
         // The first request has settled. Approval gates the next inference until
         // both the Project-backed selection and the Settings edit are acknowledged.
@@ -6409,7 +6390,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         expect(runtime.lifecycle.hasSessionExecution(session), isFalse);
         expect(runtime.lifecycle.runActivity(failed), isNull);
         expect(runtime.store.runRecord(failed), isNull);
-        final chat = _chatClient(backend(_chatPluginId));
+        final chat = normal.chatClient(backend(_chatPluginId));
         final submitted = (await chat.snapshot(session.id.value)).entries.last;
         expect(
           (submitted.role, submitted.content, submitted.runId),
@@ -6438,7 +6419,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1400, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final fixture = await _ProductFixture.create();
+      final fixture = await normal.NormalProductFixture.create();
       const restored =
           '# Restored request\n\n'
           'Keep **bold** and *italic* with `code`, read\\_file and stream_transport.\n\n'
@@ -6499,7 +6480,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       try {
         final root = await prepared.copyInstallations(
           fixture.directory,
-          withAgent: true,
+          extraInstallation: prepared.agentInstallation,
         );
         final plugin = await Directory(
           '${root.path}/test.frontend-only',
@@ -6572,7 +6553,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         editor.editorState.selection = rich.Selection.collapsed(
           rich.Position(path: [0], offset: 0),
         );
-        await _composerFrames(tester);
+        await normal.composerFrames(tester);
         await _composerInput(tester, agentInstructions);
         await _terminalTap(tester, key('record-create-agents'));
         await _terminalUntil(
@@ -6650,7 +6631,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         await _terminalTap(tester, find.byTooltip('Close Settings'));
         await expectSavedAgent(renamed);
         await expectSelection();
-        final chat = _chatClient(
+        final chat = normal.chatClient(
           runtime.plugins.backends
               .singleWhere(
                 (backend) =>
@@ -6663,7 +6644,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         expect(accessory, findsNothing);
         expect(find.textContaining('Agent: '), findsNothing);
         await chat.setDraftRequest(session.id.value, restored);
-        await _openSession(tester, session.id);
+        await normal.openSession(tester, session.id);
         await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
         final owner = _composerOwner(tester);
         final state = _composerState(tester);
@@ -6705,7 +6686,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           startOffset: offset,
           endOffset: offset + 1,
         );
-        await _composerFrames(tester);
+        await normal.composerFrames(tester);
         await _composerInput(tester, '2');
         expect(_composerOwner(tester), same(owner));
         expect(_composerState(tester), same(state));
@@ -6726,7 +6707,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         await _pumpUntil(tester, () => _composer().evaluate().isEmpty);
         expect(owner.isDisposed, isTrue);
         expect((await chat.snapshot(session.id.value)).draftRequest, edited);
-        await _openSession(tester, session.id);
+        await normal.openSession(tester, session.id);
         await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
         final reopened = _composerOwner(tester);
         expect(reopened, isNot(same(owner)));
@@ -6816,7 +6797,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       (tester) => tester.runAsync(() async {
         await tester.binding.setSurfaceSize(const Size(1400, 1100));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final fixture = await _ProductFixture.create();
+        final fixture = await normal.NormalProductFixture.create();
         // The expected wire text is independent of the native Markdown codec.
         final markdown = proseFirst
             ? literalIdentifierMarkdown
@@ -6884,7 +6865,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
           final session = _session(tester);
           final runtime = fixture.runtime;
-          final chat = _chatClient(
+          final chat = normal.chatClient(
             runtime.plugins.backends
                 .singleWhere(
                   (backend) =>
@@ -6899,7 +6880,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           expect((await chat.snapshot(session.id.value)).entries, isEmpty);
           _composerNative(tester).focusNode!.requestFocus();
           state.selection = rich.Selection.collapsed(rich.Position(path: [0]));
-          await _composerFrames(tester);
+          await normal.composerFrames(tester);
           expect(tester.testTextInput.hasAnyClients, isTrue);
           final messenger = tester.binding.defaultBinaryMessenger;
           final previous = messenger.allMessagesHandler;
@@ -6929,7 +6910,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
             await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
             await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
             await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-            await _composerFrames(tester);
+            await normal.composerFrames(tester);
             expect(reads, 1);
           } finally {
             messenger.allMessagesHandler = previous;
@@ -7060,11 +7041,11 @@ printf '%s\n' 'S2B_SHELL_DONE'
           _composerState(tester).selection = rich.Selection.collapsed(
             rich.Position(path: [0]),
           );
-          await _composerFrames(tester);
+          await normal.composerFrames(tester);
           await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
           await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
           await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-          await _composerFrames(tester);
+          await normal.composerFrames(tester);
           expect(_composerOwner(tester), same(blank));
           expect(_composerMarkdown(tester), '');
           expect((await chat.snapshot(session.id.value)).draftRequest, '');
@@ -7099,7 +7080,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       (tester) => tester.runAsync(() async {
         await tester.binding.setSurfaceSize(const Size(1400, 1100));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final fixture = await _ProductFixture.create();
+        final fixture = await normal.NormalProductFixture.create();
         final root = await prepared.copyInstallations(fixture.directory);
         await prepared.gatedChat.copy(
           '${root.path}/$_chatPluginId/backend.aot',
@@ -7181,7 +7162,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
                   backend.installation.metadata.id.value == _chatPluginId,
             )
             .connection!;
-        final chat = _chatClient(connection);
+        final chat = normal.chatClient(connection);
         await _enterComposer(tester, firstDraft);
         await firstArrived.future.timeout(const Duration(seconds: 15));
         await _enterComposer(tester, latestDraft);
@@ -7268,7 +7249,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           _plainMarkdown(latestDraft),
         );
         expect((await chat.snapshot(session.id.value)).entries, isEmpty);
-        await _openSession(tester, session.id);
+        await normal.openSession(tester, session.id);
         await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
         expect(_session(tester), same(session));
         expect(console.session, same(session));
@@ -7313,7 +7294,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         _ => 'confirmed exit abandons waiting approval without deciding or executing it',
       }}',
       (tester) => tester.runAsync(() async {
-        final fixture = await _ProductFixture.create();
+        final fixture = await normal.NormalProductFixture.create();
         final arrived = Completer<void>();
         final release = Completer<void>();
         final responseSettled = Completer<void>();
@@ -7430,7 +7411,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
                     backend.installation.metadata.id.value == _chatPluginId,
               )
               .connection!;
-          final chat = _chatClient(connection);
+          final chat = normal.chatClient(connection);
           expect(
             (await chat.snapshot(session.id.value)).entries.single.content,
             'Shutdown fixture',
@@ -7482,7 +7463,9 @@ printf '%s\n' 'S2B_SHELL_DONE'
               PreparedFrontend? generation;
               // Retire the shared Chat frontend through B's actual pane while
               // A's accepted Run is hidden. Neither pane owns that Run.
-              tester.element(_chatView()).visitAncestorElements((element) {
+              tester.element(normal.chatView()).visitAncestorElements((
+                element,
+              ) {
                 if (element.widget.key case ValueKey(
                   value: (
                     final PreparedFrontend owner,
@@ -7565,7 +7548,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
                 () => _sessionRow(session.id).evaluate().isNotEmpty,
                 'original Session is available after declining exit',
               );
-              await _openSession(tester, session.id);
+              await normal.openSession(tester, session.id);
               await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
               expect(_session(tester), same(session));
               expect(fixture.status(tester).isAdvancing, isTrue);
@@ -7721,440 +7704,6 @@ printf '%s\n' 'S2B_SHELL_DONE'
       }),
       timeout: const Timeout(Duration(seconds: 90)),
     );
-  }
-
-  for (final component in ['backend', 'frontend']) {
-    for (final corruption in ['missing', 'corrupt']) {
-      testWidgets(
-        'F3g Chat $component $corruption is independent without native fallback',
-        (tester) => tester.runAsync(() async {
-          final fixture = await _ProductFixture.create();
-          final root = await prepared.copyInstallations(fixture.directory);
-          final damaged = File(
-            '${root.path}/$_chatPluginId/${component == 'backend' ? 'backend.aot' : 'frontend.evc'}',
-          );
-          if (corruption == 'missing') {
-            await damaged.delete();
-          } else {
-            await damaged.writeAsBytes([0, 1, 2, 3]);
-          }
-          await fixture.launch(tester, prepared, root: root);
-          final runtime = fixture.runtime;
-          final catalog = runtime.plugins.catalog!;
-          expect(catalog.installations, hasLength(11));
-          expect(catalog.issues, hasLength(corruption == 'missing' ? 1 : 0));
-          expect(runtime.plugins.state, ApplicationPluginState.ready);
-          expect(runtime.plugins.failure, isNull);
-          final healthy = runtime.plugins.backends.where(
-            (entry) => entry.installation.metadata.id.value != _chatPluginId,
-          );
-          expect(healthy, hasLength(8));
-          for (final backend in healthy) {
-            expect(
-              backend.state,
-              InstalledBackendState.active,
-              reason: backend.installation.metadata.id.value,
-            );
-            expect(backend.connection!.isClosed, isFalse);
-          }
-          expect(
-            runtime.extensions.discover(inferenceContextSources),
-            hasLength(1),
-          );
-          expect(
-            runtime.extensions.discover(modelToolContributions),
-            hasLength(4),
-          );
-          _expectRequiredActivityPresentations(runtime.extensions);
-          expect(
-            runtime.extensions.discover(projectSelectorContributions),
-            hasLength(1),
-          );
-          await fixture.openTask(tester);
-          final task = fixture.shell(tester).task!;
-          expect(
-            runtime.lifecycle.environmentRuntime.currentMaterialization(
-              fixture.shell(tester).environment!.id,
-            ),
-            isNotNull,
-          );
-          if (component == 'backend') {
-            expect(
-              runtime.extensions.discover(orchestrationStrategyContributions),
-              isEmpty,
-            );
-            expect(
-              runtime.extensions.discover(mainContentContributions),
-              hasLength(2),
-            );
-            final backends = runtime.plugins.backends.where(
-              (entry) => entry.installation.metadata.id.value == _chatPluginId,
-            );
-            if (corruption == 'corrupt') {
-              expect(backends.single.state, InstalledBackendState.failed);
-            } else {
-              expect(backends, isEmpty);
-            }
-            expect(
-              () => runtime.lifecycle.createSession(
-                taskId: task.id,
-                strategyId: chatStrategyId,
-              ),
-              throwsA(isA<OrchestrationStrategyUnavailable>()),
-            );
-            expect(find.text('New Chat Session'), findsNothing);
-            expect(runtime.store.sessionsForTask(task.id), isEmpty);
-            expect(find.byType(MainContentHost), findsNothing);
-            expect(find.text('Send'), findsNothing);
-          } else {
-            final backend = runtime.plugins.backends.singleWhere(
-              (entry) => entry.installation.metadata.id.value == _chatPluginId,
-            );
-            expect(backend.state, InstalledBackendState.active);
-            expect(
-              runtime.extensions.discover(orchestrationStrategyContributions),
-              hasLength(1),
-            );
-            final chat = _chatClient(backend.connection!);
-            // Creation is a backend strategy operation, not renderer selection.
-            await _tap(tester, 'New Chat Session');
-            await _pumpUntil(
-              tester,
-              () => find.byType(MainContentHost).evaluate().isNotEmpty,
-            );
-            final session = _session(tester);
-            expect(runtime.store.sessionsForTask(task.id), [same(session)]);
-            await chat.configureSession(
-              session.id.value,
-              'Backend remains independent.',
-            );
-            const programmatic =
-                r'Backend survives frontend failure with read_file, read\_file and stream_transport.';
-            final entry = await chat.appendUserMessage(
-              session.id.value,
-              programmatic,
-            );
-            final snapshot = await chat.snapshot(session.id.value);
-            expect(snapshot.entries.single.id, entry.id);
-            expect(entry.content, programmatic);
-            expect(snapshot.entries.single.content, programmatic);
-            expect(snapshot.instructions, 'Backend remains independent.');
-            expect(_composer(), findsNothing);
-            // Main Content validates bytecode on activation. Both absence and
-            // corruption leave no Chat registration, without a native fallback.
-            expect(
-              runtime.extensions.discover(mainContentContributions),
-              hasLength(1),
-            );
-            expect(
-              find.text('No Main Content is available for this Session.'),
-              findsOneWidget,
-            );
-            await _breadcrumb(tester, 'task-breadcrumb');
-            await _pumpUntil(
-              tester,
-              () => find.byType(MainContentHost).evaluate().isEmpty,
-            );
-            await _openSession(tester, session.id);
-            await _pumpUntil(
-              tester,
-              () => find.byType(MainContentHost).evaluate().isNotEmpty,
-            );
-            expect(_session(tester), same(session));
-            expect(runtime.store.sessionsForTask(task.id), [same(session)]);
-            expect(runtime.store.runsForSession(session.id), isEmpty);
-            expect(find.text('Send'), findsNothing);
-          }
-          expect(fixture.runIds.values, isEmpty);
-          expect(find.text('Ask ADELE...'), findsNothing);
-          expect(tester.takeException(), isNull);
-          expect(
-            await tester.binding.handleRequestAppExit(),
-            AppExitResponse.exit,
-          );
-          expect(
-            runtime.extensions.discover(orchestrationStrategyContributions),
-            isEmpty,
-          );
-          expect(
-            runtime.extensions.discover(mainContentContributions),
-            isEmpty,
-          );
-          await tester.pumpWidget(const SizedBox.shrink());
-        }),
-        timeout: const Timeout(Duration(seconds: 45)),
-      );
-    }
-  }
-
-  for (final availability in [
-    'Chat frontend absent with backend and editor contribution',
-    'Chat backend unavailable',
-    'no Main Content contributions',
-  ]) {
-    testWidgets(
-      'actual Task Browser opens retained canonical Session: $availability',
-      (tester) => tester.runAsync(() async {
-        await tester.binding.setSurfaceSize(const Size(1400, 1000));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        final fixture = await _ProductFixture.create();
-        final resources = MainContentFixtureResources();
-        addTearDown(resources.dispose);
-        try {
-          await fixture.launch(tester, prepared);
-          await fixture.openTask(tester);
-          await _tap(tester, 'New Chat Session');
-          await _pumpUntil(tester, () => _composer().evaluate().isNotEmpty);
-          final original = _session(tester);
-          final task = fixture.shell(tester).task!;
-          final environment = fixture.shell(tester).environment!;
-          expect(fixture.runIds.values, isEmpty);
-          await tester.binding.handleRequestAppExit();
-          await tester.pumpWidget(const SizedBox.shrink());
-
-          final root = await prepared.copyInstallations(fixture.directory);
-          final backendUnavailable = availability == 'Chat backend unavailable';
-          final hasEditors =
-              availability ==
-              'Chat frontend absent with backend and editor contribution';
-          if (availability == 'no Main Content contributions') {
-            await Directory(
-              '${root.path}/$_sourceEditorPluginId',
-            ).delete(recursive: true);
-          }
-          await File(
-            '${root.path}/$_chatPluginId/${backendUnavailable ? 'backend.aot' : 'frontend.evc'}',
-          ).delete();
-          if (hasEditors) {
-            await installMainContentFixture(
-              installationRoot: root,
-              artifact: await prepared.mainContentFixture(),
-            );
-          }
-          final ids = _NoReopenIds();
-          final fresh = NativeAdeleRuntime(ids: ids, runIds: ids);
-          addTearDown(fresh.close);
-          await fixture.launch(
-            tester,
-            prepared,
-            root: root,
-            usingRuntime: fresh,
-            usingRunIds: ids,
-            mainContentHost: resources.host,
-          );
-          await _tap(tester, 'Open Local Directory...');
-          await _pumpUntil(tester, () => fixture.shell(tester).project != null);
-          final restored = fresh.store.session(original.id)!;
-          final authority = fresh.store.requireSessionAuthority(restored.id);
-          expect(restored, isNot(same(original)));
-          expect(restored.taskId, task.id);
-          expect(restored.strategyId, original.strategyId);
-          expect(authority.environmentId, environment.id);
-          expect(
-            fresh.lifecycle.environmentRuntime.currentMaterialization(
-              environment.id,
-            ),
-            isNull,
-          );
-          await _tap(tester, task.title);
-          await _pumpUntil(
-            tester,
-            () => _sessionRow(restored.id).evaluate().isNotEmpty,
-          );
-          expect(
-            tester.widget<ListTile>(_sessionRow(restored.id)).onTap,
-            isNotNull,
-          );
-          expect(
-            find.text('New Chat Session'),
-            backendUnavailable ? findsNothing : findsOneWidget,
-          );
-          if (backendUnavailable) {
-            expect(
-              () => fresh.lifecycle.createSession(
-                taskId: task.id,
-                strategyId: restored.strategyId,
-              ),
-              throwsA(isA<OrchestrationStrategyUnavailable>()),
-            );
-          }
-          await _terminalTap(tester, _sessionRow(restored.id));
-          await _terminalUntil(
-            tester,
-            () => find.byType(MainContentHost).evaluate().isNotEmpty,
-            'retained canonical workspace opening',
-          );
-          expect(_session(tester), same(restored));
-          expect(fixture.shell(tester).sessionPresented, isTrue);
-          expect(fixture.shell(tester).navigationError, isNull);
-          expect(fresh.store.sessionsForTask(task.id), [same(restored)]);
-          expect(
-            fresh.store.requireSessionAuthority(restored.id),
-            same(authority),
-          );
-          if (hasEditors) {
-            await _terminalUntil(
-              tester,
-              () => find.byType(CodeForge).evaluate().length == 1,
-              'independent editor with absent Chat frontend',
-            );
-            expect(resources.editor(restored.id, 'editor-a'), isNotNull);
-            expect(
-              fresh.extensions.discover(mainContentContributions),
-              hasLength(2),
-            );
-          } else if (backendUnavailable) {
-            await _pumpUntil(
-              tester,
-              () => find.text('Frontend unavailable.').evaluate().isNotEmpty,
-            );
-            expect(
-              fresh.extensions.discover(mainContentContributions),
-              hasLength(2),
-            );
-          } else {
-            expect(
-              fresh.extensions.discover(mainContentContributions),
-              isEmpty,
-            );
-            expect(
-              find.text('No Main Content is available for this Session.'),
-              findsOneWidget,
-            );
-          }
-          expect(_composer(), findsNothing);
-          expect(find.byType(RunExecutionStatus), findsNothing);
-          expect(fresh.store.runsForSession(restored.id), isEmpty);
-          expect(fresh.lifecycle.runActivitiesForSession(restored.id), isEmpty);
-          expect(
-            fresh.lifecycle.environmentRuntime.currentMaterialization(
-              environment.id,
-            ),
-            isNull,
-          );
-          expect(ids.calls, 0);
-          expect(fixture.runIds.values, isEmpty);
-          expect(tester.takeException(), isNull);
-        } finally {
-          // Real backend cleanup must finish before fake-async auto-disposal.
-          await tester.binding.handleRequestAppExit().timeout(
-            const Duration(seconds: 30),
-          );
-          await tester.pumpWidget(const SizedBox.shrink());
-        }
-      }),
-      timeout: const Timeout(Duration(seconds: 90)),
-    );
-  }
-
-  // Preserve the focused installed-tool startup regression while using the same
-  // prepared AOT artifacts, rather than reintroducing semantic fallbacks.
-  for (final pluginId in [
-    _searchPluginId,
-    _filesystemPluginId,
-    _commandPluginId,
-  ]) {
-    test(
-      '$pluginId failure preserves installed Chat and sibling backends',
-      () async {
-        final runtime = AdeleRuntime();
-        final configuration = await Directory.systemTemp.createTemp(
-          'installed-tool-configuration-',
-        );
-        final storage = _UnusedCredentialStorage();
-        final credentials = CredentialService(storage);
-        GlobalSettingsService? settings;
-        RecordCredentialService? associations;
-        addTearDown(() async {
-          await runtime.close();
-          await associations?.close();
-          await settings?.close();
-          await credentials.close();
-          await configuration.delete(recursive: true);
-        });
-        runtime.plugins.configureSettingsLoader(
-          (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
-        );
-        runtime.plugins.configureRecordsLoader((catalog, installation) async {
-          settings ??= GlobalSettingsService(
-            catalog: catalog.settings,
-            records: catalog.records,
-            roots: PlatformStorageRoots(
-              operatingSystem: Platform.operatingSystem,
-              configurationRoot: '${configuration.path}/config',
-              localStateRoot: '${configuration.path}/state',
-              localDataRoot: '${configuration.path}/data',
-              cacheRoot: '${configuration.path}/cache',
-            ),
-          );
-          associations ??= RecordCredentialService(
-            settings: settings!,
-            credentials: credentials,
-          );
-          return settings!.loadStartupRecords(catalog, installation);
-        });
-        runtime.plugins.configureCredentialAssociations(() => associations!);
-        await prepared.start(
-          runtime,
-          startupArguments: {
-            pluginId: ['unexpected-test-argument'],
-          },
-        );
-        expect(runtime.plugins.state, ApplicationPluginState.ready);
-        expect(runtime.plugins.backends, hasLength(9));
-        for (final backend in runtime.plugins.backends) {
-          expect(
-            backend.state,
-            backend.installation.metadata.id.value == pluginId
-                ? InstalledBackendState.failed
-                : InstalledBackendState.active,
-          );
-        }
-        expect(
-          runtime.extensions
-              .discover(orchestrationStrategyContributions)
-              .single
-              .value
-              .strategyId,
-          chatStrategyId,
-        );
-        expect(
-          runtime.extensions
-              .discover(modelToolContributions)
-              .map((entry) => entry.id.value),
-          unorderedEquals([
-            for (final id in [
-              _searchPluginId,
-              _filesystemPluginId,
-              _commandPluginId,
-            ])
-              if (id != pluginId) '$id.model-tools',
-            if (pluginId != _commandPluginId) '$_commandPluginId.output-search',
-          ]),
-        );
-        expect(
-          runtime.extensions.discover(inferenceContextSources),
-          hasLength(1),
-        );
-        expect(
-          runtime.registry.providersFor(environmentProviderCapability),
-          hasLength(1),
-        );
-        expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
-        expect(storage.calls, 0);
-      },
-    );
-  }
-}
-
-final class _UnusedCredentialStorage extends Fake
-    implements CredentialStorageAdapter {
-  var calls = 0;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) {
-    calls++;
-    throw StateError('The empty startup fixture must not access credentials.');
   }
 }
 
@@ -8471,34 +8020,19 @@ Future<Map<String, dynamic>> stalledExitReview() async {
 }
 ''';
 
-final class _PreparedProduct {
-  _PreparedProduct(this.directory, this.root, this.dart, this.dartaotruntime);
-  final Directory directory;
-  final Directory root;
-  final String dart;
-  final String dartaotruntime;
-  File get host => File('${directory.path}/host.aot');
+final class _PreparedProduct extends normal.PreparedNormalProduct {
+  _PreparedProduct(super.repositoryRoot);
   File get gatedChat => File('${directory.path}/gated-chat.aot');
   File get commandProcess => File('${directory.path}/command-process.aot');
-  File backend(String id) => File('${root.path}/$id/backend.aot');
   Future<Directory>? _agentInstallation;
-  Future<File>? _mainContentFixture;
   Future<List<int>>? _reviewFixture;
   Future<({File frontend, File helper})>? _terminalArtifacts;
-
-  Future<File> mainContentFixture() => _mainContentFixture ??= () async {
-    final artifact = File('${directory.path}/main-content.evc');
-    await prepareMainContentFixture(
-      repositoryRoot: Directory.current.parent,
-      artifact: artifact,
-    );
-    return artifact;
-  }();
 
   Future<void> installReview(Directory root, {bool stalledExit = false}) async {
     final installed = await Directory('${root.path}/$_reviewPluginId').create();
     // The pinned evaluator caches bridge types across compiler instances.
     // Compile this fixture once without types left by the stock frontends.
+    final repository = repositoryRoot.path;
     final bytes = await (_reviewFixture ??= Isolate.run(() async {
       final program =
           (Compiler()
@@ -8516,7 +8050,7 @@ final class _PreparedProduct {
                     'environment_access_bridge.dart',
                   ])
                     bridge: await File(
-                      '../packages/ui/lib/$bridge',
+                      '$repository/packages/ui/lib/$bridge',
                     ).readAsString(),
                 },
               });
@@ -8557,219 +8091,52 @@ final class _PreparedProduct {
     );
   }
 
-  static Future<_PreparedProduct> prepare() async {
-    final repository = Directory.current.parent;
-    final directory = await Directory.systemTemp.createTemp(
-      'adele-normal-chatgpt-aot-',
-    );
-    addTearDown(() => directory.delete(recursive: true));
-    final root = await Directory('${directory.path}/installed').create();
-    final dart = _dartExecutable();
-    final runtime = File.fromUri(
-      File(dart).parent.uri.resolve(
-        Platform.isWindows ? 'dartaotruntime.exe' : 'dartaotruntime',
-      ),
-    ).path;
-    final result = _PreparedProduct(directory, root, dart, runtime);
-    const entrypoints = {
-      _gitPluginId: 'plugins/git/packages/backend/bin/git_backend.dart',
-      _agentsMdPluginId:
-          'plugins/agents_md/packages/backend/bin/agents_md_backend.dart',
-      _searchPluginId:
-          'plugins/search_tools/packages/backend/bin/search_tools_backend.dart',
-      _filesystemPluginId:
-          'plugins/filesystem_tools/packages/backend/bin/filesystem_tools_backend.dart',
-      _commandPluginId:
-          'plugins/command_tools/packages/backend/bin/command_tools_backend.dart',
-      _policyPluginId:
-          'plugins/conservative_tool_policy/packages/backend/bin/conservative_tool_policy_backend.dart',
-      _openAiPluginId:
-          'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
-      _chatPluginId:
-          'plugins/chat_strategy/packages/backend/bin/chat_strategy_backend.dart',
-      _localDirectoryProjectPluginId:
-          'plugins/local_directory_project/packages/backend/bin/local_directory_project_backend.dart',
-    };
-    for (final id in [
-      ...entrypoints.keys,
-      _taskBrowserPluginId,
-      _sourceEditorPluginId,
-    ]) {
-      final installed = await Directory('${root.path}/$id').create();
-      if (id == _policyPluginId) {
-        await publishStockPluginInstallation(
-          repositoryRoot: repository,
-          installationDirectory: installed,
-          pluginId: id,
-          displayName: 'Conservative Tool Policy',
-          backend: true,
-        );
-        continue;
-      }
-      if (id == _sourceEditorPluginId || id == _openAiPluginId) continue;
-      await File(
-        '${installed.path}/adele_plugin.installation.json',
-      ).writeAsString(
-        jsonEncode({
-          'manifestVersion': 1,
-          'metadata': {'id': id, 'version': '1.0.0', 'displayName': id},
-          'components': {
-            if (entrypoints.containsKey(id))
-              'backend': {'artifact': 'backend.aot'},
-            if (stockFrontendDescriptors.containsKey(id) ||
-                stockFrontendExtensionDescriptors.containsKey(id))
-              'frontend': {
-                'artifact': 'frontend.evc',
-                'presentations': stockFrontendDescriptors[id] ?? const [],
-                'extensions': ?stockFrontendExtensionDescriptors[id],
-              },
-          },
-        }),
-      );
-    }
-    await compileChatFrontend(
-      repositoryRoot: repository,
-      artifact: File('${root.path}/$_chatPluginId/frontend.evc'),
-    );
-    await publishStockPluginInstallation(
-      repositoryRoot: repository,
-      installationDirectory: Directory('${root.path}/$_chatPluginId'),
-      pluginId: _chatPluginId,
-      displayName: 'Chat',
-      backend: true,
-      frontend: true,
-    );
-    await File('${root.path}/$_taskBrowserPluginId/frontend.evc').writeAsBytes(
-      await compileTaskBrowserFrontend(repositoryRoot: repository),
-    );
-    await File('${root.path}/$_sourceEditorPluginId/frontend.evc').writeAsBytes(
-      await compileSourceEditorFrontend(repositoryRoot: repository),
-    );
-    await publishStockPluginInstallation(
-      repositoryRoot: repository,
-      installationDirectory: Directory('${root.path}/$_sourceEditorPluginId'),
-      pluginId: _sourceEditorPluginId,
-      displayName: 'Source',
-      frontend: true,
-    );
-    await File(
-      '${root.path}/$_localDirectoryProjectPluginId/frontend.evc',
-    ).writeAsBytes(
-      await compileLocalDirectoryProjectFrontend(repositoryRoot: repository),
-    );
-    await File('${root.path}/$_openAiPluginId/frontend.evc').writeAsBytes(
-      await compileOpenAiActivityFrontend(repositoryRoot: repository),
-    );
-    await publishStockPluginInstallation(
-      repositoryRoot: repository,
-      installationDirectory: Directory('${root.path}/$_openAiPluginId'),
-      pluginId: _openAiPluginId,
-      displayName: 'OpenAI',
-      backend: true,
-      frontend: true,
-    );
-    for (final (id, frontend) in [
-      (_filesystemPluginId, ToolInspectionFrontend.filesystem),
-      (_commandPluginId, ToolInspectionFrontend.command),
-    ]) {
-      await compileToolInspectionFrontend(
-        repositoryRoot: repository,
-        artifact: File('${root.path}/$id/frontend.evc'),
-        frontend: frontend,
-      );
-    }
+  @override
+  Future<void> prepare() async {
+    await super.prepare();
     await compileAotSnapshot(
-      dartExecutable: dart,
-      workingDirectory: repository,
-      entrypoint: 'packages/plugin_backend_host/bin/adele_backend_host.dart',
-      artifact: result.host,
-      stage: 'normal-chatgpt-host',
-    );
-    for (final entry in entrypoints.entries) {
-      await compileAotSnapshot(
-        dartExecutable: dart,
-        workingDirectory: repository,
-        entrypoint: entry.value,
-        artifact: result.backend(entry.key),
-        stage: 'normal-chatgpt-${entry.key}',
-      );
-    }
-    await compileAotSnapshot(
-      dartExecutable: dart,
-      workingDirectory: repository,
+      dartExecutable: sdk.dart,
+      workingDirectory: repositoryRoot,
       entrypoint: 'app/test/support/gated_chat_backend.dart',
-      artifact: result.gatedChat,
+      artifact: gatedChat,
       stage: 'normal-chatgpt-gated-storage',
     );
     await compileAotSnapshot(
-      dartExecutable: dart,
-      workingDirectory: repository,
+      dartExecutable: sdk.dart,
+      workingDirectory: repositoryRoot,
       entrypoint: 'app/test/fixtures/command_output_process.dart',
-      artifact: result.commandProcess,
+      artifact: commandProcess,
       stage: 'normal-chatgpt-command-process',
     );
-    return result;
   }
 
-  Future<void> start(
-    AdeleRuntime runtime, {
-    Directory? installationRoot,
-    String? dartaotruntimeExecutable,
-    Map<String, List<String>>? startupArguments,
-  }) => runtime.plugins.start(
-    installationRoot: (installationRoot ?? root).path,
-    dartaotruntimeExecutable: dartaotruntimeExecutable ?? dartaotruntime,
-    hostArtifactPath: host.path,
-    startupArguments: startupArguments,
-  );
+  Future<Directory> agentInstallation() =>
+      _agentInstallation ??= _prepareAgent();
 
   Future<Directory> _prepareAgent() async {
-    final repository = Directory.current.parent;
     final agent = await Directory(
       '${directory.path}/$agentConfigurationPluginId',
     ).create();
     await compileAotSnapshot(
-      dartExecutable: dart,
-      workingDirectory: repository,
+      dartExecutable: sdk.dart,
+      workingDirectory: repositoryRoot,
       entrypoint:
           'plugins/agent_configuration/packages/backend/bin/agent_configuration_backend.dart',
       artifact: File('${agent.path}/backend.aot'),
       stage: 'chat-agent-selection',
     );
-    await publishAgentSelector(agent, repositoryRoot: repository);
+    await publishAgentSelector(agent, repositoryRoot: repositoryRoot);
     return agent;
-  }
-
-  Future<Directory> copyInstallations(
-    Directory parent, {
-    bool withAgent = false,
-  }) async {
-    final copy = await Directory('${parent.path}/installed').create();
-    for (final directory in [
-      ...await root.list().cast<Directory>().toList(),
-      if (withAgent) await (_agentInstallation ??= _prepareAgent()),
-    ]) {
-      final installed = await Directory(
-        '${copy.path}/${directory.uri.pathSegments.where((s) => s.isNotEmpty).last}',
-      ).create();
-      await for (final file in directory.list()) {
-        await (file as File).copy(
-          '${installed.path}/${file.uri.pathSegments.last}',
-        );
-      }
-    }
-    return copy;
   }
 
   Future<({File frontend, File helper})> _prepareTerminal() async {
     // Keep optional artifacts outside the stock tree copied by every case.
-    final repository = Directory.current.parent;
     final frontend = File('${directory.path}/terminal.evc');
     await frontend.writeAsBytes(
-      await compileTerminalFrontend(repositoryRoot: repository),
+      await compileTerminalFrontend(repositoryRoot: repositoryRoot),
     );
     final helper = File('${directory.path}/git-pty-helper');
-    await prepareGitPtyHelper(repositoryRoot: repository, output: helper);
+    await prepareGitPtyHelper(repositoryRoot: repositoryRoot, output: helper);
     return (frontend: frontend, helper: helper);
   }
 
@@ -8815,7 +8182,7 @@ final class _PreparedProduct {
     await privateCopy(artifacts.frontend, '${installed.path}/frontend.evc');
     final helper = await privateCopy(
       artifacts.helper,
-      '${root.path}/$_gitPluginId/git-pty-helper',
+      '${root.path}/$gitPluginId/git-pty-helper',
     );
     final stat = await helper.stat();
     expect(stat.size, greaterThan(0));
@@ -8824,41 +8191,7 @@ final class _PreparedProduct {
   }
 }
 
-final class _ProductFixture {
-  _ProductFixture(this.directory, this.source);
-  final Directory directory;
-  final Directory source;
-  final runtime = NativeAdeleRuntime(
-    ids: MonotonicProductIdSource(seed: 'f3g-product'),
-  );
-  final runIds = _RunIds();
-  late final configurationRoots = PlatformStorageRoots(
-    operatingSystem: Platform.operatingSystem,
-    configurationRoot: '${directory.path}/config',
-    localStateRoot: '${directory.path}/state',
-    localDataRoot: '${directory.path}/data',
-    cacheRoot: '${directory.path}/cache',
-  );
-
-  static Future<_ProductFixture> create() async {
-    final directory = await Directory.systemTemp.createTemp(
-      'adele-normal-chatgpt-run-',
-    );
-    addTearDown(() => directory.delete(recursive: true));
-    final source = Directory('${directory.path}/project');
-    await Directory('${source.path}/lib').create(recursive: true);
-    await File('${source.path}/$_sourcePath').writeAsString(_taskText);
-    await File('${source.path}/AGENTS.md').writeAsString(_agentsText);
-    await _git(source, ['init', '--initial-branch=main']);
-    await _git(source, ['add', '.']);
-    await _git(source, ['commit', '-m', 'Fixture baseline']);
-    final fixture = _ProductFixture(directory, source);
-    addTearDown(fixture.runtime.close);
-    return fixture;
-  }
-
-  AdeleShell shell(WidgetTester tester) =>
-      tester.widget<AdeleShell>(find.byType(AdeleShell));
+extension on normal.NormalProductFixture {
   RunExecutionStatus status(WidgetTester tester) =>
       tester.widget<RunExecutionStatus>(find.byType(RunExecutionStatus));
 
@@ -8877,218 +8210,7 @@ final class _ProductFixture {
     expect(chmod.exitCode, 0, reason: chmod.stderr.toString());
     return launcher.path;
   }
-
-  Future<void> launch(
-    WidgetTester tester,
-    _PreparedProduct prepared, {
-    Directory? root,
-    String? dartaotruntimeExecutable,
-    HttpServer? endpoint,
-    NativeAdeleRuntime? usingRuntime,
-    RunIdSource? usingRunIds,
-    PreparedMainContentHost? mainContentHost,
-    bool configureModel = true,
-    Duration exitTimeout = const Duration(seconds: 30),
-    Duration exitPreflightThreshold = const Duration(seconds: 5),
-    Map<String, List<String>> startupArguments = const {},
-  }) async {
-    final runtime = usingRuntime ?? this.runtime;
-    expect(
-      runtime.extensions.discover(orchestrationStrategyContributions),
-      isEmpty,
-    );
-    expect(runtime.extensions.discover(modelToolContributions), isEmpty);
-    final previousPicker = FileSelectorPlatform.instance;
-    final picker = _DirectoryPicker(source.path);
-    FileSelectorPlatform.instance = picker;
-    addTearDown(() => FileSelectorPlatform.instance = previousPicker);
-    final startup = <String, List<String>>{...startupArguments};
-    if (endpoint != null) {
-      final credentials = File('${directory.path}/credentials.json');
-      await credentials.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'instances': {
-            'fixture': {
-              'revision': 1,
-              'credential': {
-                'idToken': _idToken('f3g-fixture-account'),
-                'accessToken': 'f3g-fake-access-token',
-                'refreshToken': 'f3g-fake-refresh-never-used',
-                'accountId': 'f3g-fixture-account',
-                'fedRamp': false,
-              },
-            },
-          },
-        }),
-      );
-      startup[_openAiPluginId] = [
-        '--chatgpt-only',
-        jsonEncode({
-          'credentialFile': credentials.path,
-          'clientId': 'fixture',
-          'instanceId': 'fixture',
-          'issuer': 'http://${endpoint.address.address}:${endpoint.port}',
-          'endpoint':
-              'http://${endpoint.address.address}:${endpoint.port}/backend-api/codex/responses',
-        }),
-      ];
-    }
-    late Future<void> starting;
-    await tester.pumpWidget(
-      AdeleApplication(
-        createRuntime: () => runtime,
-        configurationRoots: configurationRoots,
-        readChatGptConfiguration: () => configureModel
-            ? const StockChatGptConfiguration(model: 'gpt-6-astra')
-            : null,
-        runIds: usingRunIds ?? runIds,
-        mainContentHost: mainContentHost,
-        exitTimeout: exitTimeout,
-        exitPreflightThreshold: exitPreflightThreshold,
-        bootstrapPlugins: (_) => starting = prepared.start(
-          runtime,
-          installationRoot: root,
-          dartaotruntimeExecutable: dartaotruntimeExecutable,
-          startupArguments: startup,
-        ),
-      ),
-    );
-    addTearDown(() async {
-      await tester.binding.handleRequestAppExit();
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-    await starting;
-    final hasSource = runtime.plugins.catalog!.installations.any(
-      (entry) => entry.metadata.id.value == _sourceEditorPluginId,
-    );
-    String startupDiagnostics() => [
-      'Required Tool Inspections: $_requiredToolInspections',
-      'Tool Inspections: ${runtime.extensions.discover(toolActivityInspectionContributions).map((binding) => (binding.value.toolId.value, binding.id.value)).toList()}',
-      'Required model-native presentation: ($_reasoningPresentationKind, $_reasoningInspectionId)',
-      'Model-native presentations: ${runtime.extensions.discover(modelNativeActivityPresentationContributions).map((binding) => (binding.value.presentationKind, binding.id.value)).toList()}',
-      'Required Project Selector: $_localDirectoryProjectPluginId.project-selector / dev.adele.project.local-directory',
-      'Project Selectors: ${runtime.extensions.discover(projectSelectorContributions).map((binding) => (binding.id.value, binding.value.projectProviderId.value)).toList()}',
-      'Required Task Browser: $_taskBrowserPluginId.task-browser',
-      'Task Browsers: ${runtime.extensions.discover(taskBrowserContributions).map((binding) => binding.id.value).toList()}',
-      if (hasSource) ...[
-        'Required Source display: $_sourceEditorPluginId.main-content',
-        'Source displays: ${runtime.extensions.discover(displaySourceFileContributions).map((binding) => binding.id.value).toList()}',
-      ],
-      'Plugin bootstrap: ${runtime.plugins.state}; failure: ${runtime.plugins.failure}',
-      'Catalog issues: ${runtime.plugins.catalog?.issues}',
-      'Backend activations: ${runtime.plugins.backends.map((backend) => (backend.installation.metadata.id.value, backend.state, backend.failure)).toList()}',
-    ].join('\n');
-    await _pumpUntil(
-      tester,
-      () =>
-          runtime.extensions
-              .discover(projectSelectorContributions)
-              .any(
-                (binding) =>
-                    binding.id.value ==
-                        '$_localDirectoryProjectPluginId.project-selector' &&
-                    binding.value.projectProviderId.value ==
-                        'dev.adele.project.local-directory',
-              ) &&
-          runtime.extensions
-              .discover(taskBrowserContributions)
-              .any(
-                (binding) =>
-                    binding.id.value == '$_taskBrowserPluginId.task-browser',
-              ) &&
-          _requiredToolInspections.entries.every(
-            (required) => runtime.extensions
-                .discover(toolActivityInspectionContributions)
-                .any(
-                  (binding) =>
-                      binding.value.toolId.value == required.key &&
-                      binding.id.value == required.value,
-                ),
-          ) &&
-          runtime.extensions
-              .discover(modelNativeActivityPresentationContributions)
-              .any(
-                (binding) =>
-                    binding.value.presentationKind ==
-                        _reasoningPresentationKind &&
-                    binding.id.value == _reasoningInspectionId,
-              ) &&
-          (!hasSource ||
-              runtime.extensions
-                  .discover(displaySourceFileContributions)
-                  .any(
-                    (binding) =>
-                        binding.id.value ==
-                        '$_sourceEditorPluginId.main-content',
-                  )),
-      describeFailure: startupDiagnostics,
-    );
-    try {
-      _expectRequiredActivityPresentations(runtime.extensions);
-      expect(
-        TaskBrowserResolver(runtime.extensions).resolve().id.value,
-        '$_taskBrowserPluginId.task-browser',
-      );
-      if (hasSource) {
-        expect(
-          DisplaySourceFileResolver(runtime.extensions)
-              .resolve(
-                select: ExtensionId('$_sourceEditorPluginId.main-content'),
-              )
-              .id
-              .value,
-          '$_sourceEditorPluginId.main-content',
-        );
-      }
-    } on Object catch (error) {
-      fail('Invalid startup registrations: $error\n${startupDiagnostics()}');
-    }
-    expect(picker.calls, 0);
-    if (usingRunIds == null) expect(runIds.values, isEmpty);
-  }
-
-  Future<void> openTask(WidgetTester tester) async {
-    await _tap(tester, 'Open Local Directory...');
-    await _pumpUntil(tester, () => shell(tester).project != null);
-    final project = shell(tester).project!;
-    expect(project.sourceLocation, source.uri);
-    expect(runtime.store.project(project.id), same(project));
-    expect(await File('${source.path}/.adele/data.db').exists(), isTrue);
-    expect(runtime.store.tasksFor(project.id), isEmpty);
-    await createTask(tester, 'Approve installed product work');
-  }
-
-  Future<void> createTask(WidgetTester tester, String title) async {
-    final previous = shell(tester).task;
-    await _tap(tester, 'New Task');
-    expect(find.text('Task title'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).last, title);
-    await _tap(tester, 'Create Task');
-    await _pumpUntil(
-      tester,
-      () => shell(tester).task != null && shell(tester).task != previous,
-    );
-    expect(
-      runtime.lifecycle.environmentRuntime.currentMaterialization(
-        shell(tester).environment!.id,
-      ),
-      isNotNull,
-    );
-    expect(
-      runtime.store.primaryEnvironmentFor(shell(tester).task!.id),
-      same(shell(tester).environment),
-    );
-  }
 }
-
-ChatSessionServiceClient _chatClient(PluginBackendConnection connection) =>
-    ChatSessionServiceClient(
-      connection.channelFor(
-        connection.defaultConfigurationContext,
-        chatSessionServiceId,
-      ),
-    );
 
 Map<String, Object?> _activityEvidence(RunActivitySnapshot activity) => {
   'runId': activity.runId.value,
@@ -9172,72 +8294,6 @@ Map<String, Object?> _activityEvidence(RunActivitySnapshot activity) => {
   ],
 };
 
-final class _NoReopenIds implements ProductIdSource, RunIdSource {
-  int calls = 0;
-  Never _allocate(String kind) {
-    calls++;
-    throw StateError('Displaying retained work must not allocate $kind IDs.');
-  }
-
-  @override
-  ProjectId nextProjectId() => _allocate('Project');
-  @override
-  TaskId nextTaskId() => _allocate('Task');
-  @override
-  EnvironmentId nextEnvironmentId() => _allocate('Environment');
-  @override
-  SessionId nextSessionId() => _allocate('Session');
-  @override
-  RunId nextRunId() => _allocate('Run');
-}
-
-final class _DirectoryPicker extends FileSelectorPlatform {
-  _DirectoryPicker(this.path);
-  final String path;
-  int calls = 0;
-  @override
-  Future<String?> getDirectoryPathWithOptions(FileDialogOptions options) async {
-    calls++;
-    return path;
-  }
-}
-
-final class _RunIds implements RunIdSource {
-  final values = <RunId>[];
-  @override
-  RunId nextRunId() {
-    final id = RunId('f3g-run-${values.length + 1}');
-    values.add(id);
-    return id;
-  }
-}
-
-// Terminal cursors do not settle. Advance gesture/route animation frames only;
-// real process progress is always established by a bounded predicate or marker.
-Future<void> _terminalUntil(
-  WidgetTester tester,
-  FutureOr<bool> Function() ready,
-  String description,
-) async {
-  final clock = Stopwatch()..start();
-  while (!await ready()) {
-    if (clock.elapsed >= const Duration(seconds: 15)) {
-      fail('Timed out: $description');
-    }
-    await Future<void>.delayed(Duration.zero);
-    await tester.pump();
-  }
-  await tester.pump();
-}
-
-Future<void> _terminalTap(WidgetTester tester, Finder target) async {
-  await _terminalUntil(tester, () => target.evaluate().isNotEmpty, '$target');
-  await tester.ensureVisible(target);
-  await tester.tap(target);
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 350));
-}
-
 Future<void> _expectActiveWorkExitConfirmation(WidgetTester tester) async {
   await _terminalUntil(
     tester,
@@ -9300,7 +8356,7 @@ Future<void> _settingsSection(WidgetTester tester, String label) async {
   await _terminalTap(tester, find.text(label).last);
 }
 
-Future<File> _seedProviderRecord(_ProductFixture fixture) async {
+Future<File> _seedProviderRecord(normal.NormalProductFixture fixture) async {
   // Seed before Providers first loads so the native worker owns the edit baseline.
   final file = File(
     '${fixture.configurationRoots.configurationRoot}/providers/saved-openai.toml',
@@ -9309,7 +8365,7 @@ Future<File> _seedProviderRecord(_ProductFixture fixture) async {
   await file.writeAsString(
     'recordVersion = 2\n'
     'recordId = "saved-openai"\n'
-    'recordType = "$_openAiPluginId.api-key"\n'
+    'recordType = "${normal.openAiPluginId}.api-key"\n'
     '\n[values]\n'
     'display-name = "Saved OpenAI"\n',
   );
@@ -9459,65 +8515,6 @@ Future<void> _terminalReaped(WidgetTester tester, List<int> pids) =>
 
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";
 
-void _expectRequiredActivityPresentations(ExtensionRegistry extensions) {
-  final tools = extensions.discover(toolActivityInspectionContributions);
-  // Check every semantic ID, not only the required stock subset: unrelated
-  // distinct tools are welcome, but ambiguous presentations are not.
-  final toolResolver = ToolActivityInspectionResolver(extensions);
-  for (final binding in tools) {
-    toolResolver.resolve(binding.value.toolId);
-  }
-  for (final required in _requiredToolInspections.entries) {
-    expect(toolResolver.resolve(ToolId(required.key)).id.value, required.value);
-  }
-  final modelResolver = ModelNativeActivityPresentationResolver(extensions);
-  for (final binding in extensions.discover(
-    modelNativeActivityPresentationContributions,
-  )) {
-    modelResolver.resolve(binding.value.presentationKind);
-  }
-  expect(
-    modelResolver.resolve(_reasoningPresentationKind).id.value,
-    _reasoningInspectionId,
-  );
-}
-
-Future<void> _pumpUntil(
-  WidgetTester tester,
-  FutureOr<bool> Function() ready, {
-  String Function()? describeFailure,
-}) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 15));
-  while (!await ready() && DateTime.now().isBefore(deadline)) {
-    await Future<void>.delayed(Duration.zero);
-    await tester.pump();
-  }
-  expect(
-    await ready(),
-    isTrue,
-    reason:
-        'Timed out waiting for installed product state.'
-        '${describeFailure == null ? '' : '\n${describeFailure()}'}',
-  );
-  await _composerFrames(tester);
-}
-
-Future<void> _tap(WidgetTester tester, String label) async {
-  final button = find.ancestor(
-    of: find.text(label),
-    matching: find.byWidgetPredicate(
-      (widget) => widget is ButtonStyleButton || widget is ListTile,
-    ),
-  );
-  await _pumpUntil(tester, () => button.evaluate().isNotEmpty);
-  await tester.ensureVisible(button);
-  await tester.tap(button);
-  await _composerFrames(tester);
-}
-
-Session _session(WidgetTester tester) =>
-    tester.widget<MainContentHost>(find.byType(MainContentHost)).session;
-
 Finder _sourcePane(String path) => find.ancestor(
   of: find.text(path),
   matching: find.byWidgetPredicate(
@@ -9593,7 +8590,10 @@ Future<void> _openSourceInput(
     expect(find.byType(CommandPalette), findsOneWidget);
     final action = find.widgetWithText(ListTile, 'Open Source...');
     expect(tester.widget<ListTile>(action).enabled, isTrue);
-    expect(find.text('$_sourceEditorPluginId.open-source'), findsOneWidget);
+    expect(
+      find.text('${normal.sourceEditorPluginId}.open-source'),
+      findsOneWidget,
+    );
     await _terminalTap(tester, action);
     await _terminalUntil(
       tester,
@@ -9636,11 +8636,6 @@ Future<void> _openSourceInput(
   );
 }
 
-Finder _composer() => find.descendant(
-  of: _chatView(),
-  matching: find.byType(NativeRichDocumentEditorView),
-);
-
 NativeRichDocumentEditor _composerOwner(WidgetTester tester) =>
     tester.widget<NativeRichDocumentEditorView>(_composer()).editor;
 
@@ -9669,13 +8664,6 @@ String _plainMarkdown(String text) {
   }
 }
 
-Future<void> _composerFrames(WidgetTester tester) async {
-  // Native caret/selection animations need bounded frames, not pumpAndSettle.
-  for (var i = 0; i < 5; i++) {
-    await tester.pump(const Duration(milliseconds: 30));
-  }
-}
-
 Future<void> _enterComposer(WidgetTester tester, String text) async {
   await _pumpUntil(
     tester,
@@ -9691,7 +8679,7 @@ Future<void> _enterComposer(WidgetTester tester, String text) async {
     startOffset: 0,
     endOffset: state.document.root.children.single.delta!.length,
   );
-  await _composerFrames(tester);
+  await normal.composerFrames(tester);
   await _composerInput(tester, text);
   expect(state.document.root.children.single.delta!.toPlainText(), text);
   expect(_composerMarkdown(tester), _plainMarkdown(text));
@@ -9710,36 +8698,7 @@ Future<void> _composerInput(WidgetTester tester, String text) async {
   // AppFlowy need not echo the platform's update back to the mock input client.
   tester.testTextInput.editingState = value.toJSON();
   tester.testTextInput.updateEditingValue(value);
-  await _composerFrames(tester);
-}
-
-Finder _chatView() => find.ancestor(
-  of: find.descendant(
-    of: find.byType(MainContentHost),
-    matching: find.text('Ask ADELE...'),
-  ),
-  matching: find.byWidgetPredicate(
-    (widget) => widget is $StatefulWidget$bridge,
-  ),
-);
-
-Finder _sessionRow(SessionId id) => find.ancestor(
-  of: find.textContaining(id.value),
-  matching: find.byType(ListTile),
-);
-
-Future<void> _openSession(WidgetTester tester, SessionId id) async {
-  final row = _sessionRow(id);
-  await tester.ensureVisible(row);
-  await tester.tap(row);
-  await _composerFrames(tester);
-}
-
-Future<void> _breadcrumb(WidgetTester tester, String key) async {
-  final breadcrumb = find.byKey(ValueKey(key));
-  await tester.ensureVisible(breadcrumb);
-  await tester.tap(breadcrumb);
-  await tester.pump();
+  await normal.composerFrames(tester);
 }
 
 Future<void> _send(WidgetTester tester, String prompt) async {
@@ -9823,13 +8782,6 @@ String _revision(String output) =>
               .substring('Revision: '.length),
         )
         as String;
-String _idToken(String accountId) {
-  String encode(Object value) =>
-      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
-  return '${encode({'alg': 'none'})}.${encode({
-    'https://api.openai.com/auth': {'chatgpt_account_id': accountId},
-  })}.';
-}
 
 Future<Map<String, Object?>> _sourceSnapshot(
   Directory repository, {
@@ -9866,44 +8818,9 @@ Future<Map<String, Object?>> _sourceSnapshot(
   await visit(repository);
   return {
     'files': files,
-    'head': await _git(repository, ['rev-parse', 'HEAD']),
-    'status': await _git(repository, ['status', '--porcelain=v1', '-z']),
-    'diff': await _git(repository, ['diff', '--binary', 'HEAD']),
-    'staged': await _git(repository, ['diff', '--cached', '--binary']),
+    'head': await git(repository, ['rev-parse', 'HEAD']),
+    'status': await git(repository, ['status', '--porcelain=v1', '-z']),
+    'diff': await git(repository, ['diff', '--binary', 'HEAD']),
+    'staged': await git(repository, ['diff', '--cached', '--binary']),
   };
-}
-
-Future<String> _git(Directory directory, List<String> arguments) async {
-  final result = await Process.run('git', [
-    '-c',
-    'user.name=ADELE Test',
-    '-c',
-    'user.email=adele-test@example.invalid',
-    '-c',
-    'commit.gpgsign=false',
-    ...arguments,
-  ], workingDirectory: directory.path);
-  if (result.exitCode != 0) {
-    throw StateError('git ${arguments.join(' ')} failed: ${result.stderr}');
-  }
-  return result.stdout.toString();
-}
-
-String _dartExecutable() {
-  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null) {
-    final executable = File.fromUri(
-      Directory(flutterRoot).uri.resolve(
-        'bin/cache/dart-sdk/bin/${Platform.isWindows ? 'dart.exe' : 'dart'}',
-      ),
-    );
-    if (executable.existsSync()) return executable.path;
-  }
-  final executable = File(Platform.resolvedExecutable);
-  if (executable.parent.path.endsWith(
-    '${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin',
-  )) {
-    return executable.path;
-  }
-  throw StateError('Unable to locate the Dart SDK executable for AOT tests.');
 }

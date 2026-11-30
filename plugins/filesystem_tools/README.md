@@ -130,6 +130,9 @@ The root semantic suite remains the algorithm/validation authority. Backend test
 focus on adaptation, generated calls, identity-only description, failures, and
 entrypoint routing rather than duplicating those semantic cases. The independent
 frontend package does not depend on this backend.
+The [normal product availability interaction](../../docs/development/testing.md#focused-normal-product-availability-checks)
+checks the surviving stock tool registrations when the installed Filesystem backend
+rejects its startup arguments.
 
 ## Create File Inspection
 

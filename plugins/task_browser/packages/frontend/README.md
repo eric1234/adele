@@ -122,7 +122,11 @@ read-only background status and coalesced status refresh,
 responsive navigation and selected-Task reopening, discarded titles, and
 unsubscribe/late-settlement handling. They do not
 prove real Environment establishment, persistence, strategy activation, native
-desktop navigation, or installation discovery; those are host/tooling checks.
+desktop navigation, or installation discovery. The [normal product availability
+interaction](../../../../docs/development/testing.md#focused-normal-product-availability-checks)
+uses the actual Browser to reopen a canonical Chat Session without a Chat
+frontend, without its backend, or with no Main Content. New Session choices
+still require an executable strategy.
 The [evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
 uses the stock Browser to open a retained Session in the application, then checks
 the Evaluator handoff for that selection and the absence of its Command when

@@ -17,6 +17,8 @@ void main() {
   const gitHostedPath = 'plugins/git/packages/desktop_tests';
   const review =
       'plugin_interactions_test/review/prepared_diff_git_integration_test.dart';
+  const availability =
+      'plugin_interactions_test/startup/normal_product_availability_interaction_test.dart';
   const capture =
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart';
   const selectors =
@@ -450,6 +452,40 @@ void main() {
       expect(result.stderr, contains('CodeForge rustup failed (35)'));
       expect(fixture.commands.readAsLinesSync(), ['generate|path']);
       expect(result.stdout, isNot(contains('START test:')));
+    },
+  );
+
+  test(
+    'normal product availability supplies CodeForge without Diff/Git',
+    () async {
+      // Availability is the only native consumer in this fixture. The mock
+      // Flutter worker requires the built library and its loader directory.
+      final app = Directory('${fixture.root.path}/app');
+      File('${app.path}/$review').deleteSync();
+      File('${app.path}/$availability').createSync(recursive: true);
+      final target = tooling.lookupTestTarget(interactions);
+      final shards = partitionTestFiles(
+        app,
+        target.ciShards,
+        testDirectory: target.testDirectory,
+        costs: target.ciTestFileCosts,
+      );
+      final shard =
+          shards.indexWhere((files) => files.contains(availability)) + 1;
+      final admitted = await fixture.invoke([
+        'test',
+        '--target=$interactions',
+        '--ci',
+        '--shard=$shard',
+      ]);
+      expect(
+        admitted.exitCode,
+        0,
+        reason: '${admitted.stdout}\n${admitted.stderr}',
+      );
+      expect(fixture.appTestInvocations(), [
+        ['test', '--concurrency', '1', ...shards[shard - 1]],
+      ]);
     },
   );
 

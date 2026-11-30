@@ -1618,7 +1618,9 @@ request one through the existing core owner collection. Opening an existing Sess
 preserves its identity and Environment association; browsing/opening does not
 materialize an Environment or start a Run. Missing model configuration, strategy
 backend, frontend, or Main Content contributions does not prevent opening that
-canonical Session.
+canonical Session. The [normal product availability interaction](../docs/development/testing.md#focused-normal-product-availability-checks)
+checks that distinction through the stock Browser after a fresh runtime reopens
+the Project, including the independent editor and empty-workspace variants.
 
 The stock [Task Browser](../plugins/task_browser/README.md) owns local title search,
 responsive list/detail presentation, and the inline new-Task Card required by the

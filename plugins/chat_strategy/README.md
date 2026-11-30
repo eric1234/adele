@@ -37,6 +37,9 @@ Storage failure after host completion leaves Chat's canonical cache unchanged
 and propagates the failure; it does not pretend the already-completed Run was
 rolled back. No static production activation is needed.
 Backend availability is independent of the frontend and model credentials.
+The [normal product availability interaction](../../docs/development/testing.md#focused-normal-product-availability-checks)
+checks a missing or corrupt Chat component in a private installation: sibling
+backends and presenters stay available, with no native replacement for Chat.
 
 Create a canonical Session from an exact executable strategy registration in
 `orchestrationStrategyContributions`, independently of frontend availability.

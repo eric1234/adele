@@ -487,7 +487,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Approximate 10-second allocation hints from CI runs 800/801, replayed
     // against 802/803. Unlisted files are still discovered and cost 1.
     ciTestFileCosts: <String, int>{
-      'test/core/normal_chatgpt_run_integration_test.dart': 14,
+      // The retained catalog and execution cases lose only the availability tail.
+      'test/core/normal_chatgpt_run_integration_test.dart': 13,
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
       'test/core/openai_record_startup_integration_test.dart': 2,
@@ -534,6 +535,10 @@ const List<TestTarget> testTargets = <TestTarget>[
       // Stock-only share of portable Git, including its own AOT/EVC setup.
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart':
           8,
+      // A second stock catalog (host, nine backends, seven EVCs), plus the
+      // independent editor EVC and the availability cases. No Terminal/PTY.
+      'plugin_interactions_test/startup/normal_product_availability_interaction_test.dart':
+          6,
     },
     nativeCodeEditor: true,
     // Preparation only. Re-audit if a suite or its fixtures start an editor.

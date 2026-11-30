@@ -724,6 +724,9 @@ in `adele_desktop` keeps the real Command presenter available but shows the
 unexecuted `run_command` as a proposal, not a Command result. Tests that render
 Command alongside Filesystem belong to the [Inspection interaction suite](../../app/plugin_interactions_test/inspection/tool_inspection_interaction_test.dart)
 in `adele_plugin_interactions`.
+The [normal product availability interaction](../../docs/development/testing.md#focused-normal-product-availability-checks)
+checks that a failed Command backend removes both its model-tools and output-search
+registrations without disabling Chat, Filesystem or Search.
 
 The normal-application test in `app/test/core/normal_chatgpt_run_integration_test.dart`
 uses local deterministic model responses and socket-gated Command/Git AOT
