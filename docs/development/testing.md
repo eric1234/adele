@@ -1144,7 +1144,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Scoped activity reacquisition | [`test/session_execution_activity_test.dart`](../../app/test/session_execution_activity_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (live/waiting/preparing and historical Session validation, fresh read-only opaque handles, permanent old-view revocation, unchanged activity/Inspection paths, and no execution authority) |
 | Prepared Git Task creation, Git/OpenAI startup, or shared host lifecycle | See [normal Git Task and startup checks](#focused-normal-git-task-and-startup-checks) for the three suites and their owners. |
 | Stock component failure and retained Session opening | [Normal product workbench interaction](#focused-normal-product-workbench-checks): missing/corrupt Chat components, failed tool startup with healthy siblings, and actual Task Browser selection with an independent editor, unavailable backend or zero panes. |
-| Prepared normal Chat composition, no live model | The [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart) checks only startup with unrelated frontend contributions. [Chat draft navigation](#focused-chat-draft-navigation-checks) belongs to `chat_strategy_frontend`. The [workbench interaction](#focused-normal-product-workbench-checks) checks hidden-Session shutdown, stock Chat/OpenAI replay and recovery, Agent instructions, exact Markdown input, and Chat/Command execution and output. |
+| Prepared normal Chat composition, no live model | [Chat draft navigation](#focused-chat-draft-navigation-checks) belongs to `chat_strategy_frontend`. The [workbench interaction](#focused-normal-product-workbench-checks) checks stock registrations alongside unrelated contributions, hidden-Session shutdown, stock Chat/OpenAI replay and recovery, Agent instructions, exact Markdown input, and Chat/Command execution and output. |
 | Environment-authorized agent integration | [`test/development/agent/environment_read_agent_integration_test.dart`](../../app/test/development/agent/environment_read_agent_integration_test.dart) (remote context/tools, source reads/mutations, and commands in distinct Task worktrees with deterministic model fixtures) |
 
 Application dependency-boundary checks belong to
@@ -2102,6 +2102,7 @@ not an individual library, for these interactions:
 
 | Cases | What distinguishes the interaction |
 | --- | --- |
+| [Additive stock startup](../../app/plugin_interactions_test/workbench/startup_workbench_cases.dart) | A private catalog copy adds presentations to the Filesystem Tools and OpenAI manifests. Required stock presenters, Task Browser and the Local Directory selector remain available without configuring a model or opening a Project. The stock Source display is selectable by ID when unqualified resolution is ambiguous. |
 | Chat components (4) | A missing or corrupt Chat backend or frontend leaves the other stock backends and presenters available, with no native Chat fallback. |
 | Retained Session (3) | The stock Task Browser reopens the original Session with an independent editor, an unavailable Chat backend, or no panes. Opening it allocates no IDs, does not materialize its Environment and starts no Run. |
 | Tool startup (3) | Failed startup of Search, Filesystem or Command leaves Chat and the other stock tools active. |
@@ -2126,18 +2127,26 @@ interaction, use the `adele_desktop` tests for
 [pane release ordering](#focused-main-content-checks). For pending or rejected
 draft writes, use the [Chat draft navigation suite](#focused-chat-draft-navigation-checks).
 
-The [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart)
-keeps only the startup check for discovery and ambiguity with unrelated frontend
-contributions. It still prepares its own full [`PreparedNormalProduct`](../../app/test/support/prepared_normal_product.dart)
-catalog: the shared host AOT, nine stock backend AOTs and seven stock frontend EVCs.
-All five shutdown variants reuse the workbench suite's prepared stock catalog.
+For **generic additive discovery**, use [`prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart)
+in `adele_desktop`. Its frontend-only installations reuse the suite's probe EVC.
+The window resolves the baseline and additional tool and model-native presenters,
+reports an ambiguous Source display, and exposes a working Project selector without
+starting a backend or building the stock catalog. After bootstrap, with pinned
+Rust for the app's native hooks, run from `app/`:
+
+```sh
+flutter test --no-pub --concurrency 1 test/prepared_frontend_activation_test.dart \
+  --plain-name 'desktop startup resolves baseline and additional prepared frontend contributions'
+```
+
+The stock startup and hidden-Session shutdown cases reuse the workbench suite's
+[prepared stock catalog](../../app/test/support/prepared_normal_product.dart).
 The suite compiles the synthetic [Review EVC](../../app/test/support/review_workspace_fixture.dart)
 on first use. Source installs it with the ordinary exit hook; T2 and the two
 shutdown variants that stall preflight (deadline and Keep Working) install the
-same EVC with the stalled hook in private catalog copies. The desktop startup
-check does not compile Review. The retained-Session editor and both catalog-pane variants
-reuse one lazy Main Content EVC in the workbench. The workbench lazily prepares one
-stock Agent backend AOT, selector EVC and installation schema for the two Agent
+same EVC with the stalled hook in private catalog copies. The retained-Session
+editor and both catalog-pane variants reuse one lazy Main Content EVC. The workbench
+lazily prepares one stock Agent backend AOT, selector EVC and installation schema for the two Agent
 consumers, each with a private copy. The rich Markdown case compiles its own
 accessory probe; neither clipboard case installs Agent. Only the workbench
 prepares the Command Output child, once, and compiles the stock Terminal EVC and
@@ -2157,18 +2166,19 @@ dart tools/adele.dart build-code-editor-tests
 ```
 
 Set `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` to the absolute library
-directory printed by the build. From `app/`, run the whole workbench file or the
-desktop startup check. Run them serially:
+directory printed by the build. From `app/`, run the whole workbench file:
 
 ```sh
 flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart
-flutter test --no-pub --concurrency 1 test/core/normal_chatgpt_run_integration_test.dart
 ```
 
 For focused runs, use the same `app/` working directory and loader. Pass the
 **entrypoint**, not a registration library:
 
 ```sh
+# Stock registration and startup alongside unrelated frontend contributions.
+flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
+  --plain-name 'normal startup accepts additional unrelated frontend contributions'
 # Replay (both approval outcomes), interrupted recovery, Agent capture, rich draft and both clipboard cases.
 flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
   --name 'F3g installed Chat replays|prepared Chat reopens interrupted activity|normal Chat freezes Agent instructions|normal Chat restores rich Markdown|sends exact model input in one Run'
@@ -2181,8 +2191,8 @@ flutter test --no-pub --concurrency 1 plugin_interactions_test/workbench/normal_
 ```
 
 The complete workbench file requires native CodeForge, not a Linux desktop
-bundle. The retained normal Chat file does not build the PTY helper; the
-desktop target still needs it for other tests, including the native owner probe.
+bundle. The generic activation suite needs neither CodeForge nor the PTY helper;
+the complete desktop target still needs both for other tests.
 Neither file needs a live model or keyring. With the OS prerequisites installed,
 the [maintained shard commands](#maintained-test-targets) handle contract
 generation and native editor preparation. Read the `SELECT` paths: any shard containing
