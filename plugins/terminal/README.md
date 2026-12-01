@@ -68,10 +68,28 @@ toggle, or creation actions. Sessions sharing the Environment can revisit the sa
 resources with fresh view access. Restart restores neither terminals nor console
 state.
 
-[Command Tools](../command_tools/README.md) contributes read-only Command Output
-with invocation provenance. It is neither a Terminal child nor an interactive
-shell. The [normal product workbench](../../docs/development/testing.md#focused-normal-product-workbench-checks)
-in `adele_plugin_interactions` checks both contributions together (T3b) and the
-stock palette/`+` path through real Git PTYs, Session navigation and shutdown
-(T2). Use the [desktop Console checks](../../docs/development/testing.md#focused-console-checks)
-for host admission and lifecycle independently of that stock path.
+## Validation
+
+The [hosted Terminal policy suite](packages/frontend/test/desktop/prepared_terminal_host_test.dart)
+installs the stock Terminal EVC with a gated fake Environment provider. It checks
+that the Command and Console action share numbering and request the default shell
+in the Session's canonical Environment. Declining close preserves write access;
+accepting releases the owner once. A hidden tab follows title changes and remains
+until exit cleanup succeeds. No shell or Git PTY runs in this fixture.
+
+After bootstrap, run the hosted file or the complete frontend target from the
+repository root:
+
+```sh
+(cd plugins/terminal/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/prepared_terminal_host_test.dart)
+dart tools/adele.dart test --target terminal_frontend
+```
+
+[Command Output](../command_tools/README.md) is a read-only projection, not a
+Terminal child. The [Console residency interaction](../../app/plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
+checks that the stock Terminal stays live when resident Command readers lose
+their Session presentation or exact backend. Use the [normal product workbench](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+for real Git PTYs alongside foreground Command capture (T3b) and for the stock
+palette/`+` path through Session navigation and shutdown (T2). Generic host
+admission and cleanup remain in the [desktop Console tests](../../docs/development/testing.md#focused-console-checks).
