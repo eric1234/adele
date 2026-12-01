@@ -221,6 +221,11 @@ presentation and behavioral entrypoints. `InstalledFrontendActivation` owns each
 independent generation's registrations; [`PreparedFrontend`](lib/frontend/prepared_frontend.dart)
 retains prepared bytes and supplies interpreted execution/presentation.
 
+The [prepared activation suite](test/prepared_frontend_activation_test.dart) in
+`adele_desktop` checks additive frontend discovery and Source display ambiguity
+with a probe EVC, independently of any stock plugin. For the required stock
+registrations at application startup, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
+
 `PreparedCommandExtension` is adapted here into an ordinary `CommandContribution`,
 independently of presentations and backends. Activation validates the declared EVC
 operation before registration. Availability reads only the exact registration's
@@ -2116,11 +2121,9 @@ retention checks remain in [`durable_run_lifecycle_test.dart`](test/core/durable
 For replay across approvals, read-only interrupted activity after Project reopen,
 and shutdown with work in a hidden Session, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
 It drives the stock Chat frontend, backend and OpenAI provider; the Responses
-server is local. The [desktop normal Chat suite](test/core/normal_chatgpt_run_integration_test.dart)
-checks only startup with unrelated frontend contributions. Generic application
-exit and Session lifecycle tests remain in `adele_desktop`. Navigation
-while the latest draft save is pending or rejected belongs to the
-[Chat frontend suite](../docs/development/testing.md#focused-chat-draft-navigation-checks).
+server is local. Generic application exit and Session lifecycle tests remain in
+`adele_desktop`. Navigation while the latest draft save is pending or rejected
+belongs to the [Chat frontend suite](../docs/development/testing.md#focused-chat-draft-navigation-checks).
 
 ## Model-tool hosting
 

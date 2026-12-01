@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
+import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
@@ -17,8 +19,10 @@ import 'package:adele_desktop/frontend/prepared_session_services.dart';
 import 'package:adele_desktop/frontend/session_accessory_bridge.dart';
 import 'package:adele_desktop/frontend/tool_activity_inspection_bridge.dart';
 import 'package:adele_desktop/terminal/environment_terminal_owner.dart';
+import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/console/console_controller.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
+import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:adele_ui/adele_ui.dart';
@@ -251,6 +255,185 @@ Future<void> delayedCommand() async {
     expect(owner.state, ApplicationFrontendState.closed);
     expect(() => owner.start(catalog), throwsStateError);
   });
+
+  testWidgets(
+    'desktop startup resolves baseline and additional prepared frontend contributions',
+    (tester) => tester.runAsync(() async {
+      await install(
+        'baseline',
+        [
+          _toolDescriptor('baseline-tool'),
+          _nativeDescriptor('baseline-model'),
+          {
+            ..._sessionDescriptor('source'),
+            'operations': {'display': 'semanticFailure'},
+            'displaySourceFileOperation': 'display',
+          },
+        ],
+        extensionDescriptors: [
+          _selectorDescriptor('project', 'customSelector'),
+        ],
+      );
+      await install('additional', [
+        {
+          ..._toolDescriptor('additional-tool'),
+          'toolId': 'dev.example.additional-tool',
+          // The same registration ID is valid at two distinct extension points.
+          'compactExtensionId': 'dev.example.additional-tool.inspection',
+        },
+        {
+          ..._nativeDescriptor('additional-model'),
+          'presentationKind': 'example.additional-kind',
+        },
+      ]);
+
+      final storage = await Directory.systemTemp.createTemp(
+        'adele-startup-storage-',
+      );
+      addTearDown(() => storage.delete(recursive: true));
+      final roots = PlatformStorageRoots(
+        operatingSystem: Platform.operatingSystem,
+        configurationRoot: '${storage.path}/config',
+        localStateRoot: '${storage.path}/state',
+        localDataRoot: '${storage.path}/data',
+        cacheRoot: '${storage.path}/cache',
+      );
+      final runtime = NativeAdeleRuntime(
+        localStateRoot: () => roots.localStateRoot,
+      );
+      addTearDown(runtime.close);
+      final registry = runtime.extensions;
+      final additionalSource = registry.register(
+        point: displaySourceFileContributions,
+        id: ExtensionId('dev.example.additional-source'),
+        value: DisplaySourceFileContribution(
+          display: (_) async => fail('Must not choose a source display.'),
+        ),
+      );
+      addTearDown(additionalSource.close);
+      try {
+        late Future<void> starting;
+        await tester.pumpWidget(
+          AdeleApplication(
+            createRuntime: () => runtime,
+            readChatGptConfiguration: () => null,
+            configurationRoots: roots,
+            bootstrapPlugins: (plugins) =>
+                starting = plugins.start(installationRoot: root.path),
+          ),
+        );
+        await starting;
+        expect(runtime.plugins.state, ApplicationPluginState.ready);
+        expect(runtime.plugins.catalog!.issues, isEmpty);
+        expect(runtime.plugins.backends, isEmpty);
+        expect(runtime.plugins.host, isNull);
+
+        // The window activates frontends independently of backend readiness.
+        bool bothPublished() =>
+            registry.discover(projectSelectorContributions).isNotEmpty &&
+            registry
+                .discover(toolActivityInspectionContributions)
+                .any(
+                  (b) => b.id.value == 'dev.example.additional-tool.inspection',
+                );
+        if (!bothPublished()) {
+          await registry.changes
+              .where((_) => bothPublished())
+              .timeout(const Duration(seconds: 10))
+              .first;
+        }
+        await tester.pumpAndSettle();
+
+        final toolRich = ToolActivityInspectionResolver(registry);
+        final toolCompact = ToolActivityCompactPresentationResolver(registry);
+        for (final (tool, rich, compact) in [
+          (
+            'dev.example.tool',
+            'dev.example.baseline-tool.inspection',
+            'dev.example.baseline-tool.compact',
+          ),
+          (
+            'dev.example.additional-tool',
+            'dev.example.additional-tool.inspection',
+            'dev.example.additional-tool.inspection',
+          ),
+        ]) {
+          expect(toolRich.resolve(ToolId(tool)).id.value, rich);
+          expect(toolCompact.resolve(ToolId(tool)).id.value, compact);
+        }
+        final modelRich = ModelNativeActivityPresentationResolver(registry);
+        final modelCompact = ModelNativeActivityCompactPresentationResolver(
+          registry,
+        );
+        for (final (kind, rich, compact) in [
+          (
+            'example.safe-kind',
+            'dev.example.baseline-model.inspection',
+            'dev.example.baseline-model.compact',
+          ),
+          (
+            'example.additional-kind',
+            'dev.example.additional-model.inspection',
+            'dev.example.additional-model.compact',
+          ),
+        ]) {
+          expect(modelRich.resolve(kind).id.value, rich);
+          expect(modelCompact.resolve(kind).id.value, compact);
+        }
+        expect(
+          () => DisplaySourceFileResolver(registry).resolve(),
+          throwsA(
+            isA<AmbiguousDisplaySourceFile>().having(
+              (error) => error.extensionIds,
+              'candidates',
+              unorderedEquals([
+                ExtensionId('dev.example.source.session'),
+                ExtensionId('dev.example.additional-source'),
+              ]),
+            ),
+          ),
+        );
+
+        expect(find.text('No Project is open'), findsOneWidget);
+        final button = find.widgetWithText(
+          FilledButton,
+          'Open prepared Project...',
+        );
+        expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+        final selector = registry
+            .discover(projectSelectorContributions)
+            .singleWhere(
+              (binding) => binding.id.value == 'dev.example.project.selector',
+            );
+        expect(
+          selector.value.projectProviderId,
+          ProviderId('dev.example.project'),
+        );
+        expect(
+          await selector.value.selectProject(),
+          Uri.parse('catalog://example/project'),
+        );
+      } finally {
+        try {
+          expect(
+            await tester.binding.handleRequestAppExit(),
+            AppExitResponse.exit,
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      }
+      expect(runtime.plugins.state, ApplicationPluginState.closed);
+      expect(registry.discover(projectSelectorContributions), isEmpty);
+      expect(
+        additionalSource.owns(
+          registry.discover(displaySourceFileContributions).single,
+        ),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    }),
+  );
 
   for (final affinity in ['independent', 'owningBackend']) {
     test(

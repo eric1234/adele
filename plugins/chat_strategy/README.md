@@ -50,9 +50,10 @@ semantic history after an interruption, captured Agent instructions, and the
 exact user input from edited or pasted Markdown. The Responses endpoint and
 credentials are local fixtures, not a substitute provider. For navigation while a
 draft save is pending or rejected, use the [Chat frontend's draft navigation checks](../../docs/development/testing.md#focused-chat-draft-navigation-checks).
-For shutdown with model work or an approval pending in a hidden Chat Session,
-use the workbench interaction. The [desktop normal Chat suite](../../app/test/core/normal_chatgpt_run_integration_test.dart)
-checks only startup with unrelated frontend contributions.
+Use the workbench interaction for stock registrations alongside unrelated frontend
+contributions and for shutdown with model work or an approval pending in a hidden
+Chat Session. Generic additive discovery belongs to the desktop [prepared frontend
+activation suite](../../app/test/prepared_frontend_activation_test.dart), not to Chat.
 
 Create a canonical Session from an exact executable strategy registration in
 `orchestrationStrategyContributions`, independently of frontend availability.

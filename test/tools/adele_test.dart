@@ -981,7 +981,7 @@ exit "$CLIPPY_EXIT"
     const evidencePath = '$interactionRoot/evidence/$evidence';
     const workbench = 'normal_product_workbench_interaction_test.dart';
     const workbenchPath = '$interactionRoot/workbench/$workbench';
-    const normalChat = 'normal_chatgpt_run_integration_test.dart';
+    const frontendActivation = 'prepared_frontend_activation_test.dart';
     late Directory fixture;
     setUp(() {
       fixture = Directory.systemTemp.createTempSync('adele-shards-');
@@ -1519,7 +1519,6 @@ exit "$CLIPPY_EXIT"
       expect(core, isNot(contains(gitService)));
       expect(costs[stockPortable], 8);
       expect(desktop.ciTestFileCosts![independentPortable], 4);
-      expect(desktop.ciTestFileCosts!['test/core/$normalChat'], 5);
       expect(costs[reviewPath], 25);
       expect(costs[capturePath], 7);
       expect(costs[evidencePath], 3);
@@ -1559,14 +1558,15 @@ exit "$CLIPPY_EXIT"
       expect(plugin, contains(inspection));
       expect(costs[inspection], isNull);
       for (final (files, owned) in [
-        (core, 'test/core/$normalChat'),
+        (core, 'test/$frontendActivation'),
         (plugin, workbenchPath),
       ]) {
         expect(
           files.where(
             (path) => {
-              normalChat,
+              frontendActivation,
               workbench,
+              'normal_chatgpt_run_integration_test.dart',
               'normal_product_availability_interaction_test.dart',
             }.contains(path.split('/').last),
           ),

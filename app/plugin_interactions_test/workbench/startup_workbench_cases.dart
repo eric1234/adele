@@ -1,6 +1,3 @@
-@Timeout(Duration(minutes: 3))
-library;
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,26 +6,14 @@ import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_ui/adele_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plugin_builder/plugin_builder.dart';
 
-import '../support/prepared_normal_product.dart' as normal;
+import '../../test/support/prepared_normal_product.dart';
 
-void main() {
-  final prepared = normal.PreparedNormalProduct(Directory.current.parent);
-  setUpAll(() async {
-    try {
-      await prepared.prepare();
-    } on PluginBuildFailure catch (error) {
-      fail(
-        '$error\n${error.diagnostic?.stdoutText}\n${error.diagnostic?.stderrText}',
-      );
-    }
-  });
-
+void registerStartupWorkbenchCases(PreparedNormalProduct prepared) {
   testWidgets(
     'normal startup accepts additional unrelated frontend contributions',
     (tester) => tester.runAsync(() async {
-      final fixture = await normal.NormalProductFixture.create();
+      final fixture = await NormalProductFixture.create();
       final additionalSource = fixture.runtime.extensions.register(
         point: displaySourceFileContributions,
         id: ExtensionId('test.additional-source'),
@@ -44,7 +29,7 @@ void main() {
       // launch can observe the required Task Browser registration.
       for (final (owner, presentation) in [
         (
-          normal.filesystemPluginId,
+          filesystemPluginId,
           {
             'role': 'toolActivity',
             'library':
@@ -58,7 +43,7 @@ void main() {
           },
         ),
         (
-          normal.openAiPluginId,
+          openAiPluginId,
           {
             'role': 'modelNativeActivity',
             'library': 'package:openai_frontend/openai_frontend.dart',
@@ -111,7 +96,7 @@ void main() {
           ).resolve('test.additional-model-kind').id.value,
           'test.additional-model.inspection',
         );
-        normal.expectRequiredActivityPresentations(extensions);
+        expectRequiredActivityPresentations(extensions);
         expect(find.text('Open Local Directory...'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {

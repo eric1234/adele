@@ -34,6 +34,7 @@ import 'command_console_workbench_cases.dart';
 import 'main_content_workbench_cases.dart';
 import 'shutdown_workbench_cases.dart';
 import 'source_workbench_cases.dart';
+import 'startup_workbench_cases.dart';
 
 void main() {
   final prepared = PreparedCommandConsoleProduct(Directory.current.parent);
@@ -471,6 +472,7 @@ void main() {
     );
   }
 
+  registerStartupWorkbenchCases(prepared);
   registerSourceWorkbenchCases(prepared, reviewFixture);
   registerMainContentWorkbenchCases(prepared);
   registerCommandConsoleWorkbenchCases(prepared, reviewFixture);
