@@ -163,9 +163,18 @@ canonical Session/user entry and immutable submission relationship. Its generate
 Chat DTOs preserve public Session feedback semantics; persistence still uses the
 existing canonical feedback codec, not a second JSON format. See the
 [backend map](packages/backend/README.md#structured-feedback) for validation and
-safe declared failures. The [prepared review interaction suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
-in `adele_plugin_interactions` checks Diff submission through Chat acceptance,
-Run scheduling, and read-only Inspection of the accepted occurrence.
+safe declared failures.
+
+The [hosted durable Chat suite](packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
+in `chat_strategy_frontend` checks Inspection *before* Chat state exists. An
+uninitialized canonical Session and a missing Session both return `unavailable`
+without creating a schema, Session state, activity or Run. This case installs
+Local Directory and Chat only; it does not use the suite's usual Git worktree.
+The [durable feedback interaction](../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart)
+in `adele_plugin_interactions` instead starts with a real Diff submission and
+checks Chat acceptance, scheduling and retained receipt/occurrence relationships.
+See [focused durable review commands](../../docs/development/testing.md#focused-durable-review-checks).
+For the mounted Diff and Chat panes, use the [prepared Diff/Git review interaction](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart).
 
 ## Tool Narration Protocol
 

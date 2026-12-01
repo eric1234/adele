@@ -380,7 +380,7 @@ Terminal cases](#focused-normal-product-workbench-checks) use the native helper.
 The Source Editor frontend target needs neither desktop bundle nor PTY
 prerequisites. Frontend targets with a development dependency on the app also
 declare `nativeToml`; `diff_viewer_frontend` needs
-that hook but no CodeForge library, even for its host-backed test. Source-only
+that hook but no CodeForge library, including its host-backed tests. Source-only
 bootstrap and tooling tests do not require Rust.
 The standalone credential package and its `adele_credential_store_native` Rust
 test/Clippy target also receive the pinned compiler in CI. The desktop and its
@@ -1115,6 +1115,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Prepared contextual buffered-process Capabilities | The [desktop host suite](../../app/test/prepared_environment_buffered_process_integration_test.dart) uses independent Environment, callable and frontend fixtures to check grants, routing and retirement. Use the [focused buffered process checks](#focused-buffered-process-checks) for direct backend and hosted stock Git coverage. |
 | Portable Git inspection, approval and retained anchors | `adele_desktop` owns generic authority; `adele_plugin_interactions` owns stock Git/Diff review. `git_desktop_tests` owns hosted Git service behavior and the [Task anchor store suite](../../plugins/git/packages/desktop_tests/test/git_task_anchor_store_test.dart) against real Project storage. |
 | Stock Diff/Git change review | The [prepared review interaction suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart) in `adele_plugin_interactions` exercises real Git-backed snapshots and index mutations in the selected Environment, Open in Source with retained native text/undo and focus, and Diff submission to Chat through scheduling and feedback Inspection. Enumeration/parser/process bounds belong to `git_backend`; generated values and single-plugin presentation belong to the Diff targets. See [focused Diff checks](#focused-diff-checks). |
+| Durable review drafts and feedback | [Focused durable review checks](#focused-durable-review-checks): Diff owns draft persistence, Diff and Chat together own the handoff, and Chat owns read-only Inspection of absent state. |
 | Project/native picker bridge | [`test/project_opening_test.dart`](../../app/test/project_opening_test.dart), [`test/directory_picker_bridge_test.dart`](../../app/test/directory_picker_bridge_test.dart) |
 | Native editor ownership | [`test/native_code_editor_test.dart`](../../app/test/native_code_editor_test.dart) (ordinary editing/undo, external controller lifetime, fixed read-only configuration, same-editor clipboard completion, and targeted small fixes) |
 | Prepared editor bridge | [`test/code_editor_bridge_test.dart`](../../app/test/code_editor_bridge_test.dart) (actual prepared EVC, explicit text snapshots, generic revisions, scoped handle retirement, and independently owned text/undo) |
@@ -1315,6 +1316,61 @@ and `app_plugin_boundary_test.dart`.
 For documentation-only edits, inspect those sources and run `git diff --check`
 rather than compiling the integration suite without a behavioral reason.
 
+### Focused durable review checks
+
+Choose the suite by the behavior under test:
+
+- **Draft persistence** (`diff_viewer_frontend`): The [hosted Diff suite](../../plugins/diff_viewer/packages/frontend/test/desktop/durable_review_draft_integration_test.dart)
+  checks exact comment text, anchors, IDs and revisions across independent Sessions.
+  Durable drafts survive backend replacement and Project reopen; volatile drafts
+  survive replacement but not Project close. A SQL failure rolls back comments and
+  counters together. A lost commit acknowledgement requires a fresh read, not a
+  retry. Queued writes cannot enter SQL after retirement or Project close.
+- **Accepted feedback** (`adele_plugin_interactions`): In the [Diff/Chat interaction](../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart),
+  Diff freezes a submission, Chat accepts it, and Diff records the receipt. Gates
+  distinguish failure before commit from a lost acknowledgement during preparation,
+  acceptance and finalization. Reopen preserves scheduling checkpoints without
+  starting another Run. Inspection checks the actual receipt relationship, including
+  when it is removed or corrupt; matching ordinary text is not a receipt.
+- **Inspection of absent state** (`chat_strategy_frontend`): Before any Chat snapshot
+  or write, the [hosted Chat suite](../../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
+  inspects an uninitialized Session and a missing Session. Both return `unavailable`
+  with empty details. Only durability checks and queries are allowed. The complete
+  SQLite schema and core rows (including Runs) stay unchanged. Inspection neither
+  creates activity nor materializes or replaces either Environment.
+
+Generic Project storage authority and lifecycle stay in `adele_desktop`; see
+[focused persistence checks](#focused-persistence-checks). Local Directory supplies
+Project backing, not review semantics. The frontend packages supply a Flutter test
+host, not review UI: none of these cases compiles a frontend EVC. The Diff suite
+compiles the shared host, Local Directory and Diff AOTs; the interaction compiles
+those independently plus Chat. Its scheduled case uses real Chat with a deterministic
+model and tool. The absent-state case reuses the durable Chat suite's host, Local
+Directory and Chat AOTs in a private catalog with neither Git nor Diff installed.
+Other cases in the [full Chat suite](#focused-durable-chat-checks) use Git worktrees.
+
+After bootstrap/current generation with the pinned `FLUTTER_ROOT` and Rust for
+the [native TOML](toolchain.md#native-toml-documents) and
+[credential-store](toolchain.md#native-credential-storage) hooks, run these from
+the repository root. The selected cases create no Git repository or worktree and
+need no CodeForge build or loader, PTY helper, Linux desktop bundle or live
+credentials. For an entire interaction shard, [check all selected files](#maintained-test-targets)
+before omitting CodeForge.
+
+```sh
+(cd plugins/diff_viewer/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/durable_review_draft_integration_test.dart)
+(cd app && \
+  flutter test --no-pub --concurrency 1 plugin_interactions_test/review/durable_review_feedback_interaction_test.dart)
+(cd plugins/chat_strategy/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/durable_chat_session_integration_test.dart \
+    --name 'G7c2 AOT inspection does not initialize absent Chat schema or Session state')
+```
+
+Use the Diff suite's per-operation elapsed times and host storage-call counts to
+compare CRUD and snapshot paths, including warm reads, replacement and reopen.
+These are diagnostics, not CI thresholds or whole-suite timing measurements.
+
 ### Focused Diff checks
 
 These commands map validation ownership, not passing outcomes. After
@@ -1340,13 +1396,10 @@ CRUD, concurrency, rollback, bounded snapshots, corruption and uncertain outcome
 Its review-submission suite additionally covers complete-collection preparation,
 monotonic submission allocation, backend freeze, exact receipt finalization,
 scheduling-attempt CAS, bounded active retention, and all-state on-disk recovery.
-`app/test/core/durable_review_draft_integration_test.dart` owns actual Diff AOT and
-generated-client access through canonical Project storage: durable close/reopen,
-volatile Project lifetime, backend replacement, lost acknowledgements, retirement,
-and Project-close fencing. It needs no source materialization or Run. Run it from
-`app/` with `flutter test --no-pub --concurrency 1 test/core/durable_review_draft_integration_test.dart`.
-The [Diff README](../../plugins/diff_viewer/README.md#pending-comments) owns the
-schema, limits, and semantics; timing output is diagnostic, not a CI threshold.
+For the installed backend over host-mediated Project storage, see the
+[durable review checks](#focused-durable-review-checks). The
+[Diff README](../../plugins/diff_viewer/README.md#pending-comments) owns the
+schema, limits, and semantics.
 
 The `diff_viewer_frontend` target discovers the
 [frontend-only installation test](../../plugins/diff_viewer/packages/frontend/test/desktop/change_source_absent_test.dart).
@@ -1434,10 +1487,9 @@ model-facing feedback, compact authoritative Chat occurrences, explicit structur
 Inspection through the dedicated read-only service, and correct occurrence
 association. They also retain mounted-Chat notifications, independent Git/Source
 state, waiting occupancy, retired acknowledgements, remount, and durable Project
-reopen. The
-durable draft integration suite separately gates real storage commits around
-preparation, acceptance and local finalization. Run the public orchestration and
-Chat contract/backend/frontend targets alongside these app selections when
+reopen. The [durable feedback interaction](#focused-durable-review-checks)
+checks the backend handoff separately, without Git or native editing. Run the
+public orchestration and Chat contract/backend/frontend targets alongside these app selections when
 changing feedback delivery or expected-occurrence materialization.
 Review controls additionally prove exact selected-hunk and complete-file index object
 changes and unchanged working-file hashes, HEAD/branch and Task baseline, nonprimary isolation,
@@ -1449,8 +1501,7 @@ request for multiple shifting hunks, preserved partial staging and unrelated ent
 outside the selected source scope, and accurate Uncommitted/Task refresh.
 For stock Diff controls over an independent Environment rather than the Git
 Worktree provider, run the [stock portable review check](#focused-buffered-process-checks).
-Both stock review suites belong to `adele_plugin_interactions`; the durable draft
-suite remains in `adele_desktop`. These checks exercise
+Both stock Git review suites belong to `adele_plugin_interactions`. These checks exercise
 prepared artifacts, not a human desktop session. Review submission uses local
 fixtures, not a live model or credentials.
 
@@ -2354,6 +2405,10 @@ once. A failed Chat write leaves prior entries intact without rolling back a
 completed Run. These cases use real Project SQLite storage and Git worktrees;
 the review feedback is synthetic, and the unavailable Agent backend is a failure
 fixture, not a second owner.
+
+To check read-only Inspection before Chat has any state, run the [absent-state
+case](#focused-durable-review-checks) in the same suite. It uses only Local
+Directory and Chat installations, without the ordinary Git-backed Session setup.
 
 The [Chat/OpenAI interaction](../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
 in `adele_plugin_interactions` uses the stock OpenAI backend against loopback

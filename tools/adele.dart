@@ -552,6 +552,7 @@ const List<TestTarget> testTargets = <TestTarget>[
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
       'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
       'plugin_interactions_test/project/durable_project_git_interaction_test.dart',
+      'plugin_interactions_test/review/durable_review_feedback_interaction_test.dart',
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart',
       'plugin_interactions_test/startup/git_openai_startup_interaction_test.dart',
     },

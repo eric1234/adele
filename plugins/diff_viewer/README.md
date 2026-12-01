@@ -563,12 +563,18 @@ generated native/eval enum DTO roundtrips and declared failures. Backend tests u
 real test-owned SQLite for CRUD, counters, concurrency, rollback, corruption,
 limits, lost acknowledgements, shutdown, and fresh rehydration. They emit timing
 diagnostics without CI wall-clock thresholds.
-`app/test/core/durable_review_draft_integration_test.dart` compiles the actual Diff
-and shared host AOT, uses the generated client with normal Project-storage
-infrastructure, and proves durable reopen, independent Sessions, explicit volatile
-lifetime, SQL-trigger rollback, postcommit lost acknowledgement, generation
-retirement and Project-close rejection without Git, Environment materialization,
-or a Run during comment access.
+
+The [hosted draft suite](packages/frontend/test/desktop/durable_review_draft_integration_test.dart)
+in `diff_viewer_frontend` checks the **backend**, not the pane. It uses the
+generated client, real Diff AOT and host-mediated Project storage. Durable comments
+survive Project reopen; volatile comments survive backend replacement only within
+one Project lifetime. SQL-trigger rollback, lost commit acknowledgement and queued
+writes after retirement or Project close are checked without Chat, Git, Environment
+materialization or a Run during comment access. Elapsed times and storage-call
+counts are diagnostic. For acceptance by actual Chat, scheduling and read-only
+inspection of that accepted feedback, use the separate [durable feedback interaction](../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart).
+See [focused durable review commands](../../docs/development/testing.md#focused-durable-review-checks).
+
 The frontend suite compiles and mounts real EVC with generated native/eval codecs
 through a test-only contextual port, covering states, manual recovery, handle
 cleanup, held operation races, scope switching, separate
