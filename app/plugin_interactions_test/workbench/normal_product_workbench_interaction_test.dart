@@ -32,6 +32,7 @@ import 'chat_configuration_workbench_cases.dart';
 import 'chat_execution_workbench_cases.dart';
 import 'command_console_workbench_cases.dart';
 import 'main_content_workbench_cases.dart';
+import 'shutdown_workbench_cases.dart';
 import 'source_workbench_cases.dart';
 
 void main() {
@@ -475,6 +476,7 @@ void main() {
   registerCommandConsoleWorkbenchCases(prepared, reviewFixture);
   registerChatExecutionWorkbenchCases(prepared);
   registerChatConfigurationWorkbenchCases(prepared);
+  registerShutdownWorkbenchCases(prepared, reviewFixture);
 }
 
 final class _UnusedCredentialStorage extends Fake
