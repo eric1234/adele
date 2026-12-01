@@ -756,25 +756,33 @@ for the Settings worker in these fixtures.
 
 The `agent_configuration_contract` and `agent_configuration_backend` targets cover
 the generated catalog, record projection, and bounded Session-selection contract
-and failure semantics. From `app/`, run
-`flutter test --no-pub test/core/agent_catalog_integration_test.dart` for real
-shared-host AOT startup and live Settings CRUD on one backend generation.
-`test/core/agent_selection_integration_test.dart` adds ordinary compiled Agent
-selection over real host-mediated Project transactions, durable reopen and
-temporary backing, revision conflicts, corruption, and lost-acknowledgement
-reconciliation. Its compiled inference-source cases distinguish the active Run's
-captured Markdown from what a fresh Run reads after edits, deletion, recreation,
-or backend replacement, without Environment services.
-Its compiled selector cases also mount a non-Chat pane with and
-without the accessory location, and retire or navigate away from a selector
-while a committed write is awaiting acknowledgement. These tests use isolated
-Settings roots and no Chat Run.
-Run `dart tools/adele.dart test --target agent_configuration_frontend` from the
-repository root for the compiled selector's loading, live refresh, revision and
-unacknowledged-write behavior. For Agent selection and instructions reaching
-OpenAI through stock Chat, use the [normal product workbench](#focused-normal-product-workbench-checks),
-not the selector-only tests. Its rich Markdown case uses a real Agent selector
-beside an independent fixture accessory.
+and failure semantics. Agent Configuration owns the hosted proofs of catalog,
+selection and Run instruction capture. Its frontend package supplies the Flutter
+test host, not the persistence implementation. After bootstrap:
+
+```sh
+# Repository root: both hosted suites and the existing compiled-selector tests.
+dart tools/adele.dart test --target agent_configuration_frontend
+# plugins/agent_configuration/packages/frontend/: run either hosted suite alone.
+flutter test --no-pub test/desktop/agent_catalog_integration_test.dart
+flutter test --no-pub test/desktop/agent_selection_integration_test.dart
+```
+
+The catalog suite checks shared-host AOT activation and live Settings CRUD on one
+Agent generation. The peer declares a schema but runs no backend. The selection
+suite uses Local Directory backing and real host-mediated Project transactions
+to check durable reopen, volatile lifetime, revision conflicts, corruption and
+lost acknowledgements. Its inference-source cases distinguish captured Markdown
+from what a fresh Run reads after edits, deletion, recreation or replacement.
+Its compiled selector cases use a non-Chat pane and an independent accessory to
+check navigation and retirement during a held update. Neither suite needs a
+desktop bundle, native CodeForge library, Git PTY helper or model credentials.
+
+Generic host authority and lifecycle checks stay in `adele_desktop`. The stock
+[Agent and Model Preset selectors](#model-preset-selection) together and Agent
+instructions reaching OpenAI through stock Chat in the
+[normal product workbench](#focused-normal-product-workbench-checks) belong to
+`adele_plugin_interactions`.
 The [durable Chat suite](#focused-durable-chat-checks) checks Chat history after
 Project reopen with an unavailable Agent backend. Declaration-only installations
 still need no executable host, as tested by `test/core/application_plugin_bootstrap_test.dart`.

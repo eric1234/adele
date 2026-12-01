@@ -19,7 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
-import '../../../tools/backend_artifacts.dart';
+import '../../../../../../tools/backend_artifacts.dart';
 
 const _plugin = 'dev.adele.plugin.agent-configuration';
 const _foreign = '$_plugin.peer';
@@ -30,7 +30,7 @@ void main() {
   late File host;
   late String runtime;
   setUpAll(() async {
-    final repository = Directory.current.parent;
+    final repository = Directory.current.parent.parent.parent.parent;
     final artifacts = await Directory.systemTemp.createTemp(
       'agent-catalog-aot-',
     );

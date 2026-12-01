@@ -1435,6 +1435,28 @@ exit "$CLIPPY_EXIT"
           expected,
         );
       }
+      const agentCatalog = 'agent_catalog_integration_test.dart';
+      const agentSelection = 'agent_selection_integration_test.dart';
+      const agentSelector = 'agent_selector_eval_test.dart';
+      const agentSuites = {agentCatalog, agentSelection, agentSelector};
+      final agent = lookupTestTarget('agent_configuration_frontend');
+      for (final (files, expected) in [
+        (core, <String>[]),
+        (plugin, <String>[]),
+        (
+          checkoutSuites(agent.path, agent.testDirectory),
+          [
+            'test/desktop/$agentCatalog',
+            'test/desktop/$agentSelection',
+            'test/$agentSelector',
+          ],
+        ),
+      ]) {
+        expect(
+          files.where((path) => agentSuites.contains(path.split('/').last)),
+          unorderedEquals(expected),
+        );
+      }
       const preset = 'model_preset_integration_test.dart';
       final model = lookupTestTarget('model_configuration_frontend');
       for (final (files, expected) in [

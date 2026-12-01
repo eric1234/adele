@@ -32,10 +32,10 @@ import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:sqlite3/sqlite3.dart' hide Session;
 
-import '../../../tools/backend_artifacts.dart';
-import '../support/agent_selector_installation.dart';
-import '../support/gated_project_storage.dart';
-import '../support/selection_sessions.dart';
+import '../../../../../../app/test/support/agent_selector_installation.dart';
+import '../../../../../../app/test/support/gated_project_storage.dart';
+import '../../../../../../app/test/support/selection_sessions.dart';
+import '../../../../../../tools/backend_artifacts.dart';
 
 const _plugin = agentConfigurationPluginId;
 const _instructionsSource = '$_plugin.instructions';
@@ -46,6 +46,7 @@ final _projectProvider = ProviderId('dev.adele.project.local-directory');
 final _strategy = OrchestrationStrategyId('test.agent-selection.strategy');
 
 void main() {
+  final repository = Directory.current.parent.parent.parent.parent;
   late Directory installations;
   late File host;
   late String aotRuntime;
@@ -54,7 +55,6 @@ void main() {
     final artifacts = await _temporary('agent-selection-aot-');
     installations = Directory('${artifacts.path}/installations');
     host = File('${artifacts.path}/host.aot');
-    final repository = Directory.current.parent;
     final dart =
         '${Platform.environment['FLUTTER_ROOT']!}/bin/cache/dart-sdk/bin/dart';
     aotRuntime = File(dart).parent.uri.resolve('dartaotruntime').toFilePath();
@@ -1099,10 +1099,7 @@ void main() {
           '${installations.path}/$id/backend.aot',
         ).copy('${directory.path}/backend.aot');
         if (id == _plugin) {
-          await publishAgentSelector(
-            directory,
-            repositoryRoot: Directory.current.parent,
-          );
+          await publishAgentSelector(directory, repositoryRoot: repository);
         } else {
           const manifest = 'adele_plugin.installation.json';
           await File(

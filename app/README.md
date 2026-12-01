@@ -2370,6 +2370,13 @@ belongs to `adele_desktop`; the [mixed Filesystem and Command presenter tests](p
 belong to `adele_plugin_interactions`. Single-plugin rendering stays in the
 respective frontend suites. See [test ownership and commands](../docs/development/testing.md#application-level-test-ownership).
 
+Agent catalog, Session selection and Run instruction capture are tested in
+[`agent_configuration_frontend`](../plugins/agent_configuration/packages/frontend/test/desktop/),
+using the app as a test host. Generic record grants and Project storage remain
+desktop test responsibilities. The stock Agent and Model Preset selectors
+together, and Agent instructions reaching OpenAI through stock Chat, belong to
+`adele_plugin_interactions`. See [configuration checks](../docs/development/testing.md#configuration-foundation-checks).
+
 Generic Session Command capture, admission and bridge lifetime belong to
 [`prepared_session_command_test.dart`](test/prepared_session_command_test.dart)
 and [`command_bridge_test.dart`](test/command_bridge_test.dart). The actual
