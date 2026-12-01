@@ -2400,6 +2400,15 @@ See [focused Git commands](../docs/development/testing.md#focused-buffered-proce
 Diff's behavior without a change source belongs to
 `diff_viewer_frontend`; see [focused Diff checks](../docs/development/testing.md#focused-diff-checks).
 
+For durable review feedback, the [Diff/Chat backend interaction](plugin_interactions_test/review/durable_review_feedback_interaction_test.dart)
+checks acceptance, scheduling and retained feedback in `adele_plugin_interactions`
+without a Git worktree or native editor. Diff draft persistence instead belongs to
+`diff_viewer_frontend`; reading feedback before Chat state exists belongs to
+`chat_strategy_frontend`. The app supplies the test host without owning either
+plugin's schema. Generic Project storage grants and lifecycle remain in
+`adele_desktop`. See [focused durable review checks](../docs/development/testing.md#focused-durable-review-checks)
+for each suite's path, command and prerequisites.
+
 Application changes should use the repository's
 [testing and validation workflow](../docs/development/testing.md), including its
 [application validation map](../docs/development/testing.md#application-validation-map)

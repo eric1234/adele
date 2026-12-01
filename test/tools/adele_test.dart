@@ -975,6 +975,9 @@ exit "$CLIPPY_EXIT"
       '$agentRoot/support/source_read_evidence_test.dart',
     ];
     const review = 'prepared_diff_git_integration_test.dart';
+    const durableReview = 'durable_review_draft_integration_test.dart';
+    const feedback = 'durable_review_feedback_interaction_test.dart';
+    const feedbackPath = '$interactionRoot/review/$feedback';
     const capture = 'command_output_capture_integration_test.dart';
     const reviewPath = '$interactionRoot/review/$review';
     const stockPortable =
@@ -1128,6 +1131,7 @@ exit "$CLIPPY_EXIT"
         evidencePath,
         capturePath,
         retryPath,
+        feedbackPath,
         stockPortable,
         '$interactionRoot/inspection/tool_inspection_interaction_test.dart',
         '$interactionRoot/project/durable_project_git_interaction_test.dart',
@@ -1136,6 +1140,16 @@ exit "$CLIPPY_EXIT"
       expect(target.requiresNativeCodeEditor(exempt), isFalse);
       expect(target.requiresNativeCodeEditor(null), isTrue);
       expect(target.requiresNativeCodeEditor([]), isTrue);
+      expect(target.requiresNativeCodeEditor([feedbackPath]), isFalse);
+      for (final unaudited in [
+        '$interactionRoot/review',
+        '$interactionRoot/review/new_test.dart',
+      ]) {
+        expect(
+          target.requiresNativeCodeEditor([feedbackPath, unaudited]),
+          isTrue,
+        );
+      }
       expect(target.requiresNativeCodeEditor([agentRoot]), isTrue);
       expect(
         target.requiresNativeCodeEditor(['$agentRoot/new_test.dart']),
@@ -1438,18 +1452,36 @@ exit "$CLIPPY_EXIT"
       }
       const durableChat = 'durable_chat_session_integration_test.dart';
       const draftNavigation = 'chat_draft_navigation_integration_test.dart';
-      const chatSuites = {durableChat, draftNavigation, retry};
+      const chatFrontend = 'chat_frontend_eval_test.dart';
+      const chatAndReviewSuites = {
+        durableChat,
+        draftNavigation,
+        chatFrontend,
+        retry,
+        durableReview,
+        feedback,
+      };
       final chat = lookupTestTarget('chat_strategy_frontend');
+      final diff = lookupTestTarget('diff_viewer_frontend');
+      final diffFiles = checkoutSuites(diff.path, diff.testDirectory);
+      expect(File('app/test/core/$durableReview').existsSync(), isFalse);
       for (final (files, expected) in [
         (core, <String>[]),
-        (plugin, [retryPath]),
+        (plugin, [feedbackPath, retryPath]),
+        (diffFiles, ['test/desktop/$durableReview']),
         (
           checkoutSuites(chat.path, chat.testDirectory),
-          ['test/desktop/$durableChat', 'test/desktop/$draftNavigation'],
+          [
+            'test/desktop/$durableChat',
+            'test/desktop/$draftNavigation',
+            'test/$chatFrontend',
+          ],
         ),
       ]) {
         expect(
-          files.where((path) => chatSuites.contains(path.split('/').last)),
+          files.where(
+            (path) => chatAndReviewSuites.contains(path.split('/').last),
+          ),
           unorderedEquals(expected),
         );
       }
@@ -1597,11 +1629,11 @@ exit "$CLIPPY_EXIT"
         ]);
       }
       expect(core, isNot(contains('test/$review')));
-      final diff = lookupTestTarget('diff_viewer_frontend');
       // No explicit paths: Flutter recursively discovers the default test root.
+      expect(chat.argumentsFor(ci: true), ['test']);
       expect(diff.argumentsFor(ci: true), ['test']);
       expect(
-        checkoutSuites(diff.path, diff.testDirectory),
+        diffFiles,
         containsAll([
           'test/desktop/change_source_absent_test.dart',
           'test/diff_viewer_frontend_test.dart',

@@ -31,6 +31,8 @@ import 'package:sqlite3/sqlite3.dart' hide Session;
 
 import '../../../../../../app/test/support/git_worktree_fixture.dart';
 import '../../../../../../app/test/support/prepared_durable_chat.dart';
+import '../../../../../../app/test/support/review_chat_inspection.dart';
+import '../../../../../../app/test/support/review_project_fixture.dart';
 import '../../../../../../tools/backend_artifacts.dart';
 
 const _draftRequest =
@@ -41,13 +43,9 @@ void main() {
     Directory.current.parent.parent.parent.parent,
   );
   late Directory installations;
-  setUpAll(() async {
-    await prepared.prepare();
-    installations = await Directory(
-      '${prepared.artifacts.path}/installed',
-    ).create();
-    for (final id in [projectPluginId, gitPluginId, chatPluginId]) {
-      final installation = Directory('${installations.path}/$id');
+  Future<void> installPrepared(Directory root, List<String> ids) async {
+    for (final id in ids) {
+      final installation = Directory('${root.path}/$id');
       await publishStockPluginInstallation(
         repositoryRoot: prepared.repository,
         installationDirectory: installation,
@@ -57,6 +55,18 @@ void main() {
       );
       await prepared.artifact(id).copy('${installation.path}/backend.aot');
     }
+  }
+
+  setUpAll(() async {
+    await prepared.prepare();
+    installations = await Directory(
+      '${prepared.artifacts.path}/installed',
+    ).create();
+    await installPrepared(installations, [
+      projectPluginId,
+      gitPluginId,
+      chatPluginId,
+    ]);
   });
 
   Future<AdeleRuntime> startPrepared({
@@ -106,6 +116,76 @@ void main() {
     }
     return runtime;
   }
+
+  test(
+    'G7c2 AOT inspection does not initialize absent Chat schema or Session state',
+    () async {
+      final source = await reviewSource();
+      final catalog = await Directory.systemTemp.createTemp(
+        'adele-chat-inspection-',
+      );
+      addTearDown(() => catalog.delete(recursive: true));
+      await installPrepared(catalog, [projectPluginId, chatPluginId]);
+      final fixture = ReviewProjectFixture();
+      await fixture.start(
+        installations: catalog,
+        aotRuntime: prepared.sdk.aotRuntime,
+        hostArtifact: prepared.hostArtifact,
+        backendCount: 2,
+        strategyCount: 1,
+      );
+      final graph = await fixture.createGraph(
+        source,
+        strategyId: chatStrategyId,
+      );
+      final core = inspectProject(source, coreProductRows);
+      final environments = [graph.environment, graph.otherEnvironment];
+      final materializations = [
+        for (final environment in environments)
+          fixture.runtime.lifecycle.environmentRuntime.currentMaterialization(
+            environment.id,
+          ),
+      ];
+      List<Map<String, Object?>> schema() => inspectProject(
+        source,
+        (database) => projectRows(
+          database,
+          'SELECT name, sql FROM sqlite_master ORDER BY name',
+        ),
+      );
+      final schemaBefore = schema();
+      final before = fixture.probes[fixture.chat]!.calls.length;
+      for (final session in [graph.session.id.value, 'missing-session']) {
+        await expectLater(
+          fixture.feedbackClient.readAcceptedFeedback(session, 'entry-0'),
+          inspectionFailure('unavailable'),
+        );
+      }
+      expectInspectionReadOnly(fixture, before);
+      expect(inspectProject(source, coreProductRows), core);
+      expect(schema(), schemaBefore);
+      expect(fixture.runtime.store.runsForSession(graph.session.id), isEmpty);
+      expect(
+        fixture.runtime.lifecycle.runActivitiesForSession(graph.session.id),
+        isEmpty,
+      );
+      final afterInspection = [
+        for (final environment in environments)
+          fixture.runtime.lifecycle.environmentRuntime.currentMaterialization(
+            environment.id,
+          ),
+      ];
+      expect(
+        afterInspection.whereType<EnvironmentMaterialization>(),
+        hasLength(
+          materializations.whereType<EnvironmentMaterialization>().length,
+        ),
+      );
+      for (var index = 0; index < materializations.length; index++) {
+        expect(afterInspection[index], same(materializations[index]));
+      }
+    },
+  );
 
   test(
     'host-mediated review acceptance survives replacement and reopen without starting a Run',
