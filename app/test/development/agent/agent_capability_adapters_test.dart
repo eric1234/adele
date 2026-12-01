@@ -10,9 +10,9 @@ import 'package:adele_product/adele_product.dart' show TaskId;
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
-import 'package:resource_inspector_contract/resource_inspector_contract.dart';
 
 import '../../support/agent_capability_adapters.dart';
+import '../../support/resource_inspector_binding_fixture.dart';
 
 void main() {
   test(
@@ -168,7 +168,7 @@ void main() {
         );
     final ToolCatalog catalog = ToolCatalog()
       ..register(
-        ResourceInspectorToolExecutable(_resourceBinding()).registration,
+        ResourceInspectorToolExecutable(resourceBinding()).registration,
       );
     final SemanticModelRequest request = SemanticModelRequest(
       invocationId: ModelInvocationId('captured-context'),
@@ -693,7 +693,7 @@ void main() {
       );
       final ToolCatalog catalog = ToolCatalog()
         ..register(
-          ResourceInspectorToolExecutable(_resourceBinding()).registration,
+          ResourceInspectorToolExecutable(resourceBinding()).registration,
         );
       final MaterializedToolSet tools = catalog.materialize();
       final SemanticModelRequest initialRequest = SemanticModelRequest(
@@ -1360,57 +1360,6 @@ void main() {
       throwsUnsupportedError,
     );
   });
-
-  test('ResourceInspector validates its exact argument shape', () {
-    final ResourceInspectorToolExecutable executable =
-        ResourceInspectorToolExecutable(_resourceBinding());
-    expect(
-      executable.validateAndNormalize(const <String, Object?>{
-        'uri': 'file:///tmp/example.dart',
-      }).snapshot,
-      const <String, Object?>{'uri': 'file:///tmp/example.dart'},
-    );
-    for (final Map<String, Object?> invalid in <Map<String, Object?>>[
-      const <String, Object?>{},
-      const <String, Object?>{'uri': 42},
-      const <String, Object?>{'uri': 'relative/path'},
-      const <String, Object?>{'uri': 'file:///tmp/example.dart', 'extra': true},
-    ]) {
-      expect(
-        () => executable.validateAndNormalize(invalid),
-        throwsA(isA<ToolArgumentValidationException>()),
-      );
-    }
-  });
-
-  test('ResourceInspector unavailable endpoint does not dispatch', () async {
-    final _UnusedChannel channel = _UnusedChannel();
-    bool available = true;
-    final ResourceInspectorToolExecutable executable =
-        ResourceInspectorToolExecutable(
-          _resourceBinding(channel: channel, isAvailable: () => available),
-        );
-    final CanonicalToolArguments arguments = executable.validateAndNormalize(
-      const <String, Object?>{'uri': 'file:///tmp/example.dart'},
-    );
-    available = false;
-    final ToolOutcome outcome =
-        (await executable
-                    .execute(
-                      arguments,
-                      ToolExecutionContext(
-                        runId: RunId('run-1'),
-                        sessionId: SessionId('session-1'),
-                        toolInvocationId: 'tool-1',
-                      ),
-                    )
-                    .single
-                as ToolExecutionTerminal)
-            .outcome;
-    expect(outcome.failureKind, ToolFailureKind.infrastructure);
-    expect(outcome.effectCertainty, EffectCertainty.knownNotOccurred);
-    expect(channel.requestCount, 0);
-  });
 }
 
 const _uuidPattern =
@@ -1603,28 +1552,6 @@ ProviderBinding _binding(AdeleStreamChannel channel) {
   return registry.resolve(modelProviderCapability);
 }
 
-ProviderBinding _resourceBinding({
-  AdeleRequestChannel? channel,
-  bool Function()? isAvailable,
-}) {
-  final CapabilityRegistry registry = CapabilityRegistry();
-  registry.register(
-    provider: ProviderDescriptor(
-      id: basicResourceInspectorProviderId,
-      capability: resourceInspectCapability,
-      pluginId: 'dev.adele.resource-inspector.basic-plugin',
-      displayName: 'Basic Inspector',
-      serviceId: resourceInspectorServiceId,
-    ),
-    endpoint: AdeleRequestChannelEndpoint(
-      channel: channel ?? _UnusedChannel(),
-      serviceId: resourceInspectorServiceId,
-      isAvailable: isAvailable ?? () => true,
-    ),
-  );
-  return registry.resolve(resourceInspectCapability);
-}
-
 final class _ProviderChannel implements AdeleStreamChannel {
   _ProviderChannel({required this.events});
 
@@ -1746,13 +1673,3 @@ Map<String, Object?> _encodeNative(ModelProviderNativeEnvelope native) =>
       'compatibility': native.compatibility,
       'data': native.data,
     };
-
-final class _UnusedChannel implements AdeleRequestChannel {
-  int requestCount = 0;
-
-  @override
-  Future<Object?> request(String method, Map<String, Object?> payload) async {
-    requestCount++;
-    throw StateError('Unused.');
-  }
-}

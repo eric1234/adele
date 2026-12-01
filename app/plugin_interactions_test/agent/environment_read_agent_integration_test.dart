@@ -17,10 +17,10 @@ import 'package:chat_strategy_backend/chat_strategy_backend.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
-import '../../support/fixed_tool_policy.dart';
-import '../../support/git_worktree_fixture.dart';
-import 'source_coding_live_test_support.dart';
-import 'source_read_evidence_test_support.dart';
+import '../../test/support/fixed_tool_policy.dart';
+import '../../test/support/git_worktree_fixture.dart';
+import 'support/source_coding_live_test_support.dart';
+import 'support/source_read_evidence_test_support.dart';
 
 const String _gitPluginId = 'dev.adele.plugin.git';
 const String _gitEnvironmentProviderId = 'dev.adele.environment.git-worktree';

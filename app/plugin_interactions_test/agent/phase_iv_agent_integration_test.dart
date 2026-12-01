@@ -14,9 +14,9 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:resource_inspector_contract/resource_inspector_contract.dart';
 import 'package:scripted_model_contract/scripted_model_contract.dart';
 
-import '../../support/agent_capability_adapters.dart';
-import '../../support/fixed_tool_policy.dart';
-import 'chat_test_topology.dart';
+import '../../test/support/agent_capability_adapters.dart';
+import '../../test/support/fixed_tool_policy.dart';
+import 'support/chat_test_topology.dart';
 
 void main() {
   late String repository;

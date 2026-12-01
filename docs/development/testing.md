@@ -1153,7 +1153,8 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Prepared Git Task creation, Git/OpenAI startup, or shared host lifecycle | See [normal Git Task and startup checks](#focused-normal-git-task-and-startup-checks) for the three suites and their owners. |
 | Stock component failure and retained Session opening | [Normal product workbench interaction](#focused-normal-product-workbench-checks): missing/corrupt Chat components, failed tool startup with healthy siblings, and actual Task Browser selection with an independent editor, unavailable backend or zero panes. |
 | Prepared normal Chat composition, no live model | [Chat draft navigation](#focused-chat-draft-navigation-checks) belongs to `chat_strategy_frontend`. The [workbench interaction](#focused-normal-product-workbench-checks) checks stock registrations alongside unrelated contributions, hidden-Session shutdown, stock Chat/OpenAI replay and recovery, Agent instructions, exact Markdown input, and Chat/Command execution and output. |
-| Environment-authorized agent integration | [`test/development/agent/environment_read_agent_integration_test.dart`](../../app/test/development/agent/environment_read_agent_integration_test.dart) (remote context/tools, source reads/mutations, and commands in distinct Task worktrees with deterministic model fixtures) |
+| Generic model-provider adapter | [`agent_capability_adapters_test.dart`](../../app/test/development/agent/agent_capability_adapters_test.dart) stays in `adele_desktop`: provider-event mapping, cancellation and stream settlement with controlled channels. |
+| Chat, model providers and tools in one Run | `adele_plugin_interactions` owns the [deterministic agent suites and their test helpers](#focused-agent-interaction-checks), and the separately gated [full-stack live cases](#live-tests). |
 
 Application dependency-boundary checks belong to
 [`test/tools/app_plugin_boundary_test.dart`](../../test/tools/app_plugin_boundary_test.dart)
@@ -1163,6 +1164,38 @@ Flutter engine; they do not check every repository dependency edge. The same tar
 covers [stock installation publication](../../test/tools/stock_installation_publication_test.dart),
 [launcher routing](../../test/tools/desktop_launcher_routing_test.dart), and the
 [repository test driver](../../test/tools/adele_test.dart).
+
+### Focused agent interaction checks
+
+The three deterministic suites in [`plugin_interactions_test/agent/`](../../app/plugin_interactions_test/agent/)
+exercise real plugin backends without a live account:
+
+- [`environment_read_agent_integration_test.dart`](../../app/plugin_interactions_test/agent/environment_read_agent_integration_test.dart) uses deterministic model fixtures to search, read, mutate and validate source in isolated Git Task worktrees. Its prepared AGENTS.md and tool-registration case starts no model provider.
+- [`openai_provider_integration_test.dart`](../../app/plugin_interactions_test/agent/openai_provider_integration_test.dart) pairs stock OpenAI and Chat with a loopback Responses server: sequential approvals and continuation with Resource Inspector, then search/read against Git-backed source.
+- [`phase_iv_agent_integration_test.dart`](../../app/plugin_interactions_test/agent/phase_iv_agent_integration_test.dart) drives Chat with the scripted AOT model and the basic/alternate Resource Inspectors to check binding selection and tool outcomes.
+
+Under [`agent/support/`](../../app/plugin_interactions_test/agent/support/), the Chat
+topology, live harness and read-evidence helpers are fixtures, not test entrypoints.
+Two suites there run **ungated**: `source_read_evidence_test.dart` checks the test
+oracle against synthetic reads (range, path, revision and event order);
+`resource_inspector_tool_executable_test.dart` checks argument validation and refusal
+to dispatch to an unavailable endpoint. Neither runs a provider backend.
+
+After `dart tools/adele.dart bootstrap` at the root, run from `app/` with current
+generated contracts, `FLUTTER_ROOT` set to the pinned SDK for AOT compilation,
+and the [pinned Rust toolchain](toolchain.md#native-toml-documents) for app native hooks:
+
+```sh
+flutter test --no-pub --concurrency 1 plugin_interactions_test/agent/*_integration_test.dart
+flutter test --no-pub --concurrency 1 plugin_interactions_test/agent/support/
+flutter test --no-pub --concurrency 1 test/development/agent/agent_capability_adapters_test.dart
+```
+
+The agent interaction files, including enabled live cases, need no native CodeForge
+library, loader override or desktop bundle. The [whole interaction target](#application-level-test-ownership)
+is not editor-free. Source-worktree cases need Git on `PATH`. Deterministic and live
+command validation run `git diff --check` with direct argv over foreground pipes on
+Linux x64, using executable `/usr/bin/setsid` or `/bin/setsid`, not a shell or Git PTY helper.
 
 ### Focused Session Evaluator checks
 
@@ -2671,17 +2704,21 @@ usage. Run them deliberately, not as routine validation. Each gate below must be
 exactly `1`. Credentials alone do not enable a test; an enabled test with missing
 required credentials fails rather than silently skipping.
 
-Normal CI discovers but skips these network cases because it supplies neither
-gates nor credentials. Keep gates unset for normal local validation too:
-`--ci` does not scrub inherited environment variables or disable live calls.
+`adele_plugin_interactions` discovers the full-stack cases under `agent/live/`.
+They run stock Chat and the real provider against source in a Git Task worktree;
+the table names the tools each case exercises, not every tool the harness installs.
+Normal CI skips the live cases and their AOT setup because it supplies no gates.
+The maintained interaction target **will run** a selected live case if the caller
+sets its gate. Keep gates unset for routine runs: `--ci` does not scrub inherited
+environment variables or disable live calls.
 
-| App case | Enable variable | Provider / purpose |
+| Full-stack case | Enable variable | Provider / purpose |
 | --- | --- | --- |
-| [`openai_source_coding_live_test.dart`](../../app/test/development/agent/openai_source_coding_live_test.dart) | `ADELE_OPENAI_SOURCE_CODING_LIVE_TEST` | API key; search/read and continuation. |
-| [`openai_source_mutation_live_test.dart`](../../app/test/development/agent/openai_source_mutation_live_test.dart) | `ADELE_OPENAI_SOURCE_MUTATION_LIVE_TEST` | API key; read/patch and continuation. |
-| API-key case in [`openai_source_validation_live_test.dart`](../../app/test/development/agent/openai_source_validation_live_test.dart) | `ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST` | API key; read/patch/direct-argv validation. |
-| [`chatgpt_source_coding_live_test.dart`](../../app/test/development/agent/chatgpt_source_coding_live_test.dart) | `ADELE_OPENAI_CHATGPT_LIVE_TEST` | ChatGPT; search/read and continuation. |
-| ChatGPT case in [`openai_source_validation_live_test.dart`](../../app/test/development/agent/openai_source_validation_live_test.dart) | `ADELE_OPENAI_CHATGPT_SOURCE_VALIDATION_LIVE_TEST` | ChatGPT; read/patch/direct-argv validation. |
+| [`openai_source_coding_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_coding_live_test.dart) | `ADELE_OPENAI_SOURCE_CODING_LIVE_TEST` | API key; search/read and continuation. |
+| [`openai_source_mutation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_mutation_live_test.dart) | `ADELE_OPENAI_SOURCE_MUTATION_LIVE_TEST` | API key; read/patch and continuation. |
+| API-key case in [`openai_source_validation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST` | API key; read/patch/direct-argv validation. |
+| [`chatgpt_source_coding_live_test.dart`](../../app/plugin_interactions_test/agent/live/chatgpt_source_coding_live_test.dart) | `ADELE_OPENAI_CHATGPT_LIVE_TEST` | ChatGPT; search/read and continuation. |
+| ChatGPT case in [`openai_source_validation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_CHATGPT_SOURCE_VALIDATION_LIVE_TEST` | ChatGPT; read/patch/direct-argv validation. |
 
 The app API-key cases require nonblank `OPENAI_API_KEY` and
 `ADELE_OPENAI_TEST_MODEL`. They explicitly use the public Responses endpoint,
@@ -2692,12 +2729,17 @@ overriding inherited `ADELE_OPENAI_ENDPOINT`. App ChatGPT cases require
 [OpenAI backend](../../plugins/openai/packages/backend/README.md) and its
 [startup configuration](../../plugins/openai/packages/backend/bin/openai_model_provider_backend.dart).
 
-The command-validation cases require Linux x64 process support and executable
-`/usr/bin/setsid` or `/bin/setsid`; their gates do not automatically skip unsupported
-platforms.
+With the [agent prerequisites](#focused-agent-interaction-checks), select one file
+from `app/`. For example, with API-key credentials configured and other gates unset:
 
-Provider-only live smokes belong to the
-[OpenAI backend](../../plugins/openai/packages/backend/README.md#validation-scope):
+```sh
+ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST=1 flutter test --no-pub --concurrency 1 plugin_interactions_test/agent/live/openai_source_validation_live_test.dart
+```
+
+The validation gates do not skip unsupported platforms.
+
+Provider-only live smokes belong to
+[`openai_model_provider_backend`](../../plugins/openai/packages/backend/README.md#validation-scope):
 `ADELE_OPENAI_LIVE_TEST=1` enables its API-key smoke, while
 `ADELE_OPENAI_CHATGPT_LIVE_TEST=1` enables its ChatGPT continuation case. The latter
 gate is shared with app source coding: running both suites with it set enables

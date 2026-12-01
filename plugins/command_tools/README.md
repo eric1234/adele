@@ -503,9 +503,10 @@ not backend shutdown. The [focused proof commands](../../docs/development/testin
 cover real shared-host AOT capture and a compiled test-only consumer mounted through
 `PreparedFrontend`, separately from production presentation work.
 
-A paid opt-in OpenAI API-key application smoke proves that a real model can use
-the direct `program` plus `arguments` interface for `git diff --check`, consume
-the terminal model result, and continue after an existing-file source mutation.
+The [full-stack validation cases](../../docs/development/testing.md#live-tests) have
+separate OpenAI API-key and ChatGPT gates. Both check that after a source patch
+the model calls `git diff --check` with direct `program` and `arguments`, receives
+the command result, and continues without an interactive terminal.
 
 Command-specific shell classification, background processes, stdin, signals, environment
 overrides, and network policy remain outside this plugin.
