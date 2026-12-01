@@ -137,5 +137,9 @@ remain deferred. Collections may remain empty; no records are provisioned,
 reserved, or recreated after deletion. Agents currently have no provider, model,
 reasoning, or `defaultModelPresetId` fields.
 
-For the package, stock publication, Settings and compiled-backend checks see
+The [hosted catalog and selection suites](packages/frontend/test/desktop/)
+exercise the Agent backend's live record reads, Project-backed selections and
+Run instruction capture. The frontend package supplies the Flutter host; the
+same target also tests the compiled selector. For focused commands and the
+separate contract, backend and Settings checks, see
 [testing and validation](../../docs/development/testing.md#configuration-foundation-checks).
