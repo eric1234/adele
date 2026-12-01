@@ -9,8 +9,8 @@ import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'source_coding_live_test_support.dart';
-import 'source_read_evidence_test_support.dart';
+import '../support/source_coding_live_test_support.dart';
+import '../support/source_read_evidence_test_support.dart';
 
 const String _originalFragment = '"default": 40';
 const String _replacementFragment = '"default": 41';

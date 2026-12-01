@@ -962,6 +962,18 @@ exit "$CLIPPY_EXIT"
 
   group('test file partitions', () {
     const interactionRoot = 'plugin_interactions_test';
+    const agentRoot = '$interactionRoot/agent';
+    const agentInteractions = [
+      '$agentRoot/environment_read_agent_integration_test.dart',
+      '$agentRoot/live/chatgpt_source_coding_live_test.dart',
+      '$agentRoot/live/openai_source_coding_live_test.dart',
+      '$agentRoot/live/openai_source_mutation_live_test.dart',
+      '$agentRoot/live/openai_source_validation_live_test.dart',
+      '$agentRoot/openai_provider_integration_test.dart',
+      '$agentRoot/phase_iv_agent_integration_test.dart',
+      '$agentRoot/support/resource_inspector_tool_executable_test.dart',
+      '$agentRoot/support/source_read_evidence_test.dart',
+    ];
     const review = 'prepared_diff_git_integration_test.dart';
     const capture = 'command_output_capture_integration_test.dart';
     const reviewPath = '$interactionRoot/review/$review';
@@ -1110,6 +1122,7 @@ exit "$CLIPPY_EXIT"
     test('only an explicit, audited selection can waive a native editor', () {
       final target = lookupTestTarget('adele_plugin_interactions');
       const exempt = [
+        ...agentInteractions,
         browserPath,
         selectorsPath,
         evidencePath,
@@ -1123,6 +1136,11 @@ exit "$CLIPPY_EXIT"
       expect(target.requiresNativeCodeEditor(exempt), isFalse);
       expect(target.requiresNativeCodeEditor(null), isTrue);
       expect(target.requiresNativeCodeEditor([]), isTrue);
+      expect(target.requiresNativeCodeEditor([agentRoot]), isTrue);
+      expect(
+        target.requiresNativeCodeEditor(['$agentRoot/new_test.dart']),
+        isTrue,
+      );
       for (final nativeSuite in [reviewPath, workbenchPath]) {
         expect(target.requiresNativeCodeEditor([nativeSuite]), isTrue);
         expect(
@@ -1374,6 +1392,23 @@ exit "$CLIPPY_EXIT"
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
+      const adapters =
+          'test/development/agent/agent_capability_adapters_test.dart';
+      final developmentAgentNames = {
+        for (final path in [...agentInteractions, adapters])
+          path.split('/').last,
+      };
+      for (final (files, expected) in [
+        (core, [adapters]),
+        (plugin, agentInteractions),
+      ]) {
+        expect(
+          files.where(
+            (path) => developmentAgentNames.contains(path.split('/').last),
+          ),
+          unorderedEquals(expected),
+        );
+      }
       final evaluatorFrontend = lookupTestTarget('session_evaluator_frontend');
       expect(evaluatorFrontend.argumentsFor(ci: true), ['test']);
       for (final (files, expected) in [

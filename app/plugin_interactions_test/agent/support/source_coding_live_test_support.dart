@@ -20,8 +20,8 @@ import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../../../tools/backend_artifacts.dart';
-import '../../support/fixed_tool_policy.dart';
-import '../../support/git_worktree_fixture.dart';
+import '../../../test/support/fixed_tool_policy.dart';
+import '../../../test/support/git_worktree_fixture.dart';
 
 const String sourceCodingStrategyPath =
     'plugins/chat_strategy/settings.schema.json';

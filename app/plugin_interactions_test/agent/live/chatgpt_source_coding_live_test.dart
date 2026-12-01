@@ -5,7 +5,7 @@ import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'source_coding_live_test_support.dart';
+import '../support/source_coding_live_test_support.dart';
 
 void main() {
   final bool enabled =

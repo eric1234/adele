@@ -2415,9 +2415,11 @@ and dependency-boundary checks. Local starting points include
 
 ### Live tests
 
-Opt-in app/provider cases, gates, costs, and known blockers are documented in
-[live testing guidance](../docs/development/testing.md#live-tests). Provider-only
-validation belongs to the [OpenAI backend](../plugins/openai/packages/backend/README.md).
+For agent Runs without a live account, use the [deterministic interaction checks](../docs/development/testing.md#focused-agent-interaction-checks).
+The [full-stack live cases](plugin_interactions_test/agent/live/) belong to
+`adele_plugin_interactions`, not `adele_desktop`. See the [live test table](../docs/development/testing.md#live-tests)
+for gates and prerequisites, including the gate shared with the provider-only
+[OpenAI backend suite](../plugins/openai/packages/backend/README.md#validation-scope).
 
 ## Current limits
 
