@@ -792,13 +792,9 @@ The [durable Chat suite](#focused-durable-chat-checks) checks Chat history after
 Project reopen with an unavailable Agent backend. Declaration-only installations
 still need no executable host, as tested by `test/core/application_plugin_bootstrap_test.dart`.
 
-For the generic lifetime boundary, use the `adele_orchestration` target's
-`inference_context_test.dart` (native material capture and composition) and
-`remote_inference_context_test.dart` (wire contract). From `app/`, run
-`flutter test --no-pub test/core/remote_inference_context_integration_test.dart`
-for compiled AOT capture, retirement during a pending request, and fresh
-per-inference `AGENTS.md` reads. `test/core/orchestration_host_test.dart` checks
-Run preparation and release independently of stock Agent behavior.
+For generic Run capture and per-inference reads, see the [inference-context
+checks](#focused-inference-context-checks). `app/test/core/orchestration_host_test.dart`
+checks Run preparation and release independently of stock Agent behavior.
 
 `app/test/record_settings_dialog_test.dart` covers generic collection navigation,
 details, display-title fallback, shared create/edit multi-type forms, direct required
@@ -1948,6 +1944,42 @@ and unmount/remount, are known to fail with `b`, while undo restores `ab`. Keep 
 correct `xb` assertions: these failures are deferred evidence, not accepted
 behavior or a normal acceptance gate. No composition repair or cancel-on-blur
 policy is implied. See the [retained findings](../experiments/codeforge-correctness.md).
+
+### Focused inference-context checks
+
+| Owner | Choose it to check |
+| --- | --- |
+| `adele_orchestration` | Material capture and composition (`inference_context_test.dart`) or the generated wire contract (`remote_inference_context_test.dart`), without starting a backend. |
+| `agents_md_plugin` | Root file interpretation and the in-process source. These checks do not exercise remote activation. |
+| [`agents_md_backend`](../../plugins/agents_md/packages/backend/test/remote_agents_md_integration_test.dart) | The actual AOT backend advertises a required source without acquiring read authority. On each snapshot it reads root `AGENTS.md` through generated reverse transport. The checks distinguish exact text and opaque revision from the separate user-precedence instruction, fresh reads from immutable earlier snapshots, and successful empty output (`not_found` or blank) from required failure (`permission_denied`). |
+| [`adele_desktop`](../../app/test/core/remote_inference_context_integration_test.dart) | Run-scoped versus per-inference capture, required/optional failure attribution, Session and token isolation, and retirement during and after reads. Stock AGENTS.md makes fresh reads, stale bindings and same-ID replacement observable. The independent Run-bound probe is not Agent Configuration; the pair tests the host, not a stock plugin interaction. |
+
+For actual plugin cooperation, `adele_plugin_interactions` exercises a stock Chat
+Run that receives AGENTS.md from the authorized Git Task worktree and uses Search
+and Filesystem tools with a deterministic model ([agent checks](#focused-agent-interaction-checks)).
+The [normal workbench](#focused-normal-product-workbench-checks) checks that a
+Chat continuation sent to OpenAI retains the selected Agent's captured instructions
+but picks up edits to the worktree's AGENTS.md.
+
+On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#temporary-integrated-pin)
+and put its `bin/` on `PATH`. The backend target uses ordinary `dart test` with
+the production desktop adapter as a development dependency, not the Flutter
+engine. Both it and the desktop suite need Rust 1.93.0 for the [native TOML](toolchain.md#native-toml-documents)
+and [credential-store](toolchain.md#native-credential-storage) build hooks.
+The backend suite compiles only the shared host and stock AGENTS.md backend;
+the desktop suite compiles those and the probe independently. Neither focused
+file needs a native CodeForge library or loader, EVC, desktop bundle, Git
+worktree, PTY helper, live keyring or model credentials.
+
+```sh
+# From the repository root; choose the checks for the boundary being changed.
+dart tools/adele.dart bootstrap
+dart tools/adele.dart test --target agents_md_plugin
+dart tools/adele.dart test --target agents_md_backend
+(cd plugins/agents_md/packages/backend && dart test test/remote_agents_md_integration_test.dart)
+(cd app && flutter test --no-pub test/core/remote_inference_context_integration_test.dart)
+(cd packages/orchestration && dart test test/inference_context_test.dart test/remote_inference_context_test.dart)
+```
 
 ### Focused remote model-tool checks
 

@@ -302,6 +302,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     path: 'plugins/agents_md/packages/backend',
     executable: 'dart',
     arguments: <String>['test'],
+    // The desktop adapter used by the integration test brings the TOML hook.
+    nativeToml: true,
   ),
   TestTarget(
     name: 'agent_configuration_contract',

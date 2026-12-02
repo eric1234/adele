@@ -2232,6 +2232,14 @@ guarantees from remote-adapter coverage. The
 [authority/host tests](../docs/development/testing.md#application-validation-map)
 capture the current boundaries; this map does not redefine them.
 
+The [remote inference-context suite](test/core/remote_inference_context_integration_test.dart)
+uses stock AGENTS.md and a separate Run-bound probe to test host capture lifetimes,
+Session-scoped read authority and retirement. The probe is not Agent Configuration.
+The stock source's own advertisement, root-file material and failure behavior
+are tested in `agents_md_backend` through the same production adapter. See
+[focused inference-context checks](../docs/development/testing.md#focused-inference-context-checks)
+for both commands and the separate multi-plugin Run scenarios.
+
 Public semantics belong to [orchestration](../packages/orchestration/README.md),
 [execution architecture](../docs/architecture/execution-model.md), and
 [contracts/authority](../docs/architecture/contracts-and-capabilities.md).

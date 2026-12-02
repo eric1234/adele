@@ -11,10 +11,12 @@ import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_orchestration/remote_inference_context.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
-import 'package:adele_product/adele_product.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+
+import '../support/backend_test_sdk.dart';
+import '../support/remote_inference_context_fixture.dart';
 
 const _agentsId = 'dev.adele.plugin.agents-md';
 const _agentsSource = 'dev.adele.plugin.agents-md.instructions';
@@ -33,12 +35,8 @@ void main() {
     final repository = Directory.current.parent;
     artifacts = await Directory.systemTemp.createTemp('adele-remote-context-');
     addTearDown(() => artifacts.delete(recursive: true));
-    final dart = _dartExecutable();
-    aotRuntime = File.fromUri(
-      File(dart).parent.uri.resolve(
-        Platform.isWindows ? 'dartaotruntime.exe' : 'dartaotruntime',
-      ),
-    ).path;
+    final sdk = backendTestSdk();
+    aotRuntime = sdk.aotRuntime;
     hostArtifact = File.fromUri(artifacts.uri.resolve('host.aot'));
     agentsArtifact = File.fromUri(artifacts.uri.resolve('agents.aot'));
     probeArtifact = File.fromUri(artifacts.uri.resolve('probe.aot'));
@@ -58,7 +56,7 @@ void main() {
       ),
     ]) {
       await compileAotSnapshot(
-        dartExecutable: dart,
+        dartExecutable: sdk.dart,
         workingDirectory: repository,
         entrypoint: target.entrypoint,
         artifact: target.artifact,
@@ -70,8 +68,8 @@ void main() {
   late PluginBackendHost host;
   late CapabilityRegistry capabilities;
   late ExtensionRegistry extensions;
-  late _Files files;
-  late _Context context;
+  late InferenceTestFiles files;
+  late InferenceTestContext context;
   late StrategyInferenceMaterial strategy;
 
   setUp(() async {
@@ -82,17 +80,9 @@ void main() {
     addTearDown(host.close);
     capabilities = CapabilityRegistry();
     extensions = ExtensionRegistry();
-    files = _Files();
-    context = _Context(files);
-    strategy = StrategyInferenceMaterial(
-      instructions: 'Exact strategy instructions.\n',
-      input: [
-        SemanticMessageInput(
-          role: SemanticMessageRole.user,
-          content: 'An explicit user request.',
-        ),
-      ],
-    );
+    files = InferenceTestFiles();
+    context = InferenceTestContext(files);
+    strategy = inferenceTestStrategy();
   });
 
   Future<PluginBackendActivation> start(
@@ -193,7 +183,7 @@ void main() {
     ]);
     expect(await _control(probe, 'boundRequests'), [ids]);
 
-    context = _Context(files, runId: RunId('later-run'));
+    context = InferenceTestContext(files, runId: RunId('later-run'));
     final next = await compose(await capture());
     expect(next.sourceResults.last.materials.single.text, 'second guidance');
     expect(
@@ -213,7 +203,10 @@ void main() {
         'failCapture': true,
       })).connection;
       if (mode == 'required') {
-        await expectLater(capture(), throwsA(_requiredFailure(_probeSource)));
+        await expectLater(
+          capture(),
+          throwsA(requiredRemoteSourceFailure(_probeSource)),
+        );
       } else {
         final runCapture = await capture();
         for (var i = 0; i < 2; i++) {
@@ -221,7 +214,7 @@ void main() {
           expect(result.status, InferenceContextSourceStatus.omitted);
           expect(result.failureMode, InferenceContextFailureMode.optional);
           expect(result.materials, isEmpty);
-          expect(result.failure, _requiredFailure(_probeSource));
+          expect(result.failure, requiredRemoteSourceFailure(_probeSource));
         }
       }
       expect(await _control(probe, 'boundRequests'), hasLength(1));
@@ -283,7 +276,7 @@ void main() {
       );
       expect(await _control(replacement, 'boundRequests'), isEmpty);
 
-      context = _Context(files, runId: RunId('replacement-run'));
+      context = InferenceTestContext(files, runId: RunId('replacement-run'));
       final fresh = await compose(await capture());
       expect(
         fresh.sourceResults.single.materials.single.text,
@@ -294,104 +287,6 @@ void main() {
       ]);
     },
   );
-
-  test('real AGENTS advertisement composes exact text, semantics and revision; '
-      'new snapshots reread only the captured read facet', () async {
-    final activation = await start(agentsArtifact, _agentsId);
-    final connection = activation.connection;
-    expect(connection.pluginId, _agentsId);
-    expect(connection.capabilityExposures, isEmpty);
-    expect(connection.extensionExposures.single.toMap(), {
-      'extensionPointId': inferenceContextSources.value,
-      'extensionId': _agentsSource,
-      'serviceId': remoteInferenceContextSourceServiceId,
-      'configurationContext': 'default',
-      'metadata': {'failureMode': 'required'},
-    });
-    expect(context.requested, isEmpty);
-    expect(
-      files.paths,
-      isEmpty,
-      reason: 'Activation grants no read authority.',
-    );
-
-    files.text = ' \r\n# Root guidance\r\n  Preserve these exact bytes.\n';
-    final first = await compose();
-    final result = first.sourceResults.single;
-    expect(result.sourceId.value, _agentsSource);
-    expect(result.failureMode, InferenceContextFailureMode.required);
-    expect(result.status, InferenceContextSourceStatus.contributed);
-    expect(result.failure, isNull);
-    expect(result.materials.map((item) => item.key), [
-      'semantics',
-      'AGENTS.md',
-    ]);
-    expect(result.materials.first.text, contains('Session Environment root'));
-    expect(
-      result.materials.first.text,
-      contains(
-        'Explicit user instructions and direct user requests take precedence',
-      ),
-    );
-    expect(result.materials.first.revision, isNull);
-    expect(result.materials.last.text, files.text);
-    expect(result.materials.last.revision, files.revision);
-    expect(first.input.single, same(strategy.input.single));
-    expect(
-      renderInferenceInstructions(first),
-      '${strategy.instructions}\n\n${result.materials.first.text}\n\n${files.text}',
-    );
-    expect(renderInferenceInstructions(first), isNot(contains(files.revision)));
-    expect(files.paths, ['AGENTS.md']);
-    expect(files.validations, 3);
-    expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-
-    final originalText = files.text;
-    files.text = 'Changed root guidance.\n';
-    files.revision = 'opaque-revision-2';
-    final second = await compose();
-    expect(second.sourceResults.single.materials.last.text, files.text);
-    expect(second.sourceResults.single.materials.last.revision, files.revision);
-    expect(first.sourceResults.single.materials.last.text, originalText);
-    expect(
-      first.sourceResults.single.materials.last.revision,
-      'opaque-revision-1',
-    );
-    expect(files.paths, ['AGENTS.md', 'AGENTS.md']);
-    expect(context.requested, [
-      AuthorizedEnvironmentFileReadFacet,
-      AuthorizedEnvironmentFileReadFacet,
-    ]);
-    expect(
-      () => first.sourceResults.single.materials.clear(),
-      throwsUnsupportedError,
-    );
-    await activation.close();
-    expect(first.sourceResults.single.materials.last.text, originalText);
-  });
-
-  for (final text in <String?>[null, '', ' \t\r\n']) {
-    test(
-      'real AGENTS ${text == null ? 'not_found' : 'blank ${jsonEncode(text)}'} '
-      'is successful empty output over generated reverse transport',
-      () async {
-        await start(agentsArtifact, _agentsId);
-        files.text = text;
-        final snapshot = await compose();
-        expect(
-          snapshot.sourceResults.single.status,
-          InferenceContextSourceStatus.empty,
-        );
-        expect(snapshot.sourceResults.single.failure, isNull);
-        expect(snapshot.sourceResults.single.materials, isEmpty);
-        expect(renderInferenceInstructions(snapshot), strategy.instructions);
-        expect(snapshot.input.single, same(strategy.input.single));
-        expect(files.paths, ['AGENTS.md']);
-        expect(files.validations, 3);
-        expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-      },
-    );
-  }
 
   for (final invalid in [
     (
@@ -476,7 +371,7 @@ void main() {
     expect(result.failureMode, InferenceContextFailureMode.optional);
     expect(result.status, InferenceContextSourceStatus.omitted);
     expect(result.materials, isEmpty);
-    expect(result.failure, _requiredFailure(_probeSource));
+    expect(result.failure, requiredRemoteSourceFailure(_probeSource));
     expect(
       (result.failure!.cause as PluginRemoteFailure).code,
       'internal_error',
@@ -499,31 +394,21 @@ void main() {
   });
 
   test(
-    'non-absence Environment failure aborts the required real AGENTS source',
-    () async {
-      await start(agentsArtifact, _agentsId);
-      files.failure = const EnvironmentFailure(
-        code: 'permission_denied',
-        message: 'The authorized provider refused this read.',
-        details: {'relativePath': 'AGENTS.md', 'evidence': 'provider-failure'},
-      );
-      await expectLater(compose(), throwsA(_requiredFailure(_agentsSource)));
-      expect(files.paths, ['AGENTS.md']);
-      expect(files.validations, 2);
-      expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-    },
-  );
-
-  test(
     'wrong-Session facet and unavailable host service fail before file access',
     () async {
       await start(agentsArtifact, _agentsId);
       files.sessionId = SessionId('another-session');
-      await expectLater(compose(), throwsA(_requiredFailure(_agentsSource)));
+      await expectLater(
+        compose(),
+        throwsA(requiredRemoteSourceFailure(_agentsSource)),
+      );
       expect(files.paths, isEmpty);
       expect(files.validations, 0);
       context.available = false;
-      await expectLater(compose(), throwsA(_requiredFailure(_agentsSource)));
+      await expectLater(
+        compose(),
+        throwsA(requiredRemoteSourceFailure(_agentsSource)),
+      );
       expect(files.paths, isEmpty);
       expect(context.requested, [
         AuthorizedEnvironmentFileReadFacet,
@@ -541,7 +426,7 @@ void main() {
       if (absent) files.text = null;
       final failed = expectLater(
         compose(),
-        throwsA(_requiredFailure(_agentsSource)),
+        throwsA(requiredRemoteSourceFailure(_agentsSource)),
       );
       await files.entered.future.timeout(_bound);
       expect(files.validations, 1);
@@ -573,7 +458,7 @@ void main() {
       await context.acquisitionEntered.future.timeout(_bound);
       // Acquisition already captured the original facet. No subsequent operation
       // may replace it even if a fresh host lookup would return another facet.
-      final replacement = _Files();
+      final replacement = InferenceTestFiles();
       context.files = replacement;
       release.complete();
       final materials = (await snapshot).sourceResults.single.materials;
@@ -827,7 +712,7 @@ void main() {
     addTearDown(files.unblock);
     final failed = expectLater(
       compose(),
-      throwsA(_requiredFailure(_probeSource)),
+      throwsA(requiredRemoteSourceFailure(_probeSource)),
     );
     await files.entered.future.timeout(_bound);
     final token = await _control(probe.connection, 'savedContext') as String;
@@ -865,7 +750,7 @@ void main() {
       _probeId,
       sourceId: _probeSource,
     );
-    final freshFiles = _Files()..text = 'Replacement authority.';
+    final freshFiles = InferenceTestFiles()..text = 'Replacement authority.';
     context.files = freshFiles;
     final fresh = await compose();
     expect(fresh.sourceResults, hasLength(2));
@@ -1015,10 +900,6 @@ void main() {
   );
 }
 
-Matcher _requiredFailure(String sourceId) => isA<InferenceContextSourceFailed>()
-    .having((error) => error.sourceId.value, 'sourceId', sourceId)
-    .having((error) => error.cause, 'cause', isA<PluginRemoteFailure>());
-
 Future<Object?> _control(
   PluginBackendConnection connection,
   String method, [
@@ -1048,114 +929,9 @@ void _expectDenied(Object? response, String code) {
   expect(envelope.containsKey('payload'), isFalse);
 }
 
-final class _Context implements InferenceContextSourceContext {
-  _Context(this.files, {RunId? runId})
-    : runId = runId ?? RunId('authoritative-run');
-
-  _Files files;
-  bool available = true;
-  final requested = <Type>[];
-  final acquisitionEntered = Completer<void>();
-  Completer<void>? releaseAcquisition;
-  @override
-  final session = Session(
-    id: SessionId('authoritative-session'),
-    taskId: TaskId('authoritative-task'),
-    strategyId: OrchestrationStrategyId('dev.adele.test.strategy'),
-  );
-  @override
-  final RunId runId;
-
-  @override
-  Future<T> requireHostService<T extends Object>() async {
-    requested.add(T);
-    if (available && T == AuthorizedEnvironmentFileReadFacet) {
-      final captured = files;
-      if (!acquisitionEntered.isCompleted) acquisitionEntered.complete();
-      await releaseAcquisition?.future;
-      return captured as T;
-    }
-    throw StateError('No authority granted for $T.');
-  }
-}
-
-final class _Files implements AuthorizedEnvironmentFileReadFacet {
-  String? text = 'Root guidance.\n';
-  String revision = 'opaque-revision-1';
-  Object? failure;
-  bool stale = false;
-  int validations = 0;
-  final paths = <String>[];
-  final directoryPaths = <String>[];
-  final entered = Completer<void>();
-  final settled = Completer<void>();
-  Completer<void>? release;
-
-  @override
-  SessionId sessionId = SessionId('authoritative-session');
-  @override
-  final environmentId = EnvironmentId('authoritative-environment');
-
-  @override
-  void validateBinding() {
-    validations++;
-    if (stale) {
-      throw const AuthorizedEnvironmentBindingStale('Provider retired.');
-    }
-  }
-
-  @override
-  Future<EnvironmentTextFile> readFile(String relativePath) async {
-    paths.add(relativePath);
-    if (!entered.isCompleted) entered.complete();
-    try {
-      await release?.future;
-      if (failure case final Object error) throw error;
-      if (text == null) {
-        throw EnvironmentFailure(
-          code: 'not_found',
-          message: 'No file in the authorized Environment.',
-          details: {'relativePath': relativePath},
-        );
-      }
-      return EnvironmentTextFile(
-        relativePath: relativePath,
-        text: text!,
-        sizeBytes: utf8.encode(text!).length,
-        revision: revision,
-      );
-    } finally {
-      if (!settled.isCompleted) settled.complete();
-    }
-  }
-
-  void unblock() {
-    final barrier = release;
-    if (barrier != null && !barrier.isCompleted) barrier.complete();
-  }
-
-  @override
-  Future<EnvironmentDirectoryListing> readDirectory(String relativePath) async {
-    directoryPaths.add(relativePath);
-    if (!entered.isCompleted) entered.complete();
-    await release?.future;
-    if (failure case final Object error) throw error;
-    return EnvironmentDirectoryListing(
-      relativePath: relativePath,
-      entries: [
-        EnvironmentDirectoryEntry(
-          name: 'main.dart',
-          relativePath: '$relativePath/main.dart',
-          kind: EnvironmentDirectoryEntryKind.file,
-        ),
-      ],
-    );
-  }
-}
-
 final class _ReadService implements AuthorizedEnvironmentReadService {
   const _ReadService(this.files);
-  final _Files files;
+  final InferenceTestFiles files;
 
   @override
   Future<AuthorizedEnvironmentIdentity> authority() async =>
@@ -1171,23 +947,4 @@ final class _ReadService implements AuthorizedEnvironmentReadService {
   @override
   Future<EnvironmentTextFile> readFile(String relativePath) =>
       files.readFile(relativePath);
-}
-
-String _dartExecutable() {
-  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null) {
-    final executable = File.fromUri(
-      Directory(flutterRoot).uri.resolve(
-        'bin/cache/dart-sdk/bin/${Platform.isWindows ? 'dart.exe' : 'dart'}',
-      ),
-    );
-    if (executable.existsSync()) return executable.path;
-  }
-  final executable = File(Platform.resolvedExecutable);
-  if (executable.parent.path.endsWith(
-    '${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin',
-  )) {
-    return executable.path;
-  }
-  throw StateError('Unable to locate the Dart SDK executable for AOT tests.');
 }

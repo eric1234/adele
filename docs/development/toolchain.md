@@ -239,8 +239,12 @@ Loading never substitutes a Dart parser. CI's `nativeToml` target metadata selec
 the compiler prerequisite independently of `nativeCodeEditor`. The desktop now
 consumes the Settings host for shared frontend/backend startup values, so its tests
 and plugin test targets with a development dependency on the desktop require native
-TOML as well, even under `dart test`. This does not add Rust to standalone
-semantic Settings or prepared-catalog parsing.
+TOML as well, even under `dart test`. For example, the `agents_md_backend`
+tests use the desktop adapter with the pinned SDK's bundled Dart. That test
+dependency also brings the [credential-store hook](#native-credential-storage),
+which uses the same Rust pin; it does not require a Flutter test engine or
+native CodeForge build. Neither hook is a production dependency of the AGENTS.md
+backend. Standalone semantic Settings and prepared-catalog parsing need no Rust.
 
 The host-only [`adele_configuration_store`](../../packages/configuration_store/README.md)
 uses that same transitive hook and compiler requirement, not another native build.
