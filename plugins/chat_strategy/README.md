@@ -236,8 +236,10 @@ journaling, proposal resolution, policy, approval authorization, and tool
 execution. Chat consumes semantic results only and validates the binding before
 appending final assistant output and completing. Production contract/backend
 packages have no kernel, concrete provider, Flutter, or internal runtime dependency.
-The original state and sequencing tests are migrated, not duplicated, under
-`packages/backend/test`. Standalone entrypoint tests also exercise generated
+The [hosted sequencing checks](../../docs/development/testing.md#focused-hosted-chat-sequencing-checks)
+in `chat_strategy_backend` exercise Chat's model continuations and ordered batches
+against the real desktop Run host with a scripted model. They require neither
+an installed backend nor the Chat frontend. Standalone entrypoint tests exercise generated
 forward/reverse transport, advertisements, canonical IDs, configuration, active
 mutation guards, approvals, terminal/error cleanup, and shutdown. Internal
 execution-evidence checks belong to the host adapter's tests.

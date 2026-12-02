@@ -363,6 +363,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     path: 'plugins/chat_strategy/packages/backend',
     executable: 'dart',
     arguments: <String>['test'],
+    // Hosted Chat tests use the desktop dev dependency and its native hooks.
+    nativeToml: true,
   ),
   TestTarget(
     name: 'chat_strategy_frontend',

@@ -1149,7 +1149,8 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Prepared Chat applicability/composer/history | [`chat_strategy_frontend/test/chat_frontend_eval_test.dart`](../../plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart) (initializer strategy match without service acquisition, local service failure, plugin-owned layout, draft saves/submission/retry, latest-save deactivation settlement, recoverable failure/pending-Send refusal, stale snapshot protection, historical activity placement, and preserving live handles during refresh) |
 | Contributed-pane services and departure settlement | [`test/session_presentation_lifecycle_bridge_test.dart`](../../app/test/session_presentation_lifecycle_bridge_test.dart), [`test/prepared_session_services_test.dart`](../../app/test/prepared_session_services_test.dart), [`test/prepared_main_content_host_test.dart`](../../app/test/prepared_main_content_host_test.dart) (exact service/affinity capture, per-pane hooks, async acceptance/failure/retry, no-hook behavior, retirement during settlement, and action revocation on unbind/reopen without closing execution) |
 | Session execution/approval | [`test/session_execution_test.dart`](../../app/test/session_execution_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (passive retained-owner lookup, independent Session advancement, shared IDs, exact approval isolation, semantic readiness, and all-owner shutdown) |
-| Tool authorization contributions | [Focused tool authorization checks](#focused-tool-authorization-checks): host composition and exact registrations in `adele_desktop`, stock decisions in `conservative_tool_policy_backend`, and Chat continuations in `adele_plugin_interactions`. Generated transport tests belong to `adele_orchestration`; effect projection tests belong to `adele_model_tool`. |
+| Tool authorization contributions | [Focused tool authorization checks](#focused-tool-authorization-checks): host composition and exact registrations in `adele_desktop`, stock decisions in `conservative_tool_policy_backend`, and Chat with stock Conservative Policy in `adele_plugin_interactions`. Generated transport tests belong to `adele_orchestration`; effect projection tests belong to `adele_model_tool`. |
+| Chat sequencing through the desktop host | [Hosted Chat sequencing checks](#focused-hosted-chat-sequencing-checks): `chat_strategy_backend` owns the model input Chat sends on continuation and how it drains a batch across tool outcomes and approvals. |
 | Orchestration/authority adapters | [`test/core/orchestration_host_test.dart`](../../app/test/core/orchestration_host_test.dart), [`test/core/orchestration_authority_test.dart`](../../app/test/core/orchestration_authority_test.dart), [`test/core/model_tool_host_test.dart`](../../app/test/core/model_tool_host_test.dart), [`test/core/remote_inference_context_integration_test.dart`](../../app/test/core/remote_inference_context_integration_test.dart) |
 | Activity/Inspection | [`test/core/run_activity_projection_test.dart`](../../app/test/core/run_activity_projection_test.dart), [`test/inspection_host_test.dart`](../../app/test/inspection_host_test.dart), [`test/inspection_stack_test.dart`](../../app/test/inspection_stack_test.dart), [`openai_frontend/test/openai_activity_frontend_eval_test.dart`](../../plugins/openai/packages/frontend/test/openai_activity_frontend_eval_test.dart) |
 | Scoped activity reacquisition | [`test/session_execution_activity_test.dart`](../../app/test/session_execution_activity_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (live/waiting/preparing and historical Session validation, fresh read-only opaque handles, permanent old-view revocation, unchanged activity/Inspection paths, and no execution authority) |
@@ -1349,7 +1350,7 @@ compiles the shared host, Local Directory and Diff AOTs; the interaction compile
 those independently plus Chat. Its scheduled case uses real Chat with a deterministic
 model and tool. The absent-state case reuses the durable Chat suite's host, Local
 Directory and Chat AOTs in a private catalog with neither Git nor Diff installed.
-Other cases in the [full Chat suite](#focused-durable-chat-checks) use Git worktrees.
+Other cases in the [durable Chat suite](#focused-durable-chat-checks) use Git worktrees.
 
 After bootstrap/current generation with the pinned `FLUTTER_ROOT` and Rust for
 the [native TOML](toolchain.md#native-toml-documents) and
@@ -2374,7 +2375,7 @@ dart tools/adele.dart test --target chat_strategy_frontend
 ```
 
 Bootstrap prepares both editor sources and generates current contract parts.
-Neither the focused file nor the Chat target needs a native CodeForge library or
+Neither the focused file nor `chat_strategy_frontend` needs a native CodeForge library or
 loader override, a Git PTY helper, a desktop bundle, or live credentials.
 
 ### Focused normal product workbench checks
@@ -2589,6 +2590,56 @@ flutter test --no-pub --concurrency 1 test/durable_task_git_comparison_test.dart
 For a complete owner, run `dart tools/adele.dart test --target NAME --ci` from
 the repository root with the target name from the table and no `--shard`.
 
+### Focused hosted Chat sequencing checks
+
+The unsharded `chat_strategy_backend` target discovers both suites with ordinary
+`dart test`. Each registers `ChatStrategyPlugin` in process and calls
+`createSessionOrchestrationRun` for a canonical Session. The model, tools and
+policy are controlled fixtures; the desktop lifecycle, `KernelOrchestrationHost`
+and Run journal are real.
+
+- [`hosted_chat_continuation_test.dart`](../../plugins/chat_strategy/packages/backend/test/hosted_chat_continuation_test.dart)
+  checks Chat's narration guidance and Session instructions, captured Run instructions
+  across approval, ordered replay, correlated tool outcomes and the invocation limit.
+  Retiring Chat during a model or tool call fails the Run without adding an assistant reply.
+- [`hosted_chat_batch_test.dart`](../../plugins/chat_strategy/packages/backend/test/hosted_chat_batch_test.dart)
+  checks that Chat drains proposals from the same turn in order, waits for each
+  outcome, and resumes the remaining batch after
+  approval or rejection before calling the model again. A failed tool can produce
+  an outcome for the next request; a batch in the final model slot executes no tools.
+- [`orchestration_host_test.dart`](../../app/test/core/orchestration_host_test.dart)
+  stays in `adele_desktop` for snapshot and approval authority, exact Session and strategy binding,
+  Run occupancy, checkpoints and historical evidence. Chat can drive a Run there
+  without owning those assertions.
+
+On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#native-editor-preparation)
+and put its `bin/` first on `PATH`. Bootstrap prepares both editor sources, resolves
+the workspace and generates the contract parts. The backend's development-only
+desktop dependency brings the [native TOML](toolchain.md#native-toml-documents)
+and [credential-store](toolchain.md#native-credential-storage) build hooks; CI
+selects Rust 1.93.0 via `nativeToml`. The two backend files need no Flutter test
+engine, desktop bundle, native CodeForge library or loader, AOT or EVC fixtures,
+Git worktree or PTY helper, live keyring or provider credentials.
+
+```sh
+# Repository root
+dart tools/adele.dart bootstrap
+dart tools/adele.dart test --target chat_strategy_backend
+# Or run only the affected suite from its package:
+(cd plugins/chat_strategy/packages/backend && dart test test/hosted_chat_continuation_test.dart)
+(cd plugins/chat_strategy/packages/backend && dart test test/hosted_chat_batch_test.dart)
+(cd app && flutter test --no-pub --concurrency 1 test/core/orchestration_host_test.dart)
+```
+
+For the Chat entrypoint's generated transport and terminal acknowledgements, use
+[`chat_remote_backend_test.dart`](../../plugins/chat_strategy/packages/backend/test/chat_remote_backend_test.dart).
+The [desktop remote orchestration suite](../../app/test/core/remote_orchestration_integration_test.dart)
+uses a separate AOT probe to check the host adapter, not Chat sequencing.
+For installed Chat across Project reopen or the stock Chat/OpenAI retry, use the
+[durable suites below](#focused-durable-chat-checks). Compiled Chat presentation
+and [draft navigation](#focused-chat-draft-navigation-checks) remain in
+`chat_strategy_frontend`.
+
 ### Focused durable Chat checks
 
 The [Chat-owned suite](../../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
@@ -2629,7 +2680,7 @@ dart tools/adele.dart bootstrap
   flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
 ```
 
-For the full Chat target run `dart tools/adele.dart test --target chat_strategy_frontend`;
+For the full Chat frontend target run `dart tools/adele.dart test --target chat_strategy_frontend`;
 it also runs the interpreted frontend tests at Flutter's default file concurrency.
 For [interaction shards](#maintained-test-targets), check all selected paths:
 Diff/Git and the normal product workbench both require CodeForge. To verify the

@@ -2130,7 +2130,7 @@ repeatedly accepting work against a failed cleanup future; sibling Sessions rema
 independent. Startup failures before a Run actually starts remain presentation
 failures, not invented durable terminal records.
 This does not restore live Runs/approvals or introduce a Profile system.
-The [hosted Chat suite](../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
+The [durable Chat suite](../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
 exercises Chat's persistence boundary without a live model. The host's own Run
 retention checks remain in [`durable_run_lifecycle_test.dart`](test/core/durable_run_lifecycle_test.dart).
 For replay across approvals, read-only interrupted activity after Project reopen,
@@ -2242,6 +2242,12 @@ do not universally postvalidate after awaiting a read. Do not infer those strong
 guarantees from remote-adapter coverage. The
 [authority/host tests](../docs/development/testing.md#application-validation-map)
 capture the current boundaries; this map does not redefine them.
+
+[`orchestration_host_test.dart`](test/core/orchestration_host_test.dart) stays in
+`adele_desktop` for host-owned authority, Run occupancy, checkpoints and evidence.
+For the order in which Chat sends model input or processes proposals across an
+approval, use the [hosted Chat sequencing checks](../docs/development/testing.md#focused-hosted-chat-sequencing-checks).
+They use the same desktop Run mediation in process but belong to `chat_strategy_backend`.
 
 The [remote inference-context suite](test/core/remote_inference_context_integration_test.dart)
 uses stock AGENTS.md and a separate Run-bound probe to test host capture lifetimes,
