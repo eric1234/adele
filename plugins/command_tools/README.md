@@ -711,12 +711,22 @@ Package-owned rich/compact Inspection coverage belongs to
 [`command_tools_inspection_frontend_eval_test.dart`](packages/frontend/test/command_tools_inspection_frontend_eval_test.dart):
 direct argv boundaries, safe metadata, factual lifecycle/process outcomes, live
 identity, independent subscriptions/retirement, and no duplicate plaintext output.
-Generated-client output presentation behavior remains in
+Generated-client output presentation behavior is covered by
 [`command_output_frontend_eval_test.dart`](packages/frontend/test/command_output_frontend_eval_test.dart).
-Both reuse the app compiler/host through development-only dependencies and run
-once through the ordinary frontend target, from the repository root:
+The [hosted reader suite](packages/frontend/test/desktop/prepared_command_output_host_test.dart)
+mounts the compiled Command EVC in the ordinary Workbench Console. A separate
+[Dart fixture process](../../app/test/fixtures/command_output_host.dart) handles
+generated watch and page requests. Gating reads makes it possible to check warm
+parser and cursor identity, same-turn native scroll/selection checkpoints, stale
+controls, sibling failure and cold restoration after eviction. The native
+read-only projection runs without the Terminal plugin or a stock Command backend.
+
+After bootstrap, run just the hosted file or the complete frontend target from
+the repository root:
 
 ```sh
+(cd plugins/command_tools/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/prepared_command_output_host_test.dart)
 dart tools/adele.dart test --target command_tools_frontend
 ```
 
@@ -725,6 +735,10 @@ in `adele_desktop` keeps the real Command presenter available but shows the
 unexecuted `run_command` as a proposal, not a Command result. Tests that render
 Command alongside Filesystem belong to the [Inspection interaction suite](../../app/plugin_interactions_test/inspection/tool_inspection_interaction_test.dart)
 in `adele_plugin_interactions`.
+The [Console residency interaction](../../app/plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
+pairs the compiled reader with stock Terminal. Held and queued reads settle after
+Session departure; returning reconstructs fresh readers. Losing the exact Command
+fixture backend leaves Terminal live on its fake Environment provider.
 The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
 checks that a failed Command backend removes both its model-tools and output-search
 registrations without disabling Chat, Filesystem or Search.

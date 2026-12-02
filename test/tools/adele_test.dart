@@ -985,6 +985,8 @@ exit "$CLIPPY_EXIT"
     const independentPortable =
         'test/prepared_portable_git_integration_test.dart';
     const capturePath = '$interactionRoot/execution/$capture';
+    const residencyPath =
+        '$interactionRoot/console/prepared_console_residency_interaction_test.dart';
     const browser = 'openai_model_browser_interaction_test.dart';
     const browserPath = '$interactionRoot/configuration/$browser';
     const selectors = 'model_preset_selector_interaction_test.dart';
@@ -1128,6 +1130,7 @@ exit "$CLIPPY_EXIT"
         ...agentInteractions,
         browserPath,
         selectorsPath,
+        residencyPath,
         evidencePath,
         capturePath,
         retryPath,
@@ -1140,15 +1143,14 @@ exit "$CLIPPY_EXIT"
       expect(target.requiresNativeCodeEditor(exempt), isFalse);
       expect(target.requiresNativeCodeEditor(null), isTrue);
       expect(target.requiresNativeCodeEditor([]), isTrue);
-      expect(target.requiresNativeCodeEditor([feedbackPath]), isFalse);
-      for (final unaudited in [
-        '$interactionRoot/review',
-        '$interactionRoot/review/new_test.dart',
+      for (final (audited, directory) in [
+        (feedbackPath, '$interactionRoot/review'),
+        (residencyPath, '$interactionRoot/console'),
       ]) {
-        expect(
-          target.requiresNativeCodeEditor([feedbackPath, unaudited]),
-          isTrue,
-        );
+        expect(target.requiresNativeCodeEditor([audited]), isFalse);
+        for (final unaudited in [directory, '$directory/new_test.dart']) {
+          expect(target.requiresNativeCodeEditor([audited, unaudited]), isTrue);
+        }
       }
       expect(target.requiresNativeCodeEditor([agentRoot]), isTrue);
       expect(
@@ -1406,6 +1408,45 @@ exit "$CLIPPY_EXIT"
       final costs = interactions.ciTestFileCosts!;
       expect(plugin, containsAll(costs.keys));
       expect(plugin, containsAll(interactions.nativeCodeEditorExemptFiles));
+      List<String> hostedConsoleSuites(String name) {
+        final target = lookupTestTarget(name);
+        expect(target.argumentsFor(ci: true), ['test']);
+        expect(target.nativeToml, isTrue);
+        expect(target.nativeCodeEditor, isFalse);
+        expect(target.linuxPtyDeps, isFalse);
+        expect(target.linuxDesktopDeps, isFalse);
+        return checkoutSuites(target.path, target.testDirectory);
+      }
+
+      final consoleSuites = [
+        (core, ['test/prepared_console_host_test.dart']),
+        (plugin, [residencyPath, capturePath, workbenchPath]),
+        (
+          hostedConsoleSuites('command_tools_frontend'),
+          [
+            'test/desktop/prepared_command_output_host_test.dart',
+            'test/command_output_frontend_eval_test.dart',
+            'test/command_tools_inspection_frontend_eval_test.dart',
+          ],
+        ),
+        (
+          hostedConsoleSuites('terminal_frontend'),
+          [
+            'test/desktop/prepared_terminal_host_test.dart',
+            'test/terminal_frontend_test.dart',
+          ],
+        ),
+      ];
+      final consoleNames = {
+        for (final (_, expected) in consoleSuites)
+          for (final path in expected) path.split('/').last,
+      };
+      for (final (files, expected) in consoleSuites) {
+        expect(
+          files.where((path) => consoleNames.contains(path.split('/').last)),
+          unorderedEquals(expected),
+        );
+      }
       const adapters =
           'test/development/agent/agent_capability_adapters_test.dart';
       final developmentAgentNames = {

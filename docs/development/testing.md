@@ -333,7 +333,9 @@ and the [durable Chat backend checks](#focused-durable-chat-checks).
 Single-plugin Apply Patch and Run Command rich/compact Inspection semantics live
 in the [Filesystem frontend suite](../../plugins/filesystem_tools/packages/frontend/test/filesystem_tools_frontend_eval_test.dart)
 and [Command Inspection suite](../../plugins/command_tools/packages/frontend/test/command_tools_inspection_frontend_eval_test.dart).
-The Command target also discovers its existing output presentation suite.
+The Command target also discovers its output presentation and hosted reader suites.
+For Command readers, stock Terminal policy, generic host authority, or the two
+frontends together, choose the owner in the [prepared Console checks](#focused-console-checks).
 Generic activation rollback remains in
 [`prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart).
 
@@ -1106,7 +1108,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Context-free remote Commands | [`test/core/remote_command_integration_test.dart`](../../app/test/core/remote_command_integration_test.dart) (real shared-host/probe AOT, strict backend-ready metadata, local availability, exact route/generation, retirement and admitted completion, and backend-only prepared installation through the actual application palette before Project opening); generated client/dispatcher payload and completion tests belong to [`remote_command_test.dart`](../../packages/core_extensions/test/remote_command_test.dart) in `adele_core_extensions` |
 | Context-free prepared frontend Commands | [`test/prepared_command_palette_test.dart`](../../app/test/prepared_command_palette_test.dart) (actual compiled EVC, normal frontend-only/no-presentation startup before Project opening, safe invocation failure, and live palette retirement/replacement); [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) covers operation validation, no-authority invocation/return shape, rollback, exact retirement and evaluator lifetime; the remote integration suite above proves native/backend/frontend coexistence. Strict descriptor parsing belongs to the maintained `plugin_runtime` catalog tests. |
 | Prepared Session Commands and native operations | [`test/prepared_session_command_test.dart`](../../app/test/prepared_session_command_test.dart) (actual EVC/AOT, canonical invocation capture, exact installation/backend routing, hidden/disabled/pending availability, registration versus generation retirement, navigation and shutdown); [`test/command_bridge_test.dart`](../../app/test/command_bridge_test.dart) (native and interpreted independent opt-ins, UTF-16 bounds, write-only clipboard acknowledgement/failure, retirement fencing, and safe feedback). Public native-stub denial belongs to `adele_ui`; strict descriptor parsing/roundtrip belongs to `plugin_runtime`. |
-| Contextual Console-action Commands | [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) (same-component target validation before publication); [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (canonical authority, availability without EVC, shared creation/policy, safe warning, rollback, and asymmetric exact retirement); [`test/console_controller_test.dart`](../../app/test/console_controller_test.dart) (fresh post-reveal admission and owner/action pending state across context changes). For the actual stock palette and `+` menu launching Git PTYs, use T2 in the [workbench interaction](#focused-normal-product-workbench-checks). |
+| Contextual Console-action Commands | [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) (same-component target validation before publication); [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (passive palette discovery, pending admission, safe EVC failure and exact retirement); [`test/console_controller_test.dart`](../../app/test/console_controller_test.dart) (fresh post-reveal admission and owner/action pending state across context changes). For stock Terminal numbering and policy, see [focused Console checks](#focused-console-checks); for the palette and `+` menu launching real Git PTYs, use T2 in the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Contextual Main Content input-action Commands | [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart) (exact sibling targets and synchronous rollback); [`test/prepared_main_content_host_test.dart`](../../app/test/prepared_main_content_host_test.dart) (availability and asymmetric registration/replacement lifetime); [`test/main_content_controller_test.dart`](../../app/test/main_content_controller_test.dart) and [`test/main_content_host_test.dart`](../../app/test/main_content_host_test.dart) (exact action/current attachment, single input route, shared button/Command presentation, safe factory failure, and navigation). Stock Source EVC/no-read-before-submit belongs to the Source frontend target; normal global palette behavior belongs to the [workbench interaction](#focused-normal-product-workbench-checks). |
 | Prepared backend/frontend bootstrap | [`test/core/application_plugin_bootstrap_test.dart`](../../app/test/core/application_plugin_bootstrap_test.dart), [`test/prepared_frontend_activation_test.dart`](../../app/test/prepared_frontend_activation_test.dart), [`test/prepared_frontend_failure_test.dart`](../../app/test/prepared_frontend_failure_test.dart) |
 | Prepared backend callable Capability consumption | [`test/core/backend_capability_integration_test.dart`](../../app/test/core/backend_capability_integration_test.dart) owns independent prepared consumer/provider AOT through normal catalog/bootstrap and the public generated semantic client; [`test/core/backend_capability_host_test.dart`](../../app/test/core/backend_capability_host_test.dart) owns exact binding, handle bounds, release/retirement, and admitted unary settlement. Public facade/mediation contract tests belong to `adele_plugin_backend_support`; strict backend declarations and generation infrastructure belong to `plugin_runtime`. See [focused checks](#focused-backend-capability-checks). |
@@ -1128,7 +1130,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Native terminal emulator/view | [`test/native_terminal_surface_test.dart`](../../app/test/native_terminal_surface_test.dart) (real control parsing/styles/Unicode, hidden output, finite retention/geometry, local read-only copy/scroll, attachment, denied ambient clipboard, and explicit disposal) |
 | Prepared terminal bridge | [`test/terminal_surface_bridge_test.dart`](../../app/test/terminal_surface_bridge_test.dart) (actual EVC compilation/mount, native input/focus/paste/mouse, resize/rebuild, scoped handles, retained-widget and pending-paste revocation, prepared failure/retirement, independent lifetimes, and bundled MIT notice) |
 | Shared console contracts/state/chrome | [`test/console_controller_test.dart`](../../app/test/console_controller_test.dart), [`test/workbench_console_test.dart`](../../app/test/workbench_console_test.dart), plus [`adele_ui` console tests](../../packages/ui/test/console_test.dart) (independent contributions, selected-only default, lazy bounded LRU residency including the selected slot, exact interaction epochs, working-set departure, advisory confirmation, retirement, and bounded cleanup) |
-| Prepared console/Session Environment authority | [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (actual EVC action/content paths, canonical Session association rather than Task primary, captured creation scope, fresh view access, title/exit policy, and failure cleanup) |
+| Prepared Console hosting and Session Environment authority | [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (exact installation/generation, canonical Session association rather than Task primary, captured creation scope, eligibility, listener retirement and cleanup). For stock reader, Terminal policy and coexistence suites, see [focused Console checks](#focused-console-checks). |
 | Native terminal lifecycle/title observation | [`test/native_terminal_surface_test.dart`](../../app/test/native_terminal_surface_test.dart), [`test/environment_terminal_owner_test.dart`](../../app/test/environment_terminal_owner_test.dart) (normalized title changes, hidden observation, lifecycle/cleanup evidence separate from output, and conservative pre-resource failure) |
 | Task/Environment lifecycle | [`test/task_creation_test.dart`](../../app/test/task_creation_test.dart), [`test/core/product_lifecycle_test.dart`](../../app/test/core/product_lifecycle_test.dart) |
 | Environment-eligible Capability selection | [`test/core/environment_capability_selection_test.dart`](../../app/test/core/environment_capability_selection_test.dart) (canonical nonprimary capture, sticky materialization/selection, exact binding retirement and replacement); [`test/core/environment_capability_integration_test.dart`](../../app/test/core/environment_capability_integration_test.dart) (real shared-host/backend AOT advertisements, shared-context instances, bootstrap rollback, gated canonical restore, generated calls without host authority). Association parsing and exact registration ownership belong to the maintained `adele_contract` and `plugin_runtime` targets; retain the C1 bridge/integration regressions above. |
@@ -1954,6 +1956,7 @@ and generated contract checks run from the repository root:
 dart tools/adele.dart test --target command_tools_plugin
 dart tools/adele.dart test --target command_tools_backend
 dart tools/adele.dart test --target command_tools_contract
+dart tools/adele.dart test --target command_tools_frontend
 dart tools/adele.dart test --target adele_model_tool
 dart tools/adele.dart test --target adele_project_storage
 dart tools/adele.dart test --target contract_codegen
@@ -1969,7 +1972,6 @@ the PTY target. From `app/`:
 
 ```sh
 flutter test --no-pub --concurrency 1 test/owning_backend_stream_bridge_test.dart
-(cd .. && dart tools/adele.dart test --target command_tools_frontend)
 flutter test --no-pub --concurrency 1 test/tool_inspection_frontend_eval_test.dart test/tool_activity_inspection_bridge_test.dart test/inspection_host_test.dart
 flutter test --no-pub --concurrency 1 plugin_interactions_test/inspection/tool_inspection_interaction_test.dart
 flutter test --no-pub --concurrency 1 test/terminal_projection_bridge_test.dart test/native_terminal_surface_test.dart test/terminal_surface_bridge_test.dart
@@ -1981,9 +1983,11 @@ flutter test --no-pub --concurrency 1 test/core/project_storage_host_test.dart t
 flutter test --no-pub --concurrency 1 test/prepared_session_services_test.dart test/session_execution_bridge_test.dart
 ```
 
-For concurrent Session capture, shell approval/search, or output tabs alongside
-Terminal, select the [normal workbench cases](#focused-normal-product-workbench-checks)
-instead. For evidence export from a Chat Session, select the [Evaluator handoff
+For reader retirement alongside an independent Terminal, use the [prepared Console
+residency interaction](#focused-console-checks). For concurrent Session capture,
+shell approval/search, or output tabs alongside a real Git PTY, select the
+[normal workbench cases](#focused-normal-product-workbench-checks).
+For evidence export from a Chat Session, select the [Evaluator handoff
 suite](#focused-session-evaluator-checks).
 
 The early stream fixture compiles a generated `Stream<DTO>` client and mounts its
@@ -2011,8 +2015,8 @@ generated own-backend reads/watch and generic console/projection declarations.
 `command_output_frontend_eval_test.dart` tests that actual client and stock UI with
 small native retention, including prefix reconstruction, long unbroken lines,
 state-only updates, frozen history, bounded read admission, safe failures, and
-scalar-only cold-remount state. Prepared console coverage additionally checks
-resident readers and generated-service accounting across warm tab switches;
+scalar-only cold-remount state. The separate [hosted Command reader suite](#focused-console-checks)
+checks resident readers and generated-service accounting across warm tab switches;
 native/bridge cases enforce the separate selected interaction epoch.
 `terminal_projection_bridge_test.dart` separately
 exercises scoped handles and revocation; existing interactive surface regressions
@@ -2105,11 +2109,42 @@ adapter's lifetime, callback, and attachment policies.
 
 ### Focused console checks
 
-This is a validation command map, not recorded pass results. After bootstrap and
-current contract generation, run the focused host checks from `app/`:
+Choose the suite by the behavior that must survive selection, navigation or retirement:
+
+| Owner | What the prepared suite checks |
+| --- | --- |
+| [`adele_desktop`](../../app/test/prepared_console_host_test.dart) | Generic admission and cleanup: the Session's canonical Environment, pending Console actions, exact registration retirement, read-only content and listener lifetime. Real Command readers make eligibility loss observable; Terminal beside a **synthetic** read-only contribution checks tab ownership, not stock plugin cooperation. |
+| [`command_tools_frontend`](../../plugins/command_tools/packages/frontend/test/desktop/prepared_command_output_host_test.dart) | The compiled Command reader in `WorkbenchConsole` keeps its watch, forward cursor and native parser across warm switches. Held replay, same-turn scroll/selection checkpoints, stale controls, sibling failure and eviction distinguish a retained reader from cold reconstruction. Its native `TerminalView` is not the Terminal plugin. |
+| [`terminal_frontend`](../../plugins/terminal/packages/frontend/test/desktop/prepared_terminal_host_test.dart) | The compiled stock Terminal Command and Console action share numbering and request the default shell in the canonical Environment. A gated fake provider makes continued input after cancelling close, exactly-once release, hidden title updates and removal only after successful exit cleanup observable. |
+| [`adele_plugin_interactions`](../../app/plugin_interactions_test/console/prepared_console_residency_interaction_test.dart) | Both stock frontends are active. Session departure blocks reentrant admission, revokes Command readers with held/queued reads and restores fresh readers on return while Terminal stays usable. Retiring the readers' exact backend leaves the Terminal owner and surface live. |
+
+Where these suites need Command Output, they use the [Dart fixture process](../../app/test/fixtures/command_output_host.dart)
+with the real generated dispatcher for watches and gated page reads, not the stock
+Command backend. Each suite prepares its own EVCs: Command only or Terminal only
+in the plugin suites, both in the interaction, and both plus a read-only probe in
+the desktop suite. None of these four files builds a backend AOT, runs commands
+in a Git worktree, launches a real shell or needs a Git PTY helper.
+
+After bootstrap, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md) and use
+its `bin/` on `PATH`, with pinned Rust for the native TOML and credential-store
+hooks. From the repository root, choose a focused command. These files need no
+CodeForge library or loader, Linux desktop bundle or live credentials:
 
 ```sh
-flutter test --no-pub --concurrency 1 test/console_controller_test.dart test/workbench_console_test.dart test/prepared_console_host_test.dart
+(cd app && flutter test --no-pub --concurrency 1 test/prepared_console_host_test.dart)
+(cd plugins/command_tools/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/prepared_command_output_host_test.dart)
+(cd plugins/terminal/packages/frontend && \
+  flutter test --no-pub --concurrency 1 test/desktop/prepared_terminal_host_test.dart)
+(cd app && \
+  flutter test --no-pub --concurrency 1 plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
+```
+
+The residency file is editor-exempt; [interaction shard preparation](#application-level-test-ownership)
+still depends on **all** selected files. For related generic host checks, run from `app/`:
+
+```sh
+flutter test --no-pub --concurrency 1 test/console_controller_test.dart test/workbench_console_test.dart test/environment_terminal_owner_test.dart
 flutter test --no-pub --concurrency 1 test/prepared_frontend_activation_test.dart test/command_palette_test.dart test/prepared_command_palette_test.dart
 ```
 
@@ -2119,12 +2154,13 @@ tooling targets as appropriate:
 ```sh
 dart tools/adele.dart test --target adele_ui
 dart tools/adele.dart test --target plugin_runtime
+dart tools/adele.dart test --target command_tools_frontend
 dart tools/adele.dart test --target terminal_frontend
 dart tools/adele.dart test --target adele_tools
 ```
 
-For stock Terminal, run T2 in the [normal workbench interaction](#focused-normal-product-workbench-checks),
-not the desktop host suites above. It uses prepared
+For actual shell execution, run T2 in the [normal workbench interaction](#focused-normal-product-workbench-checks).
+T3b there pairs the real Terminal with Command's foreground pipe capture. T2 uses prepared
 Local Directory/Task Browser/Chat/Terminal EVC, real shared-host and Git AOT,
 SQLite, and the prepared Git PTY helper. It targets Session-only chrome (no Task
 Browser panel/toggle/actions), hidden New Terminal outside a Session, palette
@@ -2240,9 +2276,10 @@ same EVC with the stalled hook in private catalog copies. The retained-Session
 editor and both catalog-pane variants reuse one lazy Main Content EVC. The workbench
 lazily prepares one stock Agent backend AOT, selector EVC and installation schema for the two Agent
 consumers, each with a private copy. The rich Markdown case compiles its own
-accessory probe; neither clipboard case installs Agent. Only the workbench
-prepares the Command Output child, once, and compiles the stock Terminal EVC and
-Git PTY helper on first request. T3b and T2 get private regular-file copies with
+accessory probe; neither clipboard case installs Agent. The workbench compiles
+its [foreground output process](../../app/test/fixtures/command_output_process.dart)
+once, then prepares the stock Terminal EVC and Git PTY helper on first request.
+T3b and T2 get private regular-file copies with
 an executable helper in each Git installation. Cases own their worktrees,
 Settings, runtimes, editors and loopback gates. No binary crosses suites.
 

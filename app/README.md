@@ -1355,13 +1355,22 @@ not independent execution, capture, terminal resources, or retained lightweight
 tabs. No tabs, titles, selection, or terminal transcripts are persisted by the
 console host.
 
-Use the [desktop Console tests](../docs/development/testing.md#focused-console-checks)
-for host admission, selection and cleanup. The [normal workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
-in `adele_plugin_interactions` checks stock Command Output readers alongside a
-real Terminal and opens Git PTY shells from the palette and `+` menu. The same
-suite checks concurrent Chat commands in separate Task worktrees and approval,
-search and denial of raw shell commands. See the [focused workbench commands and
-native prerequisites](../docs/development/testing.md#focused-normal-product-workbench-checks).
+The [prepared Console host tests](test/prepared_console_host_test.dart) in
+`adele_desktop` cover canonical Session authority, action admission, eligibility
+and cleanup. Stock readers make host revocation observable; the read-only tab
+beside Terminal in the tab-ownership case is synthetic. For the reader's own
+checkpoint behavior or Terminal's close policy, use the [plugin-owned suites and
+focused commands](../docs/development/testing.md#focused-console-checks).
+
+Two `adele_plugin_interactions` suites use both stock frontends for different
+purposes. The [Console residency suite](plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
+checks that Session departure or loss of the Command fixture backend retires
+readers without closing Terminal. Its scripted Command service and fake terminal
+provider let tests hold reads and observe cleanup without running a shell.
+The [normal workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
+instead runs real commands in Git worktrees: T3b displays foreground pipe output
+beside an interactive Terminal; T2 opens real Git PTYs from the palette and `+`
+menu. See the [workbench commands and prerequisites](../docs/development/testing.md#focused-normal-product-workbench-checks).
 
 ### ChatGPT source-checkout configuration
 

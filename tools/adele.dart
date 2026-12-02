@@ -490,7 +490,6 @@ const List<TestTarget> testTargets = <TestTarget>[
       // Retained Settings and startup authority: 11s for three AOTs, 13s for
       // the five cases in a focused run (excludes Flutter load/native hooks).
       'test/core/openai_record_startup_integration_test.dart': 2,
-      'test/prepared_console_host_test.dart': 3,
       'test/prepared_environment_buffered_process_integration_test.dart': 3,
       'test/prepared_environment_capability_integration_test.dart': 2,
       // Host-only portable Git cases: serial case intervals plus probe setup.
@@ -547,6 +546,7 @@ const List<TestTarget> testTargets = <TestTarget>[
       'plugin_interactions_test/agent/support/source_read_evidence_test.dart',
       'plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart',
       'plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart',
+      'plugin_interactions_test/console/prepared_console_residency_interaction_test.dart',
       'plugin_interactions_test/evidence/session_evaluator_interaction_test.dart',
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
