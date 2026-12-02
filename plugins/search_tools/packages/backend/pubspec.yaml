@@ -21,6 +21,7 @@ dev_dependencies:
   adele_desktop: ^0.1.0
   adele_plugin_api: ^0.1.0
   agent_kernel: ^0.1.0
+  chat_strategy_backend: ^0.1.0
   plugin_builder: ^0.1.0
   plugin_runtime: ^0.1.0
   test: ^1.26.3

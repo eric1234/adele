@@ -468,7 +468,13 @@ through retained storage, including fresh readers, failure/corruption, bounded
 multi-megabyte scans, continuation, and read-only behavior. The owning maintained
 target is `dart tools/adele.dart test --target command_tools_plugin`.
 
-The [Command backend integration suite](packages/backend/test/remote_command_host_integration_test.dart)
+The [native effects suite](packages/backend/test/native_command_tool_effects_test.dart)
+in `command_tools_backend` registers Command in process. Approval retains the
+uncertain process effect for `run_command` without executing Git. By contrast,
+`search_command_output` describes an earlier Run and invocation without reading
+the output service. See [focused native commands](../../docs/development/testing.md#focused-native-model-tool-checks).
+
+The [remote Command backend suite](packages/backend/test/remote_command_host_integration_test.dart)
 uses real desktop host mediation and Project storage with controlled process
 streams. It tests approved `run_command` capture without raw progress, primary
 failure when producer cleanup stalls or fails, and idle cancellation versus
