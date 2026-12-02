@@ -16,4 +16,10 @@ dependencies:
   agents_md_plugin: ^0.1.0
 
 dev_dependencies:
+  adele_capabilities: ^0.1.0
+  adele_desktop: ^0.1.0
+  adele_plugin_api: ^0.1.0
+  adele_product: ^0.1.0
+  plugin_builder: ^0.1.0
+  plugin_runtime: ^0.1.0
   test: ^1.26.3

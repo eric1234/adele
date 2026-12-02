@@ -614,6 +614,7 @@ exit "$CLIPPY_EXIT"
           'search_tools_backend',
           'command_tools_backend',
           'command_tools_frontend',
+          'agents_md_backend',
           'agent_configuration_frontend',
           'model_configuration_frontend',
           'chat_strategy_frontend',
@@ -1398,11 +1399,20 @@ exit "$CLIPPY_EXIT"
       }
     }
 
-    test('remote model-tool suites are discovered once by their owners', () {
+    test('remote integration suites are discovered once by their owners', () {
       const owners = {
         'adele_desktop': [
+          'test/core/remote_inference_context_integration_test.dart',
           'test/core/remote_model_tool_integration_test.dart',
           'test/core/remote_model_tool_host_test.dart',
+        ],
+        'agents_md_plugin': [
+          'test/agents_md_instructions_test.dart',
+          'test/agents_md_plugin_test.dart',
+        ],
+        'agents_md_backend': [
+          'test/agents_md_backend_test.dart',
+          'test/remote_agents_md_integration_test.dart',
         ],
         'search_tools_backend': [
           'test/remote_search_integration_test.dart',
@@ -1907,8 +1917,19 @@ exit "$CLIPPY_EXIT"
   });
 
   group('target lookup', () {
-    test('remote tool host dependencies stay development-only', () {
+    test('remote integration host dependencies stay development-only', () {
       for (final (targetName, production, testOnly) in [
+        (
+          'agents_md_backend',
+          [
+            'adele_contract',
+            'adele_environment',
+            'adele_orchestration',
+            'adele_plugin_backend_support',
+            'agents_md_plugin',
+          ],
+          ['adele_capabilities', 'adele_plugin_api', 'adele_product'],
+        ),
         (
           'search_tools_backend',
           [
@@ -1919,7 +1940,7 @@ exit "$CLIPPY_EXIT"
             'adele_product',
             'search_tools_plugin',
           ],
-          ['adele_capabilities', 'adele_plugin_api'],
+          ['adele_capabilities', 'adele_plugin_api', 'agent_kernel'],
         ),
         (
           'command_tools_backend',
@@ -1936,6 +1957,7 @@ exit "$CLIPPY_EXIT"
           [
             'adele_capabilities',
             'adele_plugin_api',
+            'agent_kernel',
             'chat_strategy_backend',
             'sqlite3',
           ],
@@ -1943,7 +1965,12 @@ exit "$CLIPPY_EXIT"
         (
           'command_tools_frontend',
           ['adele_ui', 'command_tools_contract', 'flutter'],
-          ['adele_model_provider', 'chat_strategy_backend', 'flutter_test'],
+          [
+            'adele_model_provider',
+            'agent_kernel',
+            'chat_strategy_backend',
+            'flutter_test',
+          ],
         ),
       ]) {
         final target = lookupTestTarget(targetName);
@@ -1959,7 +1986,6 @@ exit "$CLIPPY_EXIT"
           dev,
           containsAll([
             'adele_desktop',
-            'agent_kernel',
             'plugin_builder',
             'plugin_runtime',
             'test',
