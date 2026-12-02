@@ -238,9 +238,9 @@ source, manifests, and `Cargo.lock` are committed; generated libraries are not.
 Loading never substitutes a Dart parser. CI's `nativeToml` target metadata selects
 the compiler prerequisite independently of `nativeCodeEditor`. The desktop now
 consumes the Settings host for shared frontend/backend startup values, so its tests
-and frontend targets with a development dependency on the desktop require native
-TOML as well. This does not add Rust to standalone semantic Settings or
-prepared-catalog parsing.
+and plugin test targets with a development dependency on the desktop require native
+TOML as well, even under `dart test`. This does not add Rust to standalone
+semantic Settings or prepared-catalog parsing.
 
 The host-only [`adele_configuration_store`](../../packages/configuration_store/README.md)
 uses that same transitive hook and compiler requirement, not another native build.

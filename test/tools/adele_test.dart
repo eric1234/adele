@@ -612,6 +612,7 @@ exit "$CLIPPY_EXIT"
           'git_desktop_tests',
           'filesystem_tools_frontend',
           'search_tools_backend',
+          'command_tools_backend',
           'command_tools_frontend',
           'agent_configuration_frontend',
           'model_configuration_frontend',
@@ -1408,6 +1409,11 @@ exit "$CLIPPY_EXIT"
           'test/search_tools_backend_test.dart',
           'test/search_tools_entrypoint_test.dart',
         ],
+        'command_tools_backend': [
+          'test/remote_command_host_integration_test.dart',
+          'test/command_tools_backend_test.dart',
+          'test/command_tools_entrypoint_test.dart',
+        ],
         'command_tools_frontend': [
           'test/desktop/remote_command_output_search_test.dart',
         ],
@@ -1916,6 +1922,25 @@ exit "$CLIPPY_EXIT"
           ['adele_capabilities', 'adele_plugin_api'],
         ),
         (
+          'command_tools_backend',
+          [
+            'adele_contract',
+            'adele_environment',
+            'adele_model_tool',
+            'adele_plugin_backend_support',
+            'adele_product',
+            'adele_project_storage',
+            'command_tools_contract',
+            'command_tools_plugin',
+          ],
+          [
+            'adele_capabilities',
+            'adele_plugin_api',
+            'chat_strategy_backend',
+            'sqlite3',
+          ],
+        ),
+        (
           'command_tools_frontend',
           ['adele_ui', 'command_tools_contract', 'flutter'],
           ['adele_model_provider', 'chat_strategy_backend', 'flutter_test'],
@@ -1941,7 +1966,8 @@ exit "$CLIPPY_EXIT"
             ...testOnly,
           ]),
         );
-        if (targetName == 'search_tools_backend') {
+        if (target.executable == 'dart') {
+          expect(dev, isNot(contains('flutter')));
           expect(dev, isNot(contains('flutter_test')));
         }
       }

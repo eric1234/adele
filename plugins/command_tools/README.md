@@ -468,6 +468,13 @@ through retained storage, including fresh readers, failure/corruption, bounded
 multi-megabyte scans, continuation, and read-only behavior. The owning maintained
 target is `dart tools/adele.dart test --target command_tools_plugin`.
 
+The [Command backend integration suite](packages/backend/test/remote_command_host_integration_test.dart)
+uses real desktop host mediation and Project storage with controlled process
+streams. It tests approved `run_command` capture without raw progress, primary
+failure when producer cleanup stalls or fails, and idle cancellation versus
+activation retirement. `git diff --check` is fixture argv, not a Git invocation.
+The suite runs under `dart test` in `command_tools_backend`.
+
 The [hosted output search test](packages/frontend/test/desktop/remote_command_output_search_test.dart)
 in `command_tools_frontend` exercises the stock AOT backend: a scripted model
 recovers diagnostics missing from the preview by following `search_command_output`
