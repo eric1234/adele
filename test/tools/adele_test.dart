@@ -617,6 +617,7 @@ exit "$CLIPPY_EXIT"
           'agents_md_backend',
           'agent_configuration_frontend',
           'model_configuration_frontend',
+          'conservative_tool_policy_backend',
           'chat_strategy_frontend',
           'session_evaluator_frontend',
           'task_browser_frontend',
@@ -988,6 +989,8 @@ exit "$CLIPPY_EXIT"
     const independentPortable =
         'test/prepared_portable_git_integration_test.dart';
     const capturePath = '$interactionRoot/execution/$capture';
+    const policyChatPath =
+        '$interactionRoot/execution/conservative_tool_policy_chat_interaction_test.dart';
     const remoteToolsPath =
         '$interactionRoot/execution/remote_model_tool_interaction_test.dart';
     const residencyPath =
@@ -1138,6 +1141,7 @@ exit "$CLIPPY_EXIT"
         residencyPath,
         evidencePath,
         capturePath,
+        policyChatPath,
         retryPath,
         remoteToolsPath,
         feedbackPath,
@@ -1146,16 +1150,19 @@ exit "$CLIPPY_EXIT"
         '$interactionRoot/project/durable_project_git_interaction_test.dart',
         '$interactionRoot/startup/git_openai_startup_interaction_test.dart',
       ];
+      expect(target.nativeCodeEditorExemptFiles, unorderedEquals(exempt));
       expect(target.requiresNativeCodeEditor(exempt), isFalse);
       expect(target.requiresNativeCodeEditor(null), isTrue);
       expect(target.requiresNativeCodeEditor([]), isTrue);
       for (final (audited, directory) in [
         (feedbackPath, '$interactionRoot/review'),
         (residencyPath, '$interactionRoot/console'),
+        (policyChatPath, '$interactionRoot/execution'),
         (remoteToolsPath, '$interactionRoot/execution'),
       ]) {
         expect(target.requiresNativeCodeEditor([audited]), isFalse);
         for (final unaudited in [directory, '$directory/new_test.dart']) {
+          expect(target.requiresNativeCodeEditor([unaudited]), isTrue);
           expect(target.requiresNativeCodeEditor([audited, unaudited]), isTrue);
         }
       }
@@ -1402,9 +1409,12 @@ exit "$CLIPPY_EXIT"
     test('remote integration suites are discovered once by their owners', () {
       const owners = {
         'adele_desktop': [
+          'test/core/conservative_tool_policy_integration_test.dart',
           'test/core/remote_inference_context_integration_test.dart',
           'test/core/remote_model_tool_integration_test.dart',
           'test/core/remote_model_tool_host_test.dart',
+          'test/core/remote_tool_authorization_integration_test.dart',
+          'test/core/tool_authorization_policy_composer_test.dart',
         ],
         'agents_md_plugin': [
           'test/agents_md_instructions_test.dart',
@@ -1427,7 +1437,11 @@ exit "$CLIPPY_EXIT"
         'command_tools_frontend': [
           'test/desktop/remote_command_output_search_test.dart',
         ],
-        'adele_plugin_interactions': [remoteToolsPath],
+        'conservative_tool_policy_backend': [
+          'test/conservative_tool_policy_backend_test.dart',
+          'test/prepared_conservative_tool_policy_integration_test.dart',
+        ],
+        'adele_plugin_interactions': [policyChatPath, remoteToolsPath],
       };
       final suiteNames = {
         for (final paths in owners.values)
@@ -1445,7 +1459,11 @@ exit "$CLIPPY_EXIT"
         );
         if (owner == 'adele_desktop') {
           expect(
-            files.where((p) => p.startsWith('test/support/remote_')),
+            files.where(
+              (p) =>
+                  p.startsWith('test/support/remote_') ||
+                  p.startsWith('test/support/conservative_tool_policy_'),
+            ),
             isEmpty,
           );
         }
@@ -1929,6 +1947,23 @@ exit "$CLIPPY_EXIT"
             'agents_md_plugin',
           ],
           ['adele_capabilities', 'adele_plugin_api', 'adele_product'],
+        ),
+        (
+          'conservative_tool_policy_backend',
+          [
+            'adele_contract',
+            'adele_orchestration',
+            'adele_plugin_backend_support',
+          ],
+          [
+            'adele_capabilities',
+            'adele_environment',
+            'adele_model_provider',
+            'adele_plugin_api',
+            'adele_settings',
+            'agent_kernel',
+            'chat_strategy_backend',
+          ],
         ),
         (
           'search_tools_backend',

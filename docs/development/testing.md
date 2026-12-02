@@ -1148,7 +1148,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Prepared Chat applicability/composer/history | [`chat_strategy_frontend/test/chat_frontend_eval_test.dart`](../../plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart) (initializer strategy match without service acquisition, local service failure, plugin-owned layout, draft saves/submission/retry, latest-save deactivation settlement, recoverable failure/pending-Send refusal, stale snapshot protection, historical activity placement, and preserving live handles during refresh) |
 | Contributed-pane services and departure settlement | [`test/session_presentation_lifecycle_bridge_test.dart`](../../app/test/session_presentation_lifecycle_bridge_test.dart), [`test/prepared_session_services_test.dart`](../../app/test/prepared_session_services_test.dart), [`test/prepared_main_content_host_test.dart`](../../app/test/prepared_main_content_host_test.dart) (exact service/affinity capture, per-pane hooks, async acceptance/failure/retry, no-hook behavior, retirement during settlement, and action revocation on unbind/reopen without closing execution) |
 | Session execution/approval | [`test/session_execution_test.dart`](../../app/test/session_execution_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (passive retained-owner lookup, independent Session advancement, shared IDs, exact approval isolation, semantic readiness, and all-owner shutdown) |
-| Tool authorization contributions | [`tool_authorization_policy_composer_test.dart`](../../app/test/core/tool_authorization_policy_composer_test.dart) and `test/session_execution_test.dart` cover host composition and normal execution. [`remote_tool_authorization_integration_test.dart`](../../app/test/core/remote_tool_authorization_integration_test.dart) exercises the generated transport and exact registrations with a test AOT backend. [`conservative_tool_policy_integration_test.dart`](../../app/test/core/conservative_tool_policy_integration_test.dart) exercises the prepared stock backend and restart-bound participation. Generated transport tests belong to `adele_orchestration`; effect projection tests belong to `adele_model_tool`. No paid model is needed. |
+| Tool authorization contributions | [Focused tool authorization checks](#focused-tool-authorization-checks): host composition and exact registrations in `adele_desktop`, stock decisions in `conservative_tool_policy_backend`, and Chat continuations in `adele_plugin_interactions`. Generated transport tests belong to `adele_orchestration`; effect projection tests belong to `adele_model_tool`. |
 | Orchestration/authority adapters | [`test/core/orchestration_host_test.dart`](../../app/test/core/orchestration_host_test.dart), [`test/core/orchestration_authority_test.dart`](../../app/test/core/orchestration_authority_test.dart), [`test/core/model_tool_host_test.dart`](../../app/test/core/model_tool_host_test.dart), [`test/core/remote_inference_context_integration_test.dart`](../../app/test/core/remote_inference_context_integration_test.dart) |
 | Activity/Inspection | [`test/core/run_activity_projection_test.dart`](../../app/test/core/run_activity_projection_test.dart), [`test/inspection_host_test.dart`](../../app/test/inspection_host_test.dart), [`test/inspection_stack_test.dart`](../../app/test/inspection_stack_test.dart), [`openai_frontend/test/openai_activity_frontend_eval_test.dart`](../../plugins/openai/packages/frontend/test/openai_activity_frontend_eval_test.dart) |
 | Scoped activity reacquisition | [`test/session_execution_activity_test.dart`](../../app/test/session_execution_activity_test.dart), [`test/session_execution_bridge_test.dart`](../../app/test/session_execution_bridge_test.dart) (live/waiting/preparing and historical Session validation, fresh read-only opaque handles, permanent old-view revocation, unchanged activity/Inspection paths, and no execution authority) |
@@ -1980,6 +1980,38 @@ dart tools/adele.dart test --target agents_md_backend
 (cd app && flutter test --no-pub test/core/remote_inference_context_integration_test.dart)
 (cd packages/orchestration && dart test test/inference_context_test.dart test/remote_inference_context_test.dart)
 ```
+
+### Focused tool authorization checks
+
+| Maintained target | Choose it to check |
+| --- | --- |
+| `adele_desktop` | Failure or termination of an expected policy is an infrastructure failure, even with an independent Deny. Disabling stock Policy does not bypass an independent Ask or Deny. If a captured registration retires during evaluation, its same-ID replacement cannot complete that evaluation. |
+| `conservative_tool_policy_backend` | The prepared AOT contribution's own opinion for every effect subset and uncertainty (2 Allow, 3 Ask, 27 Deny), not just the final composed decision. An unknown route or malformed request fails; the same generated service still accepts a valid request. |
+| `adele_plugin_interactions` | Stock Chat with enabled, disabled or absent Conservative Policy: whether the Run waits for approval, whether the tool executes, and whether Chat sends `success` or `rejected` in the next model request. A completed Ask can still be approved after Policy retires. The Linux Settings save/reset case checks that new Runs see the changed setting only after restart. |
+
+After bootstrap, set `FLUTTER_ROOT` to the pinned Flutter SDK and use its
+bundled Dart with current generated contracts. From the repository root, choose
+the file for the changed boundary:
+
+```sh
+(cd app && flutter test --no-pub --concurrency 1 test/core/conservative_tool_policy_integration_test.dart)
+(cd plugins/conservative_tool_policy/packages/backend && dart test test/prepared_conservative_tool_policy_integration_test.dart)
+(cd app && flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart)
+```
+
+Each file compiles its own shared host and stock Policy AOT backend. The fixture
+registers Chat in process; the model, tool and Environment are test doubles. The
+plain-Dart backend target also needs pinned Rust for the [native TOML](toolchain.md#native-toml-documents) and
+[credential-store](toolchain.md#native-credential-storage) build hooks through
+its desktop test dependency. None of these files needs a native CodeForge
+library, prepared frontend, Git PTY helper, live keyring or model credentials.
+For a complete target, run `dart tools/adele.dart test --target NAME` from the
+root; the [complete app targets](#application-level-test-ownership) have additional prerequisites.
+
+For host behavior independent of the stock decision table, use the
+[policy composer](../../app/test/core/tool_authorization_policy_composer_test.dart),
+[synthetic AOT policy transport](../../app/test/core/remote_tool_authorization_integration_test.dart),
+and [Session execution](../../app/test/session_execution_test.dart) tests in `adele_desktop`.
 
 ### Focused remote model-tool checks
 

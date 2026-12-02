@@ -2106,6 +2106,12 @@ stock policy import, decision table, or fallback. If a backend advertises its ow
 explicitly disabled policy, bootstrap rejects that backend's activation before
 registration; the disabled policy does not become an expectation.
 
+The [desktop integration suite](test/core/conservative_tool_policy_integration_test.dart)
+owns expected-participation failures, composition with independent policies,
+and revalidation when a captured registration retires. For the stock
+decision table or the outcome Chat sends to its model after a tool decision, use
+the [Policy backend and Chat interaction checks](../docs/development/testing.md#focused-tool-authorization-checks).
+
 An Ask decision creates a host-owned exact-invocation approval interruption.
 Common host UI offers `Allow once` / `Deny`, rejects stale/duplicate
 decisions, and applies display-safety checks without changing executed arguments.
