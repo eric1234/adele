@@ -130,6 +130,11 @@ The root semantic suite remains the algorithm/validation authority. Backend test
 focus on adaptation, generated calls, identity-only description, failures, and
 entrypoint routing rather than duplicating those semantic cases. The independent
 frontend package does not depend on this backend.
+The [native host suite](packages/backend/test/native_filesystem_tool_host_test.dart)
+in `filesystem_tools_backend` registers Filesystem in process. It checks the
+read and mutation effects at approval, a Session-authorized `read_file` against
+a controlled provider, and retirement of all four bindings. See [focused native
+commands and prerequisites](../../docs/development/testing.md#focused-native-model-tool-checks).
 The [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
 checks the stock AOT routes and conditional mutations, then retires Filesystem:
 its captured tools become stale while the stock Search backend remains usable.

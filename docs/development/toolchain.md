@@ -247,6 +247,11 @@ Neither backend target needs a Flutter test engine or native CodeForge build;
 neither hook is a production dependency of those plugins. Standalone semantic
 Settings and prepared-catalog parsing need no Rust.
 
+`filesystem_tools_backend`, `search_tools_backend` and `command_tools_backend`
+need the same hooks for their development-only desktop host, not for the plugins'
+root semantic targets. Their [focused native model-tool tests](testing.md#focused-native-model-tool-checks)
+use ordinary Dart without compiling a backend AOT, frontend EVC or CodeForge.
+
 The host-only [`adele_configuration_store`](../../packages/configuration_store/README.md)
 uses that same transitive hook and compiler requirement, not another native build.
 Its Linux write path uses coreutils `chmod`; its filesystem tests also use GNU

@@ -242,6 +242,7 @@ const List<TestTarget> testTargets = <TestTarget>[
     path: 'plugins/filesystem_tools/packages/backend',
     executable: 'dart',
     arguments: <String>['test'],
+    nativeToml: true,
   ),
   TestTarget(
     name: 'filesystem_tools_frontend',
@@ -562,6 +563,7 @@ const List<TestTarget> testTargets = <TestTarget>[
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
       'plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart',
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
+      'plugin_interactions_test/execution/native_model_tool_composition_interaction_test.dart',
       'plugin_interactions_test/execution/remote_model_tool_interaction_test.dart',
       'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
       'plugin_interactions_test/project/durable_project_git_interaction_test.dart',

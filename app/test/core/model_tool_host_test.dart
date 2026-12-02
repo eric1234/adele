@@ -10,17 +10,16 @@ import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:chat_strategy_backend/chat_strategy_backend.dart';
-import 'package:command_tools_plugin/command_tools_plugin.dart';
-import 'package:filesystem_tools_plugin/filesystem_tools_plugin.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
-import 'package:search_tools_plugin/search_tools_plugin.dart';
+
+import '../support/model_tool_host_fixture.dart';
 
 void main() {
   test(
     'inference sources use canonical Session and read-only authority',
     () async {
-      final _Fixture fixture = await _fixture();
+      final ModelToolHostFixture fixture = await createModelToolHostFixture();
       final Session session = fixture.runtime.store.session(fixture.sessionId)!;
       final RunId runId = RunId('context-authority-run');
       final SessionInferenceContextSourceContext context =
@@ -198,143 +197,8 @@ void main() {
     },
   );
 
-  test(
-    'inactive plugin is absent and active plugin uses Session authority',
-    () async {
-      final _Fixture fixture = await _fixture();
-      final ExtensionRegistry extensions = ExtensionRegistry();
-
-      expect(
-        (await buildModelToolCatalogForSession(
-          sessionId: fixture.sessionId,
-          environmentRuntime: fixture.runtime,
-          extensions: extensions,
-        )).materialize().tools,
-        isEmpty,
-      );
-
-      final ExtensionRegistration activation = const FilesystemToolsPlugin()
-          .activate(extensions);
-      final ToolCatalog catalog = await buildModelToolCatalogForSession(
-        sessionId: fixture.sessionId,
-        environmentRuntime: fixture.runtime,
-        extensions: extensions,
-      );
-      final MaterializedToolSet tools = catalog.materialize();
-      final MaterializedTool tool = tools.byAlias('read_file')!;
-      final MaterializedTool applyPatch = tools.byAlias('apply_patch')!;
-      final MaterializedTool createFile = tools.byAlias('create_file')!;
-      final MaterializedTool deleteFile = tools.byAlias('delete_file')!;
-      final Object? properties =
-          tool.modelDefinition.argumentsSchema['properties'];
-      expect(properties, isA<Map<String, Object?>>());
-      expect((properties! as Map<String, Object?>).keys, <String>[
-        'relativePath',
-        'startLine',
-        'lineCount',
-      ]);
-      final CanonicalToolArguments arguments = await tool.executable
-          .validateAndNormalize(const <String, Object?>{
-            'relativePath': 'source.dart',
-          });
-      final ToolOutcome outcome =
-          (await tool.executable
-                      .execute(
-                        arguments,
-                        ToolExecutionContext(
-                          runId: RunId('run-1'),
-                          sessionId: fixture.sessionId,
-                          toolInvocationId: 'tool-1',
-                        ),
-                      )
-                      .single
-                  as ToolExecutionTerminal)
-              .outcome;
-
-      expect(outcome.modelContent, contains('authorized source'));
-      expect(fixture.provider.environmentIds, <EnvironmentId>[
-        fixture.environmentId,
-      ]);
-
-      await activation.close();
-      expect(
-        tool.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
-      expect(
-        applyPatch.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
-      expect(
-        createFile.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
-      expect(
-        deleteFile.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
-      expect(
-        (await buildModelToolCatalogForSession(
-          sessionId: fixture.sessionId,
-          environmentRuntime: fixture.runtime,
-          extensions: extensions,
-        )).materialize().tools,
-        isEmpty,
-      );
-    },
-  );
-
-  test('stock tool plugins activate and compose independently', () async {
-    final _Fixture fixture = await _fixture();
-    final ExtensionRegistry extensions = ExtensionRegistry();
-
-    Future<Set<String>> aliases() async =>
-        (await buildModelToolCatalogForSession(
-              sessionId: fixture.sessionId,
-              environmentRuntime: fixture.runtime,
-              extensions: extensions,
-            ))
-            .materialize()
-            .tools
-            .map((tool) => tool.modelDefinition.alias)
-            .toSet();
-
-    expect(await aliases(), isEmpty);
-    final ExtensionRegistration filesystem = const FilesystemToolsPlugin()
-        .activate(extensions);
-    expect(await aliases(), <String>{
-      'read_file',
-      'apply_patch',
-      'create_file',
-      'delete_file',
-    });
-    await filesystem.close();
-
-    final ExtensionRegistration search = const SearchToolsPlugin().activate(
-      extensions,
-    );
-    expect(await aliases(), <String>{'search', 'glob'});
-    await search.close();
-
-    final ExtensionRegistration command = const CommandToolsPlugin().activate(
-      extensions,
-    );
-    expect(await aliases(), <String>{'run_command'});
-    final ExtensionRegistration bothFilesystem = const FilesystemToolsPlugin()
-        .activate(extensions);
-    expect(await aliases(), <String>{
-      'run_command',
-      'read_file',
-      'apply_patch',
-      'create_file',
-      'delete_file',
-    });
-    await command.close();
-    await bothFilesystem.close();
-  });
-
   test('authorized facets share Session Environment and generation', () async {
-    final _Fixture fixture = await _fixture();
+    final ModelToolHostFixture fixture = await createModelToolHostFixture();
     final SessionModelToolHostContext context = SessionModelToolHostContext(
       sessionId: fixture.sessionId,
       environmentRuntime: fixture.runtime,
@@ -454,7 +318,7 @@ void main() {
   });
 
   test('provider unavailability affects every facet consistently', () async {
-    final _Fixture fixture = await _fixture();
+    final ModelToolHostFixture fixture = await createModelToolHostFixture();
     final SessionModelToolHostContext context = SessionModelToolHostContext(
       sessionId: fixture.sessionId,
       environmentRuntime: fixture.runtime,
@@ -493,7 +357,7 @@ void main() {
     test(
       'process facet immediately cancels an ${paused ? 'paused' : 'idle'} provider subscription',
       () async {
-        final fixture = await _fixture();
+        final fixture = await createModelToolHostFixture();
         final process = await SessionModelToolHostContext(
           sessionId: fixture.sessionId,
           environmentRuntime: fixture.runtime,
@@ -536,7 +400,7 @@ void main() {
   test(
     'process facet preserves provider error classification and cancels on failure',
     () async {
-      final fixture = await _fixture();
+      final fixture = await createModelToolHostFixture();
       final process = await SessionModelToolHostContext(
         sessionId: fixture.sessionId,
         environmentRuntime: fixture.runtime,
@@ -600,7 +464,7 @@ void main() {
     test(
       'process primary failure settles when producer cleanup $cleanupMode',
       () async {
-        final fixture = await _fixture();
+        final fixture = await createModelToolHostFixture();
         final process = await SessionModelToolHostContext(
           sessionId: fixture.sessionId,
           environmentRuntime: fixture.runtime,
@@ -647,7 +511,7 @@ void main() {
   }
 
   test('active process stream translates retired generation closure', () async {
-    final _Fixture fixture = await _fixture();
+    final ModelToolHostFixture fixture = await createModelToolHostFixture();
     final SessionModelToolHostContext context = SessionModelToolHostContext(
       sessionId: fixture.sessionId,
       environmentRuntime: fixture.runtime,
@@ -701,7 +565,9 @@ void main() {
     'shell facets share capture without sharing execution authority',
     () async {
       final provider = _ShellProvider();
-      final fixture = await _fixture(selectedProvider: provider);
+      final fixture = await createModelToolHostFixture(
+        selectedProvider: provider,
+      );
       final context = SessionModelToolHostContext(
         sessionId: fixture.sessionId,
         environmentRuntime: fixture.runtime,
@@ -764,7 +630,7 @@ void main() {
   test(
     'shell absence is declared without granting direct process fallback',
     () async {
-      final fixture = await _fixture();
+      final fixture = await createModelToolHostFixture();
       final context = SessionModelToolHostContext(
         sessionId: fixture.sessionId,
         environmentRuntime: fixture.runtime,
@@ -800,7 +666,9 @@ void main() {
     'shell selection drift preserves the declared failure without execution',
     () async {
       final provider = _ShellProvider();
-      final fixture = await _fixture(selectedProvider: provider);
+      final fixture = await createModelToolHostFixture(
+        selectedProvider: provider,
+      );
       final context = SessionModelToolHostContext(
         sessionId: fixture.sessionId,
         environmentRuntime: fixture.runtime,
@@ -841,7 +709,9 @@ void main() {
         'shell discovery fences $settlement after ${retired ? 'retirement' : 'unavailability'}',
         () async {
           final provider = _ShellProvider();
-          final fixture = await _fixture(selectedProvider: provider);
+          final fixture = await createModelToolHostFixture(
+            selectedProvider: provider,
+          );
           final description = await SessionModelToolHostContext(
             sessionId: fixture.sessionId,
             environmentRuntime: fixture.runtime,
@@ -889,7 +759,9 @@ void main() {
     'live discovery preserves declared and exact binding failures',
     () async {
       final provider = _ShellProvider();
-      final fixture = await _fixture(selectedProvider: provider);
+      final fixture = await createModelToolHostFixture(
+        selectedProvider: provider,
+      );
       final description = await SessionModelToolHostContext(
         sessionId: fixture.sessionId,
         environmentRuntime: fixture.runtime,
@@ -935,7 +807,9 @@ void main() {
       'shell cancellation reaches ${paused ? 'paused' : 'idle'} provider lazily',
       () async {
         final provider = _ShellProvider();
-        final fixture = await _fixture(selectedProvider: provider);
+        final fixture = await createModelToolHostFixture(
+          selectedProvider: provider,
+        );
         final shell = await SessionModelToolHostContext(
           sessionId: fixture.sessionId,
           environmentRuntime: fixture.runtime,
@@ -975,7 +849,9 @@ void main() {
     'shell facets retain old generation when a fresh context restores',
     () async {
       final provider = _ShellProvider();
-      final fixture = await _fixture(selectedProvider: provider);
+      final fixture = await createModelToolHostFixture(
+        selectedProvider: provider,
+      );
       final oldContext = SessionModelToolHostContext(
         sessionId: fixture.sessionId,
         environmentRuntime: fixture.runtime,
@@ -995,7 +871,7 @@ void main() {
           displayName: 'Replacement',
           serviceId: environmentProviderServiceId,
         ),
-        endpoint: _Endpoint(replacement),
+        endpoint: ModelToolHostEndpoint(replacement),
       );
       addTearDown(registration.close);
       final fresh = SessionModelToolHostContext(
@@ -1041,7 +917,9 @@ void main() {
       'exact shell provider retirement cancels ${paused ? 'paused' : 'idle'} streams',
       () async {
         final provider = _ShellProvider();
-        final fixture = await _fixture(selectedProvider: provider);
+        final fixture = await createModelToolHostFixture(
+          selectedProvider: provider,
+        );
         final shell = await SessionModelToolHostContext(
           sessionId: fixture.sessionId,
           environmentRuntime: fixture.runtime,
@@ -1079,7 +957,7 @@ void main() {
   }
 
   test('fresh host context receives fresh provider facet bindings', () async {
-    final _Fixture fixture = await _fixture();
+    final ModelToolHostFixture fixture = await createModelToolHostFixture();
     final Session session = fixture.runtime.store.session(fixture.sessionId)!;
     SessionInferenceContextSourceContext inferenceContext() =>
         SessionInferenceContextSourceContext(
@@ -1102,11 +980,13 @@ void main() {
         .requireHostService<AuthorizedEnvironmentProcessFacet>();
     await fixture.registration.close();
 
-    final _Provider replacementProvider = _Provider(
+    final ModelToolHostProvider replacementProvider = ModelToolHostProvider(
       fixture.providerId,
       sourceText: 'fresh generation source',
     );
-    final _Endpoint replacementEndpoint = _Endpoint(replacementProvider);
+    final ModelToolHostEndpoint replacementEndpoint = ModelToolHostEndpoint(
+      replacementProvider,
+    );
     final CapabilityRegistration replacementRegistration = fixture.registry
         .register(
           provider: ProviderDescriptor(
@@ -1196,249 +1076,6 @@ EnvironmentForegroundProcessRequest _processRequest() =>
       timeoutSeconds: 5,
     );
 
-Future<_Fixture> _fixture({_Provider? selectedProvider}) async {
-  final ProviderId providerId = ProviderId('dev.adele.environment.host-test');
-  final _Provider provider = selectedProvider ?? _Provider(providerId);
-  final CapabilityRegistry registry = CapabilityRegistry();
-  final _Endpoint endpoint = _Endpoint(provider);
-  final CapabilityRegistration registration = registry.register(
-    provider: ProviderDescriptor(
-      id: providerId,
-      capability: environmentProviderCapability,
-      pluginId: 'dev.adele.plugin.host-test',
-      displayName: 'Host Test',
-      serviceId: environmentProviderServiceId,
-    ),
-    endpoint: endpoint,
-  );
-  addTearDown(registration.close);
-  final ExtensionRegistry extensions = ExtensionRegistry();
-  final ExtensionRegistration strategyActivation = ChatStrategyPlugin(
-    maxModelInvocations: 8,
-  ).activate(extensions);
-  addTearDown(strategyActivation.close);
-  final InMemoryProductStore store = InMemoryProductStore();
-  final ProductLifecycleCoordinator lifecycle = ProductLifecycleCoordinator(
-    store: store,
-    registry: registry,
-    extensions: extensions,
-    ids: const _Ids(),
-    providerForBinding: (binding) => binding.endpointAs<_Endpoint>().provider,
-  );
-  final Project project = lifecycle.createProject(Uri.parse('file:///source'));
-  final TaskCreationResult created = await lifecycle.createTask(
-    projectId: project.id,
-    title: 'Host tools',
-    providerId: providerId,
-  );
-  final Session session = lifecycle.createSession(
-    taskId: created.task.id,
-    strategyId: chatStrategyId,
-  );
-  return _Fixture(
-    session.id,
-    created.environment.id,
-    lifecycle.environmentRuntime,
-    provider,
-    endpoint,
-    registration,
-    registry,
-    providerId,
-  );
-}
-
-final class _Fixture {
-  const _Fixture(
-    this.sessionId,
-    this.environmentId,
-    this.runtime,
-    this.provider,
-    this.endpoint,
-    this.registration,
-    this.registry,
-    this.providerId,
-  );
-
-  final SessionId sessionId;
-  final EnvironmentId environmentId;
-  final EnvironmentRuntime runtime;
-  final _Provider provider;
-  final _Endpoint endpoint;
-  final CapabilityRegistration registration;
-  final CapabilityRegistry registry;
-  final ProviderId providerId;
-}
-
-final class _Endpoint implements CapabilityEndpoint {
-  _Endpoint(this.provider);
-
-  final _Provider provider;
-  bool available = true;
-
-  @override
-  bool get isAvailable => available;
-
-  @override
-  String get serviceId => environmentProviderServiceId;
-}
-
-class _Provider implements EnvironmentProvider {
-  _Provider(this.providerId, {this.sourceText = 'authorized source'});
-
-  @override
-  final ProviderId providerId;
-  final String sourceText;
-  final List<EnvironmentId> fileEnvironmentIds = <EnvironmentId>[];
-  final List<EnvironmentId> directoryEnvironmentIds = <EnvironmentId>[];
-  final List<EnvironmentId> processEnvironmentIds = <EnvironmentId>[];
-  Stream<EnvironmentProcessEvent>? processStream;
-  final List<({EnvironmentId environmentId, String relativePath, String text})>
-  creations =
-      <({EnvironmentId environmentId, String relativePath, String text})>[];
-  final List<
-    ({
-      EnvironmentId environmentId,
-      String relativePath,
-      String replacementText,
-      String expectedRevision,
-    })
-  >
-  replacements =
-      <
-        ({
-          EnvironmentId environmentId,
-          String relativePath,
-          String replacementText,
-          String expectedRevision,
-        })
-      >[];
-  final List<
-    ({
-      EnvironmentId environmentId,
-      String relativePath,
-      String expectedRevision,
-    })
-  >
-  deletions =
-      <
-        ({
-          EnvironmentId environmentId,
-          String relativePath,
-          String expectedRevision,
-        })
-      >[];
-  int restoreCount = 0;
-
-  List<EnvironmentId> get environmentIds => fileEnvironmentIds;
-
-  @override
-  Future<EnvironmentProviderResult> establish(
-    LocalEnvironment environment,
-  ) async => EnvironmentProviderResult(
-    providerState: <String, Object?>{'ready': true},
-  );
-
-  @override
-  Future<EnvironmentProviderResult> restore(
-    LocalEnvironment environment,
-  ) async {
-    restoreCount++;
-    return EnvironmentProviderResult(providerState: environment.providerState!);
-  }
-
-  @override
-  Future<EnvironmentTextFile> readFile(
-    EnvironmentId environmentId,
-    String relativePath,
-  ) async {
-    fileEnvironmentIds.add(environmentId);
-    return EnvironmentTextFile(
-      relativePath: relativePath,
-      text: sourceText,
-      sizeBytes: sourceText.length,
-      revision: 'fixture-revision',
-    );
-  }
-
-  @override
-  Future<EnvironmentTextFileCreation> createTextFile(
-    EnvironmentId environmentId,
-    String relativePath,
-    String text,
-  ) async {
-    creations.add((
-      environmentId: environmentId,
-      relativePath: relativePath,
-      text: text,
-    ));
-    return EnvironmentTextFileCreation(revision: 'creation-revision');
-  }
-
-  @override
-  Future<EnvironmentTextFileReplacement> replaceExistingTextFile(
-    EnvironmentId environmentId,
-    String relativePath,
-    String replacementText,
-    String expectedRevision,
-  ) async {
-    replacements.add((
-      environmentId: environmentId,
-      relativePath: relativePath,
-      replacementText: replacementText,
-      expectedRevision: expectedRevision,
-    ));
-    return const EnvironmentTextFileReplacement(
-      revision: 'replacement-revision',
-    );
-  }
-
-  @override
-  Future<void> deleteExistingTextFile(
-    EnvironmentId environmentId,
-    String relativePath,
-    String expectedRevision,
-  ) async {
-    deletions.add((
-      environmentId: environmentId,
-      relativePath: relativePath,
-      expectedRevision: expectedRevision,
-    ));
-  }
-
-  @override
-  Future<EnvironmentDirectoryListing> readDirectory(
-    EnvironmentId environmentId,
-    String relativePath,
-  ) async {
-    directoryEnvironmentIds.add(environmentId);
-    return EnvironmentDirectoryListing(
-      relativePath: relativePath,
-      entries: const <EnvironmentDirectoryEntry>[],
-    );
-  }
-
-  @override
-  Stream<EnvironmentProcessEvent> runForegroundProcess(
-    EnvironmentId environmentId,
-    EnvironmentForegroundProcessRequest request,
-  ) {
-    processEnvironmentIds.add(environmentId);
-    return processStream ??
-        Stream<EnvironmentProcessEvent>.value(
-          EnvironmentProcessEvent(
-            kind: EnvironmentProcessEventKind.completed,
-            output: null,
-            completed: EnvironmentProcessCompleted(
-              termination: EnvironmentProcessTermination.exited,
-              exitCode: 0,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            ),
-          ),
-        );
-  }
-}
-
 EnvironmentShellCommandRequest _shellRequest([
   String profileId = 'profile:one',
 ]) => EnvironmentShellCommandRequest(
@@ -1448,7 +1085,7 @@ EnvironmentShellCommandRequest _shellRequest([
   timeoutSeconds: 1800,
 );
 
-final class _ShellProvider extends _Provider
+final class _ShellProvider extends ModelToolHostProvider
     implements EnvironmentShellProvider {
   _ShellProvider() : super(ProviderId('dev.adele.environment.host-test'));
 
@@ -1499,20 +1136,4 @@ final class _ShellProvider extends _Provider
           ),
         );
   }
-}
-
-final class _Ids implements ProductIdSource {
-  const _Ids();
-
-  @override
-  EnvironmentId nextEnvironmentId() => EnvironmentId('environment-1');
-
-  @override
-  ProjectId nextProjectId() => ProjectId('project-1');
-
-  @override
-  SessionId nextSessionId() => SessionId('session-1');
-
-  @override
-  TaskId nextTaskId() => TaskId('task-1');
 }

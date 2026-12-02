@@ -610,6 +610,7 @@ exit "$CLIPPY_EXIT"
           'adele_configuration_store',
           'adele_settings_host',
           'git_desktop_tests',
+          'filesystem_tools_backend',
           'filesystem_tools_frontend',
           'search_tools_backend',
           'command_tools_backend',
@@ -993,6 +994,8 @@ exit "$CLIPPY_EXIT"
         '$interactionRoot/execution/conservative_tool_policy_chat_interaction_test.dart';
     const remoteToolsPath =
         '$interactionRoot/execution/remote_model_tool_interaction_test.dart';
+    const nativeToolsPath =
+        '$interactionRoot/execution/native_model_tool_composition_interaction_test.dart';
     const residencyPath =
         '$interactionRoot/console/prepared_console_residency_interaction_test.dart';
     const browser = 'openai_model_browser_interaction_test.dart';
@@ -1143,6 +1146,7 @@ exit "$CLIPPY_EXIT"
         capturePath,
         policyChatPath,
         retryPath,
+        nativeToolsPath,
         remoteToolsPath,
         feedbackPath,
         stockPortable,
@@ -1158,6 +1162,7 @@ exit "$CLIPPY_EXIT"
         (feedbackPath, '$interactionRoot/review'),
         (residencyPath, '$interactionRoot/console'),
         (policyChatPath, '$interactionRoot/execution'),
+        (nativeToolsPath, '$interactionRoot/execution'),
         (remoteToolsPath, '$interactionRoot/execution'),
       ]) {
         expect(target.requiresNativeCodeEditor([audited]), isFalse);
@@ -1406,10 +1411,11 @@ exit "$CLIPPY_EXIT"
       }
     }
 
-    test('remote integration suites are discovered once by their owners', () {
+    test('host integration suites are discovered once by their owners', () {
       const owners = {
         'adele_desktop': [
           'test/core/conservative_tool_policy_integration_test.dart',
+          'test/core/model_tool_host_test.dart',
           'test/core/remote_inference_context_integration_test.dart',
           'test/core/remote_model_tool_integration_test.dart',
           'test/core/remote_model_tool_host_test.dart',
@@ -1424,12 +1430,19 @@ exit "$CLIPPY_EXIT"
           'test/agents_md_backend_test.dart',
           'test/remote_agents_md_integration_test.dart',
         ],
+        'filesystem_tools_backend': [
+          'test/filesystem_tools_backend_test.dart',
+          'test/filesystem_tools_entrypoint_test.dart',
+          'test/native_filesystem_tool_host_test.dart',
+        ],
         'search_tools_backend': [
+          'test/native_search_tool_effects_test.dart',
           'test/remote_search_integration_test.dart',
           'test/search_tools_backend_test.dart',
           'test/search_tools_entrypoint_test.dart',
         ],
         'command_tools_backend': [
+          'test/native_command_tool_effects_test.dart',
           'test/remote_command_host_integration_test.dart',
           'test/command_tools_backend_test.dart',
           'test/command_tools_entrypoint_test.dart',
@@ -1441,9 +1454,14 @@ exit "$CLIPPY_EXIT"
           'test/conservative_tool_policy_backend_test.dart',
           'test/prepared_conservative_tool_policy_integration_test.dart',
         ],
-        'adele_plugin_interactions': [policyChatPath, remoteToolsPath],
+        'adele_plugin_interactions': [
+          policyChatPath,
+          nativeToolsPath,
+          remoteToolsPath,
+        ],
       };
       final suiteNames = {
+        'model_tool_effects_test.dart', // Removed, not a forwarding suite.
         for (final paths in owners.values)
           for (final path in paths) path.split('/').last,
       };
@@ -1462,7 +1480,9 @@ exit "$CLIPPY_EXIT"
             files.where(
               (p) =>
                   p.startsWith('test/support/remote_') ||
-                  p.startsWith('test/support/conservative_tool_policy_'),
+                  p.startsWith('test/support/conservative_tool_policy_') ||
+                  p.startsWith('test/support/model_tool_host_') ||
+                  p.startsWith('test/support/native_tool_effects'),
             ),
             isEmpty,
           );
@@ -1935,7 +1955,7 @@ exit "$CLIPPY_EXIT"
   });
 
   group('target lookup', () {
-    test('remote integration host dependencies stay development-only', () {
+    test('integration host dependencies stay development-only', () {
       for (final (targetName, production, testOnly) in [
         (
           'agents_md_backend',
@@ -1966,6 +1986,23 @@ exit "$CLIPPY_EXIT"
           ],
         ),
         (
+          'filesystem_tools_backend',
+          [
+            'adele_contract',
+            'adele_environment',
+            'adele_model_tool',
+            'adele_plugin_backend_support',
+            'adele_product',
+            'filesystem_tools_plugin',
+          ],
+          [
+            'adele_capabilities',
+            'adele_plugin_api',
+            'agent_kernel',
+            'chat_strategy_backend',
+          ],
+        ),
+        (
           'search_tools_backend',
           [
             'adele_contract',
@@ -1975,7 +2012,12 @@ exit "$CLIPPY_EXIT"
             'adele_product',
             'search_tools_plugin',
           ],
-          ['adele_capabilities', 'adele_plugin_api', 'agent_kernel'],
+          [
+            'adele_capabilities',
+            'adele_plugin_api',
+            'agent_kernel',
+            'chat_strategy_backend',
+          ],
         ),
         (
           'command_tools_backend',
@@ -2021,8 +2063,10 @@ exit "$CLIPPY_EXIT"
           dev,
           containsAll([
             'adele_desktop',
-            'plugin_builder',
-            'plugin_runtime',
+            if (targetName != 'filesystem_tools_backend') ...[
+              'plugin_builder',
+              'plugin_runtime',
+            ],
             'test',
             ...testOnly,
           ]),

@@ -2170,7 +2170,12 @@ transport cleanup. No host-local interpreter fallback or
 automatic stale-profile retry exists. Stock `run_command` keeps direct argv
 distinct from an explicitly requested shell command.
 
-Focused native coverage is in `test/core/model_tool_host_test.dart`. The
+[Native model-tool host tests](test/core/model_tool_host_test.dart) cover generic
+Session authority, captured facets, process cancellation and shell lifecycle.
+Stock activation and effect declarations belong to the individual plugin backend
+targets; the [native composition test](plugin_interactions_test/execution/native_model_tool_composition_interaction_test.dart)
+checks which stock registrations remain available together. See [focused native
+commands](../docs/development/testing.md#focused-native-model-tool-checks). The
 [remote host suite](test/core/remote_model_tool_host_test.dart) compiles only the
 shared host and a synthetic probe. Its descriptor, invocation, process and shell
 cases exercise generated transport, approval and revocation, not stock Command behavior.

@@ -330,6 +330,7 @@ and the [durable Chat backend checks](#focused-durable-chat-checks).
 `openai_frontend` uses the Flutter host for its [configured-provider checks](#configured-openai-provider-checks).
 `session_evaluator_frontend` uses the same ownership rule for its
 [hosted service, Command, and handoff writer checks](#focused-session-evaluator-checks).
+For in-process model tools, see [native model-tool checks](#focused-native-model-tool-checks).
 For remote model tools, choose between [generic hosting, plugin-owned Command
 and Search behavior, and stock plugin interactions](#focused-remote-model-tool-checks).
 
@@ -2012,6 +2013,41 @@ For host behavior independent of the stock decision table, use the
 [policy composer](../../app/test/core/tool_authorization_policy_composer_test.dart),
 [synthetic AOT policy transport](../../app/test/core/remote_tool_authorization_integration_test.dart),
 and [Session execution](../../app/test/session_execution_test.dart) tests in `adele_desktop`.
+
+### Focused native model-tool checks
+
+Use the plugin backend targets to test each native implementation against the
+desktop Session catalog and policy gate. Native here means **registered in the
+test process**, not a compiled backend behind a generated transport. Chat supplies
+the Session; no Chat Run executes. Choose the focused file by the assertion:
+
+```sh
+# plugins/filesystem_tools/packages/backend/: read/mutation effects, authorized read and retirement
+dart test test/native_filesystem_tool_host_test.dart
+# plugins/search_tools/packages/backend/: search and glob read effects
+dart test test/native_search_tool_effects_test.dart
+# plugins/command_tools/packages/backend/: process effects and retained-output inspection without reads
+dart test test/native_command_tool_effects_test.dart
+# app/: generic Session/facet authority, process and shell lifecycle
+flutter test --no-pub --concurrency 1 test/core/model_tool_host_test.dart
+# app/: real Filesystem, Search and Command registrations alone, then Command alongside Filesystem
+flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/native_model_tool_composition_interaction_test.dart
+```
+
+The gate cases check the declared effect, uncertainty and Environment target,
+and that approval retains the exact resolved invocation and effect object. They
+do not execute the proposed operation. Command's separate retained-output case
+describes an earlier Run and invocation, not an Environment or process. For
+generated calls to an installed AOT backend, use the [remote suites below](#focused-remote-model-tool-checks).
+
+Bootstrap first with the pinned SDK and provision the [native build hooks](toolchain.md#native-toml-documents).
+From the root, `dart tools/adele.dart test --target NAME` runs a complete owner:
+`filesystem_tools_backend`, `search_tools_backend` and `command_tools_backend`
+use ordinary Dart; `adele_desktop` and `adele_plugin_interactions` use Flutter.
+The focused native files need no AOT or EVC compilation, CodeForge library,
+desktop bundle, PTY helper, Git worktree, shell execution or provider credentials.
+The native composition file is editor-exempt when selected explicitly; it does
+not exempt a directory or a shard containing other files that need CodeForge.
 
 ### Focused remote model-tool checks
 
