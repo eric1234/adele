@@ -2161,12 +2161,19 @@ synchronously revokes the operation and fails/cancels its outer stream through
 `RemoteExtensionContext.invokeStream` dependency invalidation, even before or after
 a reverse call. Normal stream cancellation/settlement uses the existing reverse
 transport cleanup. No host-local interpreter fallback or
-automatic stale-profile retry exists. Stock `run_command` remains direct-argv.
+automatic stale-profile retry exists. Stock `run_command` keeps direct argv
+distinct from an explicitly requested shell command.
 
 Focused native coverage is in `test/core/model_tool_host_test.dart`; the synthetic
 backend in `test/core/remote_model_tool_host_test.dart` uses the actual generated
 services and shared AOT backend host for preparation, approval and revocation.
-`test/core/remote_model_tool_integration_test.dart` retains stock-tool regressions.
+The [desktop integration suite](test/core/remote_model_tool_integration_test.dart)
+uses stock Search with controlled read facets to check exact Session authority,
+retirement and cancellation. Stock Search behavior and Command's model-facing
+retained-output search belong to their plugin targets. Cases that depend on
+Command/Git, Filesystem/Search or Search/Git together live in the
+[interaction suite](plugin_interactions_test/execution/remote_model_tool_interaction_test.dart),
+outside `app/test/`. See [focused commands and prerequisites](../docs/development/testing.md#focused-remote-model-tool-checks).
 
 ## Orchestration hosting
 

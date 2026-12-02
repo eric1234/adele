@@ -261,6 +261,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     path: 'plugins/search_tools/packages/backend',
     executable: 'dart',
     arguments: <String>['test'],
+    // The desktop test dependency runs its native TOML hook even under Dart.
+    nativeToml: true,
   ),
   TestTarget(
     name: 'command_tools_plugin',
@@ -522,6 +524,9 @@ const List<TestTarget> testTargets = <TestTarget>[
           7,
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart':
           2,
+      // Fresh host and four backend AOTs plus execution: ~24s locally.
+      'plugin_interactions_test/execution/remote_model_tool_interaction_test.dart':
+          2,
       'plugin_interactions_test/review/prepared_diff_git_integration_test.dart':
           25,
       'plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart':
@@ -550,6 +555,7 @@ const List<TestTarget> testTargets = <TestTarget>[
       'plugin_interactions_test/evidence/session_evaluator_interaction_test.dart',
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
+      'plugin_interactions_test/execution/remote_model_tool_interaction_test.dart',
       'plugin_interactions_test/inspection/tool_inspection_interaction_test.dart',
       'plugin_interactions_test/project/durable_project_git_interaction_test.dart',
       'plugin_interactions_test/review/durable_review_feedback_interaction_test.dart',

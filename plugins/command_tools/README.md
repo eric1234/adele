@@ -468,6 +468,15 @@ through retained storage, including fresh readers, failure/corruption, bounded
 multi-megabyte scans, continuation, and read-only behavior. The owning maintained
 target is `dart tools/adele.dart test --target command_tools_plugin`.
 
+The [hosted output search test](packages/frontend/test/desktop/remote_command_output_search_test.dart)
+in `command_tools_frontend` exercises the stock AOT backend: a scripted model
+recovers diagnostics missing from the preview by following `search_command_output`
+cursors, without rerunning the process or changing the transcript. Git supplies
+the foreground process for Command to capture. The [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
+checks the distinct lifecycle claim: retiring Git invalidates `run_command` but
+not access to retained output; replacing Command invalidates the old cursor.
+See [focused commands and prerequisites](../../docs/development/testing.md#focused-remote-model-tool-checks).
+
 ## Failure and lifetime
 
 Process outcome, committed extent, capture completeness, backend availability, and

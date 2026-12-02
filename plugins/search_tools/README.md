@@ -153,8 +153,8 @@ a second search algorithm.
 The [root package](pubspec.yaml) depends on public Environment, model-tool,
 and plugin APIs, plus direct `glob` and `path` dependencies for portable pathname matching. The [backend](packages/backend/pubspec.yaml) depends on the root
 semantics and public contract, Environment, model-tool, product, and backend-support
-APIs. Neither imports Flutter, application code, internal host implementations, or
-another stock plugin's implementation. Search consumes authorized Environment
+APIs. Neither package's production code imports Flutter, application code,
+internal host implementations, or another stock plugin's implementation. Search consumes authorized Environment
 reads rather than opening host files or invoking a native search command.
 See [dependency rules](../../docs/architecture/dependency-rules.md).
 
@@ -169,11 +169,15 @@ See [dependency rules](../../docs/architecture/dependency-rules.md).
 | [`packages/backend/bin/search_tools_backend.dart`](packages/backend/bin/search_tools_backend.dart): `main` | Ready advertisement, routing, host-response multiplexing, and shutdown. |
 | [`packages/backend/test/search_tools_backend_test.dart`](packages/backend/test/search_tools_backend_test.dart) | Descriptor/semantic parity, authority-free preparation, token-bound reads, and failures. |
 | [`packages/backend/test/search_tools_entrypoint_test.dart`](packages/backend/test/search_tools_entrypoint_test.dart) | Extension-only advertisement, generated transport, cancellation, and shutdown. |
+| [`packages/backend/test/remote_search_integration_test.dart`](packages/backend/test/remote_search_integration_test.dart) | Stock AOT advertisement and Search semantics through generated calls: canonical scopes, sorted matches, exclusions, truncation versus skipped reads. Runs in `search_tools_backend` with `dart test`. |
 
 Both packages are maintained analysis/test targets in
 [`tools/adele.dart`](../../tools/adele.dart). Prepared installation shape is covered
-by the [stock publication suite](../../test/tools/stock_installation_publication_test.dart); generic
-activation and captured authority are covered by the app's
-[remote model-tool integration tests](../../app/test/core/remote_model_tool_integration_test.dart).
+by the [stock publication suite](../../test/tools/stock_installation_publication_test.dart).
+The [desktop authority suite](../../app/test/core/remote_model_tool_integration_test.dart)
+uses Search to check exact Session/facet capture, retirement and cancellation.
+For Search surviving Filesystem retirement or searching only the authorized Git
+worktree, use the [stock interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart).
+See [focused commands](../../docs/development/testing.md#focused-remote-model-tool-checks).
 The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
 checks that a rejected Search startup leaves Chat and the other stock tools active.

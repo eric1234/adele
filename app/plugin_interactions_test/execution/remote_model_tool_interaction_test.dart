@@ -1,0 +1,1296 @@
+@Timeout(Duration(minutes: 3))
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_desktop/core/model_tool_host.dart';
+import 'package:adele_desktop/core/product_lifecycle.dart';
+import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_model_tool/remote_model_tool.dart';
+import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_product/adele_product.dart';
+import 'package:agent_kernel/agent_kernel.dart';
+import 'package:chat_strategy_backend/chat_strategy_backend.dart';
+import 'package:command_tools_contract/command_tools_contract.dart';
+import 'package:command_tools_plugin/command_tools_plugin.dart'
+    show commandOutputSearchExtensionId, searchCommandOutputToolId;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:plugin_runtime/plugin_runtime.dart';
+
+import '../../test/support/fixed_tool_policy.dart';
+import '../../test/support/git_worktree_fixture.dart';
+import '../../test/support/remote_command_fixture.dart';
+import '../../test/support/remote_search_fixture.dart';
+import '../../test/support/remote_tool_fixture.dart';
+
+void main() {
+  final remote = RemoteToolFixture(const [
+    RemoteToolBackend.search,
+    RemoteToolBackend.filesystem,
+    RemoteToolBackend.command,
+    RemoteToolBackend.git,
+  ], repository: Directory.current.parent);
+  setUpAll(remote.prepare);
+  late Link selectedShell;
+  setUp(() async {
+    selectedShell = await startSelectedShellHost(remote);
+  });
+
+  test(
+    'real Command AOT grants process authority only after policy approval and listen',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      final process = fixture.process;
+      expect(fixture.command.connection.capabilityExposures, isEmpty);
+      final exposure = fixture.command.connection.extensionExposures
+          .singleWhere(
+            (item) =>
+                item.extensionId ==
+                '${RemoteToolBackend.command.pluginId}.model-tools',
+          );
+      expect(
+        exposure.extensionId,
+        '${RemoteToolBackend.command.pluginId}.model-tools',
+      );
+      expect(exposure.metadata, {
+        'hostServices': [
+          authorizedEnvironmentProcessServiceId,
+          authorizedEnvironmentShellServiceId,
+        ],
+      });
+      expect(
+        fixture.tools.tools.map((tool) => tool.modelDefinition.alias),
+        unorderedEquals(['run_command', 'search_command_output']),
+      );
+      final searchExposure = fixture.command.connection.extensionExposures
+          .singleWhere(
+            (item) => item.extensionId == commandOutputSearchExtensionId.value,
+          );
+      expect(searchExposure.configurationContext, 'command-output-search');
+      expect(searchExposure.serviceId, remoteModelToolServiceId);
+      expect(searchExposure.metadata, {'hostServices': <String>[]});
+      expect(
+        fixture.tools.byAlias('search_command_output')!.definition.id,
+        searchCommandOutputToolId,
+      );
+      expect(process.opens, 0);
+      final tool = fixture.tools.byAlias('run_command')!;
+      await expectLater(
+        () => tool.executable.validateAndNormalize({
+          'program': 'git',
+          'environmentId': 'forged',
+        }),
+        throwsA(isA<ToolArgumentValidationException>()),
+      );
+      final invocation = await commandInvocation(
+        fixture.tools,
+        process.sessionId,
+        {'program': 'git'},
+      );
+      expect(invocation.canonicalArguments, {
+        'program': 'git',
+        'arguments': <String>[],
+        'workingDirectory': '',
+        'timeoutSeconds': 120,
+      });
+      final denied = await const ToolPolicyGate().evaluate(
+        invocation: invocation,
+        policy: const FixedToolPolicy(ToolPolicyDecision.deny),
+        interruptionId: RunInterruptionId('denied'),
+      );
+      expect(denied, isA<ToolExecutionDenied>());
+      expect(process.opens, 0);
+      final pending =
+          await const ToolPolicyGate().evaluate(
+                invocation: invocation,
+                policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+                interruptionId: RunInterruptionId('command-approval'),
+              )
+              as ToolApprovalRequired;
+      expect(pending.effects.effects, {ToolEffect.processExecution});
+      expect(
+        pending.effects.targets.single.uri.toString(),
+        'adele-environment:/${process.environmentId.value}/',
+      );
+      expect(pending.effects.uncertainty, EffectUncertainty.uncertain);
+      final run = AgentRun(
+        id: invocation.context.runId,
+        sessionId: process.sessionId,
+      )..start();
+      run.interrupt(pending.interruption);
+      expect(run.state, RunState.waiting);
+      expect(
+        process.opens,
+        0,
+        reason: 'Describe and waiting for approval grant no process stream.',
+      );
+      final approved = const ToolPolicyGate().approve(
+        run.resolveInterruption(
+          ToolApprovalResolution(
+            interruptionId: pending.interruption.id,
+            toolInvocationId: invocation.id,
+            approved: true,
+          ),
+        ),
+      );
+      final events = run.startToolExecution(approved).events();
+      expect(process.opens, 0, reason: 'Authority starts only on listen.');
+      final observation = await collectToolExecution(
+        events,
+      ).timeout(remoteToolBound);
+      expect(observation.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(process.opens, 1);
+      expect(process.requested, [
+        AuthorizedEnvironmentProcessFacet,
+        AuthorizedEnvironmentShellDescriptionFacet,
+        AuthorizedEnvironmentShellFacet,
+      ]);
+    },
+    skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+  );
+
+  test(
+    'real Command shell denial and approval preserve raw metadata without preapproval capture',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      final process = fixture.process;
+      final description = await fixture.context
+          .requireHostService<AuthorizedEnvironmentShellDescriptionFacet>();
+      final profile = await description.describeShell();
+      const script = "  printf '%s\\n' 'literal | > &&'\npwd\n";
+      final invocation = await commandInvocation(
+        fixture.tools,
+        process.sessionId,
+        {'shellCommand': script, 'workingDirectory': './nested//'},
+      );
+      expect(invocation.canonicalArguments, {
+        'shellCommand': script,
+        'workingDirectory': 'nested',
+        'timeoutSeconds': 120,
+      });
+      final output = CommandOutputServiceClient(
+        fixture.command.connection.channelFor(
+          fixture.command.connection.defaultConfigurationContext,
+          commandOutputServiceId,
+        ),
+      );
+      Future<void> expectNotStarted() async {
+        expect(process.opens, 0);
+        expect(process.shellOpens, 0);
+        expect(process.events, isEmpty);
+        expect(
+          (await output.getState(
+            process.sessionId.value,
+            invocation.context.runId.value,
+            invocation.id.value,
+          )).state,
+          'absent',
+        );
+      }
+
+      await expectNotStarted();
+      final denied =
+          await const ToolPolicyGate().evaluate(
+                invocation: invocation,
+                policy: const FixedToolPolicy(ToolPolicyDecision.deny),
+                interruptionId: RunInterruptionId('shell-denied'),
+              )
+              as ToolExecutionDenied;
+      expect(denied.outcome.disposition, ToolOutcomeDisposition.policyDenied);
+      await expectNotStarted();
+      final pending =
+          await const ToolPolicyGate().evaluate(
+                invocation: invocation,
+                policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+                interruptionId: RunInterruptionId('shell-approval'),
+              )
+              as ToolApprovalRequired;
+      expect(pending.effects.effects, {ToolEffect.processExecution});
+      expect(pending.effects.uncertainty, EffectUncertainty.uncertain);
+      expect(pending.effects.summary, contains(profile.interpreter));
+      expect(pending.effects.summary, isNot(contains('\n')));
+      final run = AgentRun(
+        id: invocation.context.runId,
+        sessionId: process.sessionId,
+      )..start();
+      run.interrupt(pending.interruption);
+      await expectNotStarted();
+      final approved = const ToolPolicyGate().approve(
+        run.resolveInterruption(
+          ToolApprovalResolution(
+            interruptionId: pending.interruption.id,
+            toolInvocationId: invocation.id,
+            approved: true,
+          ),
+        ),
+      );
+      final events = run.startToolExecution(approved).events();
+      await expectNotStarted();
+      final result = await collectToolExecution(
+        events,
+      ).timeout(remoteToolBound);
+      expect(result.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(result.progress, isEmpty);
+      expect(result.outcome.hostData['executionForm'], 'shell');
+      expect(result.outcome.hostData['shellCommand'], script);
+      final shellProfile = {
+        'profileId': profile.profileId,
+        'interpreter': profile.interpreter,
+        'dialect': profile.dialect,
+      };
+      expect(result.outcome.hostData['shellProfile'], shellProfile);
+      expect(result.outcome.hostData, isNot(contains('program')));
+      expect(result.outcome.hostData, isNot(contains('arguments')));
+      expect(
+        result.outcome.hostData['stdout'],
+        'literal | > &&\n${fixture.worktree.path}/nested\n',
+      );
+      expect(process.opens, 0);
+      expect(process.shellOpens, 1);
+      final snapshot = await commandOutputSnapshot(
+        fixture.command.connection,
+        process.sessionId,
+        commandOutputReference(result.outcome.modelContent),
+      );
+      final state = snapshot['state']! as Map<String, Object?>;
+      expect(state['program'], profile.interpreter);
+      expect(jsonDecode(state['argumentsJson']! as String), {
+        'executionForm': 'shell',
+        'shellCommand': script,
+        'shellProfile': shellProfile,
+      });
+      expect(state['workingDirectory'], 'nested');
+      expect(state['timeoutSeconds'], 120);
+      run.complete();
+    },
+    skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+  );
+
+  test(
+    'real Command shell profile drift fails closed and retirement never repairs old catalogs',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      final old = await commandInvocation(
+        fixture.tools,
+        fixture.process.sessionId,
+        {'shellCommand': 'printf started > drift-marker'},
+      );
+      await selectedShell.delete();
+      await selectedShell.create('/bin/bash');
+      final failed = await collectToolExecution(
+        old.tool.executable.execute(old.arguments, old.context),
+      ).timeout(remoteToolBound);
+      expect(failed.outcome.disposition, ToolOutcomeDisposition.failure);
+      expect(
+        failed.outcome.hostData['code'],
+        environmentShellProfileChangedCode,
+      );
+      expect(
+        await File('${fixture.worktree.path}/drift-marker').exists(),
+        isFalse,
+      );
+      expect(fixture.process.opens, 0);
+      expect(fixture.process.events, isEmpty);
+      final capturedProfile = failed.outcome.hostData['shellProfile'] as Map;
+
+      final fresh = (await ModelToolComposer(
+        remote.extensions,
+      ).materialize(fixture.process)).materialize();
+      final next = await commandInvocation(fresh, fixture.process.sessionId, {
+        'shellCommand': 'printf fresh',
+      });
+      final executed = await collectToolExecution(
+        next.tool.executable.execute(next.arguments, next.context),
+      ).timeout(remoteToolBound);
+      expect(executed.outcome.hostData['stdout'], 'fresh');
+      expect(
+        (executed.outcome.hostData['shellProfile'] as Map)['profileId'],
+        isNot(capturedProfile['profileId']),
+      );
+      expect(executed.outcome.disposition, ToolOutcomeDisposition.success);
+      await fixture.git.close();
+      await startWithProjectStorage(
+        remote,
+        RemoteToolBackend.git,
+        fixture.lifecycle,
+      );
+      for (final invocation in [old, next]) {
+        expect(
+          invocation.tool.executable.validateBinding,
+          throwsA(isA<StaleToolBindingException>()),
+        );
+        await expectLater(
+          invocation.tool.executable
+              .execute(invocation.arguments, invocation.context)
+              .toList(),
+          throwsA(isA<StaleToolBindingException>()),
+        );
+      }
+      final replacement = (await ModelToolComposer(
+        remote.extensions,
+      ).materialize(fixture.context)).materialize();
+      final restored = await commandInvocation(
+        replacement,
+        fixture.process.sessionId,
+        {'shellCommand': 'printf replacement'},
+      );
+      final result = await collectToolExecution(
+        restored.tool.executable.execute(restored.arguments, restored.context),
+      ).timeout(remoteToolBound);
+      expect(result.outcome.hostData['stdout'], 'replacement');
+      expect(result.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(
+        await File('${fixture.worktree.path}/drift-marker').exists(),
+        isFalse,
+      );
+    },
+    skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+  );
+
+  test(
+    'real Command shell descriptors and forged routes carry no execution authority',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      final client = RemoteModelToolServiceClient(
+        fixture.command.connection.channelFor(
+          fixture.command.connection.defaultConfigurationContext,
+          remoteModelToolServiceId,
+        ),
+      );
+      final direct = (await client.materialize(
+        RemoteModelToolMaterialization(
+          sessionId: fixture.process.sessionId.value,
+          environmentId: fixture.process.environmentId.value,
+          shellProfile: null,
+        ),
+      )).single;
+      expect(direct.executionHostServices, [
+        authorizedEnvironmentProcessServiceId,
+      ]);
+      expect(
+        direct.argumentsSchema['properties'],
+        isNot(contains('shellCommand')),
+      );
+      final forged = (await client.materialize(
+        RemoteModelToolMaterialization(
+          sessionId: fixture.process.sessionId.value,
+          environmentId: fixture.process.environmentId.value,
+          shellProfile: RemoteEnvironmentShellProfile(
+            profileId: 'forged-profile',
+            interpreter: '/forged/interpreter',
+            dialect: 'posix',
+          ),
+        ),
+      )).single;
+      expect(forged.routeId, isNot(direct.routeId));
+      expect(forged.executionHostServices, [
+        authorizedEnvironmentProcessServiceId,
+        authorizedEnvironmentShellServiceId,
+      ]);
+      final arguments = await client.validateAndNormalize(forged.routeId, {
+        'shellCommand': 'printf forbidden > forged-marker',
+      });
+      for (final route in [forged.routeId, '${forged.routeId}tampered']) {
+        await expectLater(
+          client
+              .execute(
+                route,
+                arguments,
+                fixture.process.sessionId.value,
+                'forged-run',
+                'forged-invocation',
+                fixture.process.environmentId.value,
+                null,
+              )
+              .toList()
+              .timeout(remoteToolBound),
+          throwsA(isA<AdeleRemoteFailure>()),
+        );
+      }
+      expect(fixture.process.opens, 0);
+      expect(fixture.process.shellOpens, 0);
+      expect(
+        await File('${fixture.worktree.path}/forged-marker').exists(),
+        isFalse,
+      );
+      final output = CommandOutputServiceClient(
+        fixture.command.connection.channelFor(
+          fixture.command.connection.defaultConfigurationContext,
+          commandOutputServiceId,
+        ),
+      );
+      expect(
+        (await output.getState(
+          fixture.process.sessionId.value,
+          'forged-run',
+          'forged-invocation',
+        )).state,
+        'absent',
+      );
+      expect(fixture.command.connection.isClosed, isFalse);
+    },
+    skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+  );
+
+  test(
+    'historical Command output search needs no Environment and isolates associations and retired generations',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      final captured = await captureDiagnosticOutput(
+        fixture.tools,
+        fixture.process,
+        fixture.worktree,
+      );
+      final reference = commandOutputReference(captured.outcome.modelContent);
+      final sessionId = fixture.process.sessionId;
+      final other = fixture.lifecycle.createSession(
+        taskId: fixture.lifecycle.store.session(sessionId)!.taskId,
+        strategyId: chatStrategyId,
+      );
+      final before = await commandOutputSnapshot(
+        fixture.command.connection,
+        sessionId,
+        reference,
+      );
+      await fixture.git.close();
+      expect(
+        fixture.tools.byAlias('run_command')!.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      expect(
+        fixture.tools
+            .byAlias('search_command_output')!
+            .executable
+            .validateBinding,
+        returnsNormally,
+      );
+
+      // The overall catalog still needs process authority for run_command.
+      // Select the separate advertised contribution, retaining its exact binding.
+      final context = _NoEnvironmentContext(sessionId);
+      final tools = await _commandOutputSearchTools(remote.extensions, context);
+      final run = AgentRun(
+        id: RunId('later-historical-output-search'),
+        sessionId: sessionId,
+      )..start();
+      expect(run.id.value, isNot(reference['runId']));
+      final arguments = <String, Object?>{
+        ...reference,
+        'pattern': retainedOutputDiagnostic,
+        'before': 1,
+        'after': 1,
+        'maxMatches': 1,
+      };
+      final first = await searchCommandOutput(tools, run, arguments);
+      expect(first.outcome.disposition, ToolOutcomeDisposition.success);
+      final firstBody = commandOutputJson(first.outcome.modelContent);
+      expect(firstBody['matchCount'], 1);
+      expect(firstBody['captureState'], 'complete');
+      final cursor = firstBody['cursor']! as String;
+      final continuedArguments = {...arguments, 'cursor': cursor};
+      final second = await searchCommandOutput(tools, run, continuedArguments);
+      expect(second.invocation.id, isNot(first.invocation.id));
+      expect(second.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(
+        second.outcome.modelContent,
+        contains('$retainedOutputDiagnostic 2'),
+      );
+      expect(
+        second.outcome.modelContent,
+        isNot(contains('$retainedOutputDiagnostic 1')),
+      );
+
+      for (final wrong in [
+        {...arguments, 'runId': 'unrelated-run'},
+        {...arguments, 'toolInvocationId': 'unrelated-invocation'},
+      ]) {
+        final missing = await searchCommandOutput(tools, run, wrong);
+        final body = commandOutputJson(missing.outcome.modelContent);
+        expect(body['captureState'], 'absent');
+        expect(body['stop'], 'absent');
+        expect(body['exhaustive'], isFalse);
+        expect(body['lines'], isEmpty);
+        expect(body['cursor'], isNull);
+        expect(
+          missing.outcome.modelContent,
+          isNot(contains('$retainedOutputDiagnostic 1')),
+        );
+      }
+      final otherContext = _NoEnvironmentContext(other.id);
+      final otherTools = await _commandOutputSearchTools(
+        remote.extensions,
+        otherContext,
+      );
+      final otherRun = AgentRun(
+        id: RunId('other-session-output-search'),
+        sessionId: other.id,
+      )..start();
+      final isolated = await searchCommandOutput(
+        otherTools,
+        otherRun,
+        arguments,
+      );
+      expect(isolated.outcome.disposition, ToolOutcomeDisposition.failure);
+      expect(isolated.outcome.hostData['code'], 'association_mismatch');
+      expect(
+        isolated.outcome.modelContent,
+        isNot(contains('$retainedOutputDiagnostic 1')),
+      );
+      expect(
+        commandOutputJson(isolated.outcome.modelContent),
+        isNot(contains('lines')),
+      );
+      otherRun.complete();
+      for (final key in ['sessionId', 'environmentId']) {
+        final invalid = await commandOutputSearchResolution(tools, run, {
+          ...arguments,
+          key: other.id.value,
+        });
+        expect(
+          (invalid as RejectedToolProposal).failure.kind,
+          ToolProposalFailureKind.invalidArguments,
+        );
+      }
+      final wrongContext = ToolExecutionContext(
+        sessionId: other.id,
+        runId: run.id,
+        toolInvocationId: 'wrong-session-execution',
+      );
+      await expectLater(
+        () => first.invocation.tool.executable.describe(
+          first.invocation.arguments,
+          wrongContext,
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        first.invocation.tool.executable
+            .execute(first.invocation.arguments, wrongContext)
+            .toList(),
+        throwsStateError,
+      );
+      expect(context.requested, isEmpty);
+      expect(otherContext.requested, isEmpty);
+
+      await fixture.command.close();
+      final replacement = await startWithProjectStorage(
+        remote,
+        RemoteToolBackend.command,
+        fixture.lifecycle,
+      );
+      final fresh = await _commandOutputSearchTools(remote.extensions, context);
+      final rejected = await searchCommandOutput(
+        fresh,
+        run,
+        continuedArguments,
+      );
+      expect(rejected.outcome.disposition, ToolOutcomeDisposition.failure);
+      expect(rejected.outcome.hostData['code'], 'invalid_search_cursor');
+      final restarted = await searchCommandOutput(fresh, run, arguments);
+      expect(restarted.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(
+        commandOutputJson(restarted.outcome.modelContent)['lines'],
+        firstBody['lines'],
+      );
+      final stale = await commandOutputSearchResolution(tools, run, arguments);
+      expect(
+        (stale as RejectedToolProposal).failure.kind,
+        ToolProposalFailureKind.staleBinding,
+      );
+      for (final old in [
+        tools.byAlias('search_command_output')!,
+        fixture.tools.byAlias('search_command_output')!,
+      ]) {
+        expect(
+          old.executable.validateBinding,
+          throwsA(isA<StaleToolBindingException>()),
+        );
+        await expectLater(
+          old.executable
+              .execute(first.invocation.arguments, first.invocation.context)
+              .toList(),
+          throwsA(isA<StaleToolBindingException>()),
+        );
+      }
+      expect(
+        await commandOutputSnapshot(
+          replacement.connection,
+          sessionId,
+          reference,
+        ),
+        before,
+      );
+      expect(context.requested, isEmpty);
+      expect(fixture.process.opens, 1);
+      expect(fixture.git.connection.isClosed, isTrue);
+      expect(replacement.connection.isClosed, isFalse);
+      expect(remote.host.isClosed, isFalse);
+      run.complete();
+    },
+    skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+  );
+
+  test(
+    'nested Command/Git streams preserve argv, cwd, bounded summaries, completion, timeout and domain failure',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      Future<ToolExecutionObservation> execute(
+        Map<String, Object?> arguments,
+      ) async {
+        final invocation = await commandInvocation(
+          fixture.tools,
+          fixture.process.sessionId,
+          arguments,
+        );
+        return collectToolExecution(
+          invocation.tool.executable.execute(
+            invocation.arguments,
+            invocation.context,
+          ),
+        ).timeout(remoteToolBound);
+      }
+
+      final literal = await execute({
+        'program': '/usr/bin/printf',
+        'arguments': ['%s', r'$(touch forbidden); | > literal'],
+        'workingDirectory': './nested//',
+        'timeoutSeconds': 601,
+      });
+      expect(
+        literal.outcome.hostData['stdout'],
+        r'$(touch forbidden); | > literal',
+      );
+      expect(
+        await File('${fixture.worktree.path}/nested/forbidden').exists(),
+        isFalse,
+      );
+      final eventsBefore = fixture.process.events.length;
+      final result = await execute({
+        'program': '/bin/sh',
+        'arguments': [
+          '-c',
+          'printf "first\\n"; printf "error\\n" >&2; pwd; exit 7',
+        ],
+        'workingDirectory': 'nested',
+        'timeoutSeconds': 1800,
+      });
+      expect(result.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(result.outcome.hostData['timeoutSeconds'], 1800);
+      expect(result.outcome.hostData['exitCode'], 7);
+      expect(result.outcome.hostData['termination'], 'exited');
+      expect(
+        result.outcome.hostData['stdout'],
+        'first\n${fixture.worktree.path}/nested\n',
+      );
+      expect(result.outcome.hostData['stderr'], 'error\n');
+      expect(result.progress, isEmpty);
+      expect(result.outcome.hostData['captureState'], 'complete');
+      expect(
+        fixture.process.events.last.kind,
+        EnvironmentProcessEventKind.completed,
+      );
+      for (final stream in ['stdout', 'stderr']) {
+        expect(
+          fixture.process.events
+              .skip(eventsBefore)
+              .where((event) => event.output?.stream.name == stream)
+              .map((event) => event.output!.text)
+              .join(),
+          result.outcome.hostData[stream],
+        );
+      }
+      final bounded = await execute({
+        'program': '/bin/sh',
+        'arguments': [
+          '-c',
+          'head -c 40000 /dev/zero; head -c 40000 /dev/zero >&2',
+        ],
+      });
+      for (final stream in ['stdout', 'stderr']) {
+        expect((bounded.outcome.hostData[stream] as String).length, 8192);
+        expect(bounded.outcome.hostData['${stream}Truncated'], isTrue);
+      }
+      final timeout = await execute({
+        'program': '/bin/sleep',
+        'arguments': ['300'],
+        'timeoutSeconds': 1,
+      });
+      expect(timeout.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(timeout.outcome.hostData['termination'], 'timedOut');
+      expect(timeout.outcome.hostData['exitCode'], isNull);
+      final failed = await execute({'program': '/adele-missing-executable'});
+      expect(failed.outcome.failureKind, ToolFailureKind.domain);
+      expect(failed.outcome.hostData['code'], 'process_executable_not_found');
+      expect(fixture.command.connection.isClosed, isFalse);
+      expect(fixture.git.connection.isClosed, isFalse);
+      expect(remote.host.isClosed, isFalse);
+    },
+    skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+  );
+
+  for (final retirement in ['consumer', 'invocation', 'provider']) {
+    test(
+      'real Command $retirement cancellation terminates the owned Git process group',
+      () async {
+        final fixture = await createCommandFixture(remote);
+        final invocation = await commandInvocation(
+          fixture.tools,
+          fixture.process.sessionId,
+          {
+            'program': '/bin/sh',
+            'arguments': [
+              '-c',
+              r'''sleep 300 & child=$!; trap 'wait "$child"; exit 0' TERM; printf 'owned:%s:%s\n' "$$" "$child"; wait "$child"''',
+            ],
+            'timeoutSeconds': 60,
+          },
+        );
+        final started = Completer<List<int>>();
+        final finished = Completer<void>();
+        final received = <ToolExecutionEvent>[];
+        final errors = <Object>[];
+        var output = '';
+        fixture.process.onEvent = (event) {
+          if (event.output == null) return;
+          output += event.output!.text;
+          final match = RegExp(r'owned:(\d+):(\d+)\n').firstMatch(output);
+          if (match != null && !started.isCompleted) {
+            started.complete([int.parse(match[1]!), int.parse(match[2]!)]);
+          }
+        };
+        final subscription = invocation.tool.executable
+            .execute(invocation.arguments, invocation.context)
+            .listen(
+              (event) {
+                received.add(event);
+                expect(event, isNot(isA<ToolExecutionProgress>()));
+              },
+              onError: errors.add,
+              onDone: finished.complete,
+            );
+        addTearDown(subscription.cancel);
+        final pids = await started.future.timeout(remoteToolBound);
+        // Emergency cleanup also runs on an assertion failure; never leave test children.
+        addTearDown(() {
+          for (final pid in pids) {
+            Process.killPid(pid, ProcessSignal.sigkill);
+          }
+        });
+        for (final pid in pids) {
+          expect(await Directory('/proc/$pid').exists(), isTrue);
+        }
+        if (retirement == 'consumer') {
+          await subscription.cancel().timeout(remoteToolBound);
+        } else {
+          if (retirement == 'invocation') {
+            await fixture.command.retire().timeout(remoteToolBound);
+          } else {
+            await fixture.git.close().timeout(remoteToolBound);
+          }
+          await finished.future.timeout(remoteToolBound);
+          expect(errors, contains(isA<StaleToolBindingException>()));
+        }
+        await _expectProcessesGone(pids);
+        pids.clear();
+        final count = received.length;
+        expect(received.whereType<ToolExecutionTerminal>(), isEmpty);
+        expect(remote.host.isClosed, isFalse);
+        if (retirement == 'invocation') {
+          await fixture.command.close();
+          await startWithProjectStorage(
+            remote,
+            RemoteToolBackend.command,
+            fixture.lifecycle,
+          );
+        } else if (retirement == 'provider') {
+          await startWithProjectStorage(
+            remote,
+            RemoteToolBackend.git,
+            fixture.lifecycle,
+          );
+        }
+        final fresh = (await ModelToolComposer(
+          remote.extensions,
+        ).materialize(fixture.context)).materialize();
+        final next = await commandInvocation(fresh, fixture.process.sessionId, {
+          'program': '/bin/echo',
+          'arguments': ['replacement'],
+        });
+        expect(
+          (await collectToolExecution(
+            next.tool.executable.execute(next.arguments, next.context),
+          ).timeout(remoteToolBound)).outcome.hostData['stdout'],
+          'replacement\n',
+        );
+        expect(
+          received,
+          hasLength(count),
+          reason: 'Expired streams cannot reach a replacement.',
+        );
+        if (retirement != 'consumer') {
+          expect(
+            invocation.tool.executable.validateBinding,
+            throwsA(isA<StaleToolBindingException>()),
+          );
+        }
+      },
+      skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
+    );
+  }
+
+  test('real Filesystem AOT describes four routes, preserves '
+      'conditional mutations, and retires independently of Search', () async {
+    final authority = _FilesystemAuthority();
+    final activation = await remote.start(RemoteToolBackend.filesystem);
+    expect(activation.connection.capabilityExposures, isEmpty);
+    final exposure = activation.connection.extensionExposures.single;
+    expect(
+      exposure.extensionId,
+      '${RemoteToolBackend.filesystem.pluginId}.model-tools',
+    );
+    expect(exposure.serviceId, remoteModelToolServiceId);
+    expect(exposure.metadata, {
+      'hostServices': [
+        authorizedEnvironmentReadServiceId,
+        authorizedEnvironmentMutationServiceId,
+      ],
+    });
+    final tools = (await ModelToolComposer(
+      remote.extensions,
+    ).materialize(authority)).materialize();
+    expect(tools.tools.map((tool) => tool.modelDefinition.alias), [
+      'read_file',
+      'apply_patch',
+      'create_file',
+      'delete_file',
+    ]);
+    expect(authority.calls, isEmpty);
+    final runId = RunId('filesystem-run');
+    Future<ToolOutcome> invoke(
+      String alias,
+      Map<String, Object?> arguments,
+    ) async {
+      final resolved = await const ToolInvocationResolver().resolve(
+        invocationId: ToolInvocationId('filesystem-$alias'),
+        proposal: ProviderToolProposal(
+          providerCallId: 'call-$alias',
+          alias: alias,
+          arguments: arguments,
+        ),
+        tools: tools,
+        runId: runId,
+        sessionId: authority.sessionId,
+      );
+      expect(resolved, isA<ResolvedToolProposal>());
+      final invocation = (resolved as ResolvedToolProposal).invocation;
+      final execution = invocation.context;
+      final before = authority.calls.toList();
+      final effects = await invocation.tool.executable.describe(
+        invocation.arguments,
+        execution,
+      );
+      expect(authority.calls, before);
+      expect(
+        effects.targets.single.uri.toString(),
+        'adele-environment:/filesystem-environment/${invocation.canonicalArguments['relativePath']}',
+      );
+      expect(effects.effects, {
+        alias == 'read_file'
+            ? ToolEffect.sourceRead
+            : ToolEffect.sourceMutation,
+      });
+      expect(effects.uncertainty, EffectUncertainty.none);
+      return (await collectToolExecution(
+        invocation.tool.executable.execute(invocation.arguments, execution),
+      )).outcome;
+    }
+
+    final invalid = await const ToolInvocationResolver().resolve(
+      invocationId: ToolInvocationId('invalid'),
+      proposal: ProviderToolProposal(
+        providerCallId: 'invalid',
+        alias: 'create_file',
+        arguments: {'relativePath': '../outside', 'content': 'no'},
+      ),
+      tools: tools,
+      runId: runId,
+      sessionId: authority.sessionId,
+    );
+    expect(
+      (invalid as RejectedToolProposal).failure.kind,
+      ToolProposalFailureKind.invalidArguments,
+    );
+    expect(authority.calls, isEmpty);
+    final read = await invoke('read_file', {'relativePath': './source.txt'});
+    expect(read.hostData['revision'], 'R1');
+    final patch = {
+      'relativePath': 'source.txt',
+      'expectedRevision': read.hostData['revision'],
+      'edits': [
+        {'search': 'old', 'replace': 'intermediate'},
+        {'search': 'intermediate', 'replace': 'new'},
+      ],
+    };
+    authority.conflict = true;
+    final conflict = await invoke('apply_patch', patch);
+    expect(conflict.failureKind, ToolFailureKind.domain);
+    expect(conflict.hostData['code'], environmentRevisionConflictCode);
+    expect(conflict.effectCertainty, EffectCertainty.knownNotOccurred);
+    expect(authority.text['source.txt'], 'old\n');
+    authority.conflict = false;
+    final changed = await invoke('apply_patch', patch);
+    expect(changed.effectCertainty, EffectCertainty.knownOccurred);
+    expect(authority.text['source.txt'], 'new\n');
+    expect(authority.calls, [
+      'read:source.txt',
+      'read:source.txt',
+      'replace:source.txt:R1',
+      'read:source.txt',
+      'replace:source.txt:R1',
+    ]);
+
+    final exists = await invoke('create_file', {
+      'relativePath': 'source.txt',
+      'content': 'overwrite',
+    });
+    expect(exists.hostData['code'], environmentFileAlreadyExistsCode);
+    expect(authority.text['source.txt'], 'new\n');
+    final created = await invoke('create_file', {
+      'relativePath': 'new.txt',
+      'content': 'new file\n',
+    });
+    expect(created.disposition, ToolOutcomeDisposition.success);
+    final observed = await invoke('read_file', {'relativePath': 'new.txt'});
+    expect(observed.hostData['revision'], created.hostData['revision']);
+    final deleting = {
+      'relativePath': 'new.txt',
+      'expectedRevision': observed.hostData['revision'],
+    };
+    authority.conflict = true;
+    final rejected = await invoke('delete_file', deleting);
+    expect(rejected.hostData['code'], environmentRevisionConflictCode);
+    expect(rejected.effectCertainty, EffectCertainty.knownNotOccurred);
+    expect(authority.text, contains('new.txt'));
+    authority.conflict = false;
+    expect(
+      (await invoke('delete_file', deleting)).disposition,
+      ToolOutcomeDisposition.success,
+    );
+    expect(authority.text, isNot(contains('new.txt')));
+    expect(activation.connection.isClosed, isFalse);
+    final sibling = await remote.start(RemoteToolBackend.search);
+    await activation.close();
+    for (final tool in tools.tools) {
+      expect(
+        tool.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+    }
+    final survivingTools = (await ModelToolComposer(
+      remote.extensions,
+    ).materialize(SearchContext(SearchFiles()))).materialize();
+    expect(survivingTools.byAlias('search'), isNotNull);
+    expect(sibling.connection.isClosed, isFalse);
+    expect(remote.host.isClosed, isFalse);
+  });
+
+  test(
+    'real Git lifecycle confines remote Search to the authorized Task worktree; '
+    'Search and Environment generations retire independently',
+    () async {
+      final container = await Directory.systemTemp.createTemp(
+        'adele-search-git-',
+      );
+      addTearDown(() => container.delete(recursive: true));
+      final source = Directory.fromUri(container.uri.resolve('source/'));
+      await source.create();
+      final sourceFile = File.fromUri(source.uri.resolve('src/fixture.txt'));
+      await sourceFile.parent.create();
+      await sourceFile.writeAsString('needle.* committed Project source\n');
+      await runFixtureGit(source, ['init']);
+      await runFixtureGit(source, ['add', '.']);
+      await runFixtureGit(source, [
+        '-c',
+        'user.name=ADELE Test',
+        '-c',
+        'user.email=adele@example.invalid',
+        'commit',
+        '-m',
+        'Search fixture',
+      ]);
+
+      late final PluginBackendActivation gitA;
+      final searchA = await remote.start(RemoteToolBackend.search);
+      final chat = ChatStrategyPlugin(maxModelInvocations: 8);
+      addTearDown(chat.activate(remote.extensions).close);
+      final store = InMemoryProductStore();
+      final lifecycle = ProductLifecycleCoordinator.generated(
+        store: store,
+        registry: remote.capabilities,
+        extensions: remote.extensions,
+        ids: MonotonicProductIdSource(seed: 'remote-search'),
+        captureEstablishmentOwner: (binding) =>
+            gitEstablishmentOwner(gitA, binding),
+      );
+      addTearDown(lifecycle.close);
+      gitA = await startWithProjectStorage(
+        remote,
+        RemoteToolBackend.git,
+        lifecycle,
+      );
+      final project = lifecycle.createProject(source.uri);
+      final created = await lifecycle.createTask(
+        projectId: project.id,
+        title: 'Search Task source',
+      );
+      final session = lifecycle.createSession(
+        taskId: created.task.id,
+        strategyId: chatStrategyId,
+      );
+      final authority = store.requireSessionAuthority(session.id);
+      final materializationA = lifecycle.environmentRuntime
+          .currentMaterialization(created.environment.id)!;
+      expect(authority.environmentId, created.environment.id);
+      final worktree = Directory(
+        gitWorktreeFixturePath(project, materializationA.environment),
+      );
+      expect(worktree.path, isNot(source.path));
+      final taskFile = File.fromUri(worktree.uri.resolve('src/fixture.txt'));
+      await taskFile.writeAsString(
+        'Task-only header\nneedle.* authorized Task source\n',
+      );
+      await sourceFile.writeAsString('needle.* unauthorized Project source\n');
+
+      Future<MaterializedToolSet> sessionTools() async =>
+          (await buildModelToolCatalogForSession(
+            sessionId: session.id,
+            environmentRuntime: lifecycle.environmentRuntime,
+            extensions: remote.extensions,
+          )).materialize();
+      final toolsA = await sessionTools();
+      final result = await executeSearch(toolsA, session.id);
+      expect(result.disposition, ToolOutcomeDisposition.success);
+      expect(result.hostData['environmentId'], created.environment.id.value);
+      expect(result.hostData['matches'], [
+        {
+          'relativePath': 'src/fixture.txt',
+          'lineNumber': 2,
+          'snippet': 'needle.* authorized Task source',
+        },
+      ]);
+      expect(result.modelContent, isNot(contains('unauthorized Project')));
+
+      await remote.host.stopPlugin(RemoteToolBackend.search.pluginId);
+      await searchA.connection.terminated.timeout(remoteToolBound);
+      expect(remote.extensions.discover(modelToolContributions), isEmpty);
+      expect(
+        toolsA.byAlias('search')!.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      expect((await sessionTools()).tools, isEmpty);
+      expect(gitA.connection.isClosed, isFalse);
+      expect(materializationA.validateBinding, returnsNormally);
+      expect(
+        (await materializationA.provider.readFile(
+          created.environment.id,
+          'src/fixture.txt',
+        )).text,
+        'Task-only header\nneedle.* authorized Task source\n',
+      );
+      final searchB = await remote.start(RemoteToolBackend.search);
+      await searchA.close();
+      expect(searchB.connection.isClosed, isFalse);
+      final toolsB = await sessionTools();
+      expect(
+        (await executeSearch(toolsB, session.id)).hostData['matches'],
+        result.hostData['matches'],
+      );
+      expect(
+        toolsA.byAlias('search')!.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+
+      await gitA.close();
+      expect(
+        toolsB.byAlias('search')!.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      expect(searchB.connection.isClosed, isFalse);
+      final gitB = await startWithProjectStorage(
+        remote,
+        RemoteToolBackend.git,
+        lifecycle,
+      );
+      final toolsC = await sessionTools();
+      final materializationB = lifecycle.environmentRuntime
+          .currentMaterialization(created.environment.id)!;
+      expect(materializationB, isNot(same(materializationA)));
+      expect(materializationB.environment.id, materializationA.environment.id);
+      expect(
+        (await executeSearch(toolsC, session.id)).hostData['matches'],
+        result.hostData['matches'],
+      );
+      expect(
+        toolsB.byAlias('search')!.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      expect(
+        toolsA.byAlias('search')!.executable.validateBinding,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      expect(
+        await sourceFile.readAsString(),
+        'needle.* unauthorized Project source\n',
+      );
+      expect(
+        await taskFile.readAsString(),
+        'Task-only header\nneedle.* authorized Task source\n',
+      );
+      expect(gitB.connection.isClosed, isFalse);
+      expect(remote.host.isClosed, isFalse);
+    },
+  );
+}
+
+Future<MaterializedToolSet> _commandOutputSearchTools(
+  ExtensionRegistry extensions,
+  ModelToolHostContext context,
+) async {
+  final binding = extensions
+      .discover(modelToolContributions)
+      .singleWhere((binding) => binding.id == commandOutputSearchExtensionId);
+  final registrations = await binding.value.materialize(context);
+  binding.validate();
+  final catalog = ToolCatalog();
+  for (final registration in registrations) {
+    catalog.register(registration);
+  }
+  final tools = catalog.materialize();
+  expect(tools.tools.single.definition.id, searchCommandOutputToolId);
+  return tools;
+}
+
+final class _NoEnvironmentContext implements ModelToolHostContext {
+  _NoEnvironmentContext(this.sessionId);
+  @override
+  final SessionId sessionId;
+  final requested = <Type>[];
+  @override
+  Future<T> requireHostService<T extends Object>() async {
+    requested.add(T);
+    throw StateError('Retained-output search must not request $T.');
+  }
+}
+
+Future<void> _expectProcessesGone(List<int> pids) async {
+  final deadline = DateTime.now().add(remoteToolBound);
+  while (true) {
+    final alive = <int>[];
+    for (final pid in pids) {
+      if (await Directory('/proc/$pid').exists()) alive.add(pid);
+    }
+    if (alive.isEmpty) return;
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Owned processes were not terminated and reaped: $alive');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+final class _FilesystemAuthority
+    implements
+        ModelToolHostContext,
+        AuthorizedEnvironmentFileReadFacet,
+        AuthorizedEnvironmentFileMutationFacet {
+  @override
+  final sessionId = SessionId('filesystem-session');
+  @override
+  final environmentId = EnvironmentId('filesystem-environment');
+  final text = <String, String>{'source.txt': 'old\n'};
+  final revisions = <String, String>{'source.txt': 'R1'};
+  final calls = <String>[];
+  bool conflict = false;
+  int nextRevision = 2;
+
+  @override
+  Future<T> requireHostService<T extends Object>() async {
+    if (T == AuthorizedEnvironmentFileReadFacet ||
+        T == AuthorizedEnvironmentFileMutationFacet) {
+      return this as T;
+    }
+    throw StateError('Unsupported authority $T.');
+  }
+
+  @override
+  void validateBinding() {}
+
+  @override
+  Future<EnvironmentTextFile> readFile(String relativePath) async {
+    calls.add('read:$relativePath');
+    return EnvironmentTextFile(
+      relativePath: relativePath,
+      text: text[relativePath]!,
+      sizeBytes: utf8.encode(text[relativePath]!).length,
+      revision: revisions[relativePath]!,
+    );
+  }
+
+  @override
+  Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
+      throw StateError('Filesystem tools must not traverse.');
+
+  @override
+  Future<EnvironmentTextFileCreation> createTextFile(
+    String relativePath,
+    String content,
+  ) async {
+    calls.add('create:$relativePath');
+    if (text.containsKey(relativePath)) {
+      throw const EnvironmentFailure(
+        code: environmentFileAlreadyExistsCode,
+        message: 'Already exists.',
+        details: {},
+      );
+    }
+    text[relativePath] = content;
+    final revision = revisions[relativePath] = 'R${nextRevision++}';
+    return EnvironmentTextFileCreation(revision: revision);
+  }
+
+  void checkRevision(String path, String expected) {
+    if (conflict || revisions[path] != expected) {
+      throw const EnvironmentFailure(
+        code: environmentRevisionConflictCode,
+        message: 'Concurrent edit.',
+        details: {},
+      );
+    }
+  }
+
+  @override
+  Future<EnvironmentTextFileReplacement> replaceExistingTextFile(
+    String relativePath,
+    String replacementText,
+    String expectedRevision,
+  ) async {
+    calls.add('replace:$relativePath:$expectedRevision');
+    checkRevision(relativePath, expectedRevision);
+    text[relativePath] = replacementText;
+    final revision = revisions[relativePath] = 'R${nextRevision++}';
+    return EnvironmentTextFileReplacement(revision: revision);
+  }
+
+  @override
+  Future<void> deleteExistingTextFile(
+    String relativePath,
+    String expectedRevision,
+  ) async {
+    calls.add('delete:$relativePath:$expectedRevision');
+    checkRevision(relativePath, expectedRevision);
+    text.remove(relativePath);
+    revisions.remove(relativePath);
+  }
+}
