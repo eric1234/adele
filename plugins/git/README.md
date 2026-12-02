@@ -992,6 +992,11 @@ backpressure, timeout/cancellation, overflow, and truthful final drain) and
 `backend_host_integration_test.dart` (the actual shared-host/generated provider
 path). Run those files directly from `packages/backend` after maintained contract
 generation when validating foreground changes without unrelated PTY tests.
+For cooperation with model tools, the [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
+checks Command's shell profile against the live Git provider, foreground process
+cleanup, and retained Command output after Git retires. It also checks that Search
+reads the Task worktree rather than the Project source across generation changes.
+These cases use no Git PTY helper; see [focused commands](../../docs/development/testing.md#focused-remote-model-tool-checks).
 
 Path canonicalization, direct-component symlink rejection for file access,
 resolved-directory confinement for process cwd, and post-resolution validation

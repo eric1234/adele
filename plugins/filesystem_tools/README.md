@@ -130,6 +130,10 @@ The root semantic suite remains the algorithm/validation authority. Backend test
 focus on adaptation, generated calls, identity-only description, failures, and
 entrypoint routing rather than duplicating those semantic cases. The independent
 frontend package does not depend on this backend.
+The [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
+checks the stock AOT routes and conditional mutations, then retires Filesystem:
+its captured tools become stale while the stock Search backend remains usable.
+See [focused commands](../../docs/development/testing.md#focused-remote-model-tool-checks).
 The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
 checks the surviving stock tool registrations when the installed Filesystem backend
 rejects its startup arguments.

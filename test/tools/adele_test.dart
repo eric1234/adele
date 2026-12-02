@@ -611,6 +611,7 @@ exit "$CLIPPY_EXIT"
           'adele_settings_host',
           'git_desktop_tests',
           'filesystem_tools_frontend',
+          'search_tools_backend',
           'command_tools_frontend',
           'agent_configuration_frontend',
           'model_configuration_frontend',
@@ -985,6 +986,8 @@ exit "$CLIPPY_EXIT"
     const independentPortable =
         'test/prepared_portable_git_integration_test.dart';
     const capturePath = '$interactionRoot/execution/$capture';
+    const remoteToolsPath =
+        '$interactionRoot/execution/remote_model_tool_interaction_test.dart';
     const residencyPath =
         '$interactionRoot/console/prepared_console_residency_interaction_test.dart';
     const browser = 'openai_model_browser_interaction_test.dart';
@@ -1134,6 +1137,7 @@ exit "$CLIPPY_EXIT"
         evidencePath,
         capturePath,
         retryPath,
+        remoteToolsPath,
         feedbackPath,
         stockPortable,
         '$interactionRoot/inspection/tool_inspection_interaction_test.dart',
@@ -1146,6 +1150,7 @@ exit "$CLIPPY_EXIT"
       for (final (audited, directory) in [
         (feedbackPath, '$interactionRoot/review'),
         (residencyPath, '$interactionRoot/console'),
+        (remoteToolsPath, '$interactionRoot/execution'),
       ]) {
         expect(target.requiresNativeCodeEditor([audited]), isFalse);
         for (final unaudited in [directory, '$directory/new_test.dart']) {
@@ -1391,6 +1396,45 @@ exit "$CLIPPY_EXIT"
         );
       }
     }
+
+    test('remote model-tool suites are discovered once by their owners', () {
+      const owners = {
+        'adele_desktop': [
+          'test/core/remote_model_tool_integration_test.dart',
+          'test/core/remote_model_tool_host_test.dart',
+        ],
+        'search_tools_backend': [
+          'test/remote_search_integration_test.dart',
+          'test/search_tools_backend_test.dart',
+          'test/search_tools_entrypoint_test.dart',
+        ],
+        'command_tools_frontend': [
+          'test/desktop/remote_command_output_search_test.dart',
+        ],
+        'adele_plugin_interactions': [remoteToolsPath],
+      };
+      final suiteNames = {
+        for (final paths in owners.values)
+          for (final path in paths) path.split('/').last,
+      };
+      for (final MapEntry(key: owner, value: expected) in owners.entries) {
+        final target = lookupTestTarget(owner);
+        final files = target.ciShards == 1
+            ? checkoutSuites(target.path, target.testDirectory)
+            : shardsFor(target, Directory(target.path)).expand((s) => s);
+        expect(
+          files.where((path) => suiteNames.contains(path.split('/').last)),
+          unorderedEquals(expected),
+          reason: owner,
+        );
+        if (owner == 'adele_desktop') {
+          expect(
+            files.where((p) => p.startsWith('test/support/remote_')),
+            isEmpty,
+          );
+        }
+      }
+    });
 
     test('app, hosted Git and Diff discover suites under their own roots', () {
       final desktop = lookupTestTarget('adele_desktop');
@@ -1857,6 +1901,52 @@ exit "$CLIPPY_EXIT"
   });
 
   group('target lookup', () {
+    test('remote tool host dependencies stay development-only', () {
+      for (final (targetName, production, testOnly) in [
+        (
+          'search_tools_backend',
+          [
+            'adele_contract',
+            'adele_environment',
+            'adele_model_tool',
+            'adele_plugin_backend_support',
+            'adele_product',
+            'search_tools_plugin',
+          ],
+          ['adele_capabilities', 'adele_plugin_api'],
+        ),
+        (
+          'command_tools_frontend',
+          ['adele_ui', 'command_tools_contract', 'flutter'],
+          ['adele_model_provider', 'chat_strategy_backend', 'flutter_test'],
+        ),
+      ]) {
+        final target = lookupTestTarget(targetName);
+        final manifest =
+            loadYaml(File('${target.path}/pubspec.yaml').readAsStringSync())
+                as YamlMap;
+        expect(
+          (manifest['dependencies'] as YamlMap).keys,
+          unorderedEquals(production),
+        );
+        final dev = (manifest['dev_dependencies'] as YamlMap).keys;
+        expect(
+          dev,
+          containsAll([
+            'adele_desktop',
+            'agent_kernel',
+            'plugin_builder',
+            'plugin_runtime',
+            'test',
+            ...testOnly,
+          ]),
+        );
+        if (targetName == 'search_tools_backend') {
+          expect(dev, isNot(contains('flutter_test')));
+        }
+      }
+    });
+
     test(
       'Git hosted tests are a nested test-only Flutter workspace member',
       () {

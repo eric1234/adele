@@ -20,16 +20,21 @@ dev_dependencies:
   adele_contract: ^0.1.0
   adele_desktop: ^0.1.0
   adele_environment: ^0.1.0
+  adele_model_provider: ^0.1.0
   adele_orchestration: ^0.1.0
   adele_plugin_api: ^0.1.0
   adele_product: ^0.1.0
+  agent_kernel: ^0.1.0
+  chat_strategy_backend: ^0.1.0
   command_tools_plugin: ^0.1.0
   contract_codegen: ^0.1.0
   dart_eval: 0.8.5
   flutter_eval: 0.8.2
   flutter_test:
     sdk: flutter
+  plugin_builder: ^0.1.0
   plugin_runtime: ^0.1.0
+  test: ^1.26.3
   xterm2: 5.2.0
 
 flutter:
