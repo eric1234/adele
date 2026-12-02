@@ -4,7 +4,8 @@
 [`packages/backend/`](packages/backend/). It supplies an independent stock
 authorization opinion using only the public
 [`RemoteToolAuthorizationPolicyService`](../../packages/orchestration/lib/remote_tool_authorization.dart)
-contract. It does not import the application, kernel, internal host, or Flutter.
+contract. Its production code does not import the application, kernel, internal
+host, or Flutter.
 
 ## Identity and installation
 
@@ -87,16 +88,20 @@ the app does not recreate Conservative behavior. See the host's rules for
 
 ## Validation
 
-After repository bootstrap and current contract generation, run
-`dart tools/adele.dart test --target conservative_tool_policy_backend` from the
-repository root, or `dart test` within `packages/backend/` for focused iteration.
-Package tests cover all 16 effect subsets with both uncertainty values, generated
-dispatch and canonical conversion, malformed requests, route failures, and real
-entrypoint readiness/routing without host-service authority. The application-owned
-[`conservative_tool_policy_integration_test.dart`](../../app/test/core/conservative_tool_policy_integration_test.dart)
-covers prepared AOT installation and generic activation, including stock approval,
-the disabled setting on restart, optional absence, and unavailable expected policy.
-Package tests alone do not establish those integration boundaries.
+After bootstrap, run `dart tools/adele.dart test --target conservative_tool_policy_backend`
+from the repository root. The [backend tests](packages/backend/test/conservative_tool_policy_backend_test.dart)
+cover the decision table, generated dispatch and canonical conversion, and
+entrypoint readiness/routing without host-service authority. The package also
+owns the [prepared Policy integration test](packages/backend/test/prepared_conservative_tool_policy_integration_test.dart):
+it checks the actual AOT contribution's opinions and service failures through
+the desktop adapter under `dart test`, without a Flutter engine.
+
+Expected-participation failures, composition with independent policies, and
+registration retirement belong to the host.
+Approval, execution and continuation in a normal Chat Run, including the effect
+of a Settings change across restart, belong to the Chat/Policy interaction.
+See [focused commands and native prerequisites](../../docs/development/testing.md#focused-tool-authorization-checks).
+
 The stock publication and catalog-discovery checks in
 [`stock_installation_publication_test.dart`](../../test/tools/stock_installation_publication_test.dart)
 cover the exact installed declaration, unrelated/optional absence, and retained

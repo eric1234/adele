@@ -218,6 +218,12 @@ proposal. Approval pauses the batch; resolving it appends the host's semantic
 outcome and drains the remainder before another model invocation. Each later
 approval remains independent.
 
+The [Chat and Conservative Policy interaction](../../docs/development/testing.md#focused-tool-authorization-checks)
+uses the stock strategy, a prepared Policy backend and a deterministic model to
+check approval waits, whether the tool executes, and the outcome in Chat's next
+model request. The policy's decision table and the host's composition rules are
+tested separately; this interaction needs neither OpenAI nor a Chat frontend.
+
 Incomplete settlement fails with `ModelInvocationIncomplete`. Failed model turns
 retain their original error. Refusal never processes observed proposals. A
 completed turn without proposals requires nonblank assistant output. A proposal
