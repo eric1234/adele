@@ -2164,13 +2164,17 @@ transport cleanup. No host-local interpreter fallback or
 automatic stale-profile retry exists. Stock `run_command` keeps direct argv
 distinct from an explicitly requested shell command.
 
-Focused native coverage is in `test/core/model_tool_host_test.dart`; the synthetic
-backend in `test/core/remote_model_tool_host_test.dart` uses the actual generated
-services and shared AOT backend host for preparation, approval and revocation.
+Focused native coverage is in `test/core/model_tool_host_test.dart`. The
+[remote host suite](test/core/remote_model_tool_host_test.dart) compiles only the
+shared host and a synthetic probe. Its descriptor, invocation, process and shell
+cases exercise generated transport, approval and revocation, not stock Command behavior.
 The [desktop integration suite](test/core/remote_model_tool_integration_test.dart)
 uses stock Search with controlled read facets to check exact Session authority,
-retirement and cancellation. Stock Search behavior and Command's model-facing
-retained-output search belong to their plugin targets. Cases that depend on
+retirement and cancellation. Stock Search behavior belongs to its backend target.
+The [Command backend suite](../plugins/command_tools/packages/backend/test/remote_command_host_integration_test.dart)
+uses the same production adapter with controlled process streams under `dart test`.
+Model-facing diagnostic recovery from real Git-backed output instead belongs to
+`command_tools_frontend`. Cases that depend on
 Command/Git, Filesystem/Search or Search/Git together live in the
 [interaction suite](plugin_interactions_test/execution/remote_model_tool_interaction_test.dart),
 outside `app/test/`. See [focused commands and prerequisites](../docs/development/testing.md#focused-remote-model-tool-checks).

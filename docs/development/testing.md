@@ -259,9 +259,10 @@ plugins installed in its fixture:
 | Observable behavior of one plugin | That plugin's maintained suite, even when a development-only desktop host, compiler or other plugin supplies test infrastructure. |
 | Cooperation between concrete plugin implementations | `adele_plugin_interactions`, recursively under [`app/plugin_interactions_test/`](../../app/plugin_interactions_test/), outside `app/test/`. |
 
-If a backend-only plugin needs a real desktop host and has no suitable Flutter
-test target, use a private `plugins/<plugin>/packages/desktop_tests/` workspace
-member. Register it in the plugin's nested workspace and the maintained Flutter
+If a plugin's backend tests use Flutter-independent host adapters, keep them in
+the existing Dart target. If a backend-only plugin needs a Flutter test host
+and has no suitable target, use a private `plugins/<plugin>/packages/desktop_tests/`
+workspace member. Register it in the plugin's nested workspace and the maintained Flutter
 analysis and test registries. Keep Flutter, the app, and the plugin under test in
 `dev_dependencies`. The test package has no production entrypoint, installation
 descriptor, or production consumers; the backend stays pure Dart.
@@ -329,8 +330,8 @@ and the [durable Chat backend checks](#focused-durable-chat-checks).
 `openai_frontend` uses the Flutter host for its [configured-provider checks](#configured-openai-provider-checks).
 `session_evaluator_frontend` uses the same ownership rule for its
 [hosted service, Command, and handoff writer checks](#focused-session-evaluator-checks).
-For remote model tools, choose between [host authority, Search semantics,
-retained Command output, and stock plugin interactions](#focused-remote-model-tool-checks).
+For remote model tools, choose between [generic hosting, plugin-owned Command
+and Search behavior, and stock plugin interactions](#focused-remote-model-tool-checks).
 
 Single-plugin Apply Patch and Run Command rich/compact Inspection semantics live
 in the [Filesystem frontend suite](../../plugins/filesystem_tools/packages/frontend/test/filesystem_tools_frontend_eval_test.dart)
@@ -1952,38 +1953,52 @@ policy is implied. See the [retained findings](../experiments/codeforge-correctn
 
 | Suite (maintained target) | Choose it to check |
 | --- | --- |
+| [Desktop host adapter](../../app/test/core/remote_model_tool_host_test.dart) (`adele_desktop`) | A synthetic AOT probe exercises generated transport, descriptor validation, invocation identities, approval, scoped reverse calls and retirement. Its process and shell cases test host authority, not Command Tools. |
 | [Desktop authority](../../app/test/core/remote_model_tool_integration_test.dart) (`adele_desktop`) | A real Search backend makes host authority observable: a materialized tool keeps its original Session and read facet, rejects stale bindings and late results, and cancels a pending read without poisoning the next operation. |
 | [Search backend](../../plugins/search_tools/packages/backend/test/remote_search_integration_test.dart) (`search_tools_backend`, plain Dart) | Stock `search` and `glob` advertisement, Search argument validation and description without reads, sorted regex results, scoped exclusions, and the distinction between a match limit and skipped reads. |
+| [Command backend](../../plugins/command_tools/packages/backend/test/remote_command_host_integration_test.dart) (`command_tools_backend`, plain Dart) | Stock `run_command` uses the captured process facet only after approval and stream listen, captures output without raw progress, and becomes stale on facet retirement while `search_command_output` stays valid. A primary process failure survives hanging, throwing or asynchronously failing cleanup; the same connection admits new work. Consumer cancellation and activation retirement both cancel an idle producer, but only retirement reports a stale binding. |
 | [Command output search](../../plugins/command_tools/packages/frontend/test/desktop/remote_command_output_search_test.dart) (`command_tools_frontend`, Flutter test host) | A scripted model follows `search_command_output` continuations to recover diagnostics omitted from the preview. Git runs the original process; Command returns the diagnostics without another launch or a change to the stored transcript. No frontend is rendered. |
 | [Stock tool interactions](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart) (`adele_plugin_interactions`) | Command and Git: no launch or capture before host approval, shell profile drift, literal argv, worktree cwd, timeout and process-group cleanup. Git retirement invalidates `run_command` but not historical output search. Filesystem retirement leaves Search usable; Search with Git reads only the authorized Task worktree across generation changes. |
 
 After bootstrap with current generated contracts, set `FLUTTER_ROOT` to the
 [pinned SDK](toolchain.md#native-editor-preparation). Run the selected file from
-its package directory; run the two `app/` commands serially:
+its package directory; run the `app/` commands serially:
 
 ```sh
 # app/
+flutter test --no-pub --concurrency 1 test/core/remote_model_tool_host_test.dart
 flutter test --no-pub --concurrency 1 test/core/remote_model_tool_integration_test.dart
 flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/remote_model_tool_interaction_test.dart
 # plugins/search_tools/packages/backend/
 dart test test/remote_search_integration_test.dart
+# plugins/command_tools/packages/backend/
+dart test test/remote_command_host_integration_test.dart
 # plugins/command_tools/packages/frontend/
 flutter test --no-pub --concurrency 1 test/desktop/remote_command_output_search_test.dart
 ```
 
 For a complete target, run `dart tools/adele.dart test --target NAME` from the
 repository root with the name from the table. Each file compiles its own shared
-backend host and stock backend AOT snapshots. None mounts CodeForge, builds a
-desktop bundle, uses the Git PTY helper, or needs model credentials. Use the
-[pinned Rust toolchain](toolchain.md#native-toml-documents) for the app's native
-TOML and [credential-store](toolchain.md#native-credential-storage) build hooks.
-`search_tools_backend` also needs `nativeToml` in CI: its plain-Dart test uses
-the app's remote adapter, not a Flutter engine or a live keyring.
-For the Command foreground cases use Linux x64, Git, `/bin/sh` and util-linux
-`setsid`; the interaction suite also uses `/bin/bash` for shell drift and its
-cancellation cases observe the child processes via `/proc`. These use foreground
-pipes, not an interactive Terminal. The **complete** desktop and interaction
-targets prepare CodeForge and have PTY prerequisites for other suites; desktop
+host AOT and only the backends it needs: the desktop host adapter suite builds
+the synthetic probe, while the Command backend suite builds stock Command.
+Command uses the real Project storage grant for a Session created with an
+in-process Chat strategy. `git diff --check` is only a request recorded by the
+controlled process facet. No Git worktree, shell or Linux process provider is
+needed for these cases.
+
+`command_tools_backend` and `search_tools_backend` use the desktop remote adapter
+as a test dependency, without a Flutter engine. Like the app tests, they need the
+[pinned Rust toolchain](toolchain.md#native-toml-documents) for native TOML and
+the Linux [credential-store build hook](toolchain.md#native-credential-storage);
+CI selects the compiler with `nativeToml`. None of these focused files needs a
+live keyring, model credentials, CodeForge library, desktop bundle or Git PTY helper.
+
+For the Git-backed Command output search and Command/Git interaction cases, use
+Linux x64, Git, `/bin/sh` and util-linux `setsid`; the interaction suite also
+uses `/bin/bash` for shell drift and observes child processes via `/proc` during
+cancellation. These use foreground pipes, not an interactive Terminal.
+The **complete** desktop and interaction targets prepare CodeForge and have
+PTY prerequisites for other suites; desktop
 also declares Linux desktop dependencies. For CI shards, follow the
 [selected-file preparation rules](#application-level-test-ownership), not the
 requirements of one file in the shard.
@@ -2019,14 +2034,13 @@ flutter test --no-pub --concurrency 1 plugin_interactions_test/inspection/tool_i
 flutter test --no-pub --concurrency 1 test/terminal_projection_bridge_test.dart test/native_terminal_surface_test.dart test/terminal_surface_bridge_test.dart
 flutter test --no-pub --concurrency 1 test/console_bridge_test.dart test/console_controller_test.dart test/prepared_console_host_test.dart test/workbench_console_test.dart
 flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/command_output_capture_integration_test.dart
-flutter test --no-pub --concurrency 1 test/core/remote_model_tool_host_test.dart
 flutter test --no-pub --concurrency 1 test/core/project_storage_host_test.dart test/core/project_database_test.dart test/core/product_lifecycle_test.dart
 (cd .. && dart tools/adele.dart test --target chat_strategy_frontend)
 flutter test --no-pub --concurrency 1 test/prepared_session_services_test.dart test/session_execution_bridge_test.dart
 ```
 
-For retained output search or Command/Git process execution, use the
-[remote model-tool checks](#focused-remote-model-tool-checks).
+For controlled Command process streams, retained output search, or Command/Git
+execution, use the [remote model-tool checks](#focused-remote-model-tool-checks).
 For reader retirement alongside an independent Terminal, use the [prepared Console
 residency interaction](#focused-console-checks). For concurrent Session capture,
 shell approval/search, or output tabs alongside a real Git PTY, select the

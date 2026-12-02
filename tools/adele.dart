@@ -275,6 +275,8 @@ const List<TestTarget> testTargets = <TestTarget>[
     path: 'plugins/command_tools/packages/backend',
     executable: 'dart',
     arguments: <String>['test'],
+    // The hosted Command suite's desktop dev dependency brings native hooks.
+    nativeToml: true,
   ),
   TestTarget(
     name: 'command_tools_contract',

@@ -7,7 +7,6 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
-import 'package:adele_desktop/core/project_storage_host.dart';
 import 'package:adele_desktop/core/remote_inference_context_host.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
@@ -33,13 +32,12 @@ import 'package:agent_kernel/agent_kernel.dart'
         ToolExecutionDenied,
         ToolProposalFailureKind,
         ToolProposalResolution;
-import 'package:chat_strategy_backend/chat_strategy_backend.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../support/fixed_tool_policy.dart';
-import '../support/orchestration_test_lifecycle.dart';
+import '../support/remote_tool_authority_fixture.dart';
 
 const _probeId = 'dev.adele.test.remote-model-tool';
 const _extensionId = 'dev.adele.test.remote-model-tool.tools';
@@ -49,7 +47,6 @@ void main() {
   late Directory artifacts;
   late File hostArtifact;
   late File probeArtifact;
-  late File commandArtifact;
   late String aotRuntime;
 
   setUpAll(() async {
@@ -64,7 +61,6 @@ void main() {
     ).path;
     hostArtifact = File.fromUri(artifacts.uri.resolve('host.aot'));
     probeArtifact = File.fromUri(artifacts.uri.resolve('probe.aot'));
-    commandArtifact = File.fromUri(artifacts.uri.resolve('command.aot'));
     for (final target in [
       (
         entrypoint: 'packages/plugin_backend_host/bin/adele_backend_host.dart',
@@ -73,11 +69,6 @@ void main() {
       (
         entrypoint: 'app/test/core/fixtures/remote_model_tool_probe.dart',
         artifact: probeArtifact,
-      ),
-      (
-        entrypoint:
-            'plugins/command_tools/packages/backend/bin/command_tools_backend.dart',
-        artifact: commandArtifact,
       ),
     ]) {
       await compileAotSnapshot(
@@ -93,9 +84,9 @@ void main() {
   late PluginBackendHost host;
   late CapabilityRegistry capabilities;
   late ExtensionRegistry extensions;
-  late _Files files;
-  late _Files mutations;
-  late _Context context;
+  late RemoteToolFiles files;
+  late RemoteToolFiles mutations;
+  late RemoteToolContext context;
   late ToolExecutionContext execution;
 
   setUp(() async {
@@ -106,9 +97,9 @@ void main() {
     addTearDown(host.close);
     capabilities = CapabilityRegistry();
     extensions = ExtensionRegistry();
-    files = _Files();
-    mutations = _Files();
-    context = _Context(files, mutations);
+    files = RemoteToolFiles();
+    mutations = RemoteToolFiles();
+    context = RemoteToolContext(files, mutations);
     execution = ToolExecutionContext(
       sessionId: context.sessionId,
       runId: RunId('tool-run'),
@@ -147,33 +138,6 @@ void main() {
 
   Future<MaterializedToolSet> compose() async =>
       (await ModelToolComposer(extensions).materialize(context)).materialize();
-
-  Future<PluginBackendActivation> startCommand() async {
-    addTearDown(
-      ChatStrategyPlugin(maxModelInvocations: 8).activate(extensions).close,
-    );
-    final topology = await OrchestrationTestLifecycle.create(
-      extensions,
-      context.sessionId,
-    );
-    topology.createSession(chatStrategyId);
-    addTearDown(topology.lifecycle.close);
-    final connection = await host.startPlugin(
-      pluginId: 'dev.adele.plugin.command-tools',
-      artifactUri: commandArtifact.uri,
-      createInfrastructureServices: (connection) =>
-          projectStorageServices(topology.lifecycle, connection),
-    );
-    addTearDown(connection.close);
-    final activation = await PluginBackendActivation.registerAdvertised(
-      connection: connection,
-      capabilities: capabilities,
-      extensions: extensions,
-      adapters: createRemoteExtensionAdapters(),
-    );
-    addTearDown(activation.close);
-    return activation;
-  }
 
   for (final count in [0, 1, 3]) {
     test('generated remote contribution materializes $count tools without '
@@ -234,7 +198,8 @@ void main() {
     () async {
       final probe = await start();
       final tools = await compose();
-      final replacementFiles = _Files()..text = 'not the captured facet';
+      final replacementFiles = RemoteToolFiles()
+        ..text = 'not the captured facet';
       context.files = replacementFiles;
       final proposal = ProviderToolProposal(
         providerCallId: 'identical-call',
@@ -384,7 +349,7 @@ void main() {
     expect(context.requested, isEmpty);
     final tool = (await materialize()).single;
     expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-    final replacementFiles = _Files()..text = 'A later authority';
+    final replacementFiles = RemoteToolFiles()..text = 'A later authority';
     context.files = replacementFiles;
 
     final arguments = await tool.executable.validateAndNormalize({
@@ -617,8 +582,8 @@ void main() {
     final tools = await materialize();
     final capturedFiles = files;
     final capturedMutations = mutations;
-    context.files = _Files();
-    context.mutations = _Files();
+    context.files = RemoteToolFiles();
+    context.mutations = RemoteToolFiles();
     expect(context.requested, [
       AuthorizedEnvironmentFileReadFacet,
       AuthorizedEnvironmentFileMutationFacet,
@@ -779,8 +744,8 @@ void main() {
         );
         final tool = (await materialize()).single.executable;
         final captured = facet == 'read' ? files : mutations;
-        context.files = _Files();
-        context.mutations = _Files();
+        context.files = RemoteToolFiles();
+        context.mutations = RemoteToolFiles();
         captured.bindingFailure = const AuthorizedEnvironmentBindingStale(
           'Retired',
         );
@@ -1193,9 +1158,9 @@ void main() {
           'mutation' => context.mutations,
           _ => context.process,
         };
-        context.files = _Files();
-        context.mutations = _Files();
-        context.process = _Files();
+        context.files = RemoteToolFiles();
+        context.mutations = RemoteToolFiles();
+        context.process = RemoteToolFiles();
         captured.bindingFailure = const AuthorizedEnvironmentBindingStale(
           'Retired',
         );
@@ -1299,213 +1264,20 @@ void main() {
         await failed;
         expect(context.process.processRequests, isEmpty);
         await probe.close();
-        context.process = _Files();
+        context.process = RemoteToolFiles();
       }
     },
   );
-
-  test(
-    'Command AOT uses only captured process authority after approval without raw progress',
-    () async {
-      await startCommand();
-      final tools = await compose();
-      final captured = context.process;
-      context.process = _Files();
-      expect(context.requested, [
-        AuthorizedEnvironmentProcessFacet,
-        AuthorizedEnvironmentShellDescriptionFacet,
-        AuthorizedEnvironmentShellFacet,
-      ]);
-      final resolved =
-          await const ToolInvocationResolver().resolve(
-                invocationId: ToolInvocationId('process-invocation'),
-                proposal: ProviderToolProposal(
-                  providerCallId: 'process-call',
-                  alias: 'run_command',
-                  arguments: {
-                    'program': 'git',
-                    'arguments': ['diff', '--check'],
-                  },
-                ),
-                tools: tools,
-                runId: execution.runId,
-                sessionId: execution.sessionId,
-              )
-              as ResolvedToolProposal;
-      final required =
-          await const ToolPolicyGate().evaluate(
-                invocation: resolved.invocation,
-                policy: const FixedToolPolicy(ToolPolicyDecision.ask),
-                interruptionId: RunInterruptionId('process-approval'),
-              )
-              as ToolApprovalRequired;
-      expect(required.effects.effects, {ToolEffect.processExecution});
-      expect(captured.processRequests, isEmpty);
-      expect(files.reads, isEmpty);
-      expect(mutations.mutations, isEmpty);
-      final run = AgentRun(id: execution.runId, sessionId: execution.sessionId)
-        ..start();
-      run.interrupt(required.interruption);
-      final allowed = const ToolPolicyGate().approve(
-        run.resolveInterruption(
-          ToolApprovalResolution(
-            interruptionId: required.interruption.id,
-            toolInvocationId: resolved.invocation.id,
-            approved: true,
-          ),
-        ),
-      );
-      final events = run.startToolExecution(allowed).events();
-      expect(captured.processRequests, isEmpty);
-      final observed = await collectToolExecution(events);
-      expect(observed.progress, isEmpty);
-      expect(observed.outcome.hostData['captureState'], 'complete');
-      expect(observed.outcome.disposition, ToolOutcomeDisposition.success);
-      expect(observed.outcome.hostData['exitCode'], 7);
-      expect(observed.outcome.hostData['environmentId'], 'tool-environment');
-      expect(captured.processRequests.single.arguments, ['diff', '--check']);
-      expect(context.process.processRequests, isEmpty);
-      expect(context.requested, [
-        AuthorizedEnvironmentProcessFacet,
-        AuthorizedEnvironmentShellDescriptionFacet,
-        AuthorizedEnvironmentShellFacet,
-      ]);
-      captured.bindingFailure = const AuthorizedEnvironmentBindingStale(
-        'Retired process',
-      );
-      expect(
-        tools.byAlias('run_command')!.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
-      expect(
-        tools.byAlias('search_command_output')!.executable.validateBinding,
-        returnsNormally,
-      );
-    },
-  );
-
-  for (final cleanupMode in ['hangs', 'throws', 'fails asynchronously']) {
-    test(
-      'Command generated process failure settles when producer cleanup $cleanupMode',
-      () async {
-        final connection = (await startCommand()).connection;
-        final started = Completer<void>();
-        final cleanup = Completer<void>();
-        var cancellations = 0;
-        final source = StreamController<EnvironmentProcessEvent>(
-          sync: true,
-          onListen: started.complete,
-          onCancel: () {
-            cancellations++;
-            if (cleanupMode == 'throws') {
-              throw StateError('private cleanup failure');
-            }
-            if (cleanupMode == 'fails asynchronously') {
-              return Future<void>.error(StateError('private cleanup failure'));
-            }
-            return cleanup.future;
-          },
-        );
-        addTearDown(() async {
-          if (!cleanup.isCompleted) cleanup.complete();
-          await source.close();
-        });
-        context.process.processStream = source.stream;
-        final tool = (await compose()).byAlias('run_command')!.executable;
-        final arguments = await tool.validateAndNormalize({'program': 'fails'});
-        final pending = collectToolExecution(
-          tool.execute(arguments, execution),
-        );
-        await started.future.timeout(_bound);
-        source.addError(
-          const EnvironmentFailure(
-            code: 'process_failed',
-            message: 'Primary failure.',
-            details: {'evidence': 'preserved'},
-          ),
-        );
-        final observed = await pending.timeout(_bound);
-        expect(observed.outcome.disposition, ToolOutcomeDisposition.failure);
-        expect(observed.outcome.failureKind, ToolFailureKind.domain);
-        expect(observed.outcome.effectCertainty, EffectCertainty.uncertain);
-        expect(observed.outcome.hostData['code'], 'process_failed');
-        expect(observed.outcome.hostData['message'], 'Primary failure.');
-        expect(observed.outcome.hostData['details'], {'evidence': 'preserved'});
-        expect(
-          observed.outcome.hostDiagnostic,
-          isNot(contains('cleanup failure')),
-        );
-        expect(cancellations, 1);
-        expect(cleanup.isCompleted, isFalse);
-        expect(connection.isClosed, isFalse);
-        expect(tool.validateBinding, returnsNormally);
-        // A fresh operation settles on the same connection while old cleanup hangs.
-        context.process.processStream = null;
-        final next = await collectToolExecution(
-          tool.execute(
-            arguments,
-            ToolExecutionContext(
-              runId: execution.runId,
-              sessionId: execution.sessionId,
-              toolInvocationId: 'next-tool-invocation',
-            ),
-          ),
-        ).timeout(_bound);
-        expect(next.outcome.disposition, ToolOutcomeDisposition.success);
-        expect(context.process.processRequests, hasLength(2));
-        expect(cancellations, 1);
-      },
-    );
-  }
-
-  for (final retire in [false, true]) {
-    test(
-      'Command ${retire ? 'retirement' : 'consumer cancellation'} cancels an idle process facet',
-      () async {
-        final activation = await startCommand();
-        final started = Completer<void>();
-        final cancelled = Completer<void>();
-        final source = StreamController<EnvironmentProcessEvent>(
-          sync: true,
-          onListen: started.complete,
-          onCancel: cancelled.complete,
-        );
-        addTearDown(source.close);
-        context.process.processStream = source.stream;
-        final tool = (await compose()).byAlias('run_command')!.executable;
-        final arguments = await tool.validateAndNormalize({'program': 'idle'});
-        final errors = <Object>[];
-        final done = Completer<void>();
-        final subscription = tool
-            .execute(arguments, execution)
-            .listen(
-              (_) => fail('Idle process must not emit output.'),
-              onError: errors.add,
-              onDone: done.complete,
-            );
-        addTearDown(subscription.cancel);
-        await started.future.timeout(_bound);
-        if (retire) {
-          await activation.retire().timeout(_bound);
-          await done.future.timeout(_bound);
-          expect(errors, [isA<StaleToolBindingException>()]);
-        } else {
-          await subscription.cancel().timeout(_bound);
-          expect(errors, isEmpty);
-        }
-        await cancelled.future.timeout(_bound);
-        expect(context.process.processRequests, hasLength(1));
-      },
-    );
-  }
 
   test(
     'shell materialization sends isolated pure profiles through one backend',
     () async {
       final probe = await start(options: {'read': false, 'shell': true});
       final first = (await materialize()).single;
-      final secondContext = _Context(_Files(), _Files())
-        ..sessionId = SessionId('second-session');
+      final secondContext = RemoteToolContext(
+        RemoteToolFiles(),
+        RemoteToolFiles(),
+      )..sessionId = SessionId('second-session');
       secondContext.shell
         ..sessionId = secondContext.sessionId
         ..environmentId = EnvironmentId('selected-second-environment')
@@ -1785,7 +1557,7 @@ void main() {
         'next-run',
       ]);
       context.shell.retire();
-      context.shell = _Shell();
+      context.shell = RemoteToolShell();
       expect(old.validateBinding, throwsA(isA<StaleToolBindingException>()));
       expect(fresh.validateBinding, throwsA(isA<StaleToolBindingException>()));
       expect(
@@ -1826,7 +1598,7 @@ void main() {
           await _control(probe.connection, 'shellReplay', {'token': token}),
         );
         await _control(probe.connection, 'release', {'operation': hold});
-        context.shell = _Shell();
+        context.shell = RemoteToolShell();
         final fresh = (await materialize()).single.executable;
         expect(fresh.validateBinding, returnsNormally);
         expect(tool.validateBinding, throwsA(isA<StaleToolBindingException>()));
@@ -2097,253 +1869,6 @@ void _expectDenied(
   expect(envelope['ok'], isFalse);
   expect((envelope['error'] as Map)['code'], code);
   expect(envelope.containsKey('payload'), isFalse);
-}
-
-final class _Context implements ModelToolHostContext {
-  _Context(this.files, this.mutations);
-
-  _Files files;
-  _Files mutations;
-  _Files process = _Files();
-  _Shell shell = _Shell();
-  Type? unavailable;
-  final requested = <Type>[];
-
-  @override
-  SessionId sessionId = SessionId('tool-session');
-
-  @override
-  Future<T> requireHostService<T extends Object>() async {
-    requested.add(T);
-    if (T != unavailable) {
-      if (T == AuthorizedEnvironmentFileReadFacet) return files as T;
-      if (T == AuthorizedEnvironmentFileMutationFacet) return mutations as T;
-      if (T == AuthorizedEnvironmentProcessFacet) return process as T;
-      if (T == AuthorizedEnvironmentShellDescriptionFacet ||
-          T == AuthorizedEnvironmentShellFacet) {
-        return shell as T;
-      }
-    }
-    throw StateError('No authority granted for $T.');
-  }
-}
-
-final class _Shell
-    implements
-        AuthorizedEnvironmentShellDescriptionFacet,
-        AuthorizedEnvironmentShellFacet {
-  @override
-  SessionId sessionId = SessionId('tool-session');
-  @override
-  EnvironmentId environmentId = EnvironmentId('tool-environment');
-  EnvironmentShellProfile profile = EnvironmentShellProfile(
-    profileId: 'profile:one',
-    interpreter: '/selected/bash',
-    dialect: 'bash',
-  );
-  Object? discoveryFailure;
-  bool retired = false;
-  int descriptions = 0;
-  int starts = 0;
-  final requests = <EnvironmentShellCommandRequest>[];
-  final observers = <void Function()>{};
-  Stream<EnvironmentProcessEvent>? stream;
-
-  @override
-  void validateBinding() {
-    if (retired) throw const AuthorizedEnvironmentBindingStale('Retired shell');
-  }
-
-  @override
-  Future<EnvironmentShellProfile> describeShell() async {
-    descriptions++;
-    if (discoveryFailure case final failure?) throw failure;
-    return profile;
-  }
-
-  @override
-  void Function() onRetire(void Function() observer) {
-    validateBinding();
-    observers.add(observer);
-    return () => observers.remove(observer);
-  }
-
-  void retire() {
-    retired = true;
-    for (final observer in observers.toList()) {
-      observer();
-    }
-  }
-
-  @override
-  Stream<EnvironmentProcessEvent> runShellCommand(
-    EnvironmentShellCommandRequest request,
-  ) {
-    validateBinding();
-    requests.add(request);
-    if (request.expectedProfileId != profile.profileId) {
-      throw const EnvironmentFailure(
-        code: environmentShellProfileChangedCode,
-        message: 'Profile changed.',
-        details: {},
-      );
-    }
-    starts++;
-    return stream ??
-        Stream.fromIterable([
-          for (final output in EnvironmentProcessOutputStream.values)
-            EnvironmentProcessEvent(
-              kind: EnvironmentProcessEventKind.output,
-              completed: null,
-              output: EnvironmentProcessOutput(
-                stream: output,
-                text: output == EnvironmentProcessOutputStream.stdout
-                    ? 'out\n'
-                    : 'err\n',
-              ),
-            ),
-          EnvironmentProcessEvent(
-            kind: EnvironmentProcessEventKind.completed,
-            output: null,
-            completed: EnvironmentProcessCompleted(
-              termination: EnvironmentProcessTermination.exited,
-              exitCode: 7,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            ),
-          ),
-        ]);
-  }
-}
-
-final class _Files
-    implements
-        AuthorizedEnvironmentFileReadFacet,
-        AuthorizedEnvironmentFileMutationFacet,
-        AuthorizedEnvironmentProcessFacet {
-  String text = 'Captured authority';
-  Object? bindingFailure;
-  final reads = <String>[];
-  final mutations = <Map<String, Object?>>[];
-  final processRequests = <EnvironmentForegroundProcessRequest>[];
-  Stream<EnvironmentProcessEvent>? processStream;
-  Completer<void> entered = Completer<void>();
-  Completer<void>? release;
-
-  @override
-  SessionId sessionId = SessionId('tool-session');
-  @override
-  EnvironmentId environmentId = EnvironmentId('tool-environment');
-
-  @override
-  void validateBinding() {
-    if (bindingFailure case final Object error) throw error;
-  }
-
-  @override
-  Future<EnvironmentTextFile> readFile(String relativePath) async {
-    reads.add('file:$relativePath');
-    if (!entered.isCompleted) entered.complete();
-    await release?.future;
-    return EnvironmentTextFile(
-      relativePath: relativePath,
-      text: text,
-      sizeBytes: utf8.encode(text).length,
-      revision: 'opaque-revision',
-    );
-  }
-
-  @override
-  Future<EnvironmentDirectoryListing> readDirectory(String relativePath) async {
-    reads.add('directory:$relativePath');
-    return EnvironmentDirectoryListing(
-      relativePath: relativePath,
-      entries: const [
-        EnvironmentDirectoryEntry(
-          name: 'probe.txt',
-          relativePath: 'probe.txt',
-          kind: EnvironmentDirectoryEntryKind.file,
-        ),
-      ],
-    );
-  }
-
-  @override
-  Future<EnvironmentTextFileCreation> createTextFile(
-    String relativePath,
-    String text,
-  ) async {
-    mutations.add({
-      'operation': 'create',
-      'relativePath': relativePath,
-      'text': text,
-    });
-    if (!entered.isCompleted) entered.complete();
-    await release?.future;
-    return EnvironmentTextFileCreation(revision: 'created-revision');
-  }
-
-  @override
-  Future<EnvironmentTextFileReplacement> replaceExistingTextFile(
-    String relativePath,
-    String replacementText,
-    String expectedRevision,
-  ) async {
-    mutations.add({
-      'operation': 'replace',
-      'relativePath': relativePath,
-      'text': replacementText,
-      'expectedRevision': expectedRevision,
-    });
-    return const EnvironmentTextFileReplacement(revision: 'replaced-revision');
-  }
-
-  @override
-  Future<void> deleteExistingTextFile(
-    String relativePath,
-    String expectedRevision,
-  ) async {
-    mutations.add({
-      'operation': 'delete',
-      'relativePath': relativePath,
-      'expectedRevision': expectedRevision,
-    });
-  }
-
-  void unblock() {
-    if (release != null && !release!.isCompleted) release!.complete();
-  }
-
-  @override
-  Stream<EnvironmentProcessEvent> runForegroundProcess(
-    EnvironmentForegroundProcessRequest request,
-  ) {
-    processRequests.add(request);
-    return processStream ??
-        Stream.fromIterable([
-          for (final stream in EnvironmentProcessOutputStream.values)
-            EnvironmentProcessEvent(
-              kind: EnvironmentProcessEventKind.output,
-              output: EnvironmentProcessOutput(
-                stream: stream,
-                text: stream == EnvironmentProcessOutputStream.stdout
-                    ? 'out\n'
-                    : 'err\n',
-              ),
-              completed: null,
-            ),
-          EnvironmentProcessEvent(
-            kind: EnvironmentProcessEventKind.completed,
-            output: null,
-            completed: EnvironmentProcessCompleted(
-              termination: EnvironmentProcessTermination.exited,
-              exitCode: 7,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            ),
-          ),
-        ]);
-  }
 }
 
 String _dartExecutable() {
