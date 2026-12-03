@@ -139,11 +139,11 @@ It is not automatic discovery of every package containing tests.
 | `--jobs N` | Positive integer controlling concurrent target processes; `--jobs=N` also works. Cannot be combined with `--target`. An explicit value may exceed the default of two. |
 | `--target NAME` | Runs exactly one named maintained target. Unknown names fail; `--target=NAME` also works, including with `--ci`. |
 | `--ci` | Valid only with `--target`. Applies that target's CI runner arguments/concurrency policy. It is not a generic credential/environment scrub. |
-| `--shard N` | Selects one 1-based CI shard; `--shard=N` also works. Requires `--ci` and a sharded target: `adele_tools` (1 or 2), `adele_desktop` (1 through 4), `adele_plugin_interactions` (1 or 2), or `git_backend` (1 through 7). Missing, malformed, duplicate, out-of-range, and unsupported selections fail before preparation. |
+| `--shard N` | Selects one 1-based CI shard; `--shard=N` also works. Requires `--ci` and a sharded target: `adele_tools` (1 or 2), `adele_desktop` (1 through 4), `adele_plugin_interactions` (1 through 3), or `git_backend` (1 through 7). Missing, malformed, duplicate, out-of-range, and unsupported selections fail before preparation. |
 
 The [CI workflow](../../.github/workflows/ci.yaml) consumes `test-plan --json` and
 runs each matrix entry with `test --target NAME --ci` after `resolve-workspace`,
-adding `--shard N` for the two tools, four desktop, two interaction, and seven Git backend
+adding `--shard N` for the two tools, four desktop, three interaction, and seven Git backend
 entries. Analysis uses the same narrower preparation: the test and analysis commands
 already generate before starting workers or analyzers. The separate `generated`
 job runs full bootstrap then `generate --check` to verify the materialized parts
@@ -154,8 +154,8 @@ registry declares `linuxDesktopDeps`, `linuxPtyDeps`, `nativeCodeEditor`, and
 `nativeToml` according to what the selected suites need, not the use of Flutter
 or the presence of a plugin in a fixture. CI installs `gcc` and `libc6-dev`
 on all Git backend, desktop, and interaction shards. `linuxPtyDeps` is a
-target-level flag: both interaction runners get the prerequisites, but only the
-workbench suite builds the helper, when a case requests Terminal. Neither
+target-level flag: all interaction runners get the prerequisites, but only the
+workbench suite builds the helper, when a case requests Terminal. No
 interaction runner requests Linux desktop bundle dependencies. Shards are
 emitted first to encourage early scheduling, not to guarantee runner launch order.
 The local two-process default does not limit CI matrix parallelism. The aggregate
@@ -233,6 +233,7 @@ To reproduce a single CI selection locally:
 dart tools/adele.dart test --target adele_desktop --ci --shard 1
 dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 1
 dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 2
+dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 3
 dart tools/adele.dart test --target git_backend --ci --shard 1
 ```
 
@@ -1279,8 +1280,7 @@ targets from the repository root:
 dart tools/adele.dart test --target session_evaluator_contract
 dart tools/adele.dart test --target session_evaluator_backend
 dart tools/adele.dart test --target session_evaluator_frontend
-dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 1
-dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 2
+dart tools/adele.dart test --target adele_plugin_interactions --ci
 dart tools/adele.dart generate --check
 ```
 

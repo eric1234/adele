@@ -50,6 +50,7 @@ void main() {
     }
     for (final path in [
       review,
+      workbench,
       capture,
       stockPortable,
       selectors,
@@ -133,12 +134,12 @@ void main() {
         ]),
       );
       expect(entries.where((item) => item['name'] == interactions), [
-        for (final shard in [1, 2])
+        for (final shard in [1, 2, 3])
           {
             'name': interactions,
-            'displayName': '$interactions ($shard/2)',
+            'displayName': '$interactions ($shard/3)',
             'shard': shard,
-            'shardCount': 2,
+            'shardCount': 3,
             'ciTestConcurrency': 1,
             'nativeToml': true,
             'nativeCodeEditor': true,
@@ -233,7 +234,7 @@ void main() {
     ['analyze', '--invalid'],
     ['build', 'linux', '--invalid'],
     ['test', '--jobs', '0'],
-    ['test', '--target=$interactions', '--ci', '--shard=3'],
+    ['test', '--target=$interactions', '--ci', '--shard=4'],
   ]) {
     test(
       '${arguments.join(' ')} never prepares source or invokes tools',
@@ -407,10 +408,11 @@ void main() {
 
   for (final (shard, files, needsEditor) in [
     (1, [review], true),
-    (2, [stockPortable, capture, retry, selectors, inspection], false),
+    (2, [workbench, selectors, inspection], true),
+    (3, [stockPortable, capture, retry], false),
   ]) {
     test(
-      'interaction CI shard $shard/2 runs its files (CodeForge=$needsEditor)',
+      'interaction CI shard $shard/3 runs its files (CodeForge=$needsEditor)',
       () async {
         if (!needsEditor) {
           fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
@@ -439,28 +441,29 @@ void main() {
     );
   }
 
-  test('new file on an otherwise exempt shard requires a working build', () async {
-    const added =
-        'plugin_interactions_test/z/durable_chat_openai_retry_interaction_test.dart';
-    File('${fixture.root.path}/app/$added').createSync(recursive: true);
-    fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
-    final result = await fixture.invoke([
-      'test',
-      '--target=$interactions',
-      '--ci',
-      '--shard=2',
-    ]);
-    expect(result.exitCode, 1);
-    expect(
-      result.stdout,
-      contains(
-        '  $stockPortable\n  $capture\n  $retry\n  $selectors\n  $inspection\n  $added\n',
-      ),
-    );
-    expect(result.stderr, contains('CodeForge rustup failed (35)'));
-    expect(fixture.commands.readAsLinesSync(), ['generate|path']);
-    expect(result.stdout, isNot(contains('START test:')));
-  });
+  test(
+    'new file on an otherwise exempt shard requires a working build',
+    () async {
+      const added =
+          'plugin_interactions_test/z/durable_chat_openai_retry_interaction_test.dart';
+      File('${fixture.root.path}/app/$added').createSync(recursive: true);
+      fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
+      final result = await fixture.invoke([
+        'test',
+        '--target=$interactions',
+        '--ci',
+        '--shard=3',
+      ]);
+      expect(result.exitCode, 1);
+      expect(
+        result.stdout,
+        contains('  $stockPortable\n  $capture\n  $retry\n  $added\n'),
+      );
+      expect(result.stderr, contains('CodeForge rustup failed (35)'));
+      expect(fixture.commands.readAsLinesSync(), ['generate|path']);
+      expect(result.stdout, isNot(contains('START test:')));
+    },
+  );
 
   test(
     'normal product workbench supplies CodeForge without Diff/Git',
@@ -469,7 +472,6 @@ void main() {
       // Flutter worker requires the built library and its loader directory.
       final app = Directory('${fixture.root.path}/app');
       File('${app.path}/$review').deleteSync();
-      File('${app.path}/$workbench').createSync(recursive: true);
       final target = tooling.lookupTestTarget(interactions);
       final shards = partitionTestFiles(
         app,

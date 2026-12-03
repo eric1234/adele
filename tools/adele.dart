@@ -533,7 +533,7 @@ const List<TestTarget> testTargets = <TestTarget>[
     arguments: <String>['test'],
     testDirectory: 'plugin_interactions_test',
     ciTestConcurrency: 1,
-    ciShards: 2,
+    ciShards: 3,
     // Run 867 serial file-completion intervals in roughly 10-second units.
     // Exclude worker startup through the reporter spacer; the first file still
     // includes suite loading. Unlisted files cost 1.
