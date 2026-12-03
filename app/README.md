@@ -1391,8 +1391,12 @@ Set backend configuration before invoking the Linux repository launcher. It
 snapshots references/public options into the startup-argv file, not tokens or
 credential contents. **Model selection is different:**
 [`StockChatGptConfiguration.fromEnvironment`](lib/plugins/temporary_chatgpt_selection.dart)
-reads the app process environment during initialization. A model override supplied
-only while building is not embedded; supply it when launching the built app too.
+reads only `ADELE_OPENAI_CHATGPT_MODEL` during initialization. A model override
+supplied only while building is not embedded; supply it when launching the built
+app too. The [product selection cases](test/plugins/stock_openai_test.dart) check
+this snapshot, not whether the backend advertises the selected provider. See
+[stock OpenAI activation checks](../docs/development/testing.md#stock-openai-activation-checks)
+to test that boundary separately.
 
 | Environment variable | Current use |
 | --- | --- |

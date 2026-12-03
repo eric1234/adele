@@ -908,6 +908,28 @@ env -u FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR \
 test ! -e ../.adele/dependencies/code_forge-native
 ```
 
+### Stock OpenAI activation checks
+
+Use `adele_desktop` for the app's [temporary provider/model selection](../../app/README.md#chatgpt-source-checkout-configuration).
+The app selects `dev.adele.openai.chatgpt-experimental` and snapshots the requested
+model or `gpt-6-astra`; neither choice starts OpenAI or establishes its availability.
+Use `openai_model_provider_backend` for the [stock and legacy environment activation cases](../../plugins/openai/packages/backend/README.md#validation-scope),
+which exercise the advertised bindings without a live account. The selection and
+advertisement tests independently assert the same stock ChatGPT ID: neither
+package needs to import the other's implementation. The [plain-Dart backend target](toolchain.md#local-plugin-compilation)
+does not need the desktop's native prerequisites.
+
+After bootstrap with the pinned SDK, run from the repository root:
+
+```sh
+(cd app && flutter test --no-pub --concurrency 1 test/plugins/stock_openai_test.dart)
+(cd plugins/openai/packages/backend && dart test test/stock_openai_activation_test.dart)
+```
+
+For record-backed inference and catalog HTTP, use the [configured-provider checks](#configured-openai-provider-checks).
+Generic startup projection and credential grants remain [desktop host checks](#configuration-foundation-checks).
+Only the separately gated [live tests](#live-tests) need real provider credentials.
+
 ### Configured OpenAI provider checks
 
 The maintained `openai_model_provider_backend` target owns plugin configuration,
@@ -997,8 +1019,8 @@ flutter test --no-pub --concurrency 1 test/core/backend_credential_integration_t
 Keep the existing experimental ChatGPT authorization regressions and generic runtime
 generation/registry checks. `app/test/session_execution_test.dart` owns explicit
 selected-provider failure without fallback and retained bindings across retirement;
-the app's temporary selection still explicitly names ChatGPT, regardless of new
-configured providers in the registry. Use deterministic storage and loopback HTTP
+new configured providers do not override the [temporary selection](#stock-openai-activation-checks).
+Use deterministic storage and loopback HTTP
 for record apply; applying or refreshing configured registrations should not
 authenticate with OpenAI. Keep explicit model catalog HTTP requests on loopback.
 These are validation procedures, not recorded passing results. Production backend

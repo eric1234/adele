@@ -1423,6 +1423,7 @@ exit "$CLIPPY_EXIT"
           'test/core/remote_model_tool_host_test.dart',
           'test/core/remote_tool_authorization_integration_test.dart',
           'test/core/tool_authorization_policy_composer_test.dart',
+          'test/plugins/stock_openai_test.dart',
         ],
         'agents_md_plugin': [
           'test/agents_md_instructions_test.dart',
@@ -1448,6 +1449,14 @@ exit "$CLIPPY_EXIT"
           'test/filesystem_tools_entrypoint_test.dart',
           'test/native_filesystem_tool_host_test.dart',
         ],
+        'openai_model_provider_backend': [
+          'test/openai_configuration_context_integration_test.dart',
+          'test/openai_model_provider_backend_test.dart',
+          'test/openai_record_startup_test.dart',
+          'test/stock_openai_activation_test.dart',
+        ],
+        'openai_contract': ['test/openai_contract_test.dart'],
+        'openai_frontend': ['test/openai_activity_frontend_eval_test.dart'],
         'search_tools_backend': [
           'test/native_search_tool_effects_test.dart',
           'test/remote_search_integration_test.dart',
@@ -3149,6 +3158,7 @@ exit "$CLIPPY_EXIT"
       'command_tools_contract',
       'diff_viewer_contract',
       'diff_viewer_backend',
+      'openai_model_provider_backend',
       'openai_contract',
     ]) {
       expect(
@@ -3798,6 +3808,15 @@ exit "$CLIPPY_EXIT"
     final String backend = File(
       'plugins/openai/packages/backend/pubspec.yaml',
     ).readAsStringSync();
+    final backendManifest = loadYaml(backend) as YamlMap;
+    expect(
+      (backendManifest['dev_dependencies'] as YamlMap).keys,
+      unorderedEquals(['plugin_builder', 'plugin_runtime', 'test']),
+    );
+    expect(
+      (backendManifest['dependencies'] as YamlMap).keys,
+      isNot(contains('plugin_builder')),
+    );
     final String shared = File(
       'plugins/openai/packages/contract/pubspec.yaml',
     ).readAsStringSync();

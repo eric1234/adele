@@ -8,8 +8,8 @@ subscription-backed classic Responses route. The latter is interoperability
 support, not a stable third-party OpenAI integration contract.
 
 Normal stock composition exposes configured API-key records alongside the separately
-configured ChatGPT context. Normal Chat still selects ChatGPT explicitly; there is
-no Session provider picker. The backend owns OpenAI protocol/authentication behavior,
+configured ChatGPT context. Without a contributed Run model preference, the app
+selects ChatGPT explicitly. The backend owns OpenAI protocol/authentication behavior,
 while the host owns record credential authorization and OS storage.
 See [app configuration](../../../../app/README.md#chatgpt-source-checkout-configuration)
 and [ADR 0028](../../../../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
@@ -729,6 +729,21 @@ validity; backend request/replay errors retain their existing explicit failure
 semantics.
 
 ## Validation Scope
+
+[`stock_openai_activation_test.dart`](test/stock_openai_activation_test.dart) checks actual
+`dev.adele.openai` activation without configuration records. With `--chatgpt-only`,
+either a configured client ID or explicit experimental Codex-client opt-in advertises
+`dev.adele.openai.chatgpt-experimental` in `chatgpt-experimental`, ignoring the
+inherited API key and OAuth options. Calling `modelProvider` in `default` fails
+with `configuration_context_unavailable`; the advertised binding instead reports
+an authentication failure (`missing_credentials`) when the file is absent.
+
+Legacy environment startup covers ChatGPT alone, `dev.adele.openai.api-key`
+alone in `default`, and explicit resolution of each when both are present.
+Closing activation removes the registrations and invalidates held bindings
+without closing the shared host. These checks exercise inference routes, not
+record-backed catalogs or live authentication. See the
+[focused commands](../../../../docs/development/testing.md#stock-openai-activation-checks).
 
 [`openai_configured_refresh_test.dart`](test/openai_configured_refresh_test.dart)
 owns controller lifecycle checks. The
