@@ -643,8 +643,14 @@ credentials, or a general configuration UI.
 OpenAI follows `plugins/openai/packages/{contract,backend,frontend}`:
 `openai_contract` is pure-Dart identities/schema with no algorithms; classification,
 projection, bounds, and native-preservation tests belong to
-`openai_model_provider_backend`. Contract identity tests and Backend tests have
-workspace membership and maintained analysis/test discovery in `tools/adele.dart`.
+`openai_model_provider_backend`. Its [stock activation suite](testing.md#stock-openai-activation-checks)
+uses plain Dart to compile two suite-local AOT snapshots from the repository root:
+the shared backend host and the stock OpenAI entrypoint. The test starts the host
+with the pinned SDK's matching `dartaotruntime`; the host loads the backend.
+`plugin_builder` is a test-only dependency. The backend package needs no desktop
+app dependency, Flutter engine, CodeForge library, Git PTY helper, native TOML
+or credential-store hook. Both plain-Dart packages
+have maintained analysis and test targets in `tools/adele.dart`.
 `openai_frontend` is a Flutter analysis and test target. Its [local suites](../../plugins/openai/packages/frontend/README.md#validation-scope)
 use app-side test tooling for prepared activity presentation and host-backed
 configured-provider behavior. The [normal product workbench interaction](testing.md#focused-normal-product-workbench-checks)
