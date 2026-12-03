@@ -8,7 +8,7 @@ not a Dart package. It contains independent components under one plugin identity
 | `packages/frontend`, `local_directory_project_frontend` | Interpreted Flutter picker entrypoint and lexical path-to-URI conversion through public `adele_ui`. |
 | [`packages/backend`](packages/backend/README.md), `local_directory_project_backend` | Pure-Dart AOT source validation and relative database placement through public `adele_core_extensions`. |
 
-Neither component imports app code, host internals, or the other's implementation.
+Neither production component imports app code, host internals, or the other's implementation.
 The frontend descriptor registers the public Project selector through the existing
 extension registry; the ready backend separately advertises the Project provider
 capability. There is no static selector or native selection-semantics fallback.
@@ -93,13 +93,20 @@ not by silently editing users' root ignore files.
 
 ## Validation
 
-After workspace dependency resolution, run
-`dart tools/adele.dart test --target local_directory_project_frontend`
-from the repository root. This uses `flutter test` without Linux desktop build
-dependencies. Tests compile and execute the actual frontend source with a fake
-picker bridge, covering POSIX/Windows paths, escaping, normalization, cancellation,
-empty/relative rejection, delayed settlement, and picker failures. Native bridge
-and exact-generation lifecycle tests belong to the app; launcher/discovery tests
-belong to `test/tools`.
+After bootstrap, run `dart tools/adele.dart test --target local_directory_project_frontend`
+from the repository root. The [isolated evaluator suite](packages/frontend/test/local_directory_project_frontend_test.dart)
+uses a fake bridge to check POSIX/Windows paths, escaping, normalization, cancellation,
+empty/relative rejection, delayed settlement and picker failures.
+
+The [hosted suite](packages/frontend/test/desktop/prepared_local_directory_project_test.dart)
+activates the stock EVC and AOT backend in the shared host. A controlled native
+picker supplies a path with lexical dots and a trailing separator; the application
+opens `.adele/data.db` and a fresh runtime reopens the same identity. Two cancelled
+picks create nothing. From `packages/frontend/`, run
+`flutter test --no-pub test/desktop/prepared_local_directory_project_test.dart`
+with the [pinned SDK and native hooks](../../docs/development/toolchain.md#native-toml-documents).
+The desktop host is a test dependency only. No CodeForge library, desktop bundle,
+PTY helper or live dialog is needed. Generic provider authority and lifecycle,
+including denial using the actual selector, belong to the app.
 The [backend README](packages/backend/README.md#validation) maps its pure-Dart
 target. These tests do not prove interactive native picking or macOS/Windows builds.

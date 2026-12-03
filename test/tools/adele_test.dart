@@ -622,6 +622,7 @@ exit "$CLIPPY_EXIT"
           'chat_strategy_backend',
           'chat_strategy_frontend',
           'session_evaluator_frontend',
+          'local_directory_project_frontend',
           'task_browser_frontend',
           'terminal_frontend',
           'diff_viewer_frontend',
@@ -1424,6 +1425,8 @@ exit "$CLIPPY_EXIT"
           'test/core/remote_tool_authorization_integration_test.dart',
           'test/core/tool_authorization_policy_composer_test.dart',
           'test/plugins/stock_openai_test.dart',
+          'test/project_opening_test.dart',
+          'test/task_creation_test.dart',
         ],
         'agents_md_plugin': [
           'test/agents_md_instructions_test.dart',
@@ -1448,6 +1451,10 @@ exit "$CLIPPY_EXIT"
           'test/filesystem_tools_backend_test.dart',
           'test/filesystem_tools_entrypoint_test.dart',
           'test/native_filesystem_tool_host_test.dart',
+        ],
+        'local_directory_project_frontend': [
+          'test/desktop/prepared_local_directory_project_test.dart',
+          'test/local_directory_project_frontend_test.dart',
         ],
         'openai_model_provider_backend': [
           'test/openai_configuration_context_integration_test.dart',
@@ -1476,6 +1483,10 @@ exit "$CLIPPY_EXIT"
           'test/conservative_tool_policy_backend_test.dart',
           'test/prepared_conservative_tool_policy_integration_test.dart',
         ],
+        'task_browser_frontend': [
+          'test/desktop/prepared_task_browser_creation_test.dart',
+          'test/task_browser_frontend_test.dart',
+        ],
         'adele_plugin_interactions': [
           policyChatPath,
           nativeToolsPath,
@@ -1498,6 +1509,14 @@ exit "$CLIPPY_EXIT"
           reason: owner,
         );
         if (owner == 'adele_desktop') {
+          for (final fixture in [
+            'test/support/project_opening_fixture',
+            'test/support/task_creation_fixture',
+          ]) {
+            final library = File('${target.path}/$fixture.dart');
+            expect(library.existsSync(), isTrue, reason: library.path);
+            expect(files.where((path) => path.startsWith(fixture)), isEmpty);
+          }
           expect(
             files.where(
               (p) =>
@@ -3580,11 +3599,16 @@ exit "$CLIPPY_EXIT"
         path,
       );
     }
-    final frontend = File(
-      '$root/packages/frontend/pubspec.yaml',
-    ).readAsStringSync();
-    expect(frontend, contains('  adele_ui: ^0.1.0\n'));
-    expect(frontend, contains('resolution: workspace\n'));
+    final frontend =
+        loadYaml(
+              File('$root/packages/frontend/pubspec.yaml').readAsStringSync(),
+            )
+            as YamlMap;
+    expect(frontend['dependencies'], {
+      'adele_ui': '^0.1.0',
+      'flutter': {'sdk': 'flutter'},
+    });
+    expect(frontend['resolution'], 'workspace');
     final backend = File(
       '$root/packages/backend/pubspec.yaml',
     ).readAsStringSync();
@@ -3592,15 +3616,6 @@ exit "$CLIPPY_EXIT"
     expect(backend, contains('resolution: workspace\n'));
     expect(backend, isNot(contains('flutter:')));
     expect(backend, isNot(contains('local_directory_project_frontend:')));
-    for (final forbidden in [
-      'local_directory_project_backend:',
-      'file_selector:',
-      'adele_desktop:',
-      'plugin_runtime:',
-      'adele_product:',
-    ]) {
-      expect(frontend, isNot(contains(forbidden)));
-    }
     final app = File('app/pubspec.yaml').readAsStringSync();
     final parts = app.split('dev_dependencies:');
     expect(parts.first, contains('  file_selector: ^1.1.0\n'));

@@ -1140,7 +1140,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Portable Git inspection, approval and retained anchors | `adele_desktop` owns generic authority; `adele_plugin_interactions` owns stock Git/Diff review. `git_desktop_tests` owns hosted Git service behavior and the [Task anchor store suite](../../plugins/git/packages/desktop_tests/test/git_task_anchor_store_test.dart) against real Project storage. |
 | Stock Diff/Git change review | The [prepared review interaction suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart) in `adele_plugin_interactions` exercises real Git-backed snapshots and index mutations in the selected Environment, Open in Source with retained native text/undo and focus, and Diff submission to Chat through scheduling and feedback Inspection. Enumeration/parser/process bounds belong to `git_backend`; generated values and single-plugin presentation belong to the Diff targets. See [focused Diff checks](#focused-diff-checks). |
 | Durable review drafts and feedback | [Focused durable review checks](#focused-durable-review-checks): Diff owns draft persistence, Diff and Chat together own the handoff, and Chat owns read-only Inspection of absent state. |
-| Project/native picker bridge | [`test/project_opening_test.dart`](../../app/test/project_opening_test.dart), [`test/directory_picker_bridge_test.dart`](../../app/test/directory_picker_bridge_test.dart) |
+| Project selection and native picker bridge | [`test/project_opening_test.dart`](../../app/test/project_opening_test.dart) (public selector, exact provider/installation, retirement and shutdown), [`test/directory_picker_bridge_test.dart`](../../app/test/directory_picker_bridge_test.dart). For stock selection through SQLite reopen, see [Project opening and Task creation](#focused-project-opening-and-task-creation-checks). |
 | Native editor ownership | [`test/native_code_editor_test.dart`](../../app/test/native_code_editor_test.dart) (ordinary editing/undo, external controller lifetime, fixed read-only configuration, same-editor clipboard completion, and targeted small fixes) |
 | Prepared editor bridge | [`test/code_editor_bridge_test.dart`](../../app/test/code_editor_bridge_test.dart) (actual prepared EVC, explicit text snapshots, generic revisions, scoped handle retirement, and independently owned text/undo) |
 | Grouped Main Content ownership/layout | [`test/main_content_controller_test.dart`](../../app/test/main_content_controller_test.dart), [`test/main_content_host_test.dart`](../../app/test/main_content_host_test.dart), [`test/adele_shell_test.dart`](../../app/test/adele_shell_test.dart) (registered groups only, ordinary ordering including Chat, zero-pane geometry, contiguous groups, stable panes, equal individual widths/minima, local reveal/focus, departure/retirement, and canonical Session context independent of view availability) |
@@ -1154,7 +1154,7 @@ relative to `app/`; this is a testing map, not an application architecture map.
 | Shared console contracts/state/chrome | [`test/console_controller_test.dart`](../../app/test/console_controller_test.dart), [`test/workbench_console_test.dart`](../../app/test/workbench_console_test.dart), plus [`adele_ui` console tests](../../packages/ui/test/console_test.dart) (independent contributions, selected-only default, lazy bounded LRU residency including the selected slot, exact interaction epochs, working-set departure, advisory confirmation, retirement, and bounded cleanup) |
 | Prepared Console hosting and Session Environment authority | [`test/prepared_console_host_test.dart`](../../app/test/prepared_console_host_test.dart) (exact installation/generation, canonical Session association rather than Task primary, captured creation scope, eligibility, listener retirement and cleanup). For stock reader, Terminal policy and coexistence suites, see [focused Console checks](#focused-console-checks). |
 | Native terminal lifecycle/title observation | [`test/native_terminal_surface_test.dart`](../../app/test/native_terminal_surface_test.dart), [`test/environment_terminal_owner_test.dart`](../../app/test/environment_terminal_owner_test.dart) (normalized title changes, hidden observation, lifecycle/cleanup evidence separate from output, and conservative pre-resource failure) |
-| Task/Environment lifecycle | [`test/task_creation_test.dart`](../../app/test/task_creation_test.dart), [`test/core/product_lifecycle_test.dart`](../../app/test/core/product_lifecycle_test.dart) |
+| Task/Environment lifecycle | [`test/task_creation_test.dart`](../../app/test/task_creation_test.dart) (generated establishment, canonical publication, failure and retirement), [`test/core/product_lifecycle_test.dart`](../../app/test/core/product_lifecycle_test.dart). For stock Browser search and form behavior, see [Project opening and Task creation](#focused-project-opening-and-task-creation-checks). |
 | Environment-eligible Capability selection | [`test/core/environment_capability_selection_test.dart`](../../app/test/core/environment_capability_selection_test.dart) (canonical nonprimary capture, sticky materialization/selection, exact binding retirement and replacement); [`test/core/environment_capability_integration_test.dart`](../../app/test/core/environment_capability_integration_test.dart) (real shared-host/backend AOT advertisements, shared-context instances, bootstrap rollback, gated canonical restore, generated calls without host authority). Association parsing and exact registration ownership belong to the maintained `adele_contract` and `plugin_runtime` targets; retain the C1 bridge/integration regressions above. |
 | Contextual unary Capability admission | [`test/core/environment_capability_invocation_integration_test.dart`](../../app/test/core/environment_capability_invocation_integration_test.dart) (real shared-host/backend AOT, generated plugin-owned service and authorized reverse reads, canonical nonprimary authority, overlapping calls, payload/allowlist/generation isolation, grant expiry, failures and replacement). Router opt-in belongs to `adele_contract`; explicit operation-context lifetime to `adele_plugin_backend_support`; exact channel and individual registration revocation to `plugin_runtime`; wire forwarding and unchanged stream controls to `plugin_backend_host`. Run alongside the C2a, C1, and remote extension regressions, not instead of them. |
 | Task Browser canonical projection/actions | [`test/window_task_browser_source_test.dart`](../../app/test/window_task_browser_source_test.dart) (immutable Session queries, Project/Task scope, canonical opening independent of frontend/backend availability, separate execution status/readiness, exact orchestration creation choices and label fallback, retirement, and opening without Environment materialization or Run start) |
@@ -1190,6 +1190,39 @@ Flutter engine; they do not check every repository dependency edge. The same tar
 covers [stock installation publication](../../test/tools/stock_installation_publication_test.dart),
 [launcher routing](../../test/tools/desktop_launcher_routing_test.dart), and the
 [repository test driver](../../test/tools/adele_test.dart).
+
+### Focused Project opening and Task creation checks
+
+Local Directory owns the whole path from its evaluated picker through its AOT
+backing provider to `.adele/data.db`: normalized selection, reopen after a fresh
+application start, and cancellation without a database. These are components of
+one plugin. Task Browser owns local title search and selection, blank-title and
+cancelled-form guards, and editing through pending and ready states on a narrow
+screen. Its hosted suite uses a private Project and a controlled Environment
+service, not a second stock plugin. It establishes real canonical Tasks through
+the application rather than substituting a list of presentation values.
+
+After bootstrap, with the [pinned SDK and native hooks](toolchain.md#native-toml-documents):
+
+```sh
+# Repository root: hosted and isolated frontend suites; pure-Dart backing policy.
+dart tools/adele.dart test --target local_directory_project_frontend
+dart tools/adele.dart test --target task_browser_frontend
+dart tools/adele.dart test --target local_directory_project_backend
+# plugins/local_directory_project/packages/frontend/
+flutter test --no-pub test/desktop/prepared_local_directory_project_test.dart
+# plugins/task_browser/packages/frontend/
+flutter test --no-pub test/desktop/prepared_task_browser_creation_test.dart
+# app/: generic selection/establishment, canonical publication and retirement.
+flutter test --no-pub --concurrency 1 test/project_opening_test.dart test/task_creation_test.dart
+```
+
+Each Project-opening suite builds its own shared host and Local Directory backend
+AOT snapshots and selector EVC. Only desktop needs the frontend-only catalog for
+authority denials. Each Task-creation suite compiles its own Browser EVC. The
+real plugins still exercise generic desktop admission, lifecycle and shutdown;
+the split is by assertion, not fixture. These focused commands need no native
+CodeForge library, desktop bundle, PTY helper, Git worktree or interactive picker.
 
 ### Focused agent interaction checks
 
@@ -2514,8 +2547,8 @@ The Task Browser public resolver belongs to
 [`packages/ui/test/task_browser_test.dart`](../../packages/ui/test/task_browser_test.dart);
 descriptor validation belongs to
 [`packages/plugin_runtime/test/prepared_plugin_catalog_test.dart`](../../packages/plugin_runtime/test/prepared_plugin_catalog_test.dart).
-The stock frontend's actual-EVC presentation cases belong to the
-[`task_browser_frontend` tests](../../plugins/task_browser/packages/frontend/test/task_browser_frontend_test.dart),
+The stock frontend target owns both the [isolated evaluator suite](../../plugins/task_browser/packages/frontend/test/task_browser_frontend_test.dart)
+and the [hosted Task creation presentation checks](#focused-project-opening-and-task-creation-checks),
 separate from app source/authority and real-backend composition checks. Use the
 maintained targets from the repository root after bootstrap:
 

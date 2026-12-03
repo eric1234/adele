@@ -1585,10 +1585,11 @@ native picker plugin. These files establish wiring, not platform feature parity.
 Interactive OS picking and macOS/Windows builds are not established by these
 registrants, entitlements, or path-conversion tests. Evaluated tests use a fake
 native picker; Windows path-conversion cases are not Windows integration proof.
-See [Project opening tests](test/project_opening_test.dart),
+See [selector and provider authority tests](test/project_opening_test.dart),
 [durable lifecycle tests](test/core/durable_project_lifecycle_test.dart),
 [database tests](test/core/project_database_test.dart),
-[bridge tests](test/directory_picker_bridge_test.dart), and the plugin's own tests.
+[bridge tests](test/directory_picker_bridge_test.dart), and the plugin's
+[hosted normalized selection, SQLite reopen and cancellation tests](../plugins/local_directory_project/packages/frontend/test/desktop/prepared_local_directory_project_test.dart).
 
 `AdeleRuntime.close` stops new lifecycle work and joins in-flight Project opens and
 database closure with backend teardown. Starting teardown allows normal connection
@@ -1672,7 +1673,8 @@ opaque provider state or restoring a binding just to render details. An Environm
 record is not a promise of live provider readiness.
 Successful publication survives later provider retirement even when its retained
 materialization becomes unavailable. See [lifecycle source](lib/core/product_lifecycle.dart),
-[lifecycle tests](test/core/product_lifecycle_test.dart), [Task UI tests](test/task_creation_test.dart),
+[lifecycle tests](test/core/product_lifecycle_test.dart), [host establishment and publication tests](test/task_creation_test.dart),
+the stock Browser's [hosted search, form and narrow layout tests](../plugins/task_browser/packages/frontend/test/desktop/prepared_task_browser_creation_test.dart),
 and the [Environment](../packages/environment/README.md) / [Git provider](../plugins/git/README.md) owners.
 
 Reopening loads Tasks, Environment semantic records, and opaque provider-state

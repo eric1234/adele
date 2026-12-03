@@ -2,7 +2,10 @@
 
 Stock frontend-only Task Browser presentation. The plugin root is not a Dart
 package; [`packages/frontend`](packages/frontend/README.md) contains the
-interpreted Flutter implementation and focused evaluator tests.
+interpreted Flutter implementation, isolated evaluator tests and application-hosted
+search, form-guard and responsive presentation tests. The hosted suite uses
+canonical Tasks and a controlled Environment provider; generic establishment,
+publication and retirement remain [desktop checks](../../docs/development/testing.md#focused-project-opening-and-task-creation-checks).
 
 - Plugin ID: `dev.adele.plugin.task-browser`.
 - Extension ID: `dev.adele.plugin.task-browser.task-browser`.
