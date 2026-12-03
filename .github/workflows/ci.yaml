@@ -188,8 +188,8 @@ jobs:
       - name: Verify toolchain
         run: flutter --version
 
-      - name: Bootstrap workspace
-        run: dart tools/adele.dart bootstrap
+      - name: Resolve workspace dependencies
+        run: dart tools/adele.dart resolve-workspace
 
       - name: Build Linux desktop profile
         run: dart tools/adele.dart build linux --profile

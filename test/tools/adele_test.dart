@@ -838,7 +838,7 @@ exit "$CLIPPY_EXIT"
         '$cli generate --check',
       ]);
       expect(commands('build-linux'), [
-        '$cli bootstrap',
+        '$cli resolve-workspace',
         '$cli build linux --profile',
       ]);
     });
