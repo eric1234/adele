@@ -188,14 +188,27 @@ Future<void> main() async {
     ),
     ('OpenAI', 'openai', {'adele_ui', 'flutter'}),
     (
+      'Resource Inspector',
+      'resource_inspector',
+      {'flutter', 'resource_inspector_contract'},
+    ),
+    (
       'Session Evaluator',
       'session_evaluator',
       {'adele_ui', 'session_evaluator_contract'},
     ),
     ('Task Browser', 'task_browser', {'adele_ui', 'flutter'}),
+    (
+      'Workspace Demo',
+      'workspace_demo',
+      {'flutter', 'workspace_demo_contract'},
+    ),
   ]) {
     test('$label frontend uses only its public presentation dependencies', () {
-      final root = Directory('plugins/$plugin/packages/frontend');
+      final component = plugin == 'resource_inspector'
+          ? 'consumer'
+          : 'frontend';
+      final root = Directory('plugins/$plugin/packages/$component');
       final manifest =
           loadYaml(
                 File.fromUri(
@@ -208,7 +221,23 @@ Future<void> main() async {
         unorderedEquals(allowedPackages),
       );
       final devDependencies = (manifest['dev_dependencies'] as YamlMap).keys;
-      if (plugin == 'local_directory_project' || plugin == 'task_browser') {
+      final example =
+          plugin == 'resource_inspector' || plugin == 'workspace_demo';
+      if (example) {
+        expect(
+          devDependencies,
+          unorderedEquals([
+            'flutter_test',
+            if (plugin == 'workspace_demo') ...[
+              'adele_plugin_api',
+              'dart_eval',
+              'flutter_eval',
+              'plugin_runtime',
+            ],
+          ]),
+        );
+      } else if (plugin == 'local_directory_project' ||
+          plugin == 'task_browser') {
         // The hosted suites also import shared app fixtures and EVC compilers.
         expect(
           devDependencies,
@@ -236,7 +265,9 @@ Future<void> main() async {
         ...devDependencies,
         manifest['name'],
       };
-      final tests = Directory.fromUri(root.uri.resolve('test/desktop/'));
+      final tests = Directory.fromUri(
+        root.uri.resolve(example ? 'test/' : 'test/desktop/'),
+      );
       for (final file in tests.listSync(recursive: true).whereType<File>()) {
         if (!file.path.endsWith('.dart')) continue;
         for (final uri in _directiveUris(file)) {

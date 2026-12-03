@@ -744,6 +744,20 @@ exit "$CLIPPY_EXIT"
             reason: 'All seven Git backend shards must run under plain Dart.',
           );
         }
+        if (target.name == 'resource_inspector_consumer' ||
+            target.name == 'workspace_demo_frontend') {
+          expect(
+            visited.intersection({
+              'adele_desktop',
+              'adele_toml_document',
+              'adele_credential_store',
+              'code_forge',
+              'sqlite3',
+            }),
+            isEmpty,
+            reason: '${target.name} must not require desktop native setup.',
+          );
+        }
         expect(
           target.nativeToml,
           visited.contains('adele_toml_document'),
@@ -1414,6 +1428,10 @@ exit "$CLIPPY_EXIT"
     }
 
     test('host integration suites are discovered once by their owners', () {
+      const desktopExamples = [
+        'test/development_resource_inspector_eval_test.dart',
+        'test/development_workspace_demo_eval_test.dart',
+      ];
       const owners = {
         'adele_desktop': [
           'test/core/conservative_tool_policy_integration_test.dart',
@@ -1424,6 +1442,7 @@ exit "$CLIPPY_EXIT"
           'test/core/remote_model_tool_host_test.dart',
           'test/core/remote_tool_authorization_integration_test.dart',
           'test/core/tool_authorization_policy_composer_test.dart',
+          ...desktopExamples,
           'test/plugins/stock_openai_test.dart',
           'test/project_opening_test.dart',
           'test/task_creation_test.dart',
@@ -1464,6 +1483,12 @@ exit "$CLIPPY_EXIT"
         ],
         'openai_contract': ['test/openai_contract_test.dart'],
         'openai_frontend': ['test/openai_activity_frontend_eval_test.dart'],
+        'resource_inspector_consumer': [
+          'test/resource_inspector_consumer_test.dart',
+        ],
+        'resource_inspector_contract': [
+          'test/resource_inspector_capability_integration_test.dart',
+        ],
         'search_tools_backend': [
           'test/native_search_tool_effects_test.dart',
           'test/remote_search_integration_test.dart',
@@ -1487,6 +1512,18 @@ exit "$CLIPPY_EXIT"
           'test/desktop/prepared_task_browser_creation_test.dart',
           'test/task_browser_frontend_test.dart',
         ],
+        'workspace_demo_backend': [
+          'test/backend_host_integration_test.dart',
+          'test/filesystem_service_test.dart',
+          'test/wire_dispatcher_test.dart',
+        ],
+        'workspace_demo_contract': [
+          'test/generated_client_test.dart',
+          'test/workspace_demo_contract_test.dart',
+        ],
+        'workspace_demo_frontend': [
+          'test/desktop/workspace_demo_eval_test.dart',
+        ],
         'adele_plugin_interactions': [
           policyChatPath,
           nativeToolsPath,
@@ -1509,9 +1546,13 @@ exit "$CLIPPY_EXIT"
           reason: owner,
         );
         if (owner == 'adele_desktop') {
+          for (final path in desktopExamples) {
+            expect(target.ciTestFileCosts![path], isNull, reason: path);
+          }
           for (final fixture in [
             'test/support/project_opening_fixture',
             'test/support/task_creation_fixture',
+            'test/support/workspace_demo_eval_fixture',
           ]) {
             final library = File('${target.path}/$fixture.dart');
             expect(library.existsSync(), isTrue, reason: library.path);
@@ -3742,6 +3783,7 @@ exit "$CLIPPY_EXIT"
         'plugin_runtime|dart|packages/plugin_runtime|test --timeout 10s',
         'plugin_backend_host|dart|packages/plugin_backend_host|test',
         'resource_inspector_contract|dart|plugins/resource_inspector/packages/contract|test --timeout 4m',
+        'resource_inspector_consumer|flutter|plugins/resource_inspector/packages/consumer|test',
         'git_backend|dart|plugins/git/packages/backend|test --timeout 4m',
         'git_desktop_tests|flutter|plugins/git/packages/desktop_tests|test',
         'filesystem_tools_plugin|dart|plugins/filesystem_tools|test',
@@ -3783,6 +3825,7 @@ exit "$CLIPPY_EXIT"
         'openai_frontend|flutter|plugins/openai/packages/frontend|test',
         'workspace_demo_contract|dart|plugins/workspace_demo/packages/contract|test',
         'workspace_demo_backend|dart|plugins/workspace_demo/packages/backend|test',
+        'workspace_demo_frontend|flutter|plugins/workspace_demo/packages/frontend|test',
         'adele_desktop|flutter|app|test',
         'adele_plugin_interactions|flutter|app|test plugin_interactions_test',
       ],

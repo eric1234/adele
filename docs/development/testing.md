@@ -288,8 +288,10 @@ The two app targets use the same `app/` Flutter package and working directory.
 Both participate in `test`, `check`, and application analysis. The interaction
 target selects its whole directory when unsharded and explicit files for each shard.
 Only `*_test.dart` files are suites; shared fixtures and compiler
-helpers remain development-only. Migration is incremental: `adele_desktop` still
-runs unmigrated integration files, not just generic host tests.
+helpers remain development-only. An integration test of application-owned
+behavior belongs in `adele_desktop` even when it uses a stock declaration or a
+plugin-specific fixture. The [development example checks](#focused-development-example-checks)
+illustrate the distinction between a private bridge and its consumer.
 
 For the complete interaction target, run
 `dart tools/adele.dart test --target adele_plugin_interactions` from the root;
@@ -560,6 +562,15 @@ whole-record deletion guards. TOML tests own `ensureTable` and `tableKeys` behav
 Agent cases additionally check Markdown string round-trips, nonblank names versus
 required but possibly empty Instructions, both optional fields' absence versus empty strings, and
 an empty collection after deleting all records and reconstructing the store.
+
+The [Global Settings dialog](../../app/test/global_settings_dialog_test.dart)
+uses the stock Conservative Policy switch, Chat budget and Source folding option
+to test host rendering, validation, persistence, reload and reset. That suite and
+[prepared Settings](../../app/test/prepared_settings_test.dart), which checks
+exact installation projection and startup without writes, belong to
+`adele_desktop`. The [stock publication suite](../../test/tools/stock_installation_publication_test.dart)
+checks the shipped declarations themselves; policy decisions, Run limits and
+editor behavior belong to their plugin or interaction suites.
 
 `app/test/prepared_settings_test.dart` loads the real Source declaration with
 temporary configuration roots and checks native persistence/provenance, explicit
@@ -2850,28 +2861,76 @@ generation configuration, analysis/test discovery, and app production dependency
 boundaries when changing `adele_project_storage` wiring; passing only direct
 contract tests does not establish repository integration.
 
-## Native build and runtime smoke
+## Focused development example checks
 
-When native packaging or runtime changes warrant it, use the relevant path:
+After `dart tools/adele.dart bootstrap` from the repository root with the
+[pinned SDK](toolchain.md#temporary-integrated-pin), choose the boundary you changed:
+
+| Target | What it checks |
+| --- | --- |
+| `resource_inspector_consumer` | A [source guard](../../plugins/resource_inspector/packages/consumer/test/resource_inspector_consumer_test.dart) checks that [the consumer](../../plugins/resource_inspector/packages/consumer/lib/resource_inspector_consumer.dart) calls discovery, resolution and inspection rather than a single host-owned operation. The consumer sequences default and explicit provider selection; the guard does not compile it, mount a widget or call a provider. |
+| `workspace_demo_frontend` | [Widget tests](../../plugins/workspace_demo/packages/frontend/test/desktop/workspace_demo_eval_test.dart) compile and mount `buildWorkspaceDemo` with the private bridge and a controlled typed service. They check file selection, returned text, disposal and invalidation before or during a request, not the filesystem backend. |
+| `adele_desktop` | The private [Resource Inspector bridge](../../app/test/development_resource_inspector_eval_test.dart) uses controlled registry channels for discovery order, resolution, unavailability, stale tokens and cancellation. The [Workspace Demo bridge probe](../../app/test/development_workspace_demo_eval_test.dart) calls `loadWorkspaceDemoText` directly and expects an active service failure to propagate; it does not mount the frontend. |
+
+The two example frontend targets use ordinary unsharded Flutter discovery with
+default file concurrency. Neither needs `adele_desktop`, its native hooks, a
+CodeForge library, a desktop bundle or a PTY helper. The controlled channels and
+services above do not start backends or exercise the installed-plugin catalog;
+these are not `adele_plugin_interactions` tests. For the direct bridge checks in
+`app/`, provision the app's [native hook toolchain](toolchain.md#native-toml-documents);
+these files do not load CodeForge. Run `app/` Flutter commands serially.
 
 ```sh
-dart tools/adele.dart build linux --profile
-dart tools/adele.dart smoke linux --profile
+# Repository root: maintained frontend targets
+dart tools/adele.dart test --target resource_inspector_consumer
+dart tools/adele.dart test --target workspace_demo_frontend
+
+# plugins/resource_inspector/packages/consumer/
+flutter test --no-pub test/resource_inspector_consumer_test.dart
+# plugins/workspace_demo/packages/frontend/
+flutter test --no-pub test/desktop/workspace_demo_eval_test.dart
+# app/: private bridge checks only
+flutter test --no-pub --concurrency 1 test/development_resource_inspector_eval_test.dart test/development_workspace_demo_eval_test.dart
 ```
 
-The normal build validates normal application preparation/packaging; it does not
-run the app. The separate development smoke builds and executes
-[`app/tool/development_runtime_smoke/main.dart`](../../app/tool/development_runtime_smoke/main.dart).
-That exercises reference-fixture build/start/stop and runtime cleanup, not normal
-product interaction. Neither path automatically proves interactive native-picker
-behavior.
+For the generated services and actual backends, run the Dart targets from the
+repository root. The Resource Inspector [integration suite](../../plugins/resource_inspector/packages/contract/test/resource_inspector_capability_integration_test.dart)
+compiles the shared host and both Basic and Alternate backends, then exercises
+the generated client against those providers. Workspace Demo separates contract
+and generated-client checks from filesystem, dispatcher and [shared-host IPC](../../plugins/workspace_demo/packages/backend/test/backend_host_integration_test.dart).
+The two host integration suites compile their own AOT snapshots and use the
+matching `dartaotruntime` from the pinned Dart SDK; neither needs a Flutter bundle.
 
-The smoke needs existing directories configured through
-`ADELE_DEVELOPMENT_REPOSITORY_ROOT`, `ADELE_DEVELOPMENT_PLUGIN_DIRECTORY`, and
-`ADELE_DEVELOPMENT_DIRECTORY`; the
-[smoke workflow](../../.github/workflows/runtime-smoke.yaml) shows its reference
-fixture and display setup. Follow [toolchain policy](toolchain.md) for SDK,
-generation, and artifact-preparation details.
+```sh
+dart tools/adele.dart test --target resource_inspector_contract
+dart tools/adele.dart test --target workspace_demo_contract
+dart tools/adele.dart test --target workspace_demo_backend
+```
+
+## Native build and runtime smoke
+
+From the repository root, `dart tools/adele.dart build linux --profile` packages
+the normal application; it does not run it. The separate development smoke builds
+and executes
+[`app/tool/development_runtime_smoke/main.dart`](../../app/tool/development_runtime_smoke/main.dart).
+It builds the source fixtures, starts the Workspace Demo and both Resource
+Inspector backends in the shared host, and creates the interpreted widgets.
+Repeated build/start/stop cycles check for fresh build IDs and removal of both
+provider registrations after shutdown. This is not normal installed-plugin
+startup or an interactive UI test.
+
+After bootstrap on Linux x64, use the [pinned Flutter/Dart and Rust toolchains](toolchain.md#native-editor-preparation),
+Linux Flutter desktop build dependencies, and a display (Xvfb below). From the
+repository root, as in the [runtime smoke workflow](../../.github/workflows/runtime-smoke.yaml):
+
+```sh
+export ADELE_DEVELOPMENT_REPOSITORY_ROOT="$PWD"
+export ADELE_DEVELOPMENT_PLUGIN_DIRECTORY="$PWD/plugins/workspace_demo"
+export ADELE_DEVELOPMENT_DIRECTORY="$PWD/.dart_tool/adele/smoke-root"
+mkdir -p "$ADELE_DEVELOPMENT_DIRECTORY"
+printf 'profile smoke text\n' > "$ADELE_DEVELOPMENT_DIRECTORY/profile.txt"
+xvfb-run -a dart tools/adele.dart smoke linux --profile
+```
 
 ### Integrated editor smoke
 
