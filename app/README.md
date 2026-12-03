@@ -2421,6 +2421,15 @@ belongs to `adele_desktop`; the [mixed Filesystem and Command presenter tests](p
 belong to `adele_plugin_interactions`. Single-plugin rendering stays in the
 respective frontend suites. See [test ownership and commands](../docs/development/testing.md#application-level-test-ownership).
 
+The [development-runtime smoke](tool/development_runtime_smoke/main.dart) is a
+separate entrypoint from `lib/main.dart`. Desktop tests cover its private bridges:
+Resource Inspector resolution and cancellation with controlled registry channels,
+and Workspace Demo failure propagation from an active bridge. The examples own
+consumer sequencing and interpreted presentation, respectively. See the
+[focused example checks](../docs/development/testing.md#focused-development-example-checks)
+or run the [full Linux smoke](../docs/development/testing.md#native-build-and-runtime-smoke)
+to exercise fixture build/start/stop.
+
 Agent catalog, Session selection and Run instruction capture are tested in
 [`agent_configuration_frontend`](../plugins/agent_configuration/packages/frontend/test/desktop/),
 using the app as a test host. Generic record grants and Project storage remain

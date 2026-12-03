@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
@@ -10,17 +9,6 @@ import 'package:resource_inspector_contract/resource_inspector_contract.dart';
 import '../tool/development_runtime_smoke/resource_inspector/resource_inspector_eval_bridge.dart';
 
 void main() {
-  test('interpreted consumer owns capability operation sequencing', () {
-    final String source = File(
-      '../plugins/resource_inspector/packages/consumer/lib/resource_inspector_consumer.dart',
-    ).readAsStringSync();
-    expect(source, contains('resourceInspectorProviders()'));
-    expect(source, contains('resolveResourceInspector()'));
-    expect(source, contains('resolveResourceInspector('));
-    expect(source, contains('inspectResource('));
-    expect(source, isNot(contains('loadCapabilityDemo')));
-  });
-
   test('plugin-facing API exposes capability semantics separately', () async {
     final CapabilityRegistry registry = CapabilityRegistry();
     registry.register(

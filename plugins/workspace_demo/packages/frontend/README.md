@@ -4,16 +4,22 @@
 a plugin implementation package, neither an ADELE public API nor an internal
 host package.
 
-It may depend on Flutter, `workspace_demo_contract`, and future public
-plugin-facing UI APIs after those APIs are proven. The sibling backend, ADELE
-internal packages, and `adele_desktop` are prohibited dependencies.
+Production dependencies are Flutter and `workspace_demo_contract`, not the
+sibling backend, ADELE internal packages, or `adele_desktop`.
 
-The direct compiler API persists this source to EVC. Interpreted code awaits a
-typed directory listing and text read through a small bridge and renders the
-result and supports interactive selection.
+The smoke adapter compiles this source to EVC. `buildWorkspaceDemo` awaits a
+typed directory listing; selecting a file reads its text through the same bridge.
+An invalidated request or a disposed widget must not publish a late selection.
 
-Compatibility details remain isolated in the app adapter: explicit
-`Compiler.entrypoints`, `$Value`-preserving wrappers, an interpreted disposal
-flag because `State.mounted` is unavailable, and explicit first/second buttons
-because `dart_eval 0.8.5` miscompiles a captured loop index. These are not public
-plugin contract conventions.
+The adapter uses explicit `Compiler.entrypoints` and `$Value`-preserving wrappers.
+The interpreted widget keeps a disposal flag because `State.mounted` is
+unavailable, and uses explicit first/second buttons because `dart_eval 0.8.5`
+miscompiles a captured loop index. These are not public plugin conventions.
+
+The [widget suite](test/desktop/workspace_demo_eval_test.dart) compiles the actual
+entrypoint in memory with the private eval bridge and a controlled typed service.
+It tests selection, cancellation and disposal without starting a backend.
+`plugin_runtime` is test-only, for the pending-read `PluginConnectionClosed`
+failure. After repository bootstrap, run `flutter test --no-pub test/desktop/workspace_demo_eval_test.dart`
+from this package, or `dart tools/adele.dart test --target workspace_demo_frontend`
+from the repository root.

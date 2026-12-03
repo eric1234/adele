@@ -19,9 +19,10 @@ does not depend on ADELE's internal `plugin_runtime`, `plugin_builder`,
 `agent_kernel`, or `adele_desktop` packages. The backend integration test uses
 `plugin_runtime` only as a development dependency to exercise the host boundary.
 
-The separate development-runtime smoke path locally compiles this fixture from a
-known location. It does not implement discovery, installation, profiles, or
-configured providers and is not the normal application startup path.
+The separate [development-runtime smoke](../../docs/development/testing.md#native-build-and-runtime-smoke)
+compiles this fixture from a known location. It does not implement discovery,
+installation, profiles, or configured providers and is not the normal application
+startup path.
 
 The annotated declarations in
 [`workspace_demo_contract.dart`](packages/contract/lib/workspace_demo_contract.dart)
@@ -43,3 +44,9 @@ The [frontend](packages/frontend/README.md) remains an interpreted fixture with
 its own small typed async eval bridge, backed by the native generated client.
 It does not use the generic generated eval-client path; the native sibling is not
 its interpreted client artifact.
+
+For [focused validation](../../docs/development/testing.md#focused-development-example-checks),
+choose `workspace_demo_contract` for generated-client behavior, `workspace_demo_backend`
+for filesystem behavior and real shared-host calls, or `workspace_demo_frontend`
+for the interpreted widget against a controlled service. The private smoke bridge
+probe in `app/test/` checks active service failure without mounting this frontend.

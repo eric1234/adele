@@ -196,6 +196,12 @@ const List<TestTarget> testTargets = <TestTarget>[
     arguments: <String>['test', '--timeout', '4m'],
   ),
   TestTarget(
+    name: 'resource_inspector_consumer',
+    path: 'plugins/resource_inspector/packages/consumer',
+    executable: 'flutter',
+    arguments: <String>['test'],
+  ),
+  TestTarget(
     name: 'git_backend',
     path: 'plugins/git/packages/backend',
     executable: 'dart',
@@ -487,6 +493,12 @@ const List<TestTarget> testTargets = <TestTarget>[
     name: 'workspace_demo_backend',
     path: 'plugins/workspace_demo/packages/backend',
     executable: 'dart',
+    arguments: <String>['test'],
+  ),
+  TestTarget(
+    name: 'workspace_demo_frontend',
+    path: 'plugins/workspace_demo/packages/frontend',
+    executable: 'flutter',
     arguments: <String>['test'],
   ),
   TestTarget(

@@ -253,6 +253,12 @@ with Flutter. Both need the TOML and credential-store hooks through their
 development-only desktop dependency, but neither builds native CodeForge, a Linux
 bundle or the Git PTY helper. The Local Directory backend target stays pure Dart.
 
+By contrast, the [development example targets](testing.md#focused-development-example-checks)
+`resource_inspector_consumer` and `workspace_demo_frontend` use the pinned Flutter
+test runner without a dependency on the desktop package. Workspace Demo's tests
+import the fixture's eval bridge from `app/tool/`, not its desktop adapter. These
+packages do not need the app's TOML or credential-store hooks.
+
 `filesystem_tools_backend`, `search_tools_backend` and `command_tools_backend`
 need the same hooks for their development-only desktop host, not for the plugins'
 root semantic targets. Their [focused native model-tool tests](testing.md#focused-native-model-tool-checks)
