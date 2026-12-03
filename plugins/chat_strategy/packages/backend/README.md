@@ -348,9 +348,16 @@ dart tools/adele.dart test --target chat_strategy_backend
 dart tools/adele.dart test --target chat_strategy_contract
 ```
 
+`hosted_chat_continuation_test.dart` and `hosted_chat_batch_test.dart` register
+Chat in process and advance a real desktop `SessionOrchestrationRun`. Use them
+for the next model request and ordered proposal handling across approvals,
+respectively. Unlike `chat_strategy_plugin_test.dart`, these tests do not
+substitute a test implementation for the orchestration host. The desktop and
+kernel are test dependencies only; see [focused commands and native hook prerequisites](../../../../docs/development/testing.md#focused-hosted-chat-sequencing-checks).
+
 `chat_durable_state_test.dart` exercises the public relational boundary with a
 test-owned SQLite service, including real trigger rollback, exact draft row bounds,
-and stale-cache rejection; `chat_remote_backend_test.dart` also covers installed
+and stale-cache rejection; `chat_remote_backend_test.dart` also covers standalone
 entrypoint draft operations and generation replacement, infrastructure routing,
 terminal acknowledgement, held commits, and close/hydration races.
 `chat_historical_projection_test.dart` inspects actual strategy inference material
@@ -391,5 +398,6 @@ dart test test/chat_session_state_test.dart
 dart analyze --fatal-infos lib bin test
 ```
 
-The actual Project database and application composition are covered by their host
-integration tests, not imported here.
+The hosted sequencing fixtures use volatile Chat state. Project database
+persistence and installed application composition are covered separately by the
+[durable Chat checks](../../../../docs/development/testing.md#focused-durable-chat-checks).

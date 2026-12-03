@@ -619,6 +619,7 @@ exit "$CLIPPY_EXIT"
           'agent_configuration_frontend',
           'model_configuration_frontend',
           'conservative_tool_policy_backend',
+          'chat_strategy_backend',
           'chat_strategy_frontend',
           'session_evaluator_frontend',
           'task_browser_frontend',
@@ -1416,6 +1417,7 @@ exit "$CLIPPY_EXIT"
         'adele_desktop': [
           'test/core/conservative_tool_policy_integration_test.dart',
           'test/core/model_tool_host_test.dart',
+          'test/core/orchestration_host_test.dart',
           'test/core/remote_inference_context_integration_test.dart',
           'test/core/remote_model_tool_integration_test.dart',
           'test/core/remote_model_tool_host_test.dart',
@@ -1430,6 +1432,17 @@ exit "$CLIPPY_EXIT"
           'test/agents_md_backend_test.dart',
           'test/remote_agents_md_integration_test.dart',
         ],
+        'chat_strategy_backend': [
+          'test/chat_durable_state_test.dart',
+          'test/chat_feedback_test.dart',
+          'test/chat_historical_projection_test.dart',
+          'test/chat_remote_backend_test.dart',
+          'test/chat_session_state_test.dart',
+          'test/chat_strategy_plugin_test.dart',
+          'test/hosted_chat_batch_test.dart',
+          'test/hosted_chat_continuation_test.dart',
+        ],
+        'chat_strategy_frontend': <String>[],
         'filesystem_tools_backend': [
           'test/filesystem_tools_backend_test.dart',
           'test/filesystem_tools_entrypoint_test.dart',
@@ -1481,6 +1494,7 @@ exit "$CLIPPY_EXIT"
               (p) =>
                   p.startsWith('test/support/remote_') ||
                   p.startsWith('test/support/conservative_tool_policy_') ||
+                  p.startsWith('test/support/hosted_chat_') ||
                   p.startsWith('test/support/model_tool_host_') ||
                   p.startsWith('test/support/native_tool_effects'),
             ),
@@ -1956,6 +1970,7 @@ exit "$CLIPPY_EXIT"
 
   group('target lookup', () {
     test('integration host dependencies stay development-only', () {
+      const preparedHost = ['plugin_builder', 'plugin_runtime'];
       for (final (targetName, production, testOnly) in [
         (
           'agents_md_backend',
@@ -1966,7 +1981,30 @@ exit "$CLIPPY_EXIT"
             'adele_plugin_backend_support',
             'agents_md_plugin',
           ],
-          ['adele_capabilities', 'adele_plugin_api', 'adele_product'],
+          [
+            'adele_capabilities',
+            'adele_plugin_api',
+            'adele_product',
+            ...preparedHost,
+          ],
+        ),
+        (
+          'chat_strategy_backend',
+          [
+            'adele_contract',
+            'adele_orchestration',
+            'adele_plugin_api',
+            'adele_plugin_backend_support',
+            'adele_project_storage',
+            'chat_strategy_contract',
+          ],
+          [
+            'adele_capabilities',
+            'adele_environment',
+            'adele_product',
+            'agent_kernel',
+            'sqlite3',
+          ],
         ),
         (
           'conservative_tool_policy_backend',
@@ -1983,6 +2021,7 @@ exit "$CLIPPY_EXIT"
             'adele_settings',
             'agent_kernel',
             'chat_strategy_backend',
+            ...preparedHost,
           ],
         ),
         (
@@ -2017,6 +2056,7 @@ exit "$CLIPPY_EXIT"
             'adele_plugin_api',
             'agent_kernel',
             'chat_strategy_backend',
+            ...preparedHost,
           ],
         ),
         (
@@ -2037,6 +2077,7 @@ exit "$CLIPPY_EXIT"
             'agent_kernel',
             'chat_strategy_backend',
             'sqlite3',
+            ...preparedHost,
           ],
         ),
         (
@@ -2047,6 +2088,7 @@ exit "$CLIPPY_EXIT"
             'agent_kernel',
             'chat_strategy_backend',
             'flutter_test',
+            ...preparedHost,
           ],
         ),
       ]) {
@@ -2059,18 +2101,7 @@ exit "$CLIPPY_EXIT"
           unorderedEquals(production),
         );
         final dev = (manifest['dev_dependencies'] as YamlMap).keys;
-        expect(
-          dev,
-          containsAll([
-            'adele_desktop',
-            if (targetName != 'filesystem_tools_backend') ...[
-              'plugin_builder',
-              'plugin_runtime',
-            ],
-            'test',
-            ...testOnly,
-          ]),
-        );
+        expect(dev, containsAll(['adele_desktop', 'test', ...testOnly]));
         if (target.executable == 'dart') {
           expect(dev, isNot(contains('flutter')));
           expect(dev, isNot(contains('flutter_test')));
@@ -2186,23 +2217,25 @@ exit "$CLIPPY_EXIT"
       expect(lookupTestTarget('contract_codegen').name, 'contract_codegen');
     });
 
-    test(
-      'discovers Chat backend as a pure-Dart target with default CI policy',
-      () {
-        final TestOptions options = parseTestOptions(<String>[
-          '--target',
-          'chat_strategy_backend',
-          '--ci',
-        ]);
-        final TestTarget target = lookupTestTarget(options.target!);
+    test('Chat backend uses native TOML with the default Dart test runner', () {
+      final TestOptions options = parseTestOptions(<String>[
+        '--target',
+        'chat_strategy_backend',
+        '--ci',
+      ]);
+      final TestTarget target = lookupTestTarget(options.target!);
 
-        expect(target.path, 'plugins/chat_strategy/packages/backend');
-        expect(target.executable, 'dart');
-        expect(target.argumentsFor(ci: options.ci), <String>['test']);
-        expect(target.linuxDesktopDeps, isFalse);
-        expect(target.ciTestConcurrency, isNull);
-      },
-    );
+      expect(target.path, 'plugins/chat_strategy/packages/backend');
+      expect(target.executable, 'dart');
+      expect(target.argumentsFor(), <String>['test']);
+      expect(target.argumentsFor(ci: options.ci), <String>['test']);
+      expect(target.linuxDesktopDeps, isFalse);
+      expect(target.linuxPtyDeps, isFalse);
+      expect(target.nativeCodeEditor, isFalse);
+      expect(target.nativeToml, isTrue);
+      expect(target.ciShards, 1);
+      expect(target.ciTestConcurrency, isNull);
+    });
 
     test(
       'Chat components are discovered and production stays Chat-independent',

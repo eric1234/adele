@@ -251,6 +251,8 @@ Settings and prepared-catalog parsing need no Rust.
 need the same hooks for their development-only desktop host, not for the plugins'
 root semantic targets. Their [focused native model-tool tests](testing.md#focused-native-model-tool-checks)
 use ordinary Dart without compiling a backend AOT, frontend EVC or CodeForge.
+`chat_strategy_backend` has the same test prerequisites: its [hosted Chat sequencing tests](testing.md#focused-hosted-chat-sequencing-checks)
+use the desktop Run host in process, not a Flutter engine or an installed Chat backend.
 
 The host-only [`adele_configuration_store`](../../packages/configuration_store/README.md)
 uses that same transitive hook and compiler requirement, not another native build.
