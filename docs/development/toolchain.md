@@ -247,6 +247,12 @@ Neither backend target needs a Flutter test engine or native CodeForge build;
 neither hook is a production dependency of those plugins. Standalone semantic
 Settings and prepared-catalog parsing need no Rust.
 
+`local_directory_project_frontend` and `task_browser_frontend` run their
+[hosted selection and presentation tests](testing.md#focused-project-opening-and-task-creation-checks)
+with Flutter. Both need the TOML and credential-store hooks through their
+development-only desktop dependency, but neither builds native CodeForge, a Linux
+bundle or the Git PTY helper. The Local Directory backend target stays pure Dart.
+
 `filesystem_tools_backend`, `search_tools_backend` and `command_tools_backend`
 need the same hooks for their development-only desktop host, not for the plugins'
 root semantic targets. Their [focused native model-tool tests](testing.md#focused-native-model-tool-checks)

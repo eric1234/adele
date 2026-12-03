@@ -403,6 +403,7 @@ const List<TestTarget> testTargets = <TestTarget>[
     path: 'plugins/local_directory_project/packages/frontend',
     executable: 'flutter',
     arguments: <String>['test'],
+    nativeToml: true,
   ),
   TestTarget(
     name: 'task_browser_frontend',

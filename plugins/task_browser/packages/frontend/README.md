@@ -3,7 +3,7 @@
 `task_browser_frontend` is the stock interpreted Task Browser. Production `lib/`
 imports only Flutter and the public `adele_ui/task_browser_bridge.dart` stub.
 The application dependency is development-only for native declarations and
-evaluator tests, not a plugin runtime API.
+evaluator and application-hosted tests, not a plugin runtime API.
 
 ## Presentation
 
@@ -102,17 +102,18 @@ imports belong in production `app/lib`.
 
 ## Validation
 
-From this package:
+From this package after bootstrap, with the [pinned native hooks](../../../../docs/development/toolchain.md#native-toml-documents):
 
 ```sh
 flutter test --no-pub test/task_browser_frontend_test.dart
+flutter test --no-pub test/desktop/prepared_task_browser_creation_test.dart
 flutter analyze --no-pub --fatal-infos
 ```
 
 The maintained repository target is
 `dart tools/adele.dart test --target task_browser_frontend` from the checkout root.
 
-The tests compile another Flutter frontend first, then compile the actual Task
+The isolated evaluator tests compile another Flutter frontend first, then compile the actual Task
 Browser source with the production declarations. They load its artifact through
 `PreparedFrontend` and `PreparedTaskBrowserHost`, exercising production bridge
 composition with a deterministic Task Browser source rather than a custom eval
@@ -122,7 +123,18 @@ read-only background status and coalesced status refresh,
 responsive navigation and selected-Task reopening, discarded titles, and
 unsubscribe/late-settlement handling. They do not
 prove real Environment establishment, persistence, strategy activation, native
-desktop navigation, or installation discovery. The [normal product workbench
+desktop navigation, or installation discovery.
+
+The [hosted creation suite](test/desktop/prepared_task_browser_creation_test.dart)
+loads the installed Browser EVC through the normal application. Local search
+selects between two established canonical Tasks; blank and cancelled forms
+cannot establish another, even through a retained callback. At 360 by 640 the
+form remains usable through pending establishment and canonical publication.
+The private Project backing and generated Environment service use controlled
+providers, not stock Local Directory or Git. This target requires the TOML and
+credential-store hooks, but no native CodeForge library, desktop bundle or PTY.
+
+The [normal product workbench
 interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
 uses the actual Browser to reopen a canonical Chat Session without a Chat
 frontend, without its backend, or with no Main Content. New Session choices

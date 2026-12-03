@@ -172,6 +172,11 @@ Future<void> main() async {
       {'adele_ui', 'chat_strategy_contract', 'flutter'},
     ),
     (
+      'Local Directory Project',
+      'local_directory_project',
+      {'adele_ui', 'flutter'},
+    ),
+    (
       'Model Preset',
       'model_configuration',
       {
@@ -187,6 +192,7 @@ Future<void> main() async {
       'session_evaluator',
       {'adele_ui', 'session_evaluator_contract'},
     ),
+    ('Task Browser', 'task_browser', {'adele_ui', 'flutter'}),
   ]) {
     test('$label frontend uses only its public presentation dependencies', () {
       final root = Directory('plugins/$plugin/packages/frontend');
@@ -201,9 +207,33 @@ Future<void> main() async {
         (manifest['dependencies'] as YamlMap).keys,
         unorderedEquals(allowedPackages),
       );
+      final devDependencies = (manifest['dev_dependencies'] as YamlMap).keys;
+      if (plugin == 'local_directory_project' || plugin == 'task_browser') {
+        // The hosted suites also import shared app fixtures and EVC compilers.
+        expect(
+          devDependencies,
+          unorderedEquals([
+            'adele_capabilities',
+            'adele_contract',
+            'adele_core_extensions',
+            'adele_desktop',
+            'adele_environment',
+            'adele_model_provider',
+            if (plugin == 'task_browser') 'adele_plugin_api',
+            'adele_product',
+            'dart_eval',
+            if (plugin == 'local_directory_project')
+              'file_selector_platform_interface',
+            'flutter_eval',
+            'flutter_test',
+            if (plugin == 'local_directory_project') 'plugin_builder',
+            'plugin_runtime',
+          ]),
+        );
+      }
       final testPackages = {
         ...allowedPackages,
-        ...(manifest['dev_dependencies'] as YamlMap).keys,
+        ...devDependencies,
         manifest['name'],
       };
       final tests = Directory.fromUri(root.uri.resolve('test/desktop/'));
