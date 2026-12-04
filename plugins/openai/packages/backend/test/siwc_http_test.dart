@@ -207,12 +207,15 @@ void main() {
       });
       for (final (wire, expected) in [
         (null, 'missing'),
+        ('', 'other'),
+        ('application/json', 'application/json'),
         ('text/html; note=$private', 'text/html'),
         ('text/plain', 'text/plain'),
         ('text/event-stream-$private', 'other'),
         ('text/event-stream; note=$private', 'text/event-stream'),
       ]) {
         type = wire;
+        final shouldConsume = wire == null || expected == 'text/event-stream';
         var consumed = false;
         await expectLater(
           http.postStream<void>(
@@ -226,14 +229,16 @@ void main() {
             },
           ),
           throwsA(
-            expected == 'text/event-stream'
+            shouldConsume
                 ? SiwcFailure.temporary
                 : SiwcFailure.malformedResponse,
           ),
         );
-        expect(consumed, expected == 'text/event-stream');
+        expect(consumed, shouldConsume);
         checkDiagnostics([
           'Probe: stage=inference.http condition=received status=200 content_type=$expected',
+          if (wire == null)
+            'Probe: stage=inference.http condition=validating_untyped_stream',
           if (!consumed)
             'Probe: stage=inference.http condition=unexpected_content_type',
         ]);

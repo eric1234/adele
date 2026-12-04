@@ -212,18 +212,15 @@ class SiwcHttp {
       final res = await req.close();
       if (retired || _closed) throw SiwcFailure.cancelled;
       inTransport = false;
+      final type = diagnostic != null || json != null
+          ? _contentTypeClass(res.headers)
+          : null;
       if (diagnostic != null) {
-        final type = _contentTypeClass(res.headers);
         report(
           'http',
           'received status=${res.statusCode} '
               'content_type=$type',
         );
-        if (json != null &&
-            res.statusCode == 200 &&
-            type != 'text/event-stream') {
-          report('http', 'unexpected_content_type');
-        }
       }
       if (res.statusCode != 200) {
         report('http', json == null ? 'http_error' : 'error_before_stream');
@@ -263,9 +260,14 @@ class SiwcHttp {
           _ => SiwcFailure.unsupported,
         };
       }
-      if (json != null &&
-          res.headers.contentType?.mimeType != 'text/event-stream') {
-        throw SiwcFailure.malformedResponse;
+      if (json != null && type != 'text/event-stream') {
+        if (type != 'missing') {
+          report('http', 'unexpected_content_type');
+          throw SiwcFailure.malformedResponse;
+        }
+        // SIWC can omit Content-Type on a Responses 200. Hand the bounded body
+        // to the same SSE validator; absence is not evidence of completion.
+        report('http', 'validating_untyped_stream');
       }
       // Discovery reads its JSON here; SSE consumer failures are not HTTP failures.
       inTransport = json == null;
@@ -300,9 +302,11 @@ class SiwcHttp {
 }
 
 String _contentTypeClass(HttpHeaders headers) {
+  final declared = headers[HttpHeaders.contentTypeHeader];
+  if (declared == null) return 'missing';
+  if (declared.length != 1 || declared.single.trim().isEmpty) return 'other';
   try {
     return switch (headers.contentType?.mimeType) {
-      null => 'missing',
       'application/json' => 'application/json',
       'text/event-stream' => 'text/event-stream',
       'text/html' => 'text/html',

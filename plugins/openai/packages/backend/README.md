@@ -75,7 +75,10 @@ and the cleanup outcome. The lines distinguish an HTTP request starting, a
 response arriving, an accepted catalog, selection, and stream validation. They
 include only bounded evidence such as status, a media-type category, known
 field shapes, counts and the selected model after validation. A 200 response,
-model selection or partial text is not completed inference. No verbose or raw
+model selection or partial text is not completed inference. If an inference
+200 omits `Content-Type`, `validating_untyped_stream` means the probe will check
+the body using the same bounded SSE and completion rules. An explicit non-SSE
+media type is still rejected. No verbose or raw
 response mode is needed; do not share network traces or browser URLs.
 
 **Revocation is not registration deletion.** A later process remembers the

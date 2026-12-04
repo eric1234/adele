@@ -14,6 +14,66 @@ import 'support/siwc_tokens.dart';
 
 void main() {
   test(
+    'SIWC inference HTTP 200 without Content-Type still requires a completed SSE response with text',
+    () async {
+      final now = DateTime.utc(2026);
+      final session = await SiwcTestTokens().session(now: now);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final lines = <String>[];
+      final http = SiwcHttp.forTesting(
+        (uri) =>
+            uri.replace(scheme: 'http', host: '127.0.0.1', port: server.port),
+        onProbeDiagnostic: lines.add,
+      );
+      addTearDown(http.close);
+      var wire = '';
+      server.listen((request) async {
+        final res = request.response;
+        if (request.uri.path == '/v1/models') {
+          res.headers.contentType = ContentType.json;
+          res.write('{"models":[{"visibility":"list","slug":"test-model"}]}');
+        } else {
+          expect(request.uri.path, '/v1/responses');
+          // Reproduce only the observed HTTP envelope. All bodies are synthetic.
+          res.headers.removeAll(HttpHeaders.contentTypeHeader);
+          res.add(utf8.encode(wire));
+        }
+        await res.close();
+      });
+      Future<SiwcProbeResult> probe() =>
+          runSiwcProbe(http, session, now: () => now);
+      for (final (payload, failure) in [
+        ('{"error":{}}', SiwcFailure.malformedResponse),
+        (
+          'data: {"type":"response.output_text.delta","delta":"partial"}\n\n',
+          SiwcFailure.malformedResponse,
+        ),
+        (
+          'data: {"type":"response.completed","response":{"output":[]}}\n\n',
+          SiwcFailure.incomplete,
+        ),
+      ]) {
+        wire = payload;
+        await expectLater(probe(), throwsA(failure));
+      }
+      wire =
+          'data: {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}}\n\n';
+      lines.clear();
+      expect(await probe(), (
+        requestedModel: 'test-model',
+        effectiveModel: null,
+      ));
+      expect(
+        lines,
+        contains(
+          'Probe: stage=inference.http condition=received status=200 content_type=missing',
+        ),
+      );
+    },
+  );
+
+  test(
     'offline round trip leaves no registration or token material on disk',
     () async {
       final directory = await Directory.systemTemp.createTemp(
