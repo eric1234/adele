@@ -16,7 +16,7 @@ void main() {
     'adele_tools': 2,
     'git_backend': 7,
     'adele_desktop': 4,
-    'adele_plugin_interactions': 2,
+    'adele_plugin_interactions': 3,
   };
 
   test(
@@ -911,12 +911,12 @@ exit "$CLIPPY_EXIT"
         expect(plan, jsonDecode(testPlanJson()));
         final entries = (plan['include']! as List<Object?>)
             .cast<Map<String, Object?>>();
-        for (final name in ['adele_plugin_interactions', 'adele_tools']) {
+        for (final MapEntry(key: name, value: count) in ciShardCounts.entries) {
           expect(
             entries
                 .where((entry) => entry['name'] == name)
                 .map((entry) => entry['shard']),
-            [1, 2],
+            [for (var shard = 1; shard <= count; shard++) shard],
           );
         }
         // Execute each planned worker's workflow shell with a stand-in for Dart.
@@ -1136,10 +1136,12 @@ exit "$CLIPPY_EXIT"
     test('interaction shards pick up a new nested suite at default cost', () {
       final target = lookupTestTarget('adele_plugin_interactions');
       addFile(reviewPath);
+      addFile(workbenchPath);
       addFile(capturePath);
       addFile('test/unrelated_test.dart');
       expect(shardsFor(target, fixture), [
         [reviewPath],
+        [workbenchPath],
         [capturePath],
       ]);
 
@@ -1147,6 +1149,7 @@ exit "$CLIPPY_EXIT"
       addFile(added);
       expect(shardsFor(target, fixture), [
         [reviewPath],
+        [workbenchPath],
         [capturePath, added],
       ]);
     });
@@ -1583,7 +1586,7 @@ exit "$CLIPPY_EXIT"
       expect(core, unorderedEquals(checkoutSuites('app', 'test')));
       expect(plugin, unorderedEquals(checkoutSuites('app', interactionRoot)));
       expect(core.toSet().intersection(plugin.toSet()), isEmpty);
-      expect(shards, hasLength(2));
+      expect(shards, hasLength(3));
       expect(shards, everyElement(isNotEmpty));
       expect(shardsFor(interactions, package), shards);
       final costs = interactions.ciTestFileCosts!;
@@ -1840,9 +1843,10 @@ exit "$CLIPPY_EXIT"
         isNot(contains(capturePath)),
       );
       for (final files in shards) {
-        if (files.contains(reviewPath) || files.contains(workbenchPath)) {
-          expect(interactions.requiresNativeCodeEditor(files), isTrue);
-        }
+        expect(
+          interactions.requiresNativeCodeEditor(files),
+          !files.every(interactions.nativeCodeEditorExemptFiles.contains),
+        );
         expect(interactions.argumentsFor(ci: true, testFiles: files), [
           'test',
           '--concurrency',
@@ -2249,7 +2253,7 @@ exit "$CLIPPY_EXIT"
       expect(target.path, 'app');
       expect(target.executable, 'flutter');
       expect(target.testDirectory, root);
-      expect(target.ciShards, 2);
+      expect(target.ciShards, 3);
       expect(target.ciTestConcurrency, 1);
       expect(target.nativeToml, isTrue);
       expect(target.nativeCodeEditor, isTrue);
