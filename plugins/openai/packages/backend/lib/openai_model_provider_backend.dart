@@ -11,6 +11,7 @@ import 'src/openai_api_key.dart';
 import 'src/openai_chatgpt_auth.dart';
 import 'src/openai_endpoint.dart';
 import 'src/openai_native_presentation.dart';
+import 'src/openai_sse.dart';
 
 export 'src/openai_configured_provider.dart';
 export 'src/openai_configured_refresh.dart';
@@ -462,7 +463,7 @@ final class OpenAiModelProvider implements ModelProviderService {
             );
             return;
           }
-          final _SseRecordDecoder decoder = _SseRecordDecoder();
+          final OpenAiSseRecordDecoder decoder = OpenAiSseRecordDecoder();
           final _ResponsesNormalizer normalizer = _ResponsesNormalizer(
             requestId: requestId,
             emit: (ModelProviderEvent event) {
@@ -539,13 +540,11 @@ final class OpenAiModelProvider implements ModelProviderService {
                 },
                 onDone: () {
                   if (!current.active) return;
-                  try {
-                    decoder.finish();
-                  } on _OpenAiResponseException catch (error) {
+                  if (decoder.hasPendingData) {
                     reject(
                       ModelProviderFailureKind.malformedResponse,
-                      error.code,
-                      error.message,
+                      'unterminated_sse_event',
+                      'The OpenAI SSE stream ended within an event record.',
                       details: const {'cause': 'invalid_sse'},
                     );
                     return;
@@ -1039,35 +1038,6 @@ Map<String, Object?> _semanticMetadata(
     );
   }
   return envelope.data;
-}
-
-final class _SseRecordDecoder {
-  final List<String> _data = <String>[];
-
-  Iterable<String> addLine(String line) sync* {
-    if (line.isEmpty) {
-      if (_data.isNotEmpty) {
-        yield _data.join('\n');
-        _data.clear();
-      }
-      return;
-    }
-    if (line.startsWith(':')) return;
-    final int separator = line.indexOf(':');
-    final String field = separator < 0 ? line : line.substring(0, separator);
-    String value = separator < 0 ? '' : line.substring(separator + 1);
-    if (value.startsWith(' ')) value = value.substring(1);
-    if (field == 'data') _data.add(value);
-  }
-
-  void finish() {
-    if (_data.isNotEmpty) {
-      throw const _OpenAiResponseException(
-        'unterminated_sse_event',
-        'The OpenAI SSE stream ended within an event record.',
-      );
-    }
-  }
 }
 
 final class _ResponsesNormalizer {

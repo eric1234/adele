@@ -996,6 +996,14 @@ ChatGPT credential-file path and explicit legacy API-key development mode remain
 separate. The direct configuration still explicitly selects ChatGPT; registration
 alone neither selects a provider nor establishes a Session selector UI.
 
+OpenAI's official Sign in with ChatGPT registration is **not** the experimental
+ChatGPT credential or a configuration record. The plugin owns the protocol and
+the association between an issued client, verified issuer/subject, grants and
+its renewable session. Neither a host identifier, an email nor a subject alone
+selects a workspace-bound client. Protected binding, storage and authorization
+remain host responsibilities; the [development command](../../plugins/openai/packages/backend/README.md#sign-in-with-chatgpt-local-development-only)
+does not grant the plugin storage access or publish a provider.
+
 ## Credentials and secrets
 
 Secrets are not ordinary serialized configuration values. Configuration may retain

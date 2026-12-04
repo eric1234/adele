@@ -1,0 +1,471 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:openai_model_provider_backend/src/siwc_http.dart';
+import 'package:openai_model_provider_backend/src/siwc_session.dart';
+import 'package:test/test.dart';
+
+import 'support/siwc_tokens.dart';
+
+void main() {
+  final now = DateTime.utc(2026, 10, 12, 14, 30, 0, 123);
+  final seconds = now.millisecondsSinceEpoch ~/ 1000;
+  const client = 'oaiapp_pending';
+  const nonce = 'nonce-pending';
+  const host = 'host-pending';
+  late SiwcTestTokens tokens;
+  late SiwcTestTokens other;
+  late Map<String, dynamic> claims;
+  late Map<String, dynamic> response;
+  late SiwcTestJwksHttp http;
+  setUpAll(() {
+    tokens = SiwcTestTokens();
+    // Same key ID, genuinely different key material.
+    other = SiwcTestTokens();
+    claims = tokens.claims(now: now, clientId: client, nonce: nonce);
+  });
+  setUp(() {
+    response = tokens.response(clientId: client, nonce: nonce, now: now);
+    http = SiwcTestJwksHttp(tokens.jwks);
+  });
+  Future<SiwcSession> verify({
+    Map<String, dynamic>? body,
+    SiwcRegistration? expected,
+    DateTime? acquiredAt,
+    DateTime Function()? clock,
+    String hostId = host,
+    String clientId = client,
+  }) => verifySiwcSession(
+    http: http,
+    response: body ?? response,
+    clientId: clientId,
+    hostId: hostId,
+    nonce: nonce,
+    acquiredAt: acquiredAt ?? now,
+    now: clock ?? () => now,
+    expected: expected,
+  );
+  Future<SiwcSession> verifyId(String id) =>
+      verify(body: {...response, 'id_token': id});
+  final badIdentity = throwsA(same(SiwcFailure.invalidIdentity));
+  final badResponse = throwsA(same(SiwcFailure.malformedResponse));
+
+  test(
+    'ID-only sign-in requires neither bearer credentials nor access expiry',
+    () async {
+      final body = <String, dynamic>{'id_token': response['id_token']};
+      final s = await verify(body: body);
+      expect(s.registration.subject, claims['sub']);
+      expect(s.planAuthorized, isFalse);
+      expect(s.accessToken == null, isTrue);
+      expect(s.refreshToken == null, isTrue);
+      expect(s.tokenType, isNull);
+      expect(s.expiresIn, isNull);
+      expect(s.expiresAt, isNull);
+      // A partial bearer grant must not be mistaken for identity-only sign-in.
+      for (final field in <Map<String, dynamic>>[
+        {'scope': 'chatgpt.tokens.use.direct'},
+        {'scope': 'offline_access'},
+        {'token_type': 'Bearer'},
+        {'expires_in': 3600},
+        {'refresh_token': 'refresh'},
+        {'access_token': null},
+        {'access_token': 'access'},
+        {'earliest_refresh_at': 1000},
+      ]) {
+        await expectLater(verify(body: {...body, ...field}), badResponse);
+      }
+      await expectLater(
+        verify(
+          body: {
+            'id_token': tokens.sign({...claims, 'at_hash': 'unknown'}),
+          },
+        ),
+        badIdentity,
+      );
+    },
+  );
+
+  test(
+    'an immutable registration and grant are built from the verified exchange',
+    () async {
+      response['earliest_refresh_at'] = seconds + 1700;
+      response['token_type'] = 'bearer';
+      final s = await verify();
+      expect(s.registration.issuer, siwcIssuer);
+      expect(s.registration.subject, claims['sub']);
+      expect(s.registration.email, claims['email']);
+      expect(s.registration.hostId, host);
+      expect(s.registration.clientId, client);
+      expect(s.accessToken == response['access_token'], isTrue);
+      expect(s.refreshToken == response['refresh_token'], isTrue);
+      expect(s.idToken == response['id_token'], isTrue);
+      expect(s.tokenType, 'Bearer');
+      expect(s.expiresIn, 3600);
+      expect(s.acquiredAt, now);
+      expect(s.expiresAt, now.add(const Duration(hours: 1)));
+      expect(s.earliestRefreshAt, seconds + 1700);
+      expect(s.scopes, (response['scope'] as String).split(' ').toSet());
+      expect(s.planAuthorized, isTrue);
+      expect(() => s.scopes.clear(), throwsUnsupportedError);
+      expect(http.requests, [
+        SiwcTestJwksHttp.discovery,
+        SiwcTestJwksHttp.keys,
+      ]);
+    },
+  );
+
+  test(
+    'absence of plan grant retains identity; never infer scopes from JWTs',
+    () async {
+      final id = tokens.sign({...claims, 'scope': 'chatgpt.tokens.use.direct'});
+      for (final scope in [
+        null,
+        '',
+        'openid email',
+        'chatgpt.tokens.use.direct.extra',
+      ]) {
+        final s = await verify(
+          body: {
+            ...response,
+            'scope': scope,
+            'id_token': id,
+            'access_token': id,
+            'refresh_token': null,
+          },
+        );
+        expect(s.registration.subject, claims['sub']);
+        expect(s.planAuthorized, isFalse);
+        expect(s.refreshToken == null, isTrue);
+        expect(s.earliestRefreshAt, isNull);
+      }
+    },
+  );
+
+  test(
+    'optional token fields are independent of identity and access expiry',
+    () async {
+      final body = {
+        ...response,
+        'scope': 'chatgpt.tokens.use.direct',
+        'expires_in': 9000,
+        'earliest_refresh_at': '2026-10-12T15:00:00Z',
+        'id_token': tokens.sign({...claims}..remove('email')),
+      }..remove('refresh_token');
+      final s = await verify(body: body);
+      expect(s.refreshToken == null, isTrue);
+      expect(s.registration.email, isNull);
+      expect(s.planAuthorized, isTrue);
+      expect(s.earliestRefreshAt, '2026-10-12T15:00:00Z');
+      expect(s.expiresAt, now.add(const Duration(seconds: 9000)));
+      await expectLater(
+        verify(body: {...body, 'scope': 'offline_access'}),
+        badResponse,
+      );
+    },
+  );
+
+  test('malformed token replies fail before any key requests', () async {
+    final invalid = <String, List<Object?>>{
+      'access_token': [null, '', 'a b', 'a\r\nb', 1],
+      'id_token': [null, '', ' ', 1],
+      'token_type': [null, 'MAC', ' Bearer', 1],
+      'expires_in': [null, 0, -1, '3600', 1.5, 0x7fffffffffffffff],
+      'refresh_token': [null, '', 'a b', '\n', 1],
+      'scope': [
+        true,
+        ['openid'],
+        'open\tid',
+        'openid\nchatgpt.tokens.use.direct',
+      ],
+      'earliest_refresh_at': [false, -1, {}, 'bad\nvalue'],
+      'error': ['invalid_grant'],
+    };
+    for (final entry in invalid.entries) {
+      for (final value in entry.value) {
+        await expectLater(
+          verify(body: {...response, entry.key: value}),
+          badResponse,
+          reason: entry.key,
+        );
+      }
+    }
+    expect(http.requests, isEmpty);
+  });
+
+  test(
+    'access and ID expiry are checked after key lookup with distinct diagnostics',
+    () async {
+      // This token expires after one second; lookup ends exactly at access expiry.
+      await expectLater(
+        verify(
+          body: {...response, 'expires_in': 1},
+          clock: () => now.add(const Duration(seconds: 1)),
+        ),
+        throwsA(same(SiwcFailure.credentialRejected)),
+      );
+      await expectLater(
+        verify(clock: () => now.add(const Duration(minutes: 5))),
+        badIdentity,
+      );
+    },
+  );
+
+  test(
+    'accepts scalar and singleton audiences with bound azp and at_hash',
+    () async {
+      final digest = sha256
+          .convert(ascii.encode(response['access_token'] as String))
+          .bytes;
+      final hash = base64Url.encode(digest.sublist(0, 16)).replaceAll('=', '');
+      for (final aud in [
+        client,
+        [client],
+      ]) {
+        final s = await verifyId(
+          tokens.sign({
+            ...claims,
+            'aud': aud,
+            'azp': client,
+            'at_hash': hash,
+            'nbf': seconds,
+            'sid': 'session',
+          }),
+        );
+        expect(s.registration.clientId, client);
+      }
+      await expectLater(
+        verifyId(
+          tokens.sign({
+            ...claims,
+            'aud': [client, 'untrusted'],
+            'azp': client,
+          }),
+        ),
+        badIdentity,
+      );
+    },
+  );
+
+  test(
+    'a good signature does not excuse invalid registered or OIDC claims',
+    () async {
+      final invalid = <String, List<Object?>>{
+        'iss': [null, '$siwcIssuer/'],
+        'nonce': [null, '', 'previous', 1],
+        'aud': [
+          null,
+          [],
+          'other',
+          [1, client],
+          [client, 'other'],
+        ],
+        'azp': [null, 'other', 1],
+        'sub': [null, 4, '', '   ', 's\r'],
+        'exp': [null, '9999999999', seconds, seconds - 1],
+        'iat': [null, seconds + 1, 3.5],
+        'nbf': [null, seconds + 1, '2'],
+        'at_hash': [null, '', 'wrong'],
+        'sid': [null, '', '   '],
+      };
+      for (final entry in invalid.entries) {
+        for (final value in entry.value) {
+          await expectLater(
+            verifyId(tokens.sign({...claims, entry.key: value})),
+            badIdentity,
+            reason: entry.key,
+          );
+        }
+      }
+      for (final required in ['iss', 'sub', 'aud', 'nonce', 'exp', 'iat']) {
+        await expectLater(
+          verifyId(tokens.sign({...claims}..remove(required))),
+          badIdentity,
+          reason: required,
+        );
+      }
+      await expectLater(verifyId(tokens.sign(['claims'])), badIdentity);
+    },
+  );
+
+  test(
+    'drops unusable or unsafe optional email hints, not the verified identity',
+    () async {
+      for (final value in [
+        false,
+        '',
+        'example',
+        'a@@b',
+        'x@y\r\n',
+        'a@foo\u202einvalid',
+        '${'a' * 255}@b',
+      ]) {
+        final s = await verifyId(tokens.sign({...claims, 'email': value}));
+        expect(s.registration.email, isNull);
+        expect(s.registration.subject, claims['sub']);
+      }
+    },
+  );
+
+  test(
+    'compares returning registration without using email as an identity key',
+    () async {
+      final selected = (await verify()).registration;
+      response['id_token'] = tokens.sign({
+        ...claims,
+        'email': 'new@example.invalid',
+      });
+      expect(
+        (await verify(expected: selected)).registration.email,
+        'new@example.invalid',
+      );
+      response['id_token'] = tokens.sign({...claims, 'sub': 'other-user'});
+      await expectLater(verify(expected: selected), badIdentity);
+      response['id_token'] = tokens.sign({...claims, 'aud': 'other-client'});
+      await expectLater(
+        verify(expected: selected, clientId: 'other-client'),
+        badIdentity,
+      );
+      response['id_token'] = tokens.sign(claims);
+      await expectLater(
+        verify(expected: selected, hostId: 'other-host'),
+        badIdentity,
+      );
+      response['id_token'] = tokens.sign({
+        ...claims,
+        'aud': 'dynamic_agent_client',
+      });
+      await expectLater(verify(clientId: 'dynamic_agent_client'), badIdentity);
+    },
+  );
+
+  test(
+    'rejects a different signing key, changed payload or signature, and an unsigned token',
+    () async {
+      final parts = (response['id_token'] as String).split('.');
+      final changed = tokens
+          .sign({...claims, 'sub': 'another-subject'})
+          .split('.');
+      final sigBytes = base64Url.decode(base64Url.normalize(parts.last));
+      sigBytes[0] ^= 1;
+      final wrongSig = base64Url.encode(sigBytes).replaceAll('=', '');
+      for (final id in [
+        other.sign(claims),
+        '${parts[0]}.${changed[1]}.${parts[2]}',
+        '${parts[0]}.${parts[1]}.$wrongSig',
+        '${parts[0]}.${parts[1]}.',
+        '${parts.join('.')}=',
+        '${parts.join('.')}\n',
+        '${parts[0]}\n.${parts[1]}.${parts[2]}',
+        '%${parts[0].codeUnitAt(0).toRadixString(16)}${parts[0].substring(1)}.${parts[1]}.${parts[2]}',
+        'invalid',
+        'A.B.C',
+        '0.1.2.3.4',
+      ]) {
+        await expectLater(verifyId(id), badIdentity);
+      }
+    },
+  );
+
+  test(
+    'signing header cannot choose another key source, algorithm, or critical extension',
+    () async {
+      for (final header in <Map<String, dynamic>>[
+        {'alg': 'RS256'},
+        {'kid': tokens.kid},
+        for (final kid in [42, '', '  ', 'unknown'])
+          {'alg': 'RS256', 'kid': kid},
+        for (final alg in ['none', 'HS256', 'RS512', 'PS256'])
+          {'alg': alg, 'kid': tokens.kid},
+        for (final extra in [
+          {'jwk': tokens.jwk},
+          {'jku': 'https://example.invalid/keys'},
+          {'x5u': 'https://example.invalid/cert'},
+          {'x5c': <String>[]},
+          {'typ': 'at+jwt'},
+          {
+            'crit': ['foo'],
+            'foo': 'value',
+          },
+          {'b64': false},
+        ])
+          {'alg': 'RS256', 'kid': tokens.kid, ...extra},
+      ]) {
+        await expectLater(
+          verifyId(tokens.sign(claims, header: header)),
+          badIdentity,
+        );
+      }
+      expect(http.requests.toSet(), {
+        SiwcTestJwksHttp.discovery,
+        SiwcTestJwksHttp.keys,
+      });
+    },
+  );
+
+  test('requires a single eligible public RSA verification key', () async {
+    for (final patch in <Map<String, dynamic>>[
+      {'kty': 'oct'},
+      {'alg': 'RS384'},
+      {'use': 'enc'},
+      {
+        'key_ops': ['encrypt'],
+      },
+      {'key_ops': 'verify'},
+      {
+        'key_ops': [true, 'verify'],
+      },
+      {'d': 'private'},
+      {'n': ''},
+      {'n': 'AA'},
+      {'n': 'bad!'},
+      {'e': 'AQ'},
+    ]) {
+      http.jwks = {
+        'keys': [
+          {...tokens.jwk, ...patch},
+        ],
+      };
+      await expectLater(verify(), badIdentity);
+    }
+    for (final keys in [
+      null,
+      <String, dynamic>{},
+      <Object?>[],
+      [tokens.jwk, tokens.jwk],
+    ]) {
+      http.jwks = {'keys': keys};
+      await expectLater(verify(), badIdentity);
+    }
+    http.jwks = {
+      'keys': [
+        {
+            ...tokens.jwk,
+            'key_ops': ['verify'],
+          }
+          ..remove('alg')
+          ..remove('use'),
+      ],
+    };
+    expect((await verify()).registration.clientId, client);
+  });
+
+  test(
+    'refetch on every auth accepts rotation and cannot reuse a removed key',
+    () async {
+      await verify();
+      http.jwks = other.jwks;
+      await expectLater(verify(), badIdentity);
+      expect(
+        (await verifyId(other.sign(claims))).registration.subject,
+        claims['sub'],
+      );
+      expect(http.requests, [
+        for (var i = 0; i < 3; i++) ...[
+          SiwcTestJwksHttp.discovery,
+          SiwcTestJwksHttp.keys,
+        ],
+      ]);
+    },
+  );
+}

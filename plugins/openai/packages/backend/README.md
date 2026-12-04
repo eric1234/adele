@@ -15,6 +15,123 @@ See [app configuration](../../../../app/README.md#chatgpt-source-checkout-config
 and [ADR 0028](../../../../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
 for startup/auth ownership and limitations.
 
+## Sign in with ChatGPT: local development only
+
+The [official open-source SIWC flow](https://developers.openai.com/siwc/token-sharing-open-source)
+is independent of the experimental provider above. It does **not** register an
+ADELE model provider or appear in Settings. Do not use the experimental login
+command, its credential file, API keys, or Codex configuration for this flow.
+
+**Before live use:** A maintainer must establish that ADELE qualifies for this
+integration. Public source visibility alone is not an open-source license. No
+project license or pre-processing privacy notice is established here. Review the
+[SIWC Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/), including
+app identity, applicable licensing (and the linked devkit license), privacy and
+security obligations, and the no-charge requirement for plan use. The protocol
+implementation does not incorporate the OpenAI devkit. Present a legally adequate
+privacy notice **before** processing account data; provide necessary disclosures,
+consents and controls. The command's prompts are not a privacy policy or an
+agreement on anyone's behalf. For a paid or remotely hosted application, consult
+OpenAI rather than assuming the OSS preview applies. Use only an eligible account
+and workspace, in the user's own local desktop runtime, for that user's request.
+Do not pool accounts, bypass limits or run this command from CI, a remote agent,
+or a shared service.
+
+### Running the local probe
+
+After meeting those prerequisites, with the pinned SDK, a system browser, and an
+available IPv4 loopback port, run from the checkout root:
+
+```sh
+dart tools/adele.dart bootstrap
+dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live
+```
+
+1. Type `Continue with ChatGPT` to create or reuse the host ID and open OpenAI's
+   sign-in and registration screen. Check the ADELE name, workspace and permissions
+   in the browser. The command never asks for a password, cookie, code or token.
+2. Look for `Identity verified. ChatGPT plan authorization: granted.` A verified
+   sign-in can instead say `not granted`; no discovery or inference follows it.
+   Only add `--returning` to test a second sign-in with the **same** issued
+   client and host in memory; it is unnecessary for investigating a probe failure.
+3. Type `Run one probe` only to authorize use of your ChatGPT plan or applicable
+   credits. The probe requests the account's `/v1/models`, selects the first
+   `visibility: "list"` slug in server order, and sends one fixed text prompt to
+   the public `/v1/responses` endpoint with explicit input, `store: false`,
+   `stream: true`, and no tools. It sends no repository content. It reports
+   `Model discovery and streamed assistant response completed.` and the requested
+   and service-reported model (or `not reported`), not generated text. It does
+   not retry inference, change model or charge an API-key account on failure.
+4. Skip the probe, finish it, or interrupt with Ctrl-C to end the test. For
+   each renewable session the command posts the refresh token and its issued
+   client ID to the revocation endpoint from OpenAI discovery. Only an empty
+   HTTP 200 confirms revocation. A temporary failure gets one retry; if you see
+   `Remote revocation not confirmed`, or the process was killed after consent,
+   disconnect ADELE in ChatGPT Settings. Review app usage and limits at
+   [ChatGPT Settings > Usage](https://chatgpt.com/settings/usage).
+
+For a failed probe, report the `Probe:` lines, the fixed failure classification
+and the cleanup outcome. The lines distinguish an HTTP request starting, a
+response arriving, an accepted catalog, selection, and stream validation. They
+include only bounded evidence such as status, a media-type category, known
+field shapes, counts and the selected model after validation. A 200 response,
+model selection or partial text is not completed inference. If an inference
+200 omits `Content-Type`, `validating_untyped_stream` means the probe will check
+the body using the same bounded SSE and completion rules. An explicit non-SSE
+media type is still rejected. No verbose or raw
+response mode is needed; do not share network traces or browser URLs.
+
+**Revocation is not registration deletion.** A later process remembers the
+host, **not** the issued client or account mapping, so another initial sign-in
+can create another workspace-bound registration. Prefer one process with
+`--returning`; avoid repeated test registrations and review unused connections
+in ChatGPT Settings. Local token references are dropped, not securely zeroized.
+Do not retain authorization URLs, browser traces, callback data or token responses
+as validation artifacts.
+
+### Identity, permissions and storage
+
+[`startSiwcAuthorization`](lib/src/siwc_authorization.dart) binds
+`http://127.0.0.1:<available-port>/auth/callback` before opening the system
+browser. Each attempt has new state, OIDC nonce and PKCE S256 material and a
+five-minute deadline. Only the first registration uses `dynamic_agent_client`
+and `agent_name_hint=ADELE`. The [code exchange](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+uses the issued client ID, original verifier and redirect, and public API
+resource. `package:oauth2` fixes its grant's client ID **before** authorization
+and does not include `resource` in the exchange; SIWC uses a small separate
+form exchange rather than rewriting library requests. An explicit `invalid_grant`
+can start one fresh browser authorization with the tentative client; a code is
+never retried. Bind/launch errors, cancellation, denial and failed verification
+cannot replace a previous session. The CLI deliberately omits login hints:
+in particular an ID-token hint must never be passed to a desktop opener in argv.
+
+[`verifySiwcSession`](lib/src/siwc_session.dart) fetches current signing keys
+through trusted OpenAI discovery for each sign-in. It verifies the ID token's
+RS256 signature using `package:jose`, its issuer, issued-client audience, nonce,
+subject and validity before exposing a registration. Verify the local clock if
+validity checks fail. The account key is issuer and subject; email is only an
+optional display hint. Neither identifies the workspace without the issued
+client ID. Returning authorization must verify the same registration. The access
+token is opaque. Only the **returned** `chatgpt.tokens.use.direct` scope enables
+the probe. `earliest_refresh_at`, when supplied, is retained as server metadata;
+the [token reference](https://developers.openai.com/siwc/token-sharing-open-source/token-reference)
+does not specify units and the command does not schedule refreshes.
+
+Only a random UUIDv4 `urn:uuid:` host identifier and an empty coordination lock
+are saved, independently of Task worktrees. The [host-ID guide](https://developers.openai.com/siwc/token-sharing-open-source#a-client-vs-an-agent-host)
+prefers a JWK thumbprint, but supports UUIDs without generating another key.
+On Linux the file is `${XDG_STATE_HOME:-$HOME/.local/state}/adele/state/development/openai-siwc/host-id`;
+on macOS and Windows it is `development/openai-siwc/host-id` under the ADELE
+local-state root. Use a private, user-controlled state directory. Cooperating
+commands lock before reading or first creating the ID. On malformed or
+inaccessible state, inspect the file and permissions rather than rotating it;
+deleting it changes the host identity.
+
+Registration mappings and token sets are **memory only**. Production credential
+binding and OS storage, refresh, account selection, permission re-consent,
+normal execution, and production Responses/tools are not implemented here.
+The existing API-key and experimental routes remain separately configured.
+
 ## Declarative Configuration
 
 The plugin-root [`records.schema.json`](../../records.schema.json) is the
