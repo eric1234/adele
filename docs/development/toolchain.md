@@ -479,10 +479,11 @@ It can replace stale siblings left by branch switches without manual deletion; n
 timestamp dependency engine or alternate build system is involved. `generate --check` writes
 nothing and fails for missing/stale local outputs. CI test and analysis jobs use
 `resolve-workspace` because the maintained consumers generate before they run. The
-generated job uses full bootstrap followed by `generate --check` to verify the
-materialized output independently of incremental receipts. The Linux build job
-also retains full bootstrap. Root `check` checks freshness before any automatic
-regeneration so it does not hide stale local output.
+Linux profile build job also uses `resolve-workspace`: the build's AOT generator
+materializes missing parts before plugin input discovery. The generated job uses
+full bootstrap followed by `generate --check` to verify the materialized output
+independently of incremental receipts. Root `check` checks freshness before any
+automatic regeneration so it does not hide stale local output.
 
 Linux incremental receipts live in `.dart_tool/adele/contracts/`, separate from
 immutable plugin artifacts. They validate source-specific transitive inputs,
