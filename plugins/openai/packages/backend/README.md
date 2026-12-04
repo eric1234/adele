@@ -117,11 +117,17 @@ its internal reasoning. Report stage/condition and cleanup, not raw responses,
 argument values or encrypted data. The original text-only control remains `live`
 without flags; neither it nor `--returning` is required for the tool test.
 
-**Evidence:** The maintainer's text-only validation found 12 catalog entries
-(8 visible), completed streamed inference with requested and reported
-`gpt-6.2-sol`, and confirmed renewable-session revocation. That HTTP 200 omitted
-`Content-Type`. The tool protocol and encrypted replay have deterministic fixture
-coverage; this is not a live result for either capability.
+**Live evidence:** The maintainer's tool validation discovered 12 catalog entries
+(8 visible). Both invocations requested `gpt-6.2-sol` with `medium` effort and
+reported `gpt-6.2-sol`. With two functions declared in `adele`, the first
+invocation returned one validated echo proposal. The second returned the exact
+receipt from its correlated outcome. Renewable-session revocation was confirmed;
+the client registration remained.
+
+The first invocation returned no native items, so the continuation replayed zero
+encrypted reasoning items. Encrypted replay and multiple proposals in one response
+are covered by deterministic fixtures, not by this live run. The separate live
+text-only control completed with an HTTP 200 that omitted `Content-Type`.
 
 ### Official Responses profile
 
