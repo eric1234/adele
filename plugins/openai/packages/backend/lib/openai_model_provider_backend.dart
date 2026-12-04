@@ -12,10 +12,14 @@ import 'src/openai_chatgpt_auth.dart';
 import 'src/openai_endpoint.dart';
 import 'src/openai_native_presentation.dart';
 import 'src/openai_sse.dart';
+import 'src/siwc_http.dart';
+import 'src/siwc_session.dart';
 
 export 'src/openai_configured_provider.dart';
 export 'src/openai_configured_refresh.dart';
 export 'src/openai_model_catalog.dart';
+
+part 'src/siwc_responses.dart';
 
 // Plugin-owned runtime identities, temporarily mirrored by stock app bootstrap.
 // Future discovery/activation metadata should replace that hard-coded app knowledge.
@@ -50,6 +54,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     this.cleanupTimeout = const Duration(seconds: 1),
   }) : _apiKey = validateOpenAiApiKey(apiKey),
        _chatGptAuth = null,
+       _siwcAuth = null,
        _profile = _OpenAiRequestProfile.apiKey,
        _endpoint = validateOpenAiEndpoint(
          endpoint ?? Uri.parse(openAiDefaultResponsesEndpoint),
@@ -67,6 +72,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     this.cleanupTimeout = const Duration(seconds: 1),
   }) : _apiKey = null,
        _chatGptAuth = auth,
+       _siwcAuth = null,
        _profile = _OpenAiRequestProfile.chatGpt,
        _endpoint = validateOpenAiEndpoint(
          endpoint ??
@@ -75,8 +81,27 @@ final class OpenAiModelProvider implements ModelProviderService {
        _httpClient = httpClient ?? HttpClient(),
        _ownsHttpClient = httpClient == null;
 
+  /// The verified registration/session is bound here, never selected by invoke.
+  /// Unlike API-key routes, the official plan route has no endpoint setting.
+  OpenAiModelProvider.siwc({
+    required FutureOr<SiwcSession?> session,
+    DateTime Function() now = DateTime.now,
+    HttpClient? httpClient,
+    this.responseOpenTimeout = const Duration(seconds: 30),
+    this.inactivityTimeout = const Duration(minutes: 5),
+    this.transportRetryDelay = const Duration(milliseconds: 200),
+    this.cleanupTimeout = const Duration(seconds: 1),
+  }) : _apiKey = null,
+       _chatGptAuth = null,
+       _siwcAuth = _SiwcInferenceAuthorization(session, now),
+       _profile = _OpenAiRequestProfile.siwc,
+       _endpoint = Uri.parse('$siwcResource/responses'),
+       _httpClient = httpClient ?? HttpClient(),
+       _ownsHttpClient = httpClient == null;
+
   final String? _apiKey;
   final OpenAiChatGptAuth? _chatGptAuth;
+  final _SiwcInferenceAuthorization? _siwcAuth;
   final _OpenAiRequestProfile _profile;
   final Uri _endpoint;
   final HttpClient _httpClient;
@@ -109,6 +134,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     Timer? retryTimer;
     Completer<void>? retryWait;
     _ChatGptAffinity? affinity;
+    SiwcSession? siwc;
     final List<String> affinitySecrets = <String>[
       ?_apiKey,
       _endpoint.toString(),
@@ -154,19 +180,21 @@ final class OpenAiModelProvider implements ModelProviderService {
                       'outputPublished': published,
                     },
                   ),
-            providerStopReason: _redactProviderText(
-              terminal.providerStopReason,
-              affinitySecrets,
-            ),
+            providerStopReason: siwc != null
+                ? _siwcStopReason(terminal.providerStopReason)
+                : _redactProviderText(
+                    terminal.providerStopReason,
+                    affinitySecrets,
+                  ),
             usage: terminal.usage,
-            effectiveModel: _redactProviderText(
-              terminal.effectiveModel,
-              affinitySecrets,
-            ),
-            responseId: _redactProviderText(
-              terminal.responseId,
-              affinitySecrets,
-            ),
+            effectiveModel: siwc != null
+                ? (siwc!.safeModelId(terminal.effectiveModel)
+                      ? terminal.effectiveModel
+                      : null)
+                : _redactProviderText(terminal.effectiveModel, affinitySecrets),
+            responseId: siwc != null
+                ? _siwcIdentifier(terminal.responseId, siwc!)
+                : _redactProviderText(terminal.responseId, affinitySecrets),
             requestId: _redactProviderText(terminal.requestId, affinitySecrets),
             nativeState: null,
             affinityState: affinity?.state,
@@ -251,6 +279,9 @@ final class OpenAiModelProvider implements ModelProviderService {
       ) async {
         String? requestId;
         int? status;
+        bool isSuccess(int status) => siwc != null
+            ? status == HttpStatus.ok
+            : status >= 200 && status < 300;
         void reject(
           ModelProviderFailureKind kind,
           String code,
@@ -263,7 +294,10 @@ final class OpenAiModelProvider implements ModelProviderService {
               kind,
               code,
               message,
-              details: details,
+              details: {
+                if (siwc != null && status != null) 'status': status,
+                ...details,
+              },
               requestId: requestId,
             ),
             retryable: retryable,
@@ -286,15 +320,21 @@ final class OpenAiModelProvider implements ModelProviderService {
           };
           // Once a status is known, a broken error body must not turn that
           // nonretryable rejection into a retryable transport failure.
-          if (status != null && (status < 200 || status >= 300)) {
-            final failure = _classifyHttpFailure(
-              status,
-              '',
-              requestId,
-              null,
-              true,
-              affinitySecrets,
-            );
+          if (status != null && !isSuccess(status)) {
+            final failure = siwc != null
+                ? _siwcHttpFailure(
+                    status,
+                    const _BoundedBody('', true),
+                    requestId,
+                  )
+                : _classifyHttpFailure(
+                    status,
+                    '',
+                    requestId,
+                    null,
+                    true,
+                    affinitySecrets,
+                  );
             reject(
               failure.kind,
               failure.code,
@@ -367,11 +407,16 @@ final class OpenAiModelProvider implements ModelProviderService {
           current.stage = 'request_submission';
           // Redirects would escape both the captured endpoint and attempt budget.
           outgoing.followRedirects = false;
+          final bearer = switch (_profile) {
+            _OpenAiRequestProfile.apiKey => _apiKey!,
+            _OpenAiRequestProfile.chatGpt => chatGptCredential!.accessToken,
+            _OpenAiRequestProfile.siwc => _siwcAuth!.accessToken(siwc!),
+          };
           outgoing.headers.contentType = ContentType.json;
           outgoing.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
           outgoing.headers.set(
             HttpHeaders.authorizationHeader,
-            'Bearer ${chatGptCredential?.accessToken ?? _apiKey!}',
+            'Bearer $bearer',
           );
           if (chatGptCredential != null) {
             outgoing.headers.set(
@@ -423,12 +468,13 @@ final class OpenAiModelProvider implements ModelProviderService {
               value.accountId,
             ...affinitySecrets,
           ];
-          requestId = _redactProviderText(
-            _diagnosticHeader(response.headers, 'x-request-id') ??
-                _diagnosticHeader(response.headers, 'x-oai-request-id'),
-            sensitiveValues,
-          );
-          if (response.statusCode < 200 || response.statusCode >= 300) {
+          final headerId =
+              _diagnosticHeader(response.headers, 'x-request-id') ??
+              _diagnosticHeader(response.headers, 'x-oai-request-id');
+          requestId = siwc != null
+              ? _siwcIdentifier(headerId, siwc!)
+              : _redactProviderText(headerId, sensitiveValues);
+          if (!isSuccess(response.statusCode)) {
             final _BoundedBodyCapture capture = _BoundedBodyCapture(response);
             current.stage = 'error_body';
             current.errorBody = capture;
@@ -437,20 +483,22 @@ final class OpenAiModelProvider implements ModelProviderService {
             });
             final _BoundedBody bodyCapture = await capture.result;
             if (!current.active) return;
-            final _HttpFailure failure = _classifyHttpFailure(
-              response.statusCode,
-              bodyCapture.text,
-              requestId,
-              _redactProviderText(
-                _diagnosticHeader(
-                  response.headers,
-                  HttpHeaders.retryAfterHeader,
-                ),
-                sensitiveValues,
-              ),
-              bodyCapture.truncated,
-              sensitiveValues,
-            );
+            final _HttpFailure failure = siwc != null
+                ? _siwcHttpFailure(response.statusCode, bodyCapture, requestId)
+                : _classifyHttpFailure(
+                    response.statusCode,
+                    bodyCapture.text,
+                    requestId,
+                    _redactProviderText(
+                      _diagnosticHeader(
+                        response.headers,
+                        HttpHeaders.retryAfterHeader,
+                      ),
+                      sensitiveValues,
+                    ),
+                    bodyCapture.truncated,
+                    sensitiveValues,
+                  );
             current.finish(
               _failedTerminal(
                 failure.kind,
@@ -463,14 +511,32 @@ final class OpenAiModelProvider implements ModelProviderService {
             );
             return;
           }
+          var untypedWithoutRecord = false;
+          if (siwc != null) {
+            final type = siwcContentTypeClass(response.headers);
+            untypedWithoutRecord = type == 'missing';
+            if (type != 'missing' && type != 'text/event-stream') {
+              reject(
+                ModelProviderFailureKind.malformedResponse,
+                'unexpected_content_type',
+                'The SIWC response is not an event stream.',
+                details: {'contentType': type},
+              );
+              return;
+            }
+          }
           final OpenAiSseRecordDecoder decoder = OpenAiSseRecordDecoder();
+          final guard = siwc != null ? _SiwcOutputGuard(siwc!) : null;
           final _ResponsesNormalizer normalizer = _ResponsesNormalizer(
+            profile: _profile,
+            request: request,
             requestId: requestId,
             emit: (ModelProviderEvent event) {
               if (!current.active || cancelled || settled) return;
               if (event.kind == ModelProviderEventKind.terminal) {
                 current.finish(event.terminal!);
               } else {
+                guard?.validate(event);
                 published = true;
                 controller.add(event);
               }
@@ -508,12 +574,15 @@ final class OpenAiModelProvider implements ModelProviderService {
                   try {
                     for (final String data in decoder.addLine(line)) {
                       normalizer.addData(data);
+                      untypedWithoutRecord = false;
                     }
                   } on _OpenAiResponseException catch (error) {
                     reject(
                       ModelProviderFailureKind.malformedResponse,
                       error.code,
-                      error.message,
+                      siwc == null
+                          ? error.message
+                          : 'The SIWC response event was invalid.',
                       details: const {'cause': 'invalid_sse'},
                     );
                   } on Object {
@@ -553,12 +622,24 @@ final class OpenAiModelProvider implements ModelProviderService {
                     ModelProviderFailureKind.malformedResponse,
                     'missing_terminal',
                     'The OpenAI response ended before a semantic terminal.',
-                    retryable: true,
+                    // Untyped HTML and other non-stream bodies are not
+                    // evidence of an interrupted SSE transport.
+                    retryable: !untypedWithoutRecord,
                     details: const {'cause': 'premature_eof'},
                   );
                 },
               );
           if (controller.isPaused) current.lines!.pause();
+        } on _OpenAiRequestException catch (error) {
+          reject(
+            error.kind,
+            error.code,
+            error.message,
+            details: const {
+              'transportStage': 'authorization',
+              'cause': 'authentication',
+            },
+          );
         } on _OpenAiResponseException catch (error) {
           reject(
             ModelProviderFailureKind.malformedResponse,
@@ -574,8 +655,16 @@ final class OpenAiModelProvider implements ModelProviderService {
       try {
         OpenAiChatGptAuthorization? authorization = await _chatGptAuth
             ?.authorization();
+        if (_siwcAuth case final auth?) {
+          siwc = await auth.session;
+          if (cancelled || _closed) return;
+          if (siwc == null) throw _SiwcInferenceAuthorization.missing;
+        }
         bool recoveredAuthorization = false;
         while (!cancelled && !settled && httpAttempts < 3) {
+          // Revalidate even on a pre-publication retry, then check again after
+          // connection acquisition immediately before submitting the bearer.
+          if (_siwcAuth case final auth?) auth.accessToken(siwc!);
           final current = _OpenAiHttpAttempt(cleanupTimeout);
           attempt = current;
           httpAttempts++;
@@ -614,6 +703,16 @@ final class OpenAiModelProvider implements ModelProviderService {
             await wait.future;
           }
         }
+      } on _OpenAiRequestException catch (error) {
+        fail(
+          error.kind,
+          error.code,
+          error.message,
+          details: const {
+            'transportStage': 'authorization',
+            'cause': 'authentication',
+          },
+        );
       } on OpenAiAuthenticationException catch (error) {
         fail(
           switch (error.failureKind) {
@@ -865,8 +964,29 @@ Map<String, Object?> _lowerRequest(
       'The experimental ChatGPT Responses profile does not support an explicit output-token cap.',
     );
   }
+  final siwc = profile == _OpenAiRequestProfile.siwc;
+  if (siwc && request.maxOutputTokens != null) {
+    throw const _OpenAiRequestException(
+      ModelProviderFailureKind.unsupportedRequest,
+      'siwc_max_output_tokens_unsupported',
+      'Sign in with ChatGPT does not support an explicit output-token cap.',
+    );
+  }
+  if (siwc &&
+      (request.model == 'gpt-6.2-sol' || request.model == 'gpt-6.2-astra') &&
+      request.reasoningEffort == ModelReasoningEffort.none) {
+    throw const _OpenAiRequestException(
+      ModelProviderFailureKind.unsupportedRequest,
+      'unsupported_reasoning_effort',
+      'The selected model does not support the requested reasoning effort.',
+    );
+  }
   final Map<String, Object?> reasoning = <String, Object?>{
-    if (_reasoningSummaryModels.contains(request.model)) 'summary': 'auto',
+    // The reasoning guide demonstrates summaries for 6.2 Astra, not 6.2 Sol.
+    // Effort and encrypted replay do not depend on summary availability.
+    if (_reasoningSummaryModels.contains(request.model) ||
+        (siwc && request.model == 'gpt-6.2-astra'))
+      'summary': 'auto',
     if (request.reasoningEffort case final ModelReasoningEffort effort)
       'effort': switch (effort) {
         ModelReasoningEffort.none => 'none',
@@ -878,22 +998,46 @@ Map<String, Object?> _lowerRequest(
         ModelReasoningEffort.max => 'max',
       },
   };
+  final names = <String>{};
+  final functions = <Map<String, Object?>>[];
+  for (final tool in request.tools) {
+    if (siwc &&
+        (!_siwcFunctionName.hasMatch(tool.name) || !names.add(tool.name))) {
+      throw const _OpenAiRequestException(
+        ModelProviderFailureKind.invalidRequest,
+        'invalid_function_name',
+        'Namespaced functions require distinct unqualified function names.',
+      );
+    }
+    functions.add({
+      'type': 'function',
+      'name': tool.name,
+      'description': tool.description,
+      'parameters': tool.argumentsSchema,
+      // Responses otherwise attempts to normalize optional fields to required.
+      'strict': false,
+    });
+  }
   return <String, Object?>{
     'model': request.model,
-    'instructions': request.instructions,
-    'input': request.input.map(_lowerInput).toList(growable: false),
-    'tools': request.tools
-        .map(
-          (ModelProviderTool tool) => <String, Object?>{
-            'type': 'function',
-            'name': tool.name,
-            'description': tool.description,
-            'parameters': tool.argumentsSchema,
-            // Omitted strict lets Responses normalize optional fields to required.
-            'strict': false,
-          },
-        )
-        .toList(growable: false),
+    if (!siwc) 'instructions': request.instructions,
+    'input': [
+      // Starting with GPT-6.2, top-level instructions follow input. Keep
+      // ADELE's reusable instructions before the history on every continuation.
+      if (siwc && request.instructions.isNotEmpty)
+        {'role': 'developer', 'content': request.instructions},
+      for (final input in request.input) _lowerInput(input, siwc: siwc),
+    ],
+    'tools': siwc && functions.isNotEmpty
+        ? [
+            {
+              'type': 'namespace',
+              'name': _siwcNamespace,
+              'description': 'Functions provided by ADELE.',
+              'tools': functions,
+            },
+          ]
+        : functions,
     'tool_choice': switch (request.toolChoice) {
       ModelProviderToolChoice.auto => 'auto',
       ModelProviderToolChoice.none => 'none',
@@ -909,9 +1053,15 @@ Map<String, Object?> _lowerRequest(
   };
 }
 
-enum _OpenAiRequestProfile { apiKey, chatGpt }
+enum _OpenAiRequestProfile { apiKey, chatGpt, siwc }
 
-Map<String, Object?> _lowerInput(ModelProviderInput input) {
+const _siwcNamespace = 'adele';
+final _siwcFunctionName = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+
+Map<String, Object?> _lowerInput(
+  ModelProviderInput input, {
+  required bool siwc,
+}) {
   switch (input.kind) {
     case ModelProviderInputKind.message:
       final ModelProviderMessage message = input.message!;
@@ -938,6 +1088,7 @@ Map<String, Object?> _lowerInput(ModelProviderInput input) {
         final Map<String, Object?> metadata = _semanticMetadata(
           input.nativeMetadata,
           expectedType: 'message',
+          siwc: siwc,
         );
         if (metadata['phase'] case final String phase) item['phase'] = phase;
         item['status'] = 'completed';
@@ -954,15 +1105,45 @@ Map<String, Object?> _lowerInput(ModelProviderInput input) {
       final Map<String, Object?> metadata = _semanticMetadata(
         input.nativeMetadata,
         expectedType: 'function_call',
+        siwc: siwc,
       );
+      if (siwc &&
+          (!_siwcFunctionName.hasMatch(proposal.name) ||
+              (input.nativeMetadata != null &&
+                  metadata['namespace'] != _siwcNamespace))) {
+        throw const _OpenAiRequestException(
+          ModelProviderFailureKind.invalidRequest,
+          'invalid_function_identity',
+          'The historical function does not have an unambiguous ADELE identity.',
+        );
+      }
+      final arguments = jsonEncode(proposal.arguments);
+      final original = metadata['arguments'] as String?;
+      if (original != null) {
+        // Preserve provider JSON spelling without allowing metadata to override
+        // the semantic proposal. A conflicting envelope is not replayable.
+        try {
+          if (jsonEncode(jsonDecode(original)) != arguments) {
+            throw const FormatException();
+          }
+        } on FormatException {
+          throw const _OpenAiRequestException(
+            ModelProviderFailureKind.invalidRequest,
+            'conflicting_function_arguments',
+            'Historical function arguments conflict with their metadata.',
+          );
+        }
+      }
       return <String, Object?>{
         'type': 'function_call',
         if (input.itemId != null) 'id': input.itemId,
         'call_id': proposal.callId,
         'name': proposal.name,
-        'arguments': jsonEncode(proposal.arguments),
+        'arguments': original ?? arguments,
         'status': 'completed',
-        if (metadata['namespace'] case final String namespace)
+        if (siwc)
+          'namespace': _siwcNamespace
+        else if (metadata['namespace'] case final String namespace)
           'namespace': namespace,
       };
     case ModelProviderInputKind.toolOutcome:
@@ -1009,6 +1190,13 @@ Map<String, Object?> _lowerInput(ModelProviderInput input) {
           'The native item ID conflicts with its envelope.',
         );
       }
+      if (siwc && !_validSiwcNativeItem(item)) {
+        throw const _OpenAiRequestException(
+          ModelProviderFailureKind.invalidRequest,
+          'malformed_native_item',
+          'The native item does not contain valid Responses replay data.',
+        );
+      }
       return item;
   }
 }
@@ -1016,6 +1204,7 @@ Map<String, Object?> _lowerInput(ModelProviderInput input) {
 Map<String, Object?> _semanticMetadata(
   ModelProviderNativeEnvelope? envelope, {
   required String expectedType,
+  required bool siwc,
 }) {
   if (envelope == null) return const <String, Object?>{};
   if (envelope.kind != _semanticMetadataKind ||
@@ -1028,7 +1217,11 @@ Map<String, Object?> _semanticMetadata(
       'The OpenAI semantic-item metadata is incompatible.',
     );
   }
-  const Set<String> allowed = <String>{'phase', 'namespace'};
+  final allowed = !siwc
+      ? const {'phase', 'namespace'}
+      : expectedType == 'message'
+      ? const {'phase'}
+      : const {'namespace', 'arguments'};
   if (envelope.data.keys.any((String key) => !allowed.contains(key)) ||
       envelope.data.values.any((Object? value) => value is! String)) {
     throw const _OpenAiRequestException(
@@ -1040,13 +1233,43 @@ Map<String, Object?> _semanticMetadata(
   return envelope.data;
 }
 
-final class _ResponsesNormalizer {
-  _ResponsesNormalizer({required this.requestId, required this.emit});
+// Validate replay-bearing fields, not the optional display projection. Unknown
+// provider fields and the encrypted value itself remain opaque and unchanged.
+bool _validSiwcNativeItem(Map<String, Object?> item) {
+  final id = item['id'];
+  final encrypted = item['encrypted_content'];
+  if (item['status'] != null && item['status'] != 'completed') return false;
+  if (id != null && (id is! String || id.trim().isEmpty)) return false;
+  if (encrypted != null && (encrypted is! String || encrypted.isEmpty)) {
+    return false;
+  }
+  return item['type'] == 'reasoning' ? id != null : encrypted != null;
+}
 
+final class _ResponsesNormalizer {
+  _ResponsesNormalizer({
+    required _OpenAiRequestProfile profile,
+    required ModelProviderRequest request,
+    required this.requestId,
+    required this.emit,
+  }) : siwc = profile == _OpenAiRequestProfile.siwc,
+       callableNames =
+           profile == _OpenAiRequestProfile.siwc &&
+               request.toolChoice == ModelProviderToolChoice.auto
+           ? {for (final tool in request.tools) tool.name}
+           : const {};
+
+  final bool siwc;
+  final Set<String> callableNames;
   final String? requestId;
   final void Function(ModelProviderEvent) emit;
   bool settled = false;
   bool sawRefusal = false;
+  final _callIds = <String>{};
+  // Correlate optional terminal output without retaining a second copy of the
+  // stream's potentially large (including encrypted) completed output items.
+  final _items = <(String, String?, String?)>[];
+  bool _sawPartialItem = false;
 
   void addData(String data) {
     if (settled) return;
@@ -1154,13 +1377,25 @@ final class _ResponsesNormalizer {
         _outputItem(_requiredMap(decoded, 'item'));
         return;
       case 'response.completed':
-        _settleCompleted(_requiredMap(decoded, 'response'));
-        return;
       case 'response.incomplete':
-        _settleIncomplete(_requiredMap(decoded, 'response'));
-        return;
       case 'response.failed':
-        _settleFailed(_requiredMap(decoded, 'response'));
+        final response = _requiredMap(decoded, 'response');
+        if (siwc &&
+            response.containsKey('status') &&
+            'response.${response['status']}' != type) {
+          throw const _OpenAiResponseException(
+            'conflicting_response_status',
+            'The OpenAI terminal status conflicts with its event.',
+          );
+        }
+        switch (type) {
+          case 'response.completed':
+            _settleCompleted(response);
+          case 'response.incomplete':
+            _settleIncomplete(response);
+          case 'response.failed':
+            _settleFailed(response);
+        }
         return;
       case 'error':
         _settleError(decoded);
@@ -1182,6 +1417,31 @@ final class _ResponsesNormalizer {
   void _outputItem(Map<String, Object?> item) {
     final String type = _requiredString(item, 'type');
     final String? id = _optionalString(item['id']);
+    if (siwc) {
+      if (item['status'] == 'incomplete') {
+        // A response.incomplete may close a partial message or function call.
+        // Its arguments are not a proposal, even if they happen to parse.
+        _sawPartialItem = true;
+        return;
+      }
+      if (item['status'] != null && item['status'] != 'completed') {
+        throw const _OpenAiResponseException(
+          'invalid_item_status',
+          'An OpenAI completed item has invalid status.',
+        );
+      }
+      if (item['id'] != null && (id == null || id.trim().isEmpty)) {
+        throw const _OpenAiResponseException(
+          'invalid_item_id',
+          'An OpenAI completed item has an invalid ID.',
+        );
+      }
+      _items.add((
+        type,
+        id,
+        type == 'function_call' ? _optionalString(item['call_id']) : null,
+      ));
+    }
     switch (type) {
       case 'message':
         if (item['role'] != 'assistant' || item['content'] is! List<Object?>) {
@@ -1267,6 +1527,31 @@ final class _ResponsesNormalizer {
       case 'function_call':
         final String callId = _requiredNonEmptyString(item, 'call_id');
         final String name = _requiredNonEmptyString(item, 'name');
+        if (siwc &&
+            (item['namespace'] != _siwcNamespace ||
+                !callableNames.contains(name))) {
+          throw const _OpenAiResponseException(
+            'unexpected_function_identity',
+            'The returned function is not a callable member of the ADELE namespace.',
+          );
+        }
+        if (siwc && !_callIds.add(callId)) {
+          throw const _OpenAiResponseException(
+            'duplicate_call_id',
+            'OpenAI reused a function call ID within one response.',
+          );
+        }
+        final caller = item['caller'];
+        if (siwc &&
+            ((item['async'] != null && item['async'] != false) ||
+                (caller != null &&
+                    (caller is! Map<String, Object?> ||
+                        caller['type'] != 'direct')))) {
+          throw const _OpenAiResponseException(
+            'unsupported_function_context',
+            'OpenAI emitted an unsupported function execution context.',
+          );
+        }
         final String encodedArguments = _requiredString(item, 'arguments');
         final Object? arguments;
         try {
@@ -1303,7 +1588,11 @@ final class _ResponsesNormalizer {
                         'version': 1,
                         'itemType': 'function_call',
                       },
-                      data: <String, Object?>{'namespace': namespace},
+                      data: <String, Object?>{
+                        'namespace': namespace,
+                        if (siwc && jsonEncode(arguments) != encodedArguments)
+                          'arguments': encodedArguments,
+                      },
                     ),
               nativePresentation: null,
             ),
@@ -1312,6 +1601,12 @@ final class _ResponsesNormalizer {
         return;
       case 'reasoning':
       case 'compaction':
+        if (siwc && !_validSiwcNativeItem(item)) {
+          throw const _OpenAiResponseException(
+            'malformed_native_item',
+            'OpenAI returned malformed native replay data.',
+          );
+        }
         final ModelProviderNativeEnvelope nativeMetadata =
             ModelProviderNativeEnvelope(
               kind: openAiResponsesItemKind,
@@ -1352,6 +1647,42 @@ final class _ResponsesNormalizer {
   }
 
   void _settleCompleted(Map<String, Object?> response) {
+    if (siwc) {
+      if (_items.isEmpty ||
+          _sawPartialItem ||
+          response['error'] != null ||
+          response['incomplete_details'] != null) {
+        throw const _OpenAiResponseException(
+          'invalid_completion',
+          'OpenAI did not complete the response with authoritative output.',
+        );
+      }
+      if (response.containsKey('output')) {
+        final output = response['output'];
+        if (output is! List<Object?> || output.length != _items.length) {
+          throw const _OpenAiResponseException(
+            'conflicting_terminal_output',
+            'The terminal output conflicts with completed OpenAI items.',
+          );
+        }
+        for (var i = 0; i < output.length; i++) {
+          final item = output[i];
+          if (item is! Map<String, Object?> ||
+              (
+                    item['type'],
+                    item['id'],
+                    item['type'] == 'function_call' ? item['call_id'] : null,
+                  ) !=
+                  _items[i] ||
+              (item['status'] != null && item['status'] != 'completed')) {
+            throw const _OpenAiResponseException(
+              'conflicting_terminal_output',
+              'The terminal output conflicts with completed OpenAI items.',
+            );
+          }
+        }
+      }
+    }
     final ModelProviderTerminal metadata = _terminalMetadata(response);
     settled = true;
     emit(
@@ -1411,14 +1742,16 @@ final class _ResponsesNormalizer {
         ModelProviderTerminal(
           settlement: ModelProviderSettlement.failed,
           incompleteReason: null,
-          failure: ModelProviderFailure(
-            kind: ModelProviderFailureKind.providerFailure,
-            providerCode: _optionalString(error['code']),
-            providerMessage:
-                _optionalString(error['message']) ??
-                'OpenAI generation failed.',
-            providerDetails: const <String, Object?>{},
-          ),
+          failure: siwc
+              ? _siwcServiceError(error)
+              : ModelProviderFailure(
+                  kind: ModelProviderFailureKind.providerFailure,
+                  providerCode: _optionalString(error['code']),
+                  providerMessage:
+                      _optionalString(error['message']) ??
+                      'OpenAI generation failed.',
+                  providerDetails: const <String, Object?>{},
+                ),
           providerStopReason: 'failed',
           usage: metadata.usage,
           effectiveModel: metadata.effectiveModel,
@@ -1435,6 +1768,11 @@ final class _ResponsesNormalizer {
     final Map<String, Object?> error = event['error'] is Map<String, Object?>
         ? event['error']! as Map<String, Object?>
         : event;
+    if (siwc) {
+      // The same fixed failure mapping handles response.failed and error events.
+      _settleFailed({'error': error});
+      return;
+    }
     settled = true;
     emit(
       _terminalEvent(

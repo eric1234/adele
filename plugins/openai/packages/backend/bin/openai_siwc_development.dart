@@ -10,17 +10,34 @@ import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 
+import 'src/siwc_tool_continuation.dart';
+
 const _manage =
     'Manage usage: https://chatgpt.com/settings/usage. '
     'To disconnect ADELE, review your connections in ChatGPT Settings.';
 
+({bool returning, bool tools, String? model})? siwcDevelopmentOptions(
+  List<String> args,
+) => switch (args) {
+  ['live'] => (returning: false, tools: false, model: null),
+  ['live', '--returning'] => (returning: true, tools: false, model: null),
+  ['live', '--tool-continuation'] => (
+    returning: false,
+    tools: true,
+    model: null,
+  ),
+  ['live', '--tool-continuation', '--model', final model]
+      when model.isNotEmpty && !model.startsWith('-') =>
+    (returning: false, tools: true, model: model),
+  _ => null,
+};
+
 Future<void> main(List<String> args) async {
-  final returning = args.length == 2 && args.last == '--returning';
-  if (args.isEmpty ||
-      args.first != 'live' ||
-      (args.length != 1 && !returning)) {
+  final options = siwcDevelopmentOptions(args);
+  if (options == null) {
     stderr.writeln(
-      'Usage: dart run bin/openai_siwc_development.dart live [--returning]',
+      'Usage: dart run bin/openai_siwc_development.dart live '
+      '[--returning | --tool-continuation [--model <visible-slug>]]',
     );
     exitCode = 64;
     return;
@@ -41,11 +58,13 @@ Future<void> main(List<String> args) async {
   final interrupted = Completer<void>();
   final probeHttp = SiwcHttp(onProbeDiagnostic: stdout.writeln);
   SiwcAttempt? attempt;
+  SiwcToolContinuation? tools;
   final sessions = <SiwcSession>[];
   final signals = <StreamSubscription<ProcessSignal>>[];
   void stop(ProcessSignal _) {
     if (!interrupted.isCompleted) interrupted.complete();
     attempt?.cancel();
+    tools?.cancel();
     probeHttp.close();
   }
 
@@ -98,12 +117,32 @@ Future<void> main(List<String> args) async {
     }
 
     await authorize(null);
-    if (returning && await confirm('Sign in again with this registration')) {
+    if (options.returning &&
+        await confirm('Sign in again with this registration')) {
       await authorize(sessions.last);
     }
     if (!sessions.last.planAuthorized) {
       stdout.writeln(
         'No plan-funded probe is available. No model discovery or inference was sent.',
+      );
+      return;
+    }
+    if (options.tools) {
+      stdout.writeln(
+        'Using ChatGPT plan. The tool validation will discover visible models '
+        'and send up to two model invocations using your plan or applicable credits. '
+        'Each invocation may retry one transport interruption before publishing output. '
+        'OpenAI receives a fixed prompt, two harmless tool definitions, and the '
+        'returned items and local validation receipts for continuation. No '
+        'project data is sent and no project tools run. $_manage',
+      );
+      if (!await confirm('Run tool continuation')) return;
+      if (interrupted.isCompleted) throw SiwcFailure.cancelled;
+      tools = SiwcToolContinuation(probeHttp);
+      await tools.run(
+        sessions.last,
+        model: options.model,
+        onDiagnostic: stdout.writeln,
       );
       return;
     }
