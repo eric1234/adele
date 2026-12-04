@@ -58,17 +58,23 @@ bool _trustedIssuerEndpoint(Uri uri) =>
 /// One owner per authorization attempt or development operation. Never uses the
 /// normal provider's configurable endpoint, retries, credentials or HTTP client.
 class SiwcHttp {
-  SiwcHttp() : _route = _identity, _timeout = const Duration(seconds: 45);
+  SiwcHttp({void Function(String)? onProbeDiagnostic})
+    : _route = _identity,
+      _timeout = const Duration(seconds: 45),
+      _onProbeDiagnostic = onProbeDiagnostic;
 
   SiwcHttp.forTesting(
     Uri Function(Uri) route, {
     Duration timeout = const Duration(seconds: 5),
+    void Function(String)? onProbeDiagnostic,
   }) : _route = route,
-       _timeout = timeout;
+       _timeout = timeout,
+       _onProbeDiagnostic = onProbeDiagnostic;
 
   static Uri _identity(Uri uri) => uri;
   final Uri Function(Uri) _route;
   final Duration _timeout;
+  final void Function(String)? _onProbeDiagnostic;
   final _operations = <Completer<void>>{};
   bool _closed = false;
 
@@ -160,6 +166,25 @@ class SiwcHttp {
     _operations.add(stop);
     final client = HttpClient()..connectionTimeout = _timeout;
     bool retired = false;
+    final probe = uri == _models
+        ? 'discovery'
+        : uri == _responses
+        ? 'inference'
+        : null;
+    final diagnostic = probe == null ? null : _onProbeDiagnostic;
+    var inTransport = true;
+    void report(String stage, String condition) {
+      if (diagnostic == null || retired || _closed) return;
+      try {
+        diagnostic('Probe: stage=$probe.$stage condition=$condition');
+      } catch (_) {
+        // Observing a probe must not change its result or expose sink errors.
+      }
+    }
+
+    Stream<List<int>> bounded(HttpClientResponse res, int max, String stage) =>
+        _bounded(res, max, onLimit: () => report(stage, 'size_limit'));
+
     Future<T> send() async {
       final req = await client.openUrl(method, _route(uri));
       if (_closed || retired) {
@@ -186,7 +211,22 @@ class SiwcHttp {
       }
       final res = await req.close();
       if (retired || _closed) throw SiwcFailure.cancelled;
+      inTransport = false;
+      if (diagnostic != null) {
+        final type = _contentTypeClass(res.headers);
+        report(
+          'http',
+          'received status=${res.statusCode} '
+              'content_type=$type',
+        );
+        if (json != null &&
+            res.statusCode == 200 &&
+            type != 'text/event-stream') {
+          report('http', 'unexpected_content_type');
+        }
+      }
       if (res.statusCode != 200) {
+        report('http', json == null ? 'http_error' : 'error_before_stream');
         // Only an explicit token-endpoint invalid_grant permits fresh browser
         // authorization against a still-tentative client. Never resend a code.
         if (uri == siwcTokenEndpoint && res.statusCode == 400) {
@@ -200,8 +240,19 @@ class SiwcHttp {
             res.statusCode >= 400 &&
             res.statusCode < 500 &&
             res.headers.contentType?.mimeType == 'application/json') {
-          final body = await _jsonObject(_bounded(res, 16 * 1024));
+          inTransport = true;
+          final body = await _jsonObject(bounded(res, 16 * 1024, 'json'));
+          inTransport = false;
           final failure = siwcServiceFailure(body['error']);
+          if (diagnostic != null) {
+            final service = failure ?? siwcServiceFailure(body['detail']);
+            report(
+              'json',
+              'error_envelope error=${body.containsKey('error')} '
+                  'detail=${body.containsKey('detail')} '
+                  'service=${service?.name ?? 'unrecognized'}',
+            );
+          }
           if (failure != null) throw failure;
         }
         throw switch (res.statusCode) {
@@ -216,7 +267,9 @@ class SiwcHttp {
           res.headers.contentType?.mimeType != 'text/event-stream') {
         throw SiwcFailure.malformedResponse;
       }
-      return consume(_bounded(res, limit));
+      // Discovery reads its JSON here; SSE consumer failures are not HTTP failures.
+      inTransport = json == null;
+      return consume(bounded(res, limit, json == null ? 'json' : 'http'));
     }
 
     try {
@@ -224,11 +277,19 @@ class SiwcHttp {
         send(),
         stop.future.then<T>((_) => throw SiwcFailure.cancelled),
       ]).timeout(_timeout, onTimeout: () => throw SiwcFailure.deadline);
-    } on SiwcFailure {
+    } on _InvalidJson catch (failure) {
+      report('json', failure.condition);
+      throw SiwcFailure.malformedResponse;
+    } on SiwcFailure catch (failure) {
+      if (inTransport && failure == SiwcFailure.deadline) {
+        report('http', 'deadline');
+      }
       rethrow;
     } on FormatException {
+      if (inTransport) report('http', 'transport');
       throw SiwcFailure.malformedResponse;
     } catch (_) {
+      if (inTransport) report('http', 'transport');
       throw SiwcFailure.temporary;
     } finally {
       retired = true;
@@ -238,13 +299,45 @@ class SiwcHttp {
   }
 }
 
-Stream<List<int>> _bounded(Stream<List<int>> stream, int limit) async* {
+String _contentTypeClass(HttpHeaders headers) {
+  try {
+    return switch (headers.contentType?.mimeType) {
+      null => 'missing',
+      'application/json' => 'application/json',
+      'text/event-stream' => 'text/event-stream',
+      'text/html' => 'text/html',
+      'text/plain' => 'text/plain',
+      _ => 'other',
+    };
+  } catch (_) {
+    // Malformed or repeated headers must not break a discovery body read.
+    return 'other';
+  }
+}
+
+Stream<List<int>> _bounded(
+  Stream<List<int>> stream,
+  int limit, {
+  void Function()? onLimit,
+}) async* {
   var total = 0;
   await for (final chunk in stream) {
     total += chunk.length;
-    if (total > limit) throw SiwcFailure.malformedResponse;
+    if (total > limit) {
+      onLimit?.call();
+      throw SiwcFailure.malformedResponse;
+    }
     yield chunk;
   }
+}
+
+enum _InvalidJson {
+  utf8('invalid_utf8'),
+  syntax('invalid_json_syntax'),
+  nonObject('non_object');
+
+  const _InvalidJson(this.condition);
+  final String condition;
 }
 
 Future<Map<String, dynamic>> _jsonObject(Stream<List<int>> stream) async {
@@ -252,12 +345,18 @@ Future<Map<String, dynamic>> _jsonObject(Stream<List<int>> stream) async {
   await for (final chunk in stream) {
     bytes.add(chunk);
   }
+  final String text;
+  try {
+    text = utf8.decode(bytes.takeBytes());
+  } catch (_) {
+    throw _InvalidJson.utf8;
+  }
   final Object? value;
   try {
-    value = jsonDecode(utf8.decode(bytes.takeBytes()));
+    value = jsonDecode(text);
   } catch (_) {
-    throw SiwcFailure.malformedResponse;
+    throw _InvalidJson.syntax;
   }
-  if (value is! Map<String, dynamic>) throw SiwcFailure.malformedResponse;
+  if (value is! Map<String, dynamic>) throw _InvalidJson.nonObject;
   return value;
 }

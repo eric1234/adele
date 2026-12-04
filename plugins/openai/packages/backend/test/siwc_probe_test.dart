@@ -216,6 +216,90 @@ void main() {
     }
   });
 
+  test(
+    'catalog and selection diagnostics expose conditions, not unvalidated values',
+    () async {
+      final log = <String>[];
+      final http = _Http();
+      Future<void> rejected(
+        Map<String, dynamic> catalog,
+        SiwcFailure failure,
+        String condition,
+      ) async {
+        log.clear();
+        http.catalog = catalog;
+        await _expectFailure(
+          runSiwcProbe(http, session, now: () => _now, onDiagnostic: log.add),
+          failure,
+        );
+        expect(log.last.contains(condition), isTrue);
+        expect(
+          log.any(
+            (line) =>
+                line.contains(_private) || line.contains(session.accessToken!),
+          ),
+          isFalse,
+        );
+        expect(log.any((line) => line.contains('stage=inference')), isFalse);
+      }
+
+      await rejected(
+        {
+          'models': null,
+          'object': 'list',
+          'data': [
+            {'id': _private, 'object': 'model', _private: _private},
+          ],
+        },
+        SiwcFailure.malformedResponse,
+        'condition=models-not-array models=null data=array objectIsList=true entries=1 firstId=string firstObjectIsModel=true',
+      );
+      await rejected(
+        {
+          'models': [7],
+        },
+        SiwcFailure.malformedResponse,
+        'condition=not-object index=0',
+      );
+      await rejected(
+        {
+          'models': [
+            {'slug': _private},
+          ],
+        },
+        SiwcFailure.malformedResponse,
+        'condition=invalid-visibility index=0 visibility=absent slug=string',
+      );
+      await rejected(
+        {
+          'models': [
+            {'visibility': 'list', 'slug': session.accessToken},
+          ],
+        },
+        SiwcFailure.malformedResponse,
+        'condition=invalid-visible-slug',
+      );
+      await rejected(
+        {'models': <Object?>[]},
+        SiwcFailure.unsupported,
+        'condition=no-visible-model',
+      );
+      log.clear();
+      await runSiwcProbe(
+        _Http(),
+        session,
+        now: () => _now,
+        onDiagnostic: log.add,
+      );
+      expect(log.take(4).toList(), [
+        'Probe: stage=discovery.http condition=request-start',
+        'Probe: stage=discovery condition=catalog-validated entries=3 visible=2',
+        'Probe: stage=selection condition=selected model=z-first',
+        'Probe: stage=inference.http condition=request-start',
+      ]);
+    },
+  );
+
   test('HTTP failures remain classified without retry or fallback', () async {
     for (final catalogFailure in [true, false]) {
       final http = _Http();

@@ -44,7 +44,7 @@ available IPv4 loopback port, run from the checkout root:
 
 ```sh
 dart tools/adele.dart bootstrap
-dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live --returning
+dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live
 ```
 
 1. Type `Continue with ChatGPT` to create or reuse the host ID and open OpenAI's
@@ -52,8 +52,8 @@ dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live -
    in the browser. The command never asks for a password, cookie, code or token.
 2. Look for `Identity verified. ChatGPT plan authorization: granted.` A verified
    sign-in can instead say `not granted`; no discovery or inference follows it.
-   With `--returning`, confirm the second sign-in to exercise the **same** issued
-   client and host in memory. Omit the flag for one sign-in only.
+   Only add `--returning` to test a second sign-in with the **same** issued
+   client and host in memory; it is unnecessary for investigating a probe failure.
 3. Type `Run one probe` only to authorize use of your ChatGPT plan or applicable
    credits. The probe requests the account's `/v1/models`, selects the first
    `visibility: "list"` slug in server order, and sends one fixed text prompt to
@@ -69,6 +69,14 @@ dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live -
    `Remote revocation not confirmed`, or the process was killed after consent,
    disconnect ADELE in ChatGPT Settings. Review app usage and limits at
    [ChatGPT Settings > Usage](https://chatgpt.com/settings/usage).
+
+For a failed probe, report the `Probe:` lines, the fixed failure classification
+and the cleanup outcome. The lines distinguish an HTTP request starting, a
+response arriving, an accepted catalog, selection, and stream validation. They
+include only bounded evidence such as status, a media-type category, known
+field shapes, counts and the selected model after validation. A 200 response,
+model selection or partial text is not completed inference. No verbose or raw
+response mode is needed; do not share network traces or browser URLs.
 
 **Revocation is not registration deletion.** A later process remembers the
 host, **not** the issued client or account mapping, so another initial sign-in

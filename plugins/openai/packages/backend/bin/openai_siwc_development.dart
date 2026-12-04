@@ -39,7 +39,7 @@ Future<void> main(List<String> args) async {
     stdin.transform(utf8.decoder).transform(const LineSplitter()),
   );
   final interrupted = Completer<void>();
-  final probeHttp = SiwcHttp();
+  final probeHttp = SiwcHttp(onProbeDiagnostic: stdout.writeln);
   SiwcAttempt? attempt;
   final sessions = <SiwcSession>[];
   final signals = <StreamSubscription<ProcessSignal>>[];
@@ -113,7 +113,11 @@ Future<void> main(List<String> args) async {
       'or applicable credits. No project data is sent. $_manage',
     );
     if (!await confirm('Run one probe')) return;
-    final result = await runSiwcProbe(probeHttp, sessions.last);
+    final result = await runSiwcProbe(
+      probeHttp,
+      sessions.last,
+      onDiagnostic: stdout.writeln,
+    );
     stdout.writeln(
       'Model discovery and streamed assistant response completed. '
       'Requested: ${result.requestedModel}; service-reported: ${result.effectiveModel ?? 'not reported'}.',

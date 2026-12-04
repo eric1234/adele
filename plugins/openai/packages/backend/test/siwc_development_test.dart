@@ -74,9 +74,11 @@ void main() {
           await res.close();
         }
       });
+      final diagnostics = <String>[];
       SiwcHttp localHttp() => SiwcHttp.forTesting(
         (uri) =>
             uri.replace(scheme: 'http', host: '127.0.0.1', port: server.port),
+        onProbeDiagnostic: diagnostics.add,
       );
       final attempt = startSiwcAuthorization(
         browser: browser,
@@ -87,16 +89,47 @@ void main() {
       addTearDown(attempt.cancel);
       final verified = await attempt.result;
       expect(verified.planAuthorized, isTrue);
+      expect(diagnostics.isEmpty, isTrue);
       final http = localHttp();
       addTearDown(http.close);
-      expect(await runSiwcProbe(http, verified, now: () => now), (
-        requestedModel: 'test-model',
-        effectiveModel: null,
-      ));
+      expect(
+        await runSiwcProbe(
+          http,
+          verified,
+          now: () => now,
+          onDiagnostic: diagnostics.add,
+        ),
+        (requestedModel: 'test-model', effectiveModel: null),
+      );
+      final linesBeforeCleanup = diagnostics.length;
+      expect(
+        diagnostics.any(
+          (s) =>
+              s.contains('stage=selection condition=selected model=test-model'),
+        ),
+        isTrue,
+      );
+      expect(
+        diagnostics.any(
+          (s) => s.contains('stage=inference.http') && s.contains('status=200'),
+        ),
+        isTrue,
+      );
       expect(
         await endSiwcTestSession(http, verified),
         SiwcTestCleanup.confirmed,
       );
+      expect(diagnostics.length, linesBeforeCleanup);
+      for (final secret in [
+        verified.accessToken!,
+        verified.refreshToken!,
+        verified.idToken,
+        verified.registration.subject,
+        hostId,
+        browser.nonce,
+      ]) {
+        expect(diagnostics.any((line) => line.contains(secret)), isFalse);
+      }
       expect(paths, [
         '/api/accounts/oauth/token',
         '/.well-known/openid-configuration',

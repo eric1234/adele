@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:test/test.dart';
@@ -8,11 +9,20 @@ import 'package:test/test.dart';
 void main() {
   late HttpServer server;
   late SiwcHttp http;
+  final diagnostics = <String>[];
+  const private = 'private-fixture-marker';
+  void checkDiagnostics(List<String> expected) {
+    expect(diagnostics.any((line) => line.contains(private)), isFalse);
+    expect(diagnostics, expected);
+    diagnostics.clear();
+  }
+
   Uri loopback(Uri uri) =>
       uri.replace(scheme: 'http', host: '127.0.0.1', port: server.port);
   setUp(() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    http = SiwcHttp.forTesting(loopback);
+    diagnostics.clear();
+    http = SiwcHttp.forTesting(loopback, onProbeDiagnostic: diagnostics.add);
   });
   tearDown(() async {
     http.close();
@@ -20,6 +30,229 @@ void main() {
   });
   final models = Uri.parse('$siwcResource/models');
   final responses = Uri.parse('$siwcResource/responses');
+
+  test(
+    'discovery receipt precedes JSON decoding and never reflects fields',
+    () async {
+      final receipt = Completer<void>();
+      final client = SiwcHttp.forTesting(
+        loopback,
+        onProbeDiagnostic: (line) {
+          diagnostics.add(line);
+          receipt.complete();
+        },
+      );
+      addTearDown(client.close);
+      server.listen((request) async {
+        final res = request.response;
+        res.headers.set('content-type', 'Application/JSON; note="$private"');
+        res.headers.set('x-$private', private);
+        res.reasonPhrase = private;
+        res.write('{');
+        await res.flush();
+        await receipt.future;
+        res.write('"$private":"$private"}');
+        await res.close();
+      });
+      final result = await client.getJson(models, bearer: private);
+      expect(result.containsKey(private), isTrue);
+      checkDiagnostics([
+        'Probe: stage=discovery.http condition=received status=200 content_type=application/json',
+      ]);
+    },
+  );
+
+  test(
+    'discovery diagnoses UTF-8, syntax, non-object and size separately',
+    () async {
+      late List<int> bytes;
+      server.listen((request) async {
+        request.response.headers.set('content-type', 'application/x-$private');
+        request.response.add(bytes);
+        await request.response.close();
+      });
+      for (final (payload, condition) in [
+        ([...utf8.encode(private), 0xff], 'invalid_utf8'),
+        (utf8.encode('{"$private":'), 'invalid_json_syntax'),
+        (utf8.encode('["$private"]'), 'non_object'),
+        (Uint8List(4 * 1024 * 1024 + 1), 'size_limit'),
+      ]) {
+        bytes = payload;
+        await expectLater(
+          http.getJson(models, bearer: private),
+          throwsA(SiwcFailure.malformedResponse),
+        );
+        checkDiagnostics([
+          'Probe: stage=discovery.http condition=received status=200 content_type=other',
+          'Probe: stage=discovery.json condition=$condition',
+        ]);
+      }
+    },
+  );
+
+  test(
+    'transport exceptions before receipt retain only the request stage',
+    () async {
+      final client = SiwcHttp.forTesting(
+        (_) => throw const SocketException(private),
+        onProbeDiagnostic: diagnostics.add,
+      );
+      addTearDown(client.close);
+      await expectLater(
+        client.getJson(models, bearer: private),
+        throwsA(SiwcFailure.temporary),
+      );
+      checkDiagnostics(['Probe: stage=discovery.http condition=transport']);
+      await expectLater(
+        client.postStream(
+          responses,
+          bearer: private,
+          body: {private: private},
+          consume: (s) => s.drain<void>(),
+        ),
+        throwsA(SiwcFailure.temporary),
+      );
+      checkDiagnostics(['Probe: stage=inference.http condition=transport']);
+      await expectLater(
+        client.postForm(siwcTokenEndpoint, {'code': private}),
+        throwsA(SiwcFailure.temporary),
+      );
+      checkDiagnostics([]);
+    },
+  );
+
+  test('truncated discovery transfer is not a JSON syntax failure', () async {
+    server.listen((request) async {
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      socket.write(
+        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+        'Content-Length: 1024\r\n\r\n{"$private":',
+      );
+      await socket.close();
+    });
+    await expectLater(
+      http.getJson(models, bearer: private),
+      throwsA(SiwcFailure.temporary),
+    );
+    checkDiagnostics([
+      'Probe: stage=discovery.http condition=received status=200 content_type=application/json',
+      'Probe: stage=discovery.http condition=transport',
+    ]);
+  });
+
+  test(
+    'pre-stream JSON rejects disclose only fixed envelope and service classes',
+    () async {
+      late Map<String, Object?> envelope;
+      server.listen((request) async {
+        request.response
+          ..statusCode = 403
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode(envelope));
+        await request.response.close();
+      });
+      final known = {
+        'code': 'subscription_sharing_usage_limit_exceeded',
+        'message': private,
+      };
+      for (final (body, fields, failure) in [
+        (
+          {'error': known},
+          'error=true detail=false service=rateLimited',
+          SiwcFailure.rateLimited,
+        ),
+        (
+          {'detail': known},
+          'error=false detail=true service=rateLimited',
+          SiwcFailure.permission,
+        ),
+        (
+          {
+            'error': {'code': private},
+            'detail': private,
+            private: private,
+          },
+          'error=true detail=true service=unrecognized',
+          SiwcFailure.permission,
+        ),
+      ]) {
+        envelope = body;
+        await expectLater(
+          http.postStream<void>(
+            responses,
+            bearer: private,
+            body: {private: private},
+            consume: (_) => fail('unexpected stream'),
+          ),
+          throwsA(failure),
+        );
+        checkDiagnostics([
+          'Probe: stage=inference.http condition=received status=403 content_type=application/json',
+          'Probe: stage=inference.http condition=error_before_stream',
+          'Probe: stage=inference.json condition=error_envelope $fields',
+        ]);
+      }
+    },
+  );
+
+  test(
+    'stream content-type is allowlisted and consumer errors are not HTTP diagnostics',
+    () async {
+      String? type;
+      server.listen((request) async {
+        request.response.headers.removeAll(HttpHeaders.contentTypeHeader);
+        if (type != null) request.response.headers.set('content-type', type);
+        request.response.add(utf8.encode(private));
+        await request.response.close();
+      });
+      for (final (wire, expected) in [
+        (null, 'missing'),
+        ('text/html; note=$private', 'text/html'),
+        ('text/plain', 'text/plain'),
+        ('text/event-stream-$private', 'other'),
+        ('text/event-stream; note=$private', 'text/event-stream'),
+      ]) {
+        type = wire;
+        var consumed = false;
+        await expectLater(
+          http.postStream<void>(
+            responses,
+            bearer: private,
+            body: {private: private},
+            consume: (s) async {
+              consumed = true;
+              await s.drain<void>();
+              throw StateError(private);
+            },
+          ),
+          throwsA(
+            expected == 'text/event-stream'
+                ? SiwcFailure.temporary
+                : SiwcFailure.malformedResponse,
+          ),
+        );
+        expect(consumed, expected == 'text/event-stream');
+        checkDiagnostics([
+          'Probe: stage=inference.http condition=received status=200 content_type=$expected',
+          if (!consumed)
+            'Probe: stage=inference.http condition=unexpected_content_type',
+        ]);
+      }
+    },
+  );
+
+  test('a throwing diagnostic sink does not change discovery', () async {
+    final client = SiwcHttp.forTesting(
+      loopback,
+      onProbeDiagnostic: (_) => throw StateError(private),
+    );
+    addTearDown(client.close);
+    server.listen((req) async {
+      req.response.write('{}');
+      await req.response.close();
+    });
+    expect(await client.getJson(models, bearer: private), isEmpty);
+  });
 
   test('before-stream plan failures use only known service codes', () async {
     server.listen((request) async {
@@ -101,6 +334,7 @@ void main() {
         await rejected();
       }
       expect(discovery, 6);
+      checkDiagnostics([]);
     },
   );
 
@@ -144,6 +378,7 @@ void main() {
         throwsA(SiwcFailure.malformedResponse),
       );
       expect(revocations, 2);
+      checkDiagnostics([]);
     },
   );
 
@@ -179,6 +414,7 @@ void main() {
       status = s;
       await rejected(failure);
     }
+    checkDiagnostics([]);
   });
 
   test(
