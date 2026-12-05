@@ -12,6 +12,7 @@ import 'src/openai_chatgpt_auth.dart';
 import 'src/openai_endpoint.dart';
 import 'src/openai_native_presentation.dart';
 import 'src/openai_sse.dart';
+import 'src/siwc_auth.dart';
 import 'src/siwc_http.dart';
 import 'src/siwc_session.dart';
 
@@ -81,11 +82,11 @@ final class OpenAiModelProvider implements ModelProviderService {
        _httpClient = httpClient ?? HttpClient(),
        _ownsHttpClient = httpClient == null;
 
-  /// The verified registration/session is bound here, never selected by invoke.
+  /// The registration and authentication lifecycle are bound here. The caller
+  /// owns their lifetime; closing this consumer does not sign anyone out.
   /// Unlike API-key routes, the official plan route has no endpoint setting.
   OpenAiModelProvider.siwc({
-    required FutureOr<SiwcSession?> session,
-    DateTime Function() now = DateTime.now,
+    required SiwcAuthBinding authorization,
     HttpClient? httpClient,
     this.responseOpenTimeout = const Duration(seconds: 30),
     this.inactivityTimeout = const Duration(minutes: 5),
@@ -93,7 +94,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     this.cleanupTimeout = const Duration(seconds: 1),
   }) : _apiKey = null,
        _chatGptAuth = null,
-       _siwcAuth = _SiwcInferenceAuthorization(session, now),
+       _siwcAuth = authorization,
        _profile = _OpenAiRequestProfile.siwc,
        _endpoint = Uri.parse('$siwcResource/responses'),
        _httpClient = httpClient ?? HttpClient(),
@@ -101,7 +102,7 @@ final class OpenAiModelProvider implements ModelProviderService {
 
   final String? _apiKey;
   final OpenAiChatGptAuth? _chatGptAuth;
-  final _SiwcInferenceAuthorization? _siwcAuth;
+  final SiwcAuthBinding? _siwcAuth;
   final _OpenAiRequestProfile _profile;
   final Uri _endpoint;
   final HttpClient _httpClient;
@@ -134,7 +135,6 @@ final class OpenAiModelProvider implements ModelProviderService {
     Timer? retryTimer;
     Completer<void>? retryWait;
     _ChatGptAffinity? affinity;
-    SiwcSession? siwc;
     final List<String> affinitySecrets = <String>[
       ?_apiKey,
       _endpoint.toString(),
@@ -150,7 +150,7 @@ final class OpenAiModelProvider implements ModelProviderService {
       await attempt?.stop();
     }
 
-    void emitTerminal(ModelProviderTerminal terminal) {
+    void emitTerminal(ModelProviderTerminal terminal, {SiwcSession? siwc}) {
       if (cancelled || settled) return;
       settled = true;
       final ModelProviderFailure? failure = terminal.failure;
@@ -188,12 +188,12 @@ final class OpenAiModelProvider implements ModelProviderService {
                   ),
             usage: terminal.usage,
             effectiveModel: siwc != null
-                ? (siwc!.safeModelId(terminal.effectiveModel)
+                ? (siwc.safeModelId(terminal.effectiveModel)
                       ? terminal.effectiveModel
                       : null)
                 : _redactProviderText(terminal.effectiveModel, affinitySecrets),
             responseId: siwc != null
-                ? _siwcIdentifier(terminal.responseId, siwc!)
+                ? _siwcIdentifier(terminal.responseId, siwc)
                 : _redactProviderText(terminal.responseId, affinitySecrets),
             requestId: _redactProviderText(terminal.requestId, affinitySecrets),
             nativeState: null,
@@ -276,6 +276,7 @@ final class OpenAiModelProvider implements ModelProviderService {
       Future<void> send(
         _OpenAiHttpAttempt current,
         OpenAiChatGptAuthorization? authorization,
+        SiwcSession? siwc,
       ) async {
         String? requestId;
         int? status;
@@ -472,7 +473,7 @@ final class OpenAiModelProvider implements ModelProviderService {
               _diagnosticHeader(response.headers, 'x-request-id') ??
               _diagnosticHeader(response.headers, 'x-oai-request-id');
           requestId = siwc != null
-              ? _siwcIdentifier(headerId, siwc!)
+              ? _siwcIdentifier(headerId, siwc)
               : _redactProviderText(headerId, sensitiveValues);
           if (!isSuccess(response.statusCode)) {
             final _BoundedBodyCapture capture = _BoundedBodyCapture(response);
@@ -526,7 +527,7 @@ final class OpenAiModelProvider implements ModelProviderService {
             }
           }
           final OpenAiSseRecordDecoder decoder = OpenAiSseRecordDecoder();
-          final guard = siwc != null ? _SiwcOutputGuard(siwc!) : null;
+          final guard = siwc != null ? _SiwcOutputGuard(siwc) : null;
           final _ResponsesNormalizer normalizer = _ResponsesNormalizer(
             profile: _profile,
             request: request,
@@ -630,7 +631,8 @@ final class OpenAiModelProvider implements ModelProviderService {
                 },
               );
           if (controller.isPaused) current.lines!.pause();
-        } on _OpenAiRequestException catch (error) {
+        } on SiwcFailure catch (failure) {
+          final error = _siwcAuthorizationFailure(failure);
           reject(
             error.kind,
             error.code,
@@ -655,20 +657,19 @@ final class OpenAiModelProvider implements ModelProviderService {
       try {
         OpenAiChatGptAuthorization? authorization = await _chatGptAuth
             ?.authorization();
-        if (_siwcAuth case final auth?) {
-          siwc = await auth.session;
-          if (cancelled || _closed) return;
-          if (siwc == null) throw _SiwcInferenceAuthorization.missing;
-        }
         bool recoveredAuthorization = false;
         while (!cancelled && !settled && httpAttempts < 3) {
-          // Revalidate even on a pre-publication retry, then check again after
-          // connection acquisition immediately before submitting the bearer.
-          if (_siwcAuth case final auth?) auth.accessToken(siwc!);
+          // A retry may need renewal. Keep this attempt's snapshot for its
+          // submission check and reflection guards even if a peer rotates it.
+          final siwc = _siwcAuth == null ? null : await _siwcAuth.acquire();
+          if (cancelled || _closed) return;
+          // A completed acquire may have queued this continuation just before
+          // sign-out or another rotation. Do not open HTTP for a stale grant.
+          if (siwc != null) _siwcAuth!.accessToken(siwc);
           final current = _OpenAiHttpAttempt(cleanupTimeout);
           attempt = current;
           httpAttempts++;
-          unawaited(send(current, authorization));
+          unawaited(send(current, authorization, siwc));
           final result = await current.result.future;
           if (result == null || cancelled) return;
           final retryTransport =
@@ -684,7 +685,7 @@ final class OpenAiModelProvider implements ModelProviderService {
               httpAttempts < 3;
           // Terminal delivery does not wait on potentially slow transport cleanup.
           if (!retryTransport && !recoverAuthorization) {
-            emitTerminal(result.terminal);
+            emitTerminal(result.terminal, siwc: siwc);
             await current.stop();
             return;
           }
@@ -703,7 +704,8 @@ final class OpenAiModelProvider implements ModelProviderService {
             await wait.future;
           }
         }
-      } on _OpenAiRequestException catch (error) {
+      } on SiwcFailure catch (failure) {
+        final error = _siwcAuthorizationFailure(failure);
         fail(
           error.kind,
           error.code,

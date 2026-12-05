@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:openai_contract/openai_contract.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
@@ -61,10 +62,13 @@ void main() {
   setUpAll(() async => session = await SiwcTestTokens().session(now: _now));
 
   OpenAiModelProvider provider(SiwcProviderHttp http) {
+    final authHttp = SiwcProviderAuthHttp();
+    final auth = SiwcAuth(session, now: () => _now, http: authHttp);
+    addTearDown(auth.retire);
+    addTearDown(() => expect(authHttp.refreshes, 0));
     final result = OpenAiModelProvider.siwc(
-      session: session,
+      authorization: auth.bind(),
       httpClient: http,
-      now: () => _now,
     );
     addTearDown(result.close);
     return result;

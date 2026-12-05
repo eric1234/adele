@@ -25,6 +25,26 @@ final class SiwcRegistration {
   String? get email => identity.email;
 }
 
+// Verified facts about the original authentication, not a new browser attempt.
+// Keep these with the credentials, not the registration retained on sign-out.
+final class _IdContext {
+  const _IdContext(
+    this.nonce,
+    this.originalIat,
+    this.latestIat,
+    this.authTime,
+    this.hasAzp,
+    this.emailHint,
+  );
+
+  final String nonce;
+  final int originalIat;
+  final int latestIat;
+  final int? authTime;
+  final bool hasAzp;
+  final String? emailHint;
+}
+
 /// In-memory credentials. Deliberately no serialization or diagnostic dump.
 final class SiwcSession {
   SiwcSession._({
@@ -32,17 +52,19 @@ final class SiwcSession {
     required this.accessToken,
     required this.refreshToken,
     required this.idToken,
+    required _IdContext idContext,
     required this.scopes,
     required this.acquiredAt,
     required this.expiresIn,
     required this.expiresAt,
     required this.earliestRefreshAt,
-  });
+  }) : _idContext = idContext;
 
   final SiwcRegistration registration;
   final String? accessToken;
   final String? refreshToken;
   final String idToken;
+  final _IdContext _idContext;
   String? get tokenType => accessToken == null ? null : 'Bearer';
   final Set<String> scopes;
   bool get planAuthorized => scopes.contains(_planScope);
@@ -69,10 +91,12 @@ final class SiwcSession {
     ?accessToken,
     ?refreshToken,
     idToken,
+    _idContext.nonce,
     registration.hostId,
     registration.clientId,
     registration.subject,
     ?registration.email,
+    if (_idContext.emailHint != registration.email) ?_idContext.emailHint,
   ];
 
   bool containsPrivateValue(String value) => _privateValues.any(value.contains);
@@ -102,22 +126,81 @@ Future<SiwcSession> verifySiwcSession({
   required DateTime acquiredAt,
   required DateTime Function() now,
   SiwcRegistration? expected,
+}) => _verifyTokenResponse(
+  http: http,
+  response: response,
+  hostId: hostId,
+  clientId: clientId,
+  nonce: nonce,
+  acquiredAt: acquiredAt,
+  now: now,
+  expected: expected,
+);
+
+/// Verify the complete rotation before exposing any of its credentials. An
+/// omitted ID token is not an assertion: retain the last verified ID as a hint.
+Future<SiwcSession> verifySiwcRefresh({
+  required SiwcHttp http,
+  required Map<String, dynamic> response,
+  required SiwcSession previous,
+  required DateTime acquiredAt,
+  required DateTime Function() now,
+}) => _verifyTokenResponse(
+  http: http,
+  response: response,
+  hostId: previous.registration.hostId,
+  clientId: previous.registration.clientId,
+  nonce: previous._idContext.nonce,
+  acquiredAt: acquiredAt,
+  now: now,
+  expected: previous.registration,
+  previous: previous,
+);
+
+Future<SiwcSession> _verifyTokenResponse({
+  required SiwcHttp http,
+  required Map<String, dynamic> response,
+  required String clientId,
+  required String hostId,
+  required String nonce,
+  required DateTime acquiredAt,
+  required DateTime Function() now,
+  required SiwcRegistration? expected,
+  SiwcSession? previous,
 }) async {
   final Object? refresh = response['refresh_token'];
   final Object? id = response['id_token'];
   if (response.containsKey('error') ||
       (refresh != null && !_opaque(refresh)) ||
-      id is! String ||
-      id.trim().isEmpty) {
+      ((previous == null || response.containsKey('id_token')) &&
+          (id is! String || id.trim().isEmpty))) {
+    throw SiwcFailure.malformedResponse;
+  }
+  if (previous != null &&
+      (previous.refreshToken == null ||
+          refresh == null ||
+          refresh == previous.refreshToken ||
+          refresh == previous.accessToken ||
+          refresh == previous.idToken ||
+          refresh == id ||
+          !response.containsKey('access_token'))) {
     throw SiwcFailure.malformedResponse;
   }
   final Object? scope = response['scope'];
   if (scope != null && scope is! String) throw SiwcFailure.malformedResponse;
-  // No returned scopes means no evidence of a plan grant, never the requested set.
+  // RFC 6749 sections 5.1 and 6: this refresh requests no scope change.
+  // Inherit only a previously returned grant, never the initial requested set.
   final scopes = <String>{};
-  if (scope is String && scope.isNotEmpty) {
+  if (previous != null && !response.containsKey('scope')) {
+    scopes.addAll(previous.scopes);
+  } else if (previous != null && (scope == null || scope == '')) {
+    throw SiwcFailure.malformedResponse;
+  } else if (scope is String && scope.isNotEmpty) {
     for (final token in scope.split(' ')) {
-      if (!_scopeToken.hasMatch(token)) throw SiwcFailure.malformedResponse;
+      if (!_scopeToken.hasMatch(token) ||
+          (previous != null && !previous.scopes.contains(token))) {
+        throw SiwcFailure.malformedResponse;
+      }
       scopes.add(token);
     }
   }
@@ -134,6 +217,12 @@ Future<SiwcSession> verifySiwcSession({
     final Object? seconds = response['expires_in'];
     if (raw is! String ||
         !_bearer.hasMatch(raw) ||
+        (previous != null &&
+            (raw == previous.accessToken ||
+                raw == previous.refreshToken ||
+                raw == previous.idToken ||
+                raw == id ||
+                raw == refresh)) ||
         type is! String ||
         type.toLowerCase() != 'bearer' ||
         seconds is! int ||
@@ -176,27 +265,59 @@ Future<SiwcSession> verifySiwcSession({
     throw SiwcFailure.invalidIdentity;
   }
 
-  // Fetch every sign-in: discovery and key rotation do not outlive the attempt.
-  // These HTTP failures keep their own, already sanitized classification.
-  final jwks = await http.getJson(await http.metadataEndpoint('jwks_uri'));
-  final claims = await _verifiedClaims(id, jwks);
-  final current = now().toUtc();
-  final identity = _identity(claims, clientId, nonce, access, current);
-  if (expected != null &&
-      (expected.hostId != hostId ||
-          expected.clientId != clientId ||
-          expected.issuer != identity.issuer ||
-          expected.subject != identity.subject)) {
-    throw SiwcFailure.invalidIdentity;
+  final DateTime current;
+  final _IdContext context;
+  final SiwcRegistration registration;
+  if (id is String) {
+    // Fresh trusted discovery/keys for every supplied assertion, then read
+    // the clock. HTTP failures keep their own sanitized classification.
+    final jwks = await http.getJson(await http.metadataEndpoint('jwks_uri'));
+    final claims = await _verifiedClaims(id, jwks);
+    current = now().toUtc();
+    final original = previous?._idContext;
+    final identity = _identity(
+      claims,
+      clientId,
+      nonce,
+      access,
+      current,
+      original,
+    );
+    if (expected != null &&
+        (expected.hostId != hostId ||
+            expected.clientId != clientId ||
+            expected.issuer != identity.issuer ||
+            expected.subject != identity.subject)) {
+      throw SiwcFailure.invalidIdentity;
+    }
+    registration =
+        previous?.registration ??
+        SiwcRegistration._(hostId, clientId, identity);
+    final iat = claims['iat'] as int;
+    context = _IdContext(
+      nonce,
+      original?.originalIat ?? iat,
+      iat,
+      original?.authTime ?? claims['auth_time'] as int?,
+      claims.containsKey('azp'),
+      identity.email,
+    );
+  } else {
+    // OIDC Core 12.2: the refresh need not include an ID token. Do not
+    // re-verify the retained token or use its expiry to gate this access grant.
+    registration = previous!.registration;
+    context = previous._idContext;
+    current = now().toUtc();
   }
   if (expiry != null && !expiry.isAfter(current)) {
     throw SiwcFailure.credentialRejected;
   }
   return SiwcSession._(
-    registration: SiwcRegistration._(hostId, clientId, identity),
+    registration: registration,
     accessToken: access,
     refreshToken: refresh as String?,
-    idToken: id,
+    idToken: id as String? ?? previous!.idToken,
+    idContext: context,
     scopes: Set.unmodifiable(scopes),
     acquiredAt: received,
     expiresIn: expiresIn,
@@ -310,6 +431,7 @@ SiwcIdentity _identity(
   String nonce,
   String? accessToken,
   DateTime now,
+  _IdContext? original,
 ) {
   final Object? aud = claims['aud'];
   // OIDC Core 3.1.3.7: reject additional audiences not trusted by the client.
@@ -319,18 +441,21 @@ SiwcIdentity _identity(
       (aud is List<Object?> && aud.length == 1 && aud.single == clientId);
   final Object? sub = claims['sub'];
   if (claims['iss'] != siwcIssuer ||
-      claims['nonce'] != nonce ||
+      ((original == null || claims.containsKey('nonce')) &&
+          claims['nonce'] != nonce) ||
       sub is! String ||
       sub.length > 255 ||
       !_opaque(sub) ||
       !intended ||
       (claims.containsKey('azp') && claims['azp'] != clientId) ||
+      (original != null && claims.containsKey('azp') != original.hasAzp) ||
       (claims.containsKey('sid') && !_opaque(claims['sid']))) {
     throw SiwcFailure.invalidIdentity;
   }
   final Object? exp = claims['exp'];
   final Object? iat = claims['iat'];
   final Object? nbf = claims['nbf'];
+  final Object? authTime = claims['auth_time'];
   final seconds = now.millisecondsSinceEpoch ~/ 1000;
   // Strict local clock: validity starts at nbf and ends just before exp.
   if (exp is! int ||
@@ -339,6 +464,13 @@ SiwcIdentity _identity(
       iat is! int ||
       !_unixSeconds(iat) ||
       iat > seconds ||
+      (original != null && iat < original.latestIat) ||
+      (claims.containsKey('auth_time') &&
+          (authTime is! int ||
+              !_unixSeconds(authTime) ||
+              authTime > (original?.originalIat ?? iat) ||
+              (original?.authTime != null &&
+                  authTime != original!.authTime))) ||
       (claims.containsKey('nbf') &&
           (nbf is! int || !_unixSeconds(nbf) || nbf > seconds))) {
     throw SiwcFailure.invalidIdentity;

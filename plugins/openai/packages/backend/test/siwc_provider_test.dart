@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
@@ -14,6 +15,15 @@ final _now = DateTime.utc(2026, 11, 15);
 final _endpoint = Uri.parse('https://api.openai.com/v1/responses');
 const _model = 'gpt-6.2-sol';
 const _remote = 'untrusted-remote-marker';
+const _renewedAccess = 'rotated-access-fixture';
+const _renewedRefresh = 'rotated-refresh-fixture';
+
+Map<String, dynamic> _replacement() => {
+  'access_token': _renewedAccess,
+  'refresh_token': _renewedRefresh,
+  'expires_in': 3600,
+  'token_type': 'Bearer',
+};
 
 void main() {
   late SiwcTestTokens tokens;
@@ -95,7 +105,7 @@ void main() {
     );
 
     test(
-      'missing session, identity-only, withheld grant and expiry stop before HTTP',
+      'identity-only, withheld grant and nonrenewable expiry stop before HTTP',
       () async {
         final identity = await tokens.session(
           now: _now,
@@ -107,13 +117,17 @@ void main() {
           now: _now,
           scope: 'openid profile email resource.invoke',
         );
+        final nonrenewable = await tokens.session(
+          now: _now,
+          scope: 'openid resource.invoke chatgpt.tokens.use.direct',
+          refreshToken: null,
+        );
         for (final (selected, now, kind) in [
-          (null, _now, ModelProviderFailureKind.authentication),
           (identity, _now, ModelProviderFailureKind.permission),
           (ungranted, _now, ModelProviderFailureKind.permission),
           (
-            session,
-            session.expiresAt!,
+            nonrenewable,
+            nonrenewable.expiresAt!,
             ModelProviderFailureKind.authentication,
           ),
         ]) {
@@ -129,69 +143,126 @@ void main() {
       },
     );
 
-    test(
-      'failed asynchronous authorization cannot disclose its exception or fall back',
-      () async {
-        final gate = Completer<SiwcSession?>();
-        final http = SiwcProviderHttp([_success()]);
-        final provider = _provider(http, gate.future);
-        gate.completeError(StateError('${session.idToken} $_remote'));
-        // Resolution may fail before an invocation even subscribes.
-        await _turn();
-        final events = await provider.invoke(_request()).toList();
-        _failed(events, ModelProviderFailureKind.authentication);
-        _safeTerminal(events.single.terminal!, [..._private(session), _remote]);
-        expect(http.urls.length, 0);
-      },
-    );
+    test('failed renewal cannot disclose its exception or fall back', () async {
+      final oauth = SiwcProviderAuthHttp(
+        () => throw StateError('${session.idToken} $_remote'),
+      );
+      final auth = SiwcAuth(
+        session,
+        now: () => session.expiresAt!,
+        http: oauth,
+      );
+      addTearDown(auth.retire);
+      final http = SiwcProviderHttp([]);
+      final events = await _boundProvider(
+        http,
+        auth.bind(),
+      ).invoke(_request()).toList();
+      _terminal(events, ModelProviderSettlement.failed);
+      _safeTerminal(events.single.terminal!, [..._private(session), _remote]);
+      expect(oauth.refreshes, 1);
+      expect(http.urls.length, 0);
+    });
 
     for (final close in [false, true]) {
       test(
-        '${close ? 'close' : 'cancel'} while authorization waits cannot start late HTTP',
+        '${close ? 'close' : 'cancel'} waiting provider fences only its invocation, not shared renewal',
         () async {
-          final gate = Completer<SiwcSession?>();
-          final http = SiwcProviderHttp([_success()]);
-          final provider = _provider(http, gate.future);
+          final gate = Completer<Map<String, dynamic>>();
+          final oauth = SiwcProviderAuthHttp(() => gate.future);
+          final auth = SiwcAuth(
+            session,
+            now: () => session.expiresAt!,
+            http: oauth,
+          );
+          addTearDown(auth.retire);
+          final http = SiwcProviderHttp([]);
+          final provider = _boundProvider(http, auth.bind());
           final events = <ModelProviderEvent>[];
           final done = Completer<void>();
           final sub = provider
               .invoke(_request())
               .listen(events.add, onDone: done.complete);
-          await _turn();
-          expect(http.urls.length, 0);
+          await oauth.refreshing.future;
+          final peerHttp = SiwcProviderHttp([_success(), _success()]);
+          final peer = _boundProvider(peerHttp, auth.bind());
+          final surviving = peer.invoke(_request()).toList();
+          await _turn(); // Both consumers are now waiting on the same refresh.
           if (close) {
             provider.close();
             await done.future;
           } else {
             await sub.cancel();
           }
-          gate.complete(session);
-          await _turn();
+          gate.complete(_replacement());
+          _terminal(await surviving, ModelProviderSettlement.completed);
+          _terminal(
+            await peer.invoke(_request()).toList(),
+            ModelProviderSettlement.completed,
+          );
           expect(events.length, 0);
           expect(http.urls.length, 0);
           expect(http.closes, 0);
+          expect(oauth.refreshes, 1);
+          expect(oauth.revocations, 0);
+          _expectPosts(peerHttp, 2);
+          expect(
+            peerHttp.requests.every(
+              (r) =>
+                  r.headers.value('authorization') == 'Bearer $_renewedAccess',
+            ),
+            isTrue,
+          );
         },
       );
     }
 
-    for (final cancel in [false, true]) {
+    for (final fence in [
+      'cancel',
+      'close',
+      'expiry',
+      'sign-out',
+      'rotation',
+      'reauthorize',
+    ]) {
       test(
-        '${cancel ? 'cancel' : 'expiry'} during acquisition prevents late bearer submission',
+        '$fence during acquisition prevents late bearer submission',
         () async {
           final gate = Completer<void>();
           var now = _now;
+          final oauth = SiwcProviderAuthHttp(_replacement);
+          final auth = SiwcAuth(session, now: () => now, http: oauth);
+          addTearDown(auth.retire);
           final http = SiwcProviderHttp([_success()], acquisition: gate.future);
-          final provider = _provider(http, session, now: () => now);
+          final provider = _boundProvider(http, auth.bind());
           final events = <ModelProviderEvent>[];
           final done = Completer<void>();
           final sub = provider
               .invoke(_request())
               .listen(events.add, onDone: done.complete);
           await http.acquiring.future;
-          if (cancel) {
-            await sub.cancel();
-          } else {
-            now = session.expiresAt!;
+          switch (fence) {
+            case 'cancel':
+              await sub.cancel();
+            case 'close':
+              provider.close();
+              await done.future;
+            case 'expiry':
+              now = session.expiresAt!;
+            case 'sign-out':
+              await auth.signOut();
+            case 'rotation':
+              // The previous bearer is still unexpired but no longer current.
+              now = session.expiresAt!.subtract(const Duration(seconds: 1));
+              await auth.bind().acquire();
+            case 'reauthorize':
+              await auth.reauthorize(
+                (_, _) => tokens.session(
+                  now: now,
+                  accessToken: _renewedAccess,
+                  refreshToken: _renewedRefresh,
+                ),
+              );
           }
           gate.complete();
           await http.requests.single.aborted.future;
@@ -202,11 +273,20 @@ void main() {
           );
           expect(http.requests.single.body.isEmpty, isTrue);
           expect(http.requests.single.submitted, isFalse);
-          if (cancel) {
+          if (fence == 'cancel' || fence == 'close') {
             expect(events.length, 0);
           } else {
             await done.future;
             _failed(events, ModelProviderFailureKind.authentication);
+          }
+          expect(oauth.refreshes, fence == 'rotation' ? 1 : 0);
+          if (fence == 'reauthorize') {
+            // Even a subsequent invocation must not move to the new lifecycle.
+            _failed(
+              await provider.invoke(_request()).toList(),
+              ModelProviderFailureKind.authentication,
+            );
+            _expectPosts(http, 1);
           }
         },
       );
@@ -375,21 +455,43 @@ void main() {
   _serviceFailureTests(() => session);
   _reliabilityTests(() => session);
   _reflectionTests(() => session);
+  _rotationTests(() => session);
 }
 
 OpenAiModelProvider _provider(
   SiwcProviderHttp http,
-  FutureOr<SiwcSession?> session, {
+  SiwcSession session, {
   DateTime Function()? now,
   Duration open = const Duration(seconds: 5),
   Duration idle = const Duration(seconds: 5),
   Duration retry = Duration.zero,
   Duration cleanup = const Duration(seconds: 5),
 }) {
+  final oauth = SiwcProviderAuthHttp();
+  final auth = SiwcAuth(session, now: now ?? () => _now, http: oauth);
+  addTearDown(auth.retire);
+  addTearDown(() => expect(oauth.refreshes, 0));
+  return _boundProvider(
+    http,
+    auth.bind(),
+    open: open,
+    idle: idle,
+    retry: retry,
+    cleanup: cleanup,
+  );
+}
+
+OpenAiModelProvider _boundProvider(
+  SiwcProviderHttp http,
+  SiwcAuthBinding binding, {
+  Duration open = const Duration(seconds: 5),
+  Duration idle = const Duration(seconds: 5),
+  Duration retry = Duration.zero,
+  Duration cleanup = const Duration(seconds: 5),
+}) {
   final provider = OpenAiModelProvider.siwc(
-    session: session,
+    authorization: binding,
     httpClient: http,
-    now: now ?? () => _now,
     responseOpenTimeout: open,
     inactivityTimeout: idle,
     transportRetryDelay: retry,
@@ -503,6 +605,12 @@ List<String> _private(SiwcSession session) => [
 ];
 
 Future<void> _turn() => Future<void>(() {});
+
+void _expectPosts(SiwcProviderHttp http, int count) {
+  expect(http.urls.length, count);
+  // On failure print neither an unexpected URL nor any bearer in its query.
+  expect(http.urls.every((uri) => uri == _endpoint), isTrue);
+}
 
 void _serviceFailureTests(SiwcSession Function() selected) {
   group('SIWC admission and subscription failures', () {
@@ -691,16 +799,18 @@ void _reliabilityTests(SiwcSession Function() selected) {
   group('SIWC shared stream lifecycle', () {
     for (final expire in [false, true]) {
       test(
-        'pre-output reset ${expire ? 'checks expiry before retry' : 'replays one identical request'}',
+        'pre-output reset ${expire ? 'renews before retry' : 'reuses fresh token'} without changing the request',
         () async {
           var now = _now;
           final first = SiwcProviderResponse();
           final http = SiwcProviderHttp([first, _success()]);
           final session = selected();
-          final result = _provider(
+          final oauth = SiwcProviderAuthHttp(_replacement);
+          final auth = SiwcAuth(session, now: () => now, http: oauth);
+          addTearDown(auth.retire);
+          final result = _boundProvider(
             http,
-            session,
-            now: () => now,
+            auth.bind(),
           ).invoke(_request()).toList();
           await first.listening.future;
           first.send({'type': 'response.created'});
@@ -708,27 +818,24 @@ void _reliabilityTests(SiwcSession Function() selected) {
           first.bytes.addError(const SocketException(_remote));
           final events = await result;
           await first.disposed.future;
-          if (expire) {
-            _failed(events, ModelProviderFailureKind.authentication);
-            expect(http.urls.length, 1);
-          } else {
-            _terminal(events, ModelProviderSettlement.completed);
-            expect(http.urls.length, 2);
-            expect(http.urls.every((uri) => uri == _endpoint), isTrue);
-            expect(
-              http.requests.first.body.toString() ==
-                  http.requests.last.body.toString(),
-              isTrue,
-            );
-            expect(
-              http.requests.every(
-                (r) =>
-                    r.headers.value('authorization') ==
-                    'Bearer ${session.accessToken}',
-              ),
-              isTrue,
-            );
-          }
+          _terminal(events, ModelProviderSettlement.completed);
+          _expectPosts(http, 2);
+          expect(oauth.refreshes, expire ? 1 : 0);
+          expect(
+            http.requests.first.body.toString() ==
+                http.requests.last.body.toString(),
+            isTrue,
+          );
+          expect(
+            http.requests.first.headers.value('authorization') ==
+                'Bearer ${session.accessToken}',
+            isTrue,
+          );
+          expect(
+            http.requests.last.headers.value('authorization') ==
+                'Bearer ${expire ? _renewedAccess : session.accessToken}',
+            isTrue,
+          );
         },
       );
     }
@@ -1141,6 +1248,151 @@ void _reflectionTests(SiwcSession Function() selected) {
       },
     );
   });
+}
+
+void _rotationTests(SiwcSession Function() selected) {
+  test(
+    'a stale admission 401 does not rotate or invalidate the new bearer',
+    () async {
+      final initial = selected();
+      var now = _now;
+      final oauth = SiwcProviderAuthHttp(_replacement);
+      final auth = SiwcAuth(initial, now: () => now, http: oauth);
+      addTearDown(auth.retire);
+      final rejection = SiwcProviderResponse(
+        statusCode: 401,
+        contentType: 'application/json',
+      );
+      final http = SiwcProviderHttp([rejection, _success(), _success()]);
+      final provider = _boundProvider(http, auth.bind());
+      final rejected = provider.invoke(_request()).toList();
+      await rejection.listening.future;
+      now = initial.expiresAt!.subtract(const Duration(seconds: 1));
+      _terminal(
+        await provider.invoke(_request()).toList(),
+        ModelProviderSettlement.completed,
+      );
+      // No evidence that refreshing would fix this direct-admission rejection.
+      rejection.bytes.add(
+        utf8.encode(
+          jsonEncode({'detail': '${initial.accessToken} $_renewedAccess'}),
+        ),
+      );
+      rejection.end();
+      final events = await rejected;
+      final failure = _failed(events, ModelProviderFailureKind.authentication);
+      _safeTerminal(events.single.terminal!, [
+        ..._private(initial),
+        _renewedAccess,
+        _renewedRefresh,
+      ]);
+      expect(failure.providerDetails['httpAttemptCount'], 1);
+      _terminal(
+        await provider.invoke(_request()).toList(),
+        ModelProviderSettlement.completed,
+      );
+      expect(oauth.refreshes, 1);
+      _expectPosts(http, 3);
+      expect(
+        http.requests.first.headers.value('authorization') ==
+            'Bearer ${initial.accessToken}',
+        isTrue,
+      );
+      expect(
+        http.requests
+            .skip(1)
+            .every(
+              (r) =>
+                  r.headers.value('authorization') == 'Bearer $_renewedAccess',
+            ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'loss of plan permission during renewal blocks inference and fallback',
+    () async {
+      final initial = selected();
+      final oauth = SiwcProviderAuthHttp(
+        () => {..._replacement(), 'scope': 'openid offline_access'},
+      );
+      final auth = SiwcAuth(
+        initial,
+        now: () => initial.expiresAt!,
+        http: oauth,
+      );
+      addTearDown(auth.retire);
+      final http = SiwcProviderHttp([]);
+      final provider = _boundProvider(http, auth.bind());
+      for (var i = 0; i < 2; i++) {
+        _failed(
+          await provider.invoke(_request()).toList(),
+          ModelProviderFailureKind.permission,
+        );
+      }
+      expect(oauth.refreshes, 1);
+      _expectPosts(http, 0);
+    },
+  );
+
+  for (final reflectTerminal in [false, true]) {
+    test(
+      'rotation keeps both attempts\' ${reflectTerminal ? 'terminal' : 'output'} reflection guards',
+      () async {
+        final initial = selected();
+        var now = _now;
+        final oauth = SiwcProviderAuthHttp(_replacement);
+        final auth = SiwcAuth(initial, now: () => now, http: oauth);
+        addTearDown(auth.retire);
+        final old = SiwcProviderResponse();
+        final renewed = SiwcProviderResponse();
+        final http = SiwcProviderHttp([old, renewed]);
+        final provider = _boundProvider(http, auth.bind());
+        final first = provider.invoke(_request()).toList();
+        await old.listening.future;
+        now = initial.expiresAt!;
+        final second = provider.invoke(_request()).toList();
+        await renewed.listening.future;
+        expect(oauth.refreshes, 1);
+        final private = [..._private(initial), _renewedAccess, _renewedRefresh];
+        for (final (response, result, access, refresh) in [
+          (old, first, initial.accessToken!, initial.refreshToken!),
+          (renewed, second, _renewedAccess, _renewedRefresh),
+        ]) {
+          if (reflectTerminal) {
+            response.send(_message('Ordinary.'));
+            response.send({
+              'type': 'response.completed',
+              'response': {
+                'id': refresh,
+                'model': access,
+                'status': 'completed',
+              },
+            });
+            final t = _terminal(
+              await result,
+              ModelProviderSettlement.completed,
+            );
+            _safeTerminal(t, private);
+            expect(t.responseId == null && t.effectiveModel == null, isTrue);
+          } else {
+            response.send(
+              _call(
+                arguments: {
+                  'private': [access, refresh],
+                },
+              ),
+            );
+            final events = await result;
+            _failed(events, ModelProviderFailureKind.malformedResponse);
+            _safeTerminal(events.single.terminal!, private);
+          }
+        }
+        _expectPosts(http, 2);
+      },
+    );
+  }
 }
 
 Map<String, Object?> _call({

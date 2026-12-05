@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:crypto/crypto.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
@@ -46,17 +47,20 @@ final class SiwcToolContinuation {
   final SiwcHttp _http;
   OpenAiModelProvider? _provider;
   SiwcFailure? _stopped;
+  final _stopSignal = Completer<void>();
 
   void cancel() => _stop(SiwcFailure.cancelled);
 
   void _stop(SiwcFailure reason) {
-    _stopped ??= reason;
+    if (_stopped != null) return;
+    _stopped = reason;
+    _stopSignal.complete();
     _http.close();
     _provider?.close();
   }
 
   Future<void> run(
-    SiwcSession session, {
+    SiwcAuthBinding authorization, {
     required void Function(String) onDiagnostic,
     String? model,
     DateTime Function() now = DateTime.now,
@@ -78,6 +82,11 @@ final class SiwcToolContinuation {
     final timer = Timer(deadline, () => _stop(SiwcFailure.deadline));
     try {
       checkActive();
+      final session = await Future.any([
+        authorization.acquire(),
+        _stopSignal.future.then<SiwcSession>((_) => throw _stopped!),
+      ]);
+      checkActive();
       final selected = await selectSiwcProbeModel(
         _http,
         session,
@@ -88,8 +97,7 @@ final class SiwcToolContinuation {
       );
       checkActive();
       final provider = _provider = OpenAiModelProvider.siwc(
-        session: session,
-        now: now,
+        authorization: authorization,
         httpClient: httpClient,
       );
       // OpenAI's reasoning guide demonstrates medium with this exact Sol. A

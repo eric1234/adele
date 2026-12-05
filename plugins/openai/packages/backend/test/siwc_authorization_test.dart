@@ -290,7 +290,12 @@ void main() {
             nonce: uri.queryParameters['nonce']!,
           ),
         );
-        final attempt = _start(browser, http, returning: selected);
+        final attempt = _start(
+          browser,
+          http,
+          returning: selected,
+          includeLoginHint: true,
+        );
         final (exe, args) = await command.future;
         expect(exe == 'xdg-open', isTrue);
         uri = Uri.tryParse(args.single) ?? fail('Malformed browser argument');
@@ -364,12 +369,126 @@ void main() {
           subject: 'other-subject',
         ),
       );
-      final attempt = _start(browser, http, returning: selected);
+      final attempt = _start(
+        browser,
+        http,
+        returningRegistration: selected.registration,
+      );
       uri = await browser.first.future;
       await _send(uri, {'client_id': _issued, 'code': 'code'});
       await _expectFailure(attempt, SiwcFailure.invalidIdentity);
       expect(http.posts.length, 1);
       expect(http.closed, isTrue);
+    },
+  );
+
+  for (final consent in [false, true]) {
+    test(
+      'registration alone signs back in after sign-out (consent: $consent)',
+      () async {
+        late Uri uri;
+        final browser = _PrivateBrowser();
+        final http = _Http(
+          tokens,
+          (form) => tokens.response(
+            now: _now,
+            clientId: form['client_id']!,
+            nonce: uri.queryParameters['nonce']!,
+            scope: 'openid profile email',
+            accessToken: null,
+            refreshToken: null,
+          ),
+        );
+        final attempt = _start(
+          browser,
+          http,
+          returningRegistration: selected.registration,
+          requestPlanConsent: consent,
+          includeLoginHint: true,
+        );
+        uri = await browser.first.future;
+        _expectFields(
+          uri.queryParameters,
+          {
+            'client_id': _issued,
+            'ext_agent_host_id': _host,
+            'login_hint': selected.registration.email!,
+            if (consent) 'prompt': 'consent',
+            'response_type': 'code',
+            'redirect_uri': _redirect(uri).toString(),
+            'scope':
+                'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct',
+            'resource': siwcResource,
+            'code_challenge_method': 'S256',
+          },
+          variable: {'nonce', 'state', 'code_challenge'},
+        );
+        await _send(uri, {
+          'code': 'returning-code',
+          'scope': 'chatgpt.tokens.use.direct',
+        });
+        final result = await _verified(attempt);
+        expect(http.posts.single.$2['client_id'] == _issued, isTrue);
+        expect(
+          result.registration.subject == selected.registration.subject,
+          isTrue,
+        );
+        // An explicit re-consent request is not proof of a grant.
+        expect(result.planAuthorized, isFalse);
+      },
+    );
+  }
+
+  test(
+    're-consent requires an existing registration before browser launch',
+    () async {
+      final browser = _Browser(), http = _Http(tokens);
+      await _expectFailure(
+        _start(browser, http, requestPlanConsent: true),
+        SiwcFailure.invalidClient,
+      );
+      expect(browser.count, 0);
+      expect(http.posts, isEmpty);
+    },
+  );
+
+  test(
+    'a retained session cannot supply hints for a different registration',
+    () async {
+      for (final (host, client, subject, reason) in [
+        (
+          'urn:uuid:f8c46758-4774-4e39-a4e2-9085b95dd721',
+          _issued,
+          selected.registration.subject,
+          SiwcFailure.hostIdentity,
+        ),
+        (
+          _host,
+          'other-issued-client',
+          selected.registration.subject,
+          SiwcFailure.invalidIdentity,
+        ),
+        (_host, _issued, 'other-subject', SiwcFailure.invalidIdentity),
+      ]) {
+        final other = await tokens.session(
+          now: _now,
+          hostId: host,
+          clientId: client,
+          subject: subject,
+        );
+        final browser = _PrivateBrowser(), http = _Http(tokens);
+        final attempt = _start(
+          browser,
+          http,
+          returningRegistration: selected.registration,
+          returning: other,
+          requestPlanConsent: true,
+          includeLoginHint: true,
+        );
+        await _expectFailure(attempt, reason);
+        expect(browser.count, 0);
+        expect(http.posts, isEmpty);
+      }
     },
   );
 
@@ -654,6 +773,8 @@ SiwcAttempt _start(
   _Http http, {
   String hostId = _host,
   SiwcSession? returning,
+  SiwcRegistration? returningRegistration,
+  bool requestPlanConsent = false,
   bool includeLoginHint = false,
   Future<HttpServer> Function()? bind,
   Duration deadline = const Duration(minutes: 1),
@@ -662,6 +783,8 @@ SiwcAttempt _start(
     browser: browser,
     hostId: hostId,
     returning: returning,
+    returningRegistration: returningRegistration,
+    requestPlanConsent: requestPlanConsent,
     includeLoginHint: includeLoginHint,
     createHttp: () => http,
     now: () => _now,

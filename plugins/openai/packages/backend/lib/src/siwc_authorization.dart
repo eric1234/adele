@@ -10,7 +10,6 @@ import 'siwc_host_id.dart';
 import 'siwc_http.dart';
 import 'siwc_session.dart';
 
-const _dynamicClientId = 'dynamic_agent_client';
 const _scopes =
     'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
 const _callbackPath = '/auth/callback';
@@ -21,10 +20,15 @@ final _authorize = Uri.parse('$siwcIssuer/api/accounts/authorize');
 abstract interface class SiwcPrivateBrowserLauncher
     implements OpenAiBrowserLauncher {}
 
+/// [returningRegistration] selects a verified registration even after sign-out,
+/// without requiring any retained token. [requestPlanConsent] is only for an
+/// explicit user choice to enable plan use, never for routine sign-in.
 SiwcAttempt startSiwcAuthorization({
   required OpenAiBrowserLauncher browser,
   required String hostId,
   SiwcSession? returning,
+  SiwcRegistration? returningRegistration,
+  bool requestPlanConsent = false,
   bool includeLoginHint = false,
   Duration deadline = const Duration(minutes: 5),
   SiwcHttp Function()? createHttp,
@@ -37,6 +41,8 @@ SiwcAttempt startSiwcAuthorization({
       browser,
       hostId,
       returning,
+      returningRegistration,
+      requestPlanConsent,
       includeLoginHint,
       bindLoopback ?? () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
       now ?? DateTime.now,
@@ -85,15 +91,32 @@ final class SiwcAttempt {
     OpenAiBrowserLauncher browser,
     String hostId,
     SiwcSession? returning,
+    SiwcRegistration? returningRegistration,
+    bool requestPlanConsent,
     bool includeLoginHint,
     Future<HttpServer> Function() bind,
     DateTime Function() now,
   ) async {
     try {
-      final expected = returning?.registration;
+      final hintSource = returning?.registration;
+      final expected = returningRegistration ?? hintSource;
       if (!validSiwcHostId(hostId) ||
-          (expected != null && expected.hostId != hostId)) {
+          (expected != null && expected.hostId != hostId) ||
+          (hintSource != null && hintSource.hostId != hostId)) {
         throw SiwcFailure.hostIdentity;
+      }
+      if (expected == null) {
+        if (requestPlanConsent) throw SiwcFailure.invalidClient;
+      } else {
+        if (!validSiwcIssuedClient(expected.clientId)) {
+          throw SiwcFailure.invalidClient;
+        }
+        if (hintSource != null &&
+            (hintSource.clientId != expected.clientId ||
+                hintSource.issuer != expected.issuer ||
+                hintSource.subject != expected.subject)) {
+          throw SiwcFailure.invalidIdentity;
+        }
       }
       var clientId = expected?.clientId;
       Digest? rejectedCode;
@@ -125,13 +148,18 @@ final class SiwcAttempt {
           );
           final authorization = _authorize.replace(
             queryParameters: {
-              'client_id': clientId ?? _dynamicClientId,
+              'client_id': clientId ?? siwcDynamicClientId,
               if (clientId == null) 'agent_name_hint': 'ADELE',
               'ext_agent_host_id': hostId,
               if (returning != null && browser is SiwcPrivateBrowserLauncher)
                 'id_token_hint': returning.idToken,
-              if (includeLoginHint && expected?.email != null)
+              if (browser is SiwcPrivateBrowserLauncher &&
+                  includeLoginHint &&
+                  expected?.email != null)
                 'login_hint': expected!.email!,
+              // SIWC supports prompt=consent before integration-specific
+              // force_reconsent rollout; no deployment confirmation is assumed.
+              if (requestPlanConsent) 'prompt': 'consent',
               'response_type': 'code',
               'redirect_uri': redirect.toString(),
               'scope': _scopes,
@@ -328,8 +356,7 @@ _Grant _parseGrant(Map<String, List<String>> query, String? pendingClientId) {
       code.length > 4096 ||
       code.codeUnits.any((c) => c < 0x21 || c > 0x7e) ||
       clientId == null ||
-      !RegExp(r'^[A-Za-z0-9._~-]{1,256}$').hasMatch(clientId) ||
-      clientId == _dynamicClientId ||
+      !validSiwcIssuedClient(clientId) ||
       (pendingClientId != null && clientId != pendingClientId)) {
     throw SiwcFailure.invalidCallback;
   }

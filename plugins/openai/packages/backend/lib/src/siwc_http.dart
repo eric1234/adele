@@ -22,10 +22,26 @@ enum SiwcFailure implements Exception {
   incomplete,
   hostIdentity,
   providerFailure,
+  invalidRefreshToken,
+  tokenExpired,
+  refreshTokenExpired,
+  refreshTokenInvalidated,
+  refreshTokenReused,
+  invalidClient,
+  refreshTooEarly,
+  network,
+  rotationUncertain,
+  sessionChanged,
+  busy,
 }
 
 const siwcIssuer = 'https://auth.openai.com';
 const siwcResource = 'https://api.openai.com/v1';
+const siwcDynamicClientId = 'dynamic_agent_client';
+final _issuedClient = RegExp(r'^[A-Za-z0-9._~-]{1,256}$');
+bool validSiwcIssuedClient(String value) =>
+    value != siwcDynamicClientId && _issuedClient.hasMatch(value);
+
 final _discovery = Uri.parse('$siwcIssuer/.well-known/openid-configuration');
 final siwcTokenEndpoint = Uri.parse('$siwcIssuer/api/accounts/oauth/token');
 final _models = Uri.parse('$siwcResource/models');
@@ -117,6 +133,35 @@ class SiwcHttp {
     return _request('POST', uri, form: fields, consume: _jsonObject);
   }
 
+  /// A rotating refresh token is submitted exactly once. Do not send scope:
+  /// this grant renews the selected registration's existing permission.
+  Future<Map<String, dynamic>> refresh(
+    String refreshToken,
+    String clientId,
+  ) async {
+    if (!validSiwcIssuedClient(clientId)) throw SiwcFailure.invalidClient;
+    if (refreshToken.isEmpty ||
+        refreshToken.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e)) {
+      throw SiwcFailure.invalidRefreshToken;
+    }
+    return _request(
+      'POST',
+      siwcTokenEndpoint,
+      refreshGrant: true,
+      form: {
+        'grant_type': 'refresh_token',
+        'client_id': clientId,
+        'refresh_token': refreshToken,
+        'resource': siwcResource,
+      },
+      consume: (bytes) async {
+        final response = await _jsonObject(bytes);
+        if (response.containsKey('error')) throw SiwcFailure.malformedResponse;
+        return response;
+      },
+    );
+  }
+
   Future<void> revoke(String refreshToken, String clientId) async {
     final uri = await metadataEndpoint('revocation_endpoint');
     await _request(
@@ -158,6 +203,7 @@ class SiwcHttp {
     String? bearer,
     Map<String, String>? form,
     Map<String, Object?>? json,
+    bool refreshGrant = false,
     int limit = 128 * 1024,
     required Future<T> Function(Stream<List<int>>) consume,
   }) async {
@@ -224,6 +270,7 @@ class SiwcHttp {
       }
       if (res.statusCode != 200) {
         report('http', json == null ? 'http_error' : 'error_before_stream');
+        if (refreshGrant) throw await _refreshFailure(res);
         // Only an explicit token-endpoint invalid_grant permits fresh browser
         // authorization against a still-tentative client. Never resend a code.
         if (uri == siwcTokenEndpoint && res.statusCode == 400) {
@@ -292,13 +339,53 @@ class SiwcHttp {
       throw SiwcFailure.malformedResponse;
     } catch (_) {
       if (inTransport) report('http', 'transport');
-      throw SiwcFailure.temporary;
+      throw refreshGrant ? SiwcFailure.network : SiwcFailure.temporary;
     } finally {
       retired = true;
       client.close(force: true);
       _operations.remove(stop);
     }
   }
+}
+
+Future<SiwcFailure> _refreshFailure(HttpClientResponse res) async {
+  final status = res.statusCode;
+  if (status == 429) return SiwcFailure.rateLimited;
+  final serviceError = status == 500 || status == 503;
+  if (status != 400 && status != 401 && !serviceError) {
+    // A gateway error, redirect, or unexpected success status does not prove
+    // that the upstream issuer rejected the rotating token before consuming it.
+    return SiwcFailure.rotationUncertain;
+  }
+  final Map<String, dynamic> body;
+  try {
+    body = await _jsonObject(_bounded(res, 16 * 1024));
+  } on _InvalidJson {
+    if (serviceError) return SiwcFailure.rotationUncertain;
+    rethrow;
+  }
+  if (body.containsKey('access_token') || body.containsKey('refresh_token')) {
+    return SiwcFailure.malformedResponse;
+  }
+  final error = body['error'];
+  // RFC 6749 uses an error string. A structured error can supply an exact
+  // code instead. Never infer revocation or expiry from descriptions or prose.
+  final code = error is Map<String, dynamic> ? error['code'] : error;
+  if (code == 'server_error' || code == 'temporarily_unavailable') {
+    return SiwcFailure.temporary;
+  }
+  if (serviceError) return SiwcFailure.rotationUncertain;
+  return switch (code) {
+    'invalid_grant' => SiwcFailure.invalidGrant,
+    'invalid_refresh_token' => SiwcFailure.invalidRefreshToken,
+    'token_expired' => SiwcFailure.tokenExpired,
+    'refresh_token_expired' => SiwcFailure.refreshTokenExpired,
+    'refresh_token_invalidated' => SiwcFailure.refreshTokenInvalidated,
+    'refresh_token_reused' => SiwcFailure.refreshTokenReused,
+    'invalid_client' => SiwcFailure.invalidClient,
+    'refresh_too_early' => SiwcFailure.refreshTooEarly,
+    _ => SiwcFailure.rotationUncertain,
+  };
 }
 
 String siwcContentTypeClass(HttpHeaders headers) {

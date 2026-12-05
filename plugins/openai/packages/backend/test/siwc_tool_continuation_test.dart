@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
-import '../bin/openai_siwc_development.dart' show siwcDevelopmentOptions;
+import '../bin/openai_siwc_development.dart'
+    show SiwcDevelopmentMode, siwcDevelopmentOptions;
 import '../bin/src/siwc_tool_continuation.dart';
 import 'support/siwc_tokens.dart';
 
@@ -21,18 +23,15 @@ void main() {
     'tool test requires explicit selection, separate from text and returning',
     () {
       expect(siwcDevelopmentOptions(['live']), (
-        returning: false,
-        tools: false,
+        mode: SiwcDevelopmentMode.probe,
         model: null,
       ));
       expect(siwcDevelopmentOptions(['live', '--returning']), (
-        returning: true,
-        tools: false,
+        mode: SiwcDevelopmentMode.returning,
         model: null,
       ));
       expect(siwcDevelopmentOptions(['live', '--tool-continuation']), (
-        returning: false,
-        tools: true,
+        mode: SiwcDevelopmentMode.tools,
         model: null,
       ));
       expect(
@@ -42,13 +41,24 @@ void main() {
           '--model',
           _sol,
         ]),
-        (returning: false, tools: true, model: _sol),
+        (mode: SiwcDevelopmentMode.tools, model: _sol),
       );
+      expect(siwcDevelopmentOptions(['live', '--renewal']), (
+        mode: SiwcDevelopmentMode.renewal,
+        model: null,
+      ));
+      expect(siwcDevelopmentOptions(['live', '--renewal', '--model', _sol]), (
+        mode: SiwcDevelopmentMode.renewal,
+        model: _sol,
+      ));
       for (final invalid in [
         ['live', '--model', _sol],
         ['live', '--tool-continuation', '--model'],
         ['live', '--returning', '--tool-continuation'],
         ['live', '--tool-continuation', '--model', '--returning'],
+        ['live', '--renewal', '--returning'],
+        ['live', '--tool-continuation', '--renewal'],
+        ['live', '--renewal', '--model', '--tool-continuation'],
       ]) {
         expect(siwcDevelopmentOptions(invalid), isNull);
       }
@@ -111,7 +121,7 @@ void main() {
       String? model,
       Duration deadline = const Duration(seconds: 10),
     }) => validation.run(
-      session,
+      SiwcAuth(session, now: () => now).bind(),
       model: model,
       onDiagnostic: log.add,
       now: () => now,

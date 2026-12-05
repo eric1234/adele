@@ -264,6 +264,7 @@ void main() {
         'sub': [null, 4, '', '   ', 's\r'],
         'exp': [null, '9999999999', seconds, seconds - 1],
         'iat': [null, seconds + 1, 3.5],
+        'auth_time': [null, -1, seconds + 1, '1'],
         'nbf': [null, seconds + 1, '2'],
         'at_hash': [null, '', 'wrong'],
         'sid': [null, '', '   '],
@@ -468,4 +469,313 @@ void main() {
       ]);
     },
   );
+
+  group('refresh', () {
+    // Both the original access and ID token have expired at refresh time.
+    final received = now.add(const Duration(hours: 2));
+    final issued = received.millisecondsSinceEpoch ~/ 1000;
+    const rotated = <String, dynamic>{
+      'access_token': 'next-access',
+      'refresh_token': 'next-refresh',
+      'token_type': 'bearer',
+      'expires_in': 900,
+    };
+    final authTime = seconds - 12;
+    late SiwcSession previous;
+    late Map<String, dynamic> renewedClaims;
+    setUp(() async {
+      previous = await verify(
+        body: {
+          ...response,
+          'earliest_refresh_at': 'initial-only',
+          'id_token': tokens.sign({
+            ...claims,
+            'auth_time': authTime,
+            'azp': client,
+          }),
+        },
+      );
+      renewedClaims = {
+        ...claims,
+        'iat': issued,
+        'exp': issued + 300,
+        'azp': client,
+        'email': 'changed@example.invalid',
+      }..remove('nonce');
+      http.requests.clear();
+    });
+    Future<SiwcSession> renew(
+      Map<String, dynamic> body, {
+      SiwcSession? from,
+      DateTime Function()? clock,
+    }) => verifySiwcRefresh(
+      http: http,
+      response: body,
+      previous: from ?? previous,
+      acquiredAt: received,
+      now: clock ?? () => received,
+    );
+
+    test(
+      'absent ID and scope rotate the pair without looking up keys',
+      () async {
+        final fresh = await renew({
+          ...rotated,
+          'earliest_refresh_at': 'undocumented-unit',
+        });
+        expect(fresh.registration, same(previous.registration));
+        expect(fresh.idToken == previous.idToken, isTrue);
+        expect(fresh.scopes, previous.scopes);
+        expect(() => fresh.scopes.clear(), throwsUnsupportedError);
+        expect(fresh.refreshToken == rotated['refresh_token'], isTrue);
+        expect(
+          fresh.requirePlanAccessToken(received) == rotated['access_token'],
+          isTrue,
+        );
+        expect(fresh.acquiredAt, received);
+        expect(fresh.expiresIn, 900);
+        expect(fresh.expiresAt, received.add(const Duration(minutes: 15)));
+        expect(fresh.earliestRefreshAt, 'undocumented-unit');
+        expect(http.requests, isEmpty);
+      },
+    );
+
+    test(
+      'explicit scope narrows; neither a later omission nor ID claims restore it',
+      () async {
+        final narrowed = await renew({
+          ...rotated,
+          'scope': 'openid email',
+          'id_token': tokens.sign({
+            ...renewedClaims,
+            'scope': 'chatgpt.tokens.use.direct',
+          }),
+        });
+        expect(narrowed.scopes, {'openid', 'email'});
+        expect(
+          narrowed.containsPrivateValue('changed@example.invalid'),
+          isTrue,
+        );
+        expect(narrowed.earliestRefreshAt, isNull);
+        expect(
+          () => narrowed.requirePlanAccessToken(received),
+          throwsA(same(SiwcFailure.permission)),
+        );
+        final next = {
+          ...rotated,
+          'access_token': 'third-access',
+          'refresh_token': 'third-refresh',
+        };
+        expect((await renew(next, from: narrowed)).planAuthorized, isFalse);
+        await expectLater(
+          renew({
+            ...next,
+            'scope': 'openid chatgpt.tokens.use.direct',
+          }, from: narrowed),
+          badResponse,
+        );
+      },
+    );
+
+    test(
+      'partial, unrotated or malformed replies fail before key lookup',
+      () async {
+        for (final field in rotated.keys) {
+          await expectLater(
+            renew({...rotated}..remove(field)),
+            badResponse,
+            reason: field,
+          );
+        }
+        final invalid = <String, List<Object?>>{
+          'access_token': [
+            null,
+            '',
+            'x\r\n',
+            previous.accessToken,
+            previous.refreshToken,
+            rotated['refresh_token'],
+          ],
+          'refresh_token': [
+            null,
+            '',
+            ' ',
+            'x\n',
+            1,
+            previous.refreshToken,
+            previous.accessToken,
+          ],
+          'token_type': [null, 'Basic', ' Bearer'],
+          'expires_in': [null, 0, -1, 0x80000000, '1', 1.5],
+          'scope': [
+            null,
+            '',
+            'openid  email',
+            'open\tid',
+            'openid extra',
+            ['openid'],
+          ],
+          'id_token': [null, '', ' ', 1],
+          'earliest_refresh_at': [-1, {}, 'x' * 129, 'x\ny'],
+          'error': ['invalid_grant'],
+        };
+        for (final entry in invalid.entries) {
+          for (final value in entry.value) {
+            await expectLater(
+              renew({...rotated, entry.key: value}),
+              badResponse,
+              reason: entry.key,
+            );
+          }
+        }
+        expect(http.requests, isEmpty);
+        expect(previous.refreshToken == response['refresh_token'], isTrue);
+        expect(previous.accessToken == response['access_token'], isTrue);
+      },
+    );
+
+    test(
+      'ID supplied: verify rotated keys, optional nonce and new access hash',
+      () async {
+        http.jwks = other.jwks;
+        final hash = sha256
+            .convert(ascii.encode(rotated['access_token'] as String))
+            .bytes;
+        for (final extra in [
+          <String, dynamic>{},
+          {'nonce': nonce},
+        ]) {
+          final id = other.sign({
+            ...renewedClaims,
+            ...extra,
+            'auth_time': authTime,
+            'at_hash': base64Url
+                .encode(hash.sublist(0, 16))
+                .replaceAll('=', ''),
+          });
+          final fresh = await renew({...rotated, 'id_token': id});
+          expect(fresh.idToken == id, isTrue);
+          expect(fresh.registration, same(previous.registration));
+          expect(fresh.registration.email, claims['email']);
+        }
+        await expectLater(
+          renew({...rotated, 'id_token': tokens.sign(renewedClaims)}),
+          badIdentity,
+        );
+        expect(http.requests, [
+          for (var i = 0; i < 3; i++) ...[
+            SiwcTestJwksHttp.discovery,
+            SiwcTestJwksHttp.keys,
+          ],
+        ]);
+      },
+    );
+
+    test(
+      'a bad returned ID cannot fall back to the retained identity',
+      () async {
+        for (final override in <Map<String, dynamic>>[
+          {'iss': '$siwcIssuer/'},
+          {'sub': 'not-the-original'},
+          {'aud': 'another-client'},
+          {
+            'aud': [client, 'untrusted'],
+          },
+          {'nonce': 'not-original'},
+          {'nonce': null},
+          {'auth_time': authTime + 1},
+          {'auth_time': null},
+          {'auth_time': issued},
+          {'azp': 'not-the-client'},
+          {'exp': issued},
+          {'iat': issued + 1},
+          {'iat': seconds - 1},
+          {'nbf': issued + 1},
+          {'at_hash': 'does-not-match'},
+        ]) {
+          await expectLater(
+            renew({
+              ...rotated,
+              'id_token': tokens.sign({...renewedClaims, ...override}),
+            }),
+            badIdentity,
+            reason: override.keys.single,
+          );
+        }
+        for (final id in [
+          previous.idToken,
+          'malformed',
+          tokens.sign({...renewedClaims}..remove('azp')),
+          tokens.sign(
+            renewedClaims,
+            header: {'alg': 'none', 'kid': tokens.kid},
+          ),
+        ]) {
+          await expectLater(renew({...rotated, 'id_token': id}), badIdentity);
+        }
+        final noAzp = await verify();
+        await expectLater(
+          renew({
+            ...rotated,
+            'id_token': tokens.sign(renewedClaims),
+          }, from: noAzp),
+          badIdentity,
+        );
+      },
+    );
+
+    test(
+      'intervening ID without nonce/auth_time cannot erase original context',
+      () async {
+        final first = await renew({
+          ...rotated,
+          'id_token': tokens.sign(renewedClaims),
+        });
+        final next = {
+          ...rotated,
+          'access_token': 'third-access',
+          'refresh_token': 'third-refresh',
+        };
+        for (final extra in [
+          {'nonce': 'wrong'},
+          {'auth_time': authTime - 1},
+          {'iat': issued - 1},
+        ]) {
+          await expectLater(
+            renew({
+              ...next,
+              'id_token': tokens.sign({...renewedClaims, ...extra}),
+            }, from: first),
+            badIdentity,
+          );
+        }
+        final id = tokens.sign({
+          ...renewedClaims,
+          'nonce': nonce,
+          'auth_time': authTime,
+        });
+        final second = await renew({...next, 'id_token': id}, from: first);
+        expect(second.registration, same(previous.registration));
+        expect(second.idToken == id, isTrue);
+      },
+    );
+
+    test(
+      'rechecks access lifetime at publication even after verifying the ID',
+      () async {
+        await expectLater(
+          renew({
+            ...rotated,
+            'expires_in': 1,
+            'id_token': tokens.sign(renewedClaims),
+          }, clock: () => received.add(const Duration(seconds: 1))),
+          throwsA(same(SiwcFailure.credentialRejected)),
+        );
+        expect(http.requests, [
+          SiwcTestJwksHttp.discovery,
+          SiwcTestJwksHttp.keys,
+        ]);
+      },
+    );
+  });
 }
