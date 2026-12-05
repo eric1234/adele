@@ -245,7 +245,7 @@ void main() {
       addTearDown(() => dir.delete(recursive: true));
       final result = await Process.run(
         Platform.resolvedExecutable,
-        ['bin/openai_siwc_development.dart', 'live', '--renewal'],
+        ['bin/openai_siwc_development.dart', 'live', '--catalog'],
         environment: {
           'CI': 'true',
           'XDG_STATE_HOME': dir.path,
