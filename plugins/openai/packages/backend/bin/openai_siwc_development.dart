@@ -4,31 +4,38 @@ import 'dart:io';
 
 import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart'
     show DesktopOpenAiBrowserLauncher;
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_authorization.dart';
 import 'package:openai_model_provider_backend/src/siwc_host_id.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 
+import 'src/siwc_renewal.dart';
 import 'src/siwc_tool_continuation.dart';
 
 const _manage =
     'Manage usage: https://chatgpt.com/settings/usage. '
     'To disconnect ADELE, review your connections in ChatGPT Settings.';
 
-({bool returning, bool tools, String? model})? siwcDevelopmentOptions(
+enum SiwcDevelopmentMode { probe, returning, tools, renewal }
+
+({SiwcDevelopmentMode mode, String? model})? siwcDevelopmentOptions(
   List<String> args,
 ) => switch (args) {
-  ['live'] => (returning: false, tools: false, model: null),
-  ['live', '--returning'] => (returning: true, tools: false, model: null),
+  ['live'] => (mode: SiwcDevelopmentMode.probe, model: null),
+  ['live', '--returning'] => (mode: SiwcDevelopmentMode.returning, model: null),
   ['live', '--tool-continuation'] => (
-    returning: false,
-    tools: true,
+    mode: SiwcDevelopmentMode.tools,
     model: null,
   ),
+  ['live', '--renewal'] => (mode: SiwcDevelopmentMode.renewal, model: null),
   ['live', '--tool-continuation', '--model', final model]
       when model.isNotEmpty && !model.startsWith('-') =>
-    (returning: false, tools: true, model: model),
+    (mode: SiwcDevelopmentMode.tools, model: model),
+  ['live', '--renewal', '--model', final model]
+      when model.isNotEmpty && !model.startsWith('-') =>
+    (mode: SiwcDevelopmentMode.renewal, model: model),
   _ => null,
 };
 
@@ -37,7 +44,8 @@ Future<void> main(List<String> args) async {
   if (options == null) {
     stderr.writeln(
       'Usage: dart run bin/openai_siwc_development.dart live '
-      '[--returning | --tool-continuation [--model <visible-slug>]]',
+      '[--returning | --tool-continuation [--model <visible-slug>] | '
+      '--renewal [--model <visible-slug>]]',
     );
     exitCode = 64;
     return;
@@ -59,12 +67,15 @@ Future<void> main(List<String> args) async {
   final probeHttp = SiwcHttp(onProbeDiagnostic: stdout.writeln);
   SiwcAttempt? attempt;
   SiwcToolContinuation? tools;
-  final sessions = <SiwcSession>[];
+  SiwcRenewal? renewal;
+  SiwcAuth? auth;
+  String? proofHost;
   final signals = <StreamSubscription<ProcessSignal>>[];
   void stop(ProcessSignal _) {
     if (!interrupted.isCompleted) interrupted.complete();
     attempt?.cancel();
     tools?.cancel();
+    renewal?.cancel();
     probeHttp.close();
   }
 
@@ -97,41 +108,74 @@ Future<void> main(List<String> args) async {
     if (!await confirm('Continue with ChatGPT')) return;
 
     final hostId = loadSiwcHostId(siwcDevelopmentDirectory());
-    Future<void> authorize(SiwcSession? previous) async {
+    Future<SiwcSession> authorize([
+      SiwcRegistration? registration,
+      SiwcSession? previous,
+    ]) async {
       if (interrupted.isCompleted) throw SiwcFailure.cancelled;
       attempt = startSiwcAuthorization(
         browser: const DesktopOpenAiBrowserLauncher(),
         hostId: hostId,
         returning: previous,
+        returningRegistration: registration,
       );
       try {
         final verified = await attempt!.result;
-        // Retain earlier renewable sessions for cleanup too.
-        sessions.add(verified);
         stdout.writeln(
           'Identity verified. ChatGPT plan authorization: ${verified.planAuthorized ? 'granted' : 'not granted'}.',
         );
+        return verified;
       } finally {
         attempt = null;
       }
     }
 
-    await authorize(null);
-    if (options.returning &&
+    var session = await authorize();
+    final owner = auth = SiwcAuth(session);
+    if (options.mode == SiwcDevelopmentMode.returning &&
         await confirm('Sign in again with this registration')) {
-      await authorize(sessions.last);
+      session = await owner.reauthorize(authorize);
     }
-    if (!sessions.last.planAuthorized) {
+    if (!session.planAuthorized) {
+      if (options.mode == SiwcDevelopmentMode.renewal) exitCode = 1;
       stdout.writeln(
         'No plan-funded probe is available. No model discovery or inference was sent.',
       );
       return;
     }
-    if (options.tools) {
+    if (options.mode == SiwcDevelopmentMode.renewal) {
+      if (session.refreshToken == null) {
+        exitCode = 1;
+        stdout.writeln(
+          'No renewable credential was issued. No model discovery or inference was sent.',
+        );
+        return;
+      }
+      stdout.writeln(
+        'The renewal proof waits up to 65 minutes for the verified token to approach expiry. '
+        'It will rotate the renewable credential, discover visible models, and send '
+        'one fixed text prompt using your ChatGPT plan or applicable credits. '
+        'One transport interruption before output may be retried. '
+        'No project data is sent. Ctrl-C stops the proof and starts cleanup. $_manage',
+      );
+      if (!await confirm('Run renewal proof')) return;
+      if (interrupted.isCompleted) throw SiwcFailure.cancelled;
+      renewal = SiwcRenewal(probeHttp);
+      proofHost = hostId;
+      await renewal.run(
+        owner,
+        session,
+        model: options.model,
+        onDiagnostic: stdout.writeln,
+      );
+      return;
+    }
+    if (options.mode == SiwcDevelopmentMode.tools) {
       stdout.writeln(
         'Using ChatGPT plan. The tool validation will discover visible models '
         'and send up to two model invocations using your plan or applicable credits. '
-        'Each invocation may retry one transport interruption before publishing output. '
+        'Authorization may be renewed near expiry. Each invocation may retry '
+        'one transport interruption before publishing output. '
         'OpenAI receives a fixed prompt, two harmless tool definitions, and the '
         'returned items and local validation receipts for continuation. No '
         'project data is sent and no project tools run. $_manage',
@@ -140,7 +184,7 @@ Future<void> main(List<String> args) async {
       if (interrupted.isCompleted) throw SiwcFailure.cancelled;
       tools = SiwcToolContinuation(probeHttp);
       await tools.run(
-        sessions.last,
+        owner.bind(),
         model: options.model,
         onDiagnostic: stdout.writeln,
       );
@@ -154,7 +198,7 @@ Future<void> main(List<String> args) async {
     if (!await confirm('Run one probe')) return;
     final result = await runSiwcProbe(
       probeHttp,
-      sessions.last,
+      session,
       onDiagnostic: stdout.writeln,
     );
     stdout.writeln(
@@ -169,33 +213,35 @@ Future<void> main(List<String> args) async {
     exitCode = 1;
   } finally {
     probeHttp.close();
-    final cleanupHttp = SiwcHttp();
     try {
-      while (sessions.isNotEmpty) {
-        final latest = sessions.removeLast();
-        // A returning sign-in can reissue the same renewable credential.
-        sessions.removeWhere(
-          (s) =>
-              s.refreshToken == latest.refreshToken &&
-              s.registration.clientId == latest.registration.clientId,
-        );
-        switch (await endSiwcTestSession(cleanupHttp, latest)) {
-          case SiwcTestCleanup.confirmed:
+      if (auth != null) {
+        switch (await auth.retire()) {
+          case SiwcRevocation.confirmed:
             stdout.writeln(
               'Renewable session revocation confirmed. The client registration remains.',
             );
-          case SiwcTestCleanup.noRefreshToken:
+          case SiwcRevocation.noRefreshToken:
             stdout.writeln(
-              'No renewable credential was issued. The client registration remains.',
+              'No renewable credential remains locally. The client registration remains.',
             );
-          case SiwcTestCleanup.unconfirmed:
+          case SiwcRevocation.unconfirmed:
             stderr.writeln('Remote revocation not confirmed. $_manage');
             exitCode = 1;
         }
       }
+      if (proofHost != null) {
+        if (await siwcHostOnlyState(siwcDevelopmentDirectory(), proofHost)) {
+          stdout.writeln(
+            'Development state verified: only the host ID and empty lock remain.',
+          );
+        } else {
+          stderr.writeln(
+            'Could not confirm host-only development state. Review your local SIWC state directory.',
+          );
+          exitCode = 1;
+        }
+      }
     } finally {
-      sessions.clear();
-      cleanupHttp.close();
       await lines.cancel();
       for (final signal in signals) {
         await signal.cancel();
@@ -204,28 +250,33 @@ Future<void> main(List<String> args) async {
   }
 }
 
-enum SiwcTestCleanup { noRefreshToken, confirmed, unconfirmed }
-
-/// Bounded, best-effort cleanup, not production logout or registration deletion.
-Future<SiwcTestCleanup> endSiwcTestSession(
-  SiwcHttp http,
-  SiwcSession session, {
-  Duration backoff = const Duration(milliseconds: 500),
-}) async {
-  final token = session.refreshToken;
-  if (token == null) return SiwcTestCleanup.noRefreshToken;
-  for (var attempt = 0; attempt < 2; attempt++) {
-    try {
-      await http.revoke(token, session.registration.clientId);
-      return SiwcTestCleanup.confirmed;
-    } catch (e) {
-      if (attempt == 0 &&
-          (e == SiwcFailure.temporary || e == SiwcFailure.deadline)) {
-        await Future<void>.delayed(backoff);
-      } else {
-        break;
+/// Verify just this CLI's private directory, not OS or browser storage. Do not
+/// modify state, traverse links, or inspect/report any unexpected entry.
+Future<bool> siwcHostOnlyState(Directory directory, String expectedHost) async {
+  if (!validSiwcHostId(expectedHost)) return false;
+  var host = false, lock = false;
+  try {
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return false;
+    }
+    await for (final entry in directory.list(followLinks: false)) {
+      if (entry is! File) return false;
+      switch (entry.uri.pathSegments.last) {
+        case 'host-id':
+          final bytes = await entry
+              .openRead(0, expectedHost.length + 1)
+              .expand((s) => s)
+              .toList();
+          host = String.fromCharCodes(bytes) == expectedHost;
+        case 'host-id.lock':
+          lock = await entry.length() == 0;
+        default:
+          return false;
       }
     }
+    return host && lock;
+  } on FileSystemException {
+    return false;
   }
-  return SiwcTestCleanup.unconfirmed;
 }

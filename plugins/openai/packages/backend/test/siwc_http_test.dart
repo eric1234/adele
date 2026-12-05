@@ -297,6 +297,10 @@ void main() {
       throwsA(SiwcFailure.unsupported),
     );
     await expectLater(
+      http.refresh(private, 'issued-fixture'),
+      throwsA(SiwcFailure.rotationUncertain),
+    );
+    await expectLater(
       http.postStream(
         responses,
         bearer: 'fixture',
@@ -305,9 +309,208 @@ void main() {
       ),
       throwsA(SiwcFailure.unsupported),
     );
-    expect(redirects, 3);
+    expect(redirects, 4);
     expect(followed, 0);
   });
+
+  test(
+    'refresh sends exactly the public-client form to the fixed endpoint',
+    () async {
+      var requests = 0;
+      const token = 'saved+refresh/%=&';
+      final client = SiwcHttp.forTesting((uri) {
+        expect(
+          uri == Uri.parse('https://auth.openai.com/api/accounts/oauth/token'),
+          isTrue,
+        );
+        return loopback(uri);
+      }, onProbeDiagnostic: diagnostics.add);
+      addTearDown(client.close);
+      server.listen((req) async {
+        requests++;
+        expect(req.method, 'POST');
+        expect(
+          req.uri.path == '/api/accounts/oauth/token' && !req.uri.hasQuery,
+          isTrue,
+        );
+        expect(req.headers.value('Authorization') == null, isTrue);
+        expect(
+          req.headers.contentType?.mimeType,
+          'application/x-www-form-urlencoded',
+        );
+        final body = await utf8.decoder.bind(req).join();
+        final form = Uri.splitQueryString(body);
+        expect(body.split('&').length, 4);
+        expect(form['refresh_token'] == token, isTrue);
+        expect(form['grant_type'] == 'refresh_token', isTrue);
+        expect(form['client_id'] == 'issued-client', isTrue);
+        expect(form['resource'] == 'https://api.openai.com/v1', isTrue);
+        req.response.write('{"refresh_token":"replacement"}');
+        await req.response.close();
+      });
+      for (final invalid in ['', 'dynamic_agent_client', 'bad client']) {
+        await expectLater(
+          client.refresh(token, invalid),
+          throwsA(SiwcFailure.invalidClient),
+        );
+      }
+      await expectLater(
+        client.refresh('', 'issued-client'),
+        throwsA(SiwcFailure.invalidRefreshToken),
+      );
+      final result = await client.refresh(token, 'issued-client');
+      expect(result['refresh_token'] == 'replacement', isTrue);
+      expect(requests, 1);
+      checkDiagnostics([]);
+    },
+  );
+
+  test(
+    'only a confirmed refresh rejection classifies a machine code',
+    () async {
+      var requests = 0;
+      late String body;
+      late int status;
+      server.listen((req) async {
+        requests++;
+        req.response
+          ..statusCode = status
+          ..headers.contentType = ContentType.json
+          ..write(body);
+        await req.response.close();
+      });
+      for (final (s, error, expected) in <(int, Object, SiwcFailure)>[
+        (400, 'invalid_grant', SiwcFailure.invalidGrant),
+        (400, 'invalid_refresh_token', SiwcFailure.invalidRefreshToken),
+        (401, 'token_expired', SiwcFailure.tokenExpired),
+        (
+          401,
+          {'code': 'refresh_token_expired'},
+          SiwcFailure.refreshTokenExpired,
+        ),
+        (
+          401,
+          {'code': 'refresh_token_invalidated'},
+          SiwcFailure.refreshTokenInvalidated,
+        ),
+        (401, {'code': 'refresh_token_reused'}, SiwcFailure.refreshTokenReused),
+        (401, 'invalid_client', SiwcFailure.invalidClient),
+        (400, 'refresh_too_early', SiwcFailure.refreshTooEarly),
+        (429, 'invalid_grant', SiwcFailure.rateLimited),
+        (503, 'temporarily_unavailable', SiwcFailure.temporary),
+        (500, {'code': 'server_error'}, SiwcFailure.temporary),
+        (500, 'invalid_grant', SiwcFailure.rotationUncertain),
+        (408, 'invalid_grant', SiwcFailure.rotationUncertain),
+        (400, {'message': 'invalid_grant'}, SiwcFailure.rotationUncertain),
+        (401, 'Invalid_Grant', SiwcFailure.rotationUncertain),
+        (200, 'invalid_grant', SiwcFailure.malformedResponse),
+      ]) {
+        status = s;
+        body = jsonEncode({
+          'error': error,
+          'error_description': 'invalid_grant',
+          'detail': private,
+        });
+        final before = requests;
+        await expectLater(http.refresh(private, 'issued'), throwsA(expected));
+        expect(requests, before + 1);
+      }
+      // No expansion of the browser's narrow code-exchange recovery behavior.
+      status = 400;
+      body = '{"error":"refresh_token_expired"}';
+      await expectLater(
+        http.postForm(siwcTokenEndpoint, {'code': private}),
+        throwsA(SiwcFailure.unsupported),
+      );
+      body = '{"error":"invalid_client"}';
+      await expectLater(
+        http.postForm(siwcTokenEndpoint, {'code': private}),
+        throwsA(SiwcFailure.credentialRejected),
+      );
+      checkDiagnostics([]);
+    },
+  );
+
+  test(
+    'malformed, oversized, or inconclusive replies never replay refresh',
+    () async {
+      var requests = 0;
+      late List<int> bytes;
+      late int status;
+      server.listen((req) async {
+        requests++;
+        req.response
+          ..statusCode = status
+          ..add(bytes);
+        await req.response.close();
+      });
+      for (final (s, payload, reason) in [
+        (503, <int>[], SiwcFailure.rotationUncertain),
+        (502, utf8.encode('Bad Gateway'), SiwcFailure.rotationUncertain),
+        (201, utf8.encode('{}'), SiwcFailure.rotationUncertain),
+        (
+          400,
+          utf8.encode(
+            '{"error":"invalid_grant","refresh_token":"replacement"}',
+          ),
+          SiwcFailure.malformedResponse,
+        ),
+        (
+          400,
+          utf8.encode(
+            '{"error":"invalid_grant","description":"${'x' * (16 * 1024)}"}',
+          ),
+          SiwcFailure.malformedResponse,
+        ),
+        (
+          200,
+          utf8.encode('{"value":"${'x' * (128 * 1024)}"}'),
+          SiwcFailure.malformedResponse,
+        ),
+        (200, [0xff], SiwcFailure.malformedResponse),
+        (200, utf8.encode('[]'), SiwcFailure.malformedResponse),
+      ]) {
+        status = s;
+        bytes = payload;
+        final before = requests;
+        await expectLater(http.refresh(private, 'issued'), throwsA(reason));
+        expect(requests, before + 1);
+      }
+      checkDiagnostics([]);
+    },
+  );
+
+  test(
+    'lost response and deadline are not confirmed temporary rejections',
+    () async {
+      var requests = 0;
+      server.listen((req) async {
+        requests++;
+        await req.drain<void>();
+        if (requests == 1) {
+          final socket = await req.response.detachSocket(writeHeaders: false);
+          socket.write('HTTP/1.1 200 OK\r\nContent-Length: 512\r\n\r\n{');
+          await socket.close();
+        }
+        // Second response is withheld after receipt of the token.
+      });
+      await expectLater(
+        http.refresh(private, 'issued'),
+        throwsA(SiwcFailure.network),
+      );
+      final quick = SiwcHttp.forTesting(
+        loopback,
+        timeout: const Duration(milliseconds: 200),
+      );
+      addTearDown(quick.close);
+      await expectLater(
+        quick.refresh(private, 'issued'),
+        throwsA(SiwcFailure.deadline),
+      );
+      expect(requests, 2);
+      checkDiagnostics([]);
+    },
+  );
 
   test(
     'trust discovery issuer and HTTPS origin, not arbitrary metadata destinations',

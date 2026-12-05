@@ -2,6 +2,41 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:openai_model_provider_backend/src/siwc_http.dart';
+
+/// OAuth-side peer for provider tests. Never opens a socket; an unscripted
+/// renewal is observable independently of the inference HTTP attempt count.
+final class SiwcProviderAuthHttp implements SiwcHttp {
+  SiwcProviderAuthHttp([this.reply]);
+
+  final FutureOr<Map<String, dynamic>> Function()? reply;
+  final refreshing = Completer<void>();
+  int refreshes = 0;
+  int revocations = 0;
+
+  @override
+  Future<Map<String, dynamic>> refresh(
+    String refreshToken,
+    String clientId,
+  ) async {
+    refreshes++;
+    if (!refreshing.isCompleted) refreshing.complete();
+    if (reply == null) throw StateError('Unscripted renewal');
+    return reply!();
+  }
+
+  @override
+  Future<void> revoke(String refreshToken, String clientId) async {
+    revocations++;
+  }
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// Records the original destination, never opens a socket, and never provides an
 /// implicit second response. This also detects unwanted auth or transport retries.
 final class SiwcProviderHttp implements HttpClient {

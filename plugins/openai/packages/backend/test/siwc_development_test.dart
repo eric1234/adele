@@ -3,13 +3,14 @@ import 'dart:io';
 
 import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart'
     show OpenAiBrowserLauncher;
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_authorization.dart';
 import 'package:openai_model_provider_backend/src/siwc_host_id.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:test/test.dart';
 
-import '../bin/openai_siwc_development.dart';
+import '../bin/openai_siwc_development.dart' show siwcHostOnlyState;
 import 'support/siwc_tokens.dart';
 
 void main() {
@@ -176,8 +177,8 @@ void main() {
         isTrue,
       );
       expect(
-        await endSiwcTestSession(http, verified),
-        SiwcTestCleanup.confirmed,
+        await SiwcAuth(verified, http: http).signOut(),
+        SiwcRevocation.confirmed,
       );
       expect(diagnostics.length, linesBeforeCleanup);
       for (final secret in [
@@ -210,6 +211,28 @@ void main() {
         File('${directory.path}/host-id').readAsStringSync() == hostId,
         isTrue,
       );
+      expect(await siwcHostOnlyState(directory, hostId), isTrue);
+    },
+  );
+
+  test(
+    'host-only check rejects unexpected state without changing it',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'adele-siwc-state-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final host = loadSiwcHostId(directory);
+      final extra = File('${directory.path}/unexpected');
+      await extra.writeAsString('sentinel');
+      expect(await siwcHostOnlyState(directory, host), isFalse);
+      expect(await extra.exists(), isTrue);
+      await extra.delete();
+      await File('${directory.path}/host-id.lock').writeAsString('sentinel');
+      expect(await siwcHostOnlyState(directory, host), isFalse);
+      await File('${directory.path}/host-id.lock').writeAsString('');
+      await File('${directory.path}/host-id').writeAsString('${host}x');
+      expect(await siwcHostOnlyState(directory, host), isFalse);
     },
   );
 
@@ -222,7 +245,7 @@ void main() {
       addTearDown(() => dir.delete(recursive: true));
       final result = await Process.run(
         Platform.resolvedExecutable,
-        ['bin/openai_siwc_development.dart', 'live'],
+        ['bin/openai_siwc_development.dart', 'live', '--renewal'],
         environment: {
           'CI': 'true',
           'XDG_STATE_HOME': dir.path,
@@ -247,23 +270,27 @@ void main() {
         refreshToken: null,
       );
       for (final (failures, result, calls) in [
-        (<SiwcFailure>[], SiwcTestCleanup.confirmed, 1),
-        ([SiwcFailure.temporary], SiwcTestCleanup.confirmed, 2),
+        (<SiwcFailure>[], SiwcRevocation.confirmed, 1),
+        ([SiwcFailure.temporary], SiwcRevocation.confirmed, 2),
         (
           [SiwcFailure.deadline, SiwcFailure.temporary],
-          SiwcTestCleanup.unconfirmed,
+          SiwcRevocation.unconfirmed,
           2,
         ),
-        ([SiwcFailure.credentialRejected], SiwcTestCleanup.unconfirmed, 1),
+        ([SiwcFailure.credentialRejected], SiwcRevocation.unconfirmed, 1),
       ]) {
         final http = _Cleanup(failures);
         expect(
-          await endSiwcTestSession(http, noRefresh),
-          SiwcTestCleanup.noRefreshToken,
+          await SiwcAuth(noRefresh, http: http).signOut(),
+          SiwcRevocation.noRefreshToken,
         );
         expect(http.calls, 0);
         expect(
-          await endSiwcTestSession(http, session, backoff: Duration.zero),
+          await SiwcAuth(
+            session,
+            http: http,
+            revocationBackoff: Duration.zero,
+          ).signOut(),
           result,
         );
         expect(http.calls, calls);

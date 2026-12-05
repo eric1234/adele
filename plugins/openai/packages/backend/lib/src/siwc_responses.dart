@@ -1,39 +1,24 @@
 part of '../openai_model_provider_backend.dart';
 
-/// Resolves one immutable registration/session, never credentials selected by
-/// invocation data. Only the OIDC verifier can construct a SiwcSession.
-final class _SiwcInferenceAuthorization {
-  _SiwcInferenceAuthorization(FutureOr<SiwcSession?> selected, this.now)
-    : session = Future<SiwcSession?>.value(selected).onError((_, _) => null);
-
-  final Future<SiwcSession?> session;
-  final DateTime Function() now;
-
-  static const missing = _OpenAiRequestException(
-    ModelProviderFailureKind.authentication,
-    'siwc_missing_session',
-    'No verified SIWC session is available.',
-  );
-
-  String accessToken(SiwcSession bound) {
-    try {
-      return bound.requirePlanAccessToken(now());
-    } on SiwcFailure catch (failure) {
-      if (failure == SiwcFailure.permission) {
-        throw const _OpenAiRequestException(
-          ModelProviderFailureKind.permission,
-          'siwc_plan_permission_required',
-          'The selected session did not grant ChatGPT plan use.',
-        );
-      }
-      throw const _OpenAiRequestException(
-        ModelProviderFailureKind.authentication,
-        'siwc_invalid_access_token',
-        'The selected SIWC access token is missing or expired.',
-      );
-    }
-  }
-}
+// Both acquisition and the synchronous submission fence use fixed local
+// classifications. No token response, exception text or account is forwarded.
+_OpenAiRequestException _siwcAuthorizationFailure(SiwcFailure failure) =>
+    _OpenAiRequestException(
+      switch (failure) {
+        SiwcFailure.permission => ModelProviderFailureKind.permission,
+        SiwcFailure.rateLimited => ModelProviderFailureKind.rateLimited,
+        SiwcFailure.temporary ||
+        SiwcFailure.busy ||
+        SiwcFailure.refreshTooEarly => ModelProviderFailureKind.unavailable,
+        SiwcFailure.network ||
+        SiwcFailure.deadline => ModelProviderFailureKind.transport,
+        SiwcFailure.malformedResponse =>
+          ModelProviderFailureKind.malformedResponse,
+        _ => ModelProviderFailureKind.authentication,
+      },
+      'siwc_${failure.name}',
+      'The SIWC session could not authorize this request.',
+    );
 
 final _identifier = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$');
 

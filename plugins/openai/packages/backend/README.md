@@ -132,11 +132,13 @@ text-only control completed with an HTTP 200 that omitted `Content-Type`.
 ### Official Responses profile
 
 [`OpenAiModelProvider.siwc`](lib/openai_model_provider_backend.dart) binds one
-verified, in-memory session. Before acquiring HTTP and again before submitting
-the bearer, including on retry, it requires the returned `chatgpt.tokens.use.direct`
-grant and an unexpired access token. Only `POST https://api.openai.com/v1/responses`
-is used. No redirect, account-routing header, turn-state header, API-key fallback,
-refresh or account selection is available. The small probe's total body/time caps
+authentication lifecycle. Each HTTP attempt acquires authorization from the
+[renewable owner](#renewable-session-ownership) and rechecks its exact snapshot
+after acquiring the connection, immediately before sending the bearer. This
+requires the returned `chatgpt.tokens.use.direct` grant and an unexpired access
+token. Only `POST https://api.openai.com/v1/responses` is used. No redirect,
+account-routing header, turn-state header, API-key fallback or account selection
+is available. The small probe's total body/time caps
 do not govern model invocations; the shared [stream lifecycle](#streaming-reliability)
 does. Only the development proof adds a whole-test deadline.
 
@@ -225,10 +227,100 @@ commands lock before reading or first creating the ID. On malformed or
 inaccessible state, inspect the file and permissions rather than rotating it;
 deleting it changes the host identity.
 
-Registration mappings and token sets are **memory only**. Production credential
-binding and OS storage, refresh, account selection, permission re-consent,
-and normal application execution are not implemented here.
-The existing API-key and experimental routes remain separately configured.
+### Renewable session ownership
+
+Create **one** [`SiwcAuth`](lib/src/siwc_auth.dart) for the selected registration
+and share its bindings, not its starting token set, with provider consumers.
+The registration identifies the host, issued client and verified issuer/subject.
+A binding identifies a particular sign-in; the credential revision changes
+without replacing that sign-in on normal rotation. A binding cannot follow a
+new sign-in, even to the same registration. Closing a provider or cancelling an
+invocation fences its HTTP work, not another consumer's shared renewal. Each
+submitted attempt keeps its own reflection guards through stream settlement.
+
+The [session protocol](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
+calls for renewal near access expiry, not a specific timestamp or polling
+interval. On demand, ADELE renews in the last 10% of the validated lifetime,
+capped at five minutes (normally minute 55). `earliest_refresh_at` remains
+opaque. One form POST sends the current refresh token, its issued client ID,
+the refresh grant type and the public API resource; no `scope` or client secret.
+There is no transport retry. Access tokens normally last one hour; the service
+renews the refresh token's 30-day lifetime on each successful rotation. Access
+expiry comes from this exchange's `expires_in`, conservatively measured from
+the start of the request. Neither token is decoded for permissions or expiry.
+
+A valid replacement includes **both new tokens**. Omitted scope retains the
+previously verified grant ([OAuth 2.0 sections 5.1 and 6](https://www.rfc-editor.org/rfc/rfc6749#section-6));
+an explicit subset takes effect and expansion is rejected. No plan permission
+means no inference. An absent ID token retains the verified identity and last
+ID-token hint, regardless of that hint's expiry. A supplied ID token must pass
+fresh trusted signature verification and [OIDC refresh checks](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse):
+same issuer, subject, audience and authorized party; valid times, original
+authentication time where present, original nonce if returned, and a valid
+`at_hash` of the new access token if supplied. Only the complete validated set
+can replace the captured lifecycle and revision.
+
+| Refresh outcome | Admission and recovery |
+| --- | --- |
+| Confirmed unusable refresh token (`invalid_grant`, `invalid_refresh_token`, `token_expired`, `refresh_token_expired`, `refresh_token_invalidated`, `refresh_token_reused`) | Clear the token set. Explicitly sign in to the retained registration. |
+| `invalid_client` | Stop admission; check the registration. Do not dynamically register another client. |
+| HTTP 429 or explicit temporary OAuth rejection | Keep credentials. Fail the shared attempt; later demand may retry after a 30-second cooldown. |
+| Explicit too-early rejection | Admit only the still-valid bearer and defer the next renewal to expiry. If already expired, fail and cool down. Never infer timing from error prose. |
+| Unknown rotation (lost connection, deadline/cancellation, ambiguous gateway response, malformed 200, or replacement verification failure) | Fail closed, including for the old access token. Do not submit that refresh token again. Sign in explicitly. Revoking a last-known token cannot confirm revocation of an undelivered replacement; disconnect ADELE in ChatGPT Settings. |
+
+Refresh waiters share the same success or failure. Explicit reauthorization
+blocks new admission and waits for rotation to settle **before** starting the
+browser exchange. It uses the retained registration even after sign-out, without
+a manufactured session. Failed sign-in does not publish over the current one.
+Only an explicit choice to enable plan permission requests `prompt=consent` with
+the full scope set: the [current consent guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
+reserves `force_reconsent=true` for integrations with confirmed deployment.
+
+Sign-out fences admission immediately, then drains admitted credential-changing
+work. A late validated replacement goes to revocation, not back into the owner.
+Sign-in cannot start during cleanup. Distinct refresh tokens from previous
+explicit sign-ins are held only for revocation at sign-out, never for inference
+or renewal. Unlike a rotated predecessor, such a session may still be renewable.
+After eight distinct prior sessions the owner requires sign-out before another
+sign-in rather than silently discarding cleanup authority. The
+[revocation exchange](https://www.rfc-editor.org/rfc/rfc7009#section-2)
+uses trusted discovery, the issued client ID and `token_type_hint=refresh_token`;
+temporary failures get at most one retry with backoff. Regardless of the remote
+outcome, local sign-out drops token references and retains the registration.
+It cannot recall authorization already sent. `retire()` additionally prevents
+reopening the owner. This coordination is **in-process only**: protected storage,
+cross-process/backend-generation mutation, account selection, Settings and
+ordinary application integration remain unimplemented. The existing API-key
+and experimental routes keep their own lifecycles.
+
+### Validating live renewal
+
+After the [local-use prerequisites](#sign-in-with-chatgpt-local-development-only)
+and bootstrap, use one interactive local terminal outside CI:
+
+```sh
+dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live --renewal --model gpt-6.2-sol
+```
+
+Type `Continue with ChatGPT`, grant plan use and renewable access, then type
+`Run renewal proof`. Leave the process running until the real renewal window
+(normally about 55 minutes; Ctrl-C starts cleanup). It requires a published
+replacement, discovers models with the renewed bearer, and sends one small
+text invocation through the bound provider. The explicit slug must be visible;
+a rejection never selects another model. Success requires completed assistant
+text and a service-reported model, followed by confirmed revocation and a
+host-ID-only check of the command's development state directory. Report fixed
+stage/condition, requested and service-reported model, and cleanup outcome; do
+not retain browser URLs, responses or token values.
+
+**Live evidence:** In the maintainer's local run, identity verification succeeded
+and plan access was granted. The command reported 3,288 seconds until the renewal
+window, then validated and published replacement credentials. Model discovery
+with the renewed bearer returned HTTP 200. `OpenAiModelProvider.siwc` completed a
+text response; the requested and service-reported model were both `gpt-6.2-sol`.
+Sign-out confirmed revocation of the latest renewable session without deleting
+the registration. The command verified that its development state directory
+contained only the original host ID and the empty lock file.
 
 ## Declarative Configuration
 
@@ -614,8 +706,8 @@ deltas, native reasoning, and tool proposals. A subsequent interruption preserve
 that evidence, emits one failed terminal, and never retries. Ignored metadata and
 keepalives are not publication. There is no output buffering/rollback, model
 fallback, tool execution, or orchestration retry. A retry reuses the already encoded
-request and captured endpoint, model, configuration and authorization (SIWC checks
-the captured token's expiry again); only the experimental ChatGPT
+request and captured endpoint, model, configuration and authentication lifecycle
+(SIWC reacquires the current revision); only the experimental ChatGPT
 explicit 401 path may recover that same authentication instance. It neither creates
 another model invocation/Run nor reloads context or repeats earlier tool effects.
 Configured API-key invocations retain one credential read and one temporary client
