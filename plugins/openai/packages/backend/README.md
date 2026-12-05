@@ -168,6 +168,17 @@ An explicit unavailable model fails; omitting `--model` prefers Sol if listed,
 otherwise the first visible model. Do not retain response text, browser URLs,
 raw JSON, credentials, or account identifiers as evidence.
 
+**Live evidence:** With verified identity and plan permission granted, the
+maintainer's catalog returned eight visible models. Four had the documented
+effort sets above; `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol` and `gpt-5.6-luna`
+remained unknown. These are projected hints, not effort choices exercised by
+this run. One text invocation using the same authentication owner completed:
+both the requested and service-reported model were `gpt-6.2-sol`. Sign-out
+confirmed renewable-session revocation; the client registration remained.
+The command verified that its development state contained only the host ID and
+empty lock file. The separate [renewal proof](#validating-live-renewal) exercised
+real rotation; the short catalog proof did not repeat it.
+
 The `active-sample` line reports **UTF-8 byte counts only** for the access,
 refresh and ID tokens, registration, verified authentication-continuity metadata,
 and scopes/lifetimes. Its estimate adds keys, quotes, escaping and delimiters
@@ -175,11 +186,23 @@ for a hypothetical compact JSON object; no bundle is serialized. It models
 space-separated scopes, decimal timestamps and omitted nulls. The total excludes
 the host record-binding envelope, which must itself fit inside the [2,560-byte
 protected value limit](../../../../packages/credential_store/README.md).
-One sample is not a maximum. There is no real size sample or live run of this
-catalog service recorded here yet; the [tool](#validating-provider-tool-continuation)
-and [renewal](#validating-live-renewal) evidence below predates it. Deterministic
-integration covers shared renewal, cancellation, lifecycle fences and revocation
-of the latest session without using a live account.
+
+| Active-session sample | UTF-8 bytes |
+| --- | ---: |
+| Access token | 2,106 |
+| Refresh token | 196 |
+| ID token | 1,157 |
+| Registration metadata | 174 |
+| Verified authentication-continuity metadata | 98 |
+| Granted scopes and lifetime metadata | 129 |
+| Estimated compact JSON overhead | 296 |
+| **Estimated active bundle** | **4,156** |
+
+The three tokens alone totaled **3,459 bytes**. The estimated active bundle
+exceeded one protected value by **1,596 bytes** before adding a record-binding
+envelope or accounting for prior renewable credentials and uncertain cleanup.
+This sample rules out assuming the bundle fits in a single slot; it establishes
+neither a maximum token size nor a durable storage format.
 
 ### Validating provider tool continuation
 
