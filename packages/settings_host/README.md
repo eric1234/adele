@@ -192,6 +192,10 @@ record without the required table.
 `[credentials]` is an optional regular table; absence and an empty table are valid
 and are not materialized by reads. Keys for declared slots must contain valid
 `CredentialReference` strings, never secret values. Missing slots remain absent.
+Manual and managed slots use the same `cred1_` reference format. The slot kind
+comes from the validated declaration, not the TOML. A managed payload and its
+revision stay in protected storage; replacing them under an unchanged reference
+does not edit the record. A declaration change does not migrate protected contents.
 Malformed known references or a nonregular credentials table produce attributable
 `ConfigurationRecordFormatException` diagnostics without echoing the supplied
 credential value. Unknown keys and nested content are not parsed as references or

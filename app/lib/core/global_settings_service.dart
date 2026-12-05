@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:ui' show IsolateNameServer, RootIsolateToken;
 
 import 'package:adele_configuration_store/adele_configuration_store.dart';
@@ -18,6 +19,7 @@ import 'prepared_records.dart';
 export 'prepared_records.dart' show RecordDiagnosticView, StartupRecordsView;
 
 part 'record_credential_service.dart';
+part 'managed_record_credentials.dart';
 
 /// An application owner's lease on the main isolate's shared settings worker.
 ///
@@ -471,6 +473,7 @@ final class _Request {
     this.startupCredentialSlots,
     this.startupBatch,
     this.credentialSlot,
+    this.credentialKind,
     this.credentialReference,
   });
 
@@ -491,6 +494,7 @@ final class _Request {
   final Map<RecordTypeId, List<RecordCredentialSlotId>>? startupCredentialSlots;
   final int? startupBatch;
   final RecordCredentialSlotId? credentialSlot;
+  final RecordCredentialKind? credentialKind;
   final CredentialReference? credentialReference;
 }
 
@@ -844,6 +848,11 @@ final class _SettingsOwner {
         final captured = batch.records[key];
         if (captured == null ||
             captured.record.type.id != request.recordType ||
+            !captured.record.type.credentialSlots.any(
+              (entry) =>
+                  entry.id == request.credentialSlot &&
+                  entry.kind == RecordCredentialKind.secretText,
+            ) ||
             !(batch.slots[request.recordType]?.contains(
                   request.credentialSlot,
                 ) ??
@@ -944,7 +953,9 @@ final class _SettingsOwner {
         }
         final expected = current.$2;
         if (request.credentialSlot case final slot?) {
-          if (!expected.type.credentialSlots.any((entry) => entry.id == slot)) {
+          if (!expected.type.credentialSlots.any(
+            (entry) => entry.id == slot && entry.kind == request.credentialKind,
+          )) {
             throw const RecordCredentialFailure(
               RecordCredentialFailureKind.invalidSlot,
             );

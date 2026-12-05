@@ -267,6 +267,10 @@ Binding grants no access: the host owns declaration, record binding, configurati
 freshness, and exact-generation authorization. No secrets or references are added
 to bootstrap settings or records.
 
+Both startup and captured reads are limited to declared `secret-text` slots.
+A `managed` slot cannot be requested through `consumesCredentialSlots`; this
+service exposes no managed payload, revision, or mutation operation.
+
 `readCredential(collection: ..., recordType: ..., recordId: ..., slot: ...)`
 returns `Future<String>` from the original startup scope. It is unchanged by later
 captures and never follows current records implicitly. Its fresh request payload

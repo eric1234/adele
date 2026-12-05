@@ -297,8 +297,14 @@ final class RecordFieldDefinition<T extends Object> {
   }
 }
 
-/// Credential shape metadata, not an ordinary setting value type.
-enum RecordCredentialKind { secretText }
+/// Selects the association's lifecycle, not a field type or an access grant.
+enum RecordCredentialKind {
+  /// Manually entered secret text.
+  secretText,
+
+  /// Opaque protected contents managed by trusted host operations.
+  managed,
+}
 
 /// Data-only credential association metadata; contains no secret or reference.
 final class RecordCredentialSlotDefinition {

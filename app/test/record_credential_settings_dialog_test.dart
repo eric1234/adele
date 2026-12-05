@@ -21,6 +21,7 @@ import 'record_settings_dialog_test.dart' show RecordApplicationProbe;
 final _collection = RecordCollectionId('jobs');
 final _single = RecordTypeId('dev.example.credentials.single');
 final _multiple = RecordTypeId('dev.example.credentials.multiple');
+final _mixed = RecordTypeId('dev.example.credentials.mixed');
 final _plain = RecordTypeId('dev.example.credentials.plain');
 final _token = RecordCredentialSlotId('token');
 final _transferred = CredentialReference.parse(
@@ -244,6 +245,90 @@ void main() {
       _expectActions('single', const ['check', 'replace', 'forget']);
       expect(storage.calls, [('read', reference('single')!)]);
       _expectRedacted(tester, file('single'));
+    },
+  );
+
+  scenario(
+    'managed slots are information only beside working manual controls',
+    (tester) async {
+      final record = await seed('mixed', type: _mixed);
+      await coordinator.attachManaged(
+        record,
+        RecordCredentialSlotId('bundle'),
+        CredentialSecret(_firstSecret),
+      );
+      final managedRef = reference('mixed', 'bundle')!;
+      storage.calls.clear();
+
+      void expectInfoOnly() {
+        final managed = _slot('mixed', 'bundle');
+        expect(managed, findsOneWidget);
+        _expectStatus('mixed', 'Account credential', 'bundle');
+        _expectStatus(
+          'mixed',
+          'This credential is managed outside Settings.',
+          'bundle',
+        );
+        expect(
+          find.descendant(of: managed, matching: find.byType(Text)),
+          findsNWidgets(2),
+        );
+        _expectActions('mixed', const [], 'bundle');
+        expect(
+          find.descendant(of: managed, matching: find.byType(TextField)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: managed,
+            matching: find.bySubtype<ButtonStyleButton>(),
+          ),
+          findsNothing,
+        );
+        expect(_key('record-input-jobs-mixed-bundle'), findsNothing);
+        _expectRedacted(tester, file('mixed'));
+      }
+
+      await mount(tester);
+      await _expand(tester, 'mixed');
+      expectInfoOnly();
+      _expectActions('mixed', const ['check']);
+      await _tap(tester, _key('record-edit-jobs-mixed'));
+      await _enter(tester, _editInput('mixed'), 'Updated caption');
+      expectInfoOnly();
+      await _tap(tester, _key('record-save-jobs-mixed'));
+      await _loaded(tester);
+      await _tap(tester, _key('records-reload-jobs'));
+      await _loaded(tester);
+      await _ensureExpanded(tester, 'mixed');
+      expectInfoOnly();
+      await _close(tester);
+      await _reopen(tester);
+      await _expand(tester, 'mixed');
+      expectInfoOnly();
+
+      // Deletion must not bypass the association guard or read the keyring.
+      final before = file('mixed').readAsBytesSync();
+      await _tap(tester, _key('record-delete-jobs-mixed'));
+      await _tap(tester, _key('record-delete-confirm-jobs-mixed'));
+      await _loaded(tester);
+      expect(
+        find.textContaining(
+          'Managed credentials cannot be removed in Settings',
+        ),
+        findsOneWidget,
+      );
+      expect(file('mixed').readAsBytesSync(), before);
+      expect(storage.calls, isEmpty);
+
+      await check(tester, 'mixed');
+      await submit(tester, 'mixed', 'set', secret: _secondSecret);
+      _expectStatus('mixed', _stored);
+      expectInfoOnly();
+      final manualRef = reference('mixed')!;
+      expect(manualRef, isNot(managedRef));
+      expect(storage.calls.map((call) => call.$2), everyElement(manualRef));
+      expect(reference('mixed', 'bundle'), managedRef);
     },
   );
 
@@ -1140,7 +1225,9 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('Forget credential for declared slots'),
+        find.textContaining(
+          'For manual slots, use Check credential status and Forget credential',
+        ),
         findsOneWidget,
       );
       expect(file('target').readAsBytesSync(), target);
@@ -1428,6 +1515,7 @@ RecordCatalog _catalog() => RecordCatalog([
   for (final (type, label, slots) in [
     (_single, 'Single credential', ['token']),
     (_multiple, 'Multiple credentials', ['token', 'backup']),
+    (_mixed, 'Mixed credentials', ['token', 'bundle']),
     (_plain, 'Plain record', <String>[]),
   ])
     RecordTypeDefinition(
@@ -1449,8 +1537,14 @@ RecordCatalog _catalog() => RecordCatalog([
         for (final slot in slots)
           RecordCredentialSlotDefinition(
             id: RecordCredentialSlotId(slot),
-            label: slot == 'token' ? 'Access token' : 'Recovery passphrase',
-            kind: RecordCredentialKind.secretText,
+            label: switch (slot) {
+              'token' => 'Access token',
+              'bundle' => 'Account credential',
+              _ => 'Recovery passphrase',
+            },
+            kind: slot == 'bundle'
+                ? RecordCredentialKind.managed
+                : RecordCredentialKind.secretText,
           ),
       ],
     ),
@@ -1523,6 +1617,8 @@ void _expectRedacted(WidgetTester tester, File file) {
     );
   }
   expect(text, isNot(contains('cred1_')));
+  expect(text.contains('rev1_'), isFalse);
+  expect(toml.contains('rev1_'), isFalse);
   expect(text, isNot(contains('"secret":')));
 }
 

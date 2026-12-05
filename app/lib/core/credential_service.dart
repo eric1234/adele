@@ -56,6 +56,7 @@ enum CredentialFailureKind {
   closed,
   missing,
   alreadyExists,
+  preconditionFailed,
   unavailable,
   failed,
   corruptData,
@@ -118,14 +119,19 @@ final class CredentialService {
     CredentialReference reference, {
     void Function(CredentialSecret)? validate,
     void Function()? beforeRead,
+    Future<void> Function()? checkAssociation,
     bool reconcile = true,
   }) => _admit(() async {
-    // Admission may wait behind another native call. Recheck synchronous owner
-    // liveness here, never await another service while holding the P1 queue.
+    // The optional association check uses only an already-held Settings gate.
+    // Never acquire that gate while holding this queue.
+    if (checkAssociation != null) await checkAssociation();
     beforeRead?.call();
     if (!reconcile) _requireVerified(reference);
     final value = await _read(reference);
     if (value != null) validate?.call(value);
+    // Association reconciliation must not clear a fence on a stale binding.
+    // This guard uses the workflow's already-held Settings admission.
+    if (checkAssociation != null) await checkAssociation();
     if (reconcile) _uncertain.remove(reference);
     return value;
   });
@@ -135,12 +141,14 @@ final class CredentialService {
   Future<void> store(
     CredentialReference reference,
     CredentialSecret secret, {
+    Future<void> Function()? beforePreflight,
     Future<void> Function()? beforeMutation,
   }) => _admit(
     () => _write(
       reference,
       secret,
       replacing: false,
+      beforePreflight: beforePreflight,
       beforeMutation: beforeMutation,
     ),
   );
@@ -148,6 +156,7 @@ final class CredentialService {
   Future<void> replace(
     CredentialReference reference,
     CredentialSecret secret, {
+    Future<void> Function()? beforePreflight,
     void Function(CredentialSecret)? validateExisting,
     Future<void> Function()? beforeMutation,
   }) => _admit(
@@ -155,19 +164,29 @@ final class CredentialService {
       reference,
       secret,
       replacing: true,
+      beforePreflight: beforePreflight,
       validateExisting: validateExisting,
       beforeMutation: beforeMutation,
     ),
   );
 
-  /// Already missing is a confirmed no-op. No other credential is touched.
+  /// Already missing is a confirmed no-op unless the caller requires a
+  /// validated present value. No other credential is touched.
   Future<void> delete(
     CredentialReference reference, {
+    bool requirePresent = false,
+    Future<void> Function()? beforePreflight,
     void Function(CredentialSecret)? validateExisting,
     Future<void> Function()? beforeMutation,
   }) => _admit(() async {
     _requireVerified(reference);
-    if (!await _storage.contains(reference)) return;
+    if (beforePreflight != null) await beforePreflight();
+    if (!await _storage.contains(reference)) {
+      if (requirePresent) {
+        throw const CredentialFailure(CredentialFailureKind.missing);
+      }
+      return;
+    }
     await _validateExisting(reference, validateExisting);
     await beforeMutation?.call();
     await _mutation(reference, () async {
@@ -192,10 +211,12 @@ final class CredentialService {
     CredentialReference reference,
     CredentialSecret secret, {
     required bool replacing,
+    Future<void> Function()? beforePreflight,
     void Function(CredentialSecret)? validateExisting,
     Future<void> Function()? beforeMutation,
   }) async {
     _requireVerified(reference);
+    if (beforePreflight != null) await beforePreflight();
     final present = await _storage.contains(reference);
     if (present != replacing) {
       throw CredentialFailure(

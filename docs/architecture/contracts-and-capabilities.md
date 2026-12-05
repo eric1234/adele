@@ -1316,8 +1316,11 @@ existing infrastructure context to the fixed `adele.credentials` service. Its
 `readCredential` method retains the original startup scope and accepts exactly
 `collection`, `recordType`, `recordId` and `slot`. These select within a captured
 authorization scope; they cannot specify a credential reference, native key, owner
-override, path, service, generation or configuration context. There is no credential
-enumeration, mutation, filesystem access or general plugin secret-storage API.
+override, path, service, generation or configuration context. Both startup and live
+reads are limited to explicitly requested manual (`secret-text`) slots. A `managed`
+slot cannot be read through this service, even on a record with an authorized
+manual slot. There is no credential enumeration, mutation, filesystem access or
+general plugin secret-storage API.
 
 The same client can explicitly call selector-free `captureCurrentConfiguration()`
 to obtain an `AdeleCredentialCapture` with immutable nonsecret `records`, an
@@ -1331,9 +1334,12 @@ Normal bootstrap registers `BackendCredentialHost` only for the exact prepared
 installation's validated nonempty `consumesRecordTypes` and effectively nonempty
 `consumesCredentialSlots`, alongside independently configured infrastructure services.
 The outer transport validates the actual connection generation, current grant and
-service allowlist. The dispatcher validates its captured installation and record/slot set,
-then the existing association coordinator checks worker-owned current configuration
-and the complete protected binding. See [configuration authority](profiles-and-configuration.md#backend-credential-delivery)
+service allowlist. The dispatcher validates its captured installation and record/slot
+set. The worker verifies current configuration and checks the slot's declared kind
+before vault access. The coordinator accepts only a manual protected envelope bound
+to the exact association. Matching selectors and a matching reference never make a
+managed envelope a manual secret.
+See [configuration authority](profiles-and-configuration.md#backend-credential-delivery)
 for coherent startup/live capture, stale-state detection and nonreconciling reads.
 
 All operations use the existing bounded unary reverse-host transport, not a new
@@ -1349,7 +1355,7 @@ own whole-value bound. They are never truncated or transformed.
 
 | Fixed Code | Meaning |
 | --- | --- |
-| `notAuthorized` | Undeclared or uncaptured record/slot, malformed request, foreign/unissued capture handle or absent service grant. |
+| `notAuthorized` | Managed slot, undeclared or uncaptured record/slot, malformed request, foreign/unissued capture handle or absent service grant. |
 | `notConfigured` | Captured current record has no attached reference for that slot. |
 | `missingLocally` | Reference exists, but local protected storage confirms absence. |
 | `storageUnavailable` | Storage is unavailable/locked, or strict local authority cannot be established. |

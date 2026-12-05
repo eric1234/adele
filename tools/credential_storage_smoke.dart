@@ -221,6 +221,10 @@ The user's keyring is never used. Ordinary app tests skip this real-keyring test
   }
 }
 
+const _associationAttached =
+    'PASS manual and managed attachment with only nonsecret TOML references';
+const _associationReopened =
+    'PASS manual and managed reconstruction after restart, replacement, stale managed revision rejection and Forget';
 const _reports = {
   'PASS absent bus is unavailable, not missing',
   'PASS private bus without Secret Service is unavailable, not missing',
@@ -231,8 +235,8 @@ const _reports = {
   'PASS malformed UTF-8 failure preserves exact stored bytes',
   'PASS locked existing read/write/delete fail without changing the value',
   'PASS exact 64 KiB persistence across daemon and reader-process restart',
-  'PASS bound record attachment with only a nonsecret TOML reference',
-  'PASS bound record reconstruction across process and daemon restart, replacement and Forget',
+  _associationAttached,
+  _associationReopened,
   'PASS real blocked native call leaves Flutter frames responsive and close pending',
   'PASS disposable credential cleanup',
 };
@@ -377,9 +381,7 @@ Future<void> _inside(Directory root, _Children children) async {
 
     stage = 'record attachment';
     await association('attach');
-    stdout.writeln(
-      'PASS bound record attachment with only a nonsecret TOML reference',
-    );
+    stdout.writeln(_associationAttached);
 
     stage = 'native independent entries';
     final a = 'cred1_${_random().substring(0, 32)}';
@@ -458,9 +460,7 @@ Future<void> _inside(Directory root, _Children children) async {
     );
     stage = 'record reconstruction';
     await association('reopen');
-    stdout.writeln(
-      'PASS bound record reconstruction across process and daemon restart, replacement and Forget',
-    );
+    stdout.writeln(_associationReopened);
     stage = 'Flutter responsiveness';
     File('$fixture/daemon.pid').writeAsStringSync('${keyring.process.pid}');
     await children.command(

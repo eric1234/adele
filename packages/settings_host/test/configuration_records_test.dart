@@ -933,31 +933,39 @@ future = ["untouched"]
       },
     );
 
-    test(
-      'multiple declared slots stay independent from same-named scalar fields',
-      () async {
-        final nameSlot = RecordCredentialSlotId('display-name');
-        final type = RecordTypeDefinition(
-          id: RecordTypeId('dev.example.credentials.record'),
+    final nameSlot = RecordCredentialSlotId('display-name');
+    final mixedType = RecordTypeId('dev.example.credentials.record');
+    ConfigurationRecordStore mixedStore() => ConfigurationRecordStore(
+      store: ConfigurationStore(roots),
+      catalog: RecordCatalog([
+        RecordTypeDefinition(
+          id: mixedType,
           owner: PluginId('dev.example.credentials'),
           collection: providers,
           collectionLabel: 'Providers',
           label: 'Credential fixture',
           fields: catalog.definition(openai).fields,
           credentialSlots: [
-            for (final slot in [nameSlot, apiKey])
-              RecordCredentialSlotDefinition(
-                id: slot,
-                label: slot.value,
-                kind: RecordCredentialKind.secretText,
-              ),
+            RecordCredentialSlotDefinition(
+              id: nameSlot,
+              label: 'Managed state',
+              kind: RecordCredentialKind.managed,
+            ),
+            RecordCredentialSlotDefinition(
+              id: apiKey,
+              label: 'Manual key',
+              kind: RecordCredentialKind.secretText,
+            ),
           ],
-        );
-        final generic = ConfigurationRecordStore(
-          store: persistence,
-          catalog: RecordCatalog([type]),
-        );
-        var record = await generic.create(type.id, work, {
+        ),
+      ]),
+    );
+
+    test(
+      'managed and manual associations survive ordinary edits and reconstruction',
+      () async {
+        var generic = mixedStore();
+        var record = await generic.create(mixedType, work, {
           'display-name': 'Public',
         });
         record = await generic.setCredentialReference(
@@ -971,16 +979,70 @@ future = ["untouched"]
           replacement,
         );
         expect(record.credentials, {nameSlot: reference, apiKey: replacement});
+        final beforeRename = record;
         record = await generic.update(record, {'display-name': 'Renamed'});
+        await expectLater(
+          generic.setCredentialReference(beforeRename, nameSlot, null),
+          throwsA(isA<ConfigurationConflictException>()),
+        );
+        generic = mixedStore();
+        record = await generic.load(providers, work);
+        expect(record.credentials, {nameSlot: reference, apiKey: replacement});
         expect(record.values, {'display-name': 'Renamed'});
         expect(
-          (await generic.load(providers, work)).credentials,
-          record.credentials,
+          record.document.readScalar(['credentials', nameSlot.value]),
+          reference.value,
+        );
+        record = await generic.setCredentialReference(record, apiKey, null);
+        expect(record.credentials, {nameSlot: reference});
+        await expectLater(
+          generic.delete(record),
+          throwsA(isA<ConfigurationRecordCredentialsPresent>()),
         );
         record = await generic.setCredentialReference(record, nameSlot, null);
-        expect(record.credentials, {apiKey: replacement});
-        expect(record.hasCredentialEntries, isTrue);
+        expect(record.hasCredentialEntries, isFalse);
         expect(record.values, {'display-name': 'Renamed'});
+        await generic.delete(record);
+      },
+    );
+
+    test(
+      'managed slots preserve unknown entries but reject malformed known references',
+      () async {
+        final generic = mixedStore();
+        final values = source(
+          'display-name = "Public"\n',
+          type: mixedType.value,
+        );
+        const unknown = 'future = { keep = [1, 2] } # retained';
+        seed(work, '$values\n[credentials]\n$unknown\n');
+        var record = await generic.load(providers, work);
+        expect(record.credentials, isEmpty);
+        record = await generic.setCredentialReference(
+          record,
+          nameSlot,
+          reference,
+        );
+        record = await generic.update(record, {'display-name': 'Renamed'});
+        expect(record.credentials, {nameSlot: reference});
+        expect(file(work).readAsStringSync(), contains(unknown));
+
+        final malformed =
+            '$values\n[credentials]\n$unknown\n${nameSlot.value} = "not-a-reference"\n';
+        seed(work, malformed);
+        final diagnostic = (await generic.enumerate(
+          providers,
+        )).diagnostics.single;
+        expect(diagnostic.recordId, work);
+        expect(
+          diagnostic.error,
+          isA<ConfigurationRecordFormatException>().having(
+            (error) => error.message,
+            'message',
+            'Credential slot "${nameSlot.value}" must contain a valid credential reference.',
+          ),
+        );
+        expect(file(work).readAsStringSync(), malformed);
       },
     );
 

@@ -15,6 +15,8 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../../tools/backend_artifacts.dart';
 
+part 'record_credential_managed_cases.dart';
+
 const _firstSecret = 'test-only-record-first-secret';
 const _secondSecret = 'test-only-record-second-secret';
 const _replacement = 'test-only-record-replacement-secret';
@@ -85,6 +87,12 @@ void main() {
             label: 'Secondary credential',
             kind: RecordCredentialKind.secretText,
           ),
+          for (final slot in [_managed, _otherManaged])
+            RecordCredentialSlotDefinition(
+              id: slot,
+              label: 'Managed ${slot.value}',
+              kind: RecordCredentialKind.managed,
+            ),
         ],
       ),
     ]);
@@ -199,6 +207,18 @@ void main() {
       throwsA(isA<ConfigurationConflictException>()),
     );
   }
+
+  group('managed record credentials', () {
+    _managedCredentialCases(
+      owners: () => (settings, credentials, service, storage),
+      create: (id) => create(id, type: _fixtureType),
+      file: file,
+      reference: (record) => reference(record, _managed),
+      reload: reload,
+      createOwner: createOwner,
+      coordinate: coordinate,
+    );
+  }, skip: !Platform.isLinux);
 
   group('record credential associations', () {
     test(
@@ -2055,7 +2075,11 @@ Future<RecordCredentialFailure> _expectFailure(
   );
   final failure = caught as RecordCredentialFailure;
   expect(failure.kind, kind);
-  expect(failure.toString(), 'RecordCredentialFailure(${kind.name})');
+  expect(
+    failure.toString() == 'RecordCredentialFailure(${kind.name})',
+    isTrue,
+    reason: 'Unexpected content in credential diagnostics.',
+  );
   return failure;
 }
 

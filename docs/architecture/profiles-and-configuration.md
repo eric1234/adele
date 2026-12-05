@@ -11,8 +11,9 @@ invocation limit consume scalar settings. Declarative configuration records
 share scalar validation and conditional persistence and are browsable and manageable
 in Global Settings; the OpenAI plugin declares the first provider record and its
 credential slot. Record creation, editing, and guarded deletion are implemented.
-Global Settings manages declared credential slots through the app-private association
-coordinator, with nonsecret TOML references and Linux x64 Secret Service storage.
+Global Settings edits manual credential slots and identifies managed slots without
+accessing them. Both use nonsecret TOML references and an app-private association
+coordinator over protected storage (Linux x64 Secret Service today).
 Opted-in backends receive immutable nonsecret record metadata at startup and may
 explicitly observe fresh nonsecret records or capture current records with a fresh
 credential scope through separate generation-scoped host services. Nonsecret
@@ -285,7 +286,8 @@ The authored value itself is stored unchanged.
 
 Optional ordered `credentialSlots` are separate declarations, not scalar fields or
 secret values. Each has a local identity, bounded presentation label and credential
-kind; the only kind is `secretText`. Omission means no slots. The public Settings
+kind: `secret-text` for manual entry or `managed` for an opaque value controlled
+by a trusted lifecycle operation. Omission means no slots. The public Settings
 contract contains no credential reference type or native access. See
 [record declarations](../../packages/settings/README.md#named-records) and the
 [prepared schema](../../packages/plugin_runtime/README.md#record-schemas) for exact
@@ -500,7 +502,7 @@ There is no persisted Run selection or runtime record-apply operation.
 
 Saving configuration and applying it to a running backend are separate operations.
 Global Settings schedules runtime apply for the affected record only after a
-confirmed Create, Save, Delete, or credential Attach, Replace, Establish Local or
+confirmed Create, Save, Delete, or manual credential Attach, Replace, Establish Local or
 Forget. Check, Reconcile, Reload, drafts and scalar Save/Reset do not trigger record
 apply. Neither do failed, conflicted or uncertain writes, external edits or direct
 store calls. This is not a file watcher or a general change notification.
@@ -619,7 +621,8 @@ publication in its [explicit refresh lifecycle](#configured-openai-providers).
 `consumesCredentialSlots` is a separate backend-only opt-in, not implied by
 `consumesRecordTypes` or by the presence of credential-slot declarations. Each
 entry names one exact installation-owned, already consumed record type and a
-list of its declared slots. Invalid, duplicate or foreign requests fail the
+list of its declared **manual** slots. Naming a managed slot is invalid. Invalid,
+duplicate or foreign requests fail the
 backend component, not independent schemas/frontends. An absent or effectively
 empty permission registers no credential service and performs no vault access.
 The [prepared catalog](../../packages/plugin_runtime/README.md) owns declaration
@@ -653,7 +656,7 @@ record replacement invalidate the old capture. A capture pins its original
 location; it cannot follow an external rename. A fresh authorized capture can
 resolve the existing protected association at the newly observed filename, with
 no secret rebinding. Worker-shared mutation epochs also fence host-managed
-change-and-restore and same-reference credential replacement, whose TOML may
+change-and-restore and same-reference manual credential replacement, whose TOML may
 be byte-identical. Strict credential file observations
 include device/inode and nanosecond change/modification metadata on the maintained
 Linux path; the capture brackets native loads and validation brackets baseline
@@ -1111,6 +1114,8 @@ another owner/type/record/slot does not authorize using or deleting the protecte
 Malformed, foreign or unsupported envelopes remain invalid and are never repaired
 or deleted automatically.
 
+The manual operations are:
+
 - **Attach:** validate, allocate a fresh reference, conditionally persist it, then
   create the OS value. A keyring failure may therefore leave a reference with no
   local value. The safe failure carries the latest acknowledged record handle;
@@ -1147,12 +1152,61 @@ path adds OAuth, provider activation, Profile or Agent semantics.
 Generic record views expose no credential references
 or protected payloads. Linux x64 remains the only enabled native credential backend.
 
+#### Managed contents and revisions
+
+A `managed` slot uses the same reference-only association table. Its single
+protected logical value is a flat JSON object with integer `version: 2`,
+`kind: "managed"`, the same six exact binding fields as v1 (`owner`, `type`,
+`collection`, `record`, `slot`, `reference`), a `revision` and an opaque `secret`
+string. The host checks the actual stored UTF-8 byte length, including JSON
+escaping and metadata, and bounds the complete prospective encoding to 65,536
+bytes before any mutation. The payload must be nonempty, strict Unicode and
+NUL-free. The host never interprets its contents. Neither a changed declaration
+nor an edited reference migrates an envelope: the wrong kind, version or binding
+is invalid for use, overwrite and deletion.
+
+The credential revision (`rev1_` and 32 securely generated lowercase hexadecimal
+digits) is stored **only inside the envelope**. A trusted read distinguishes no
+association, confirmed local absence and a validated payload with its revision;
+unavailability, invalid data, stale configuration and uncertainty are failures,
+not absence. The returned observation is bound to its coordinator, current
+record view, slot and reference. A revision alone grants no access. A fresh
+owner can recover the same revision and payload, not reuse the old owner's view.
+
+- **Attach** conditionally publishes a fresh reference, then establishes the OS
+  value. **Establish locally** requires an existing reference and confirmed
+  absence; neither overwrites an existing value.
+- **Replace** requires a stored observation. Inside the credential queue the
+  host validates the actual envelope and compares its revision before writing.
+  It rechecks the record after native preflight and verifies the exact written
+  value. Even an identical payload receives a fresh revision. A stale revision
+  is a precondition failure: no write, uncertainty fence or automatic retry.
+- **Forget** requires a matching stored observation or a still-missing local
+  value observed under that association. A present value is validated and its
+  deletion confirmed before conditional detachment. This is local removal, not
+  remote revocation. Failure to detach can leave a reference to missing data.
+- **Reconcile** reads actual local state, checks the binding and current record,
+  then returns the actual revision or confirmed absence. Normal reads do not
+  clear uncertainty, and reconciliation does not replay an attempted mutation.
+
+Changing a reference remains a whole-record configuration mutation. A managed
+replacement under the same reference does **not** write TOML, issue a new
+`RecordView`, advance the record-wide credential epoch, invalidate unrelated
+manual captures, or schedule provider apply. Only the protected credential
+revision changes. These comparisons serialize cooperating operations inside
+the retained host owners, not across processes. The uncertainty fence is in
+memory and does not survive termination; there is no cross-process keyring CAS,
+durable in-progress marker or reservation covering remote work.
+
 ### Record credential management
 
 Global Settings generates controls from each type's declared credential slots only
 after the record exists. Presentation uses the application's retained association
 coordinator, not a second credential service or direct native access. Opening,
-reopening, navigating or reloading Settings does not probe the vault. Each slot
+reopening, navigating or reloading Settings does not probe the vault. A managed
+slot displays its label and kind only, without inspection, manual editing or
+Forget. Record deletion still requires all credential entries to be absent. No
+plugin lifecycle or presentation authority is granted by that label. Each manual slot
 starts unchecked, which asserts neither presence nor absence. Explicit Check uses
 `inspect`; setting a new association uses `attach`; replacement, missing-local
 establishment, Forget and reconciliation use `replace`, `establishLocal`, `forget`

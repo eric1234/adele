@@ -1070,6 +1070,10 @@ attach/replace/forget ordering, missing-local establishment, status-only inspect
 partial failures, explicit reconciliation and owner/revision/slot isolation. Select
 it with the existing worker regressions when changing admission: an OS wait must
 not allow ordinary CRUD or another owner's configuration requests to interleave.
+Its managed cases gate preflight, mutation and reconciliation to check revision
+conflicts and uncertain outcomes; the startup authority suite independently
+checks that same-reference managed rotation preserves unrelated manual grants.
+Neither suite establishes cross-process compare-and-swap.
 `app/test/record_credential_application_lifecycle_test.dart` adds lazy pairing,
 mount-time factory capture, rebuild retention, rejected-exit usability and blocked
 association drain to the existing standalone credential lifecycle tests.
@@ -1077,7 +1081,9 @@ association drain to the existing standalone credential lifecycle tests.
 `app/test/record_credential_settings_dialog_test.dart` exercises declaration-generated
 slot controls through the real coordinator and Settings worker with temporary roots,
 native TOML persistence and deterministic credential adapters, not mocked coordinator
-results. Select it for unchecked/no-automatic-read behavior, explicit check/set/replace,
+results. On a mixed record it checks that the managed slot shows only its label and
+an explanation, with no vault access, while the manual slot remains usable. Manual
+slot checks cover unchecked/no-automatic-read behavior, explicit check/set/replace,
 missing-local establishment, Forget and reconciliation, transient masked-input
 clearing, and pending-operation presentation lifetime. Recovery checks cover fresh
 owner-bound handles after success or partial failure without losing scalar drafts or
@@ -1113,10 +1119,16 @@ than 2,560 bytes, and distinct creation and replacement at 65,536 UTF-8 bytes.
 It verifies exact contents from another process and after daemon restart, rejects
 over-limit writes without mutation, and confirms absence after deletion. The same
 runner invokes `app/test/credential_association_smoke_test.dart` in separate
-attach and reopen processes across a disposable daemon restart, using
-the real OpenAI declaration and temporary configuration roots. That fixture checks
-nonsecret TOML references, bound-envelope reconstruction, same-reference replacement
-and Forget before record deletion. This is where real persistence, storage failures
+attach and reopen processes across a disposable daemon restart. It uses the stock
+OpenAI manual slot and a synthetic managed slot with temporary configuration roots.
+For the managed slot, the attach phase verifies that adding the reference is the
+only TOML edit and compares the exact payload and protected revision through
+fresh host owners. The reopen phase reads the exact synthetic payload (larger than
+the manual limit), replaces it under the same reference, and checks that its
+revision changes. A replace and a Forget using the pre-replacement observation
+from **that same reopened coordinator** must both fail without changing TOML or
+the protected value. Forget with a fresh observation must remove the OS value
+and permit record deletion. This is where real persistence, storage failures
 and off-UI native blocking are checked, rather than inferred from fake adapter tests.
 These commands describe validation procedures, not recorded successful outcomes.
 

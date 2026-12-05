@@ -27,7 +27,7 @@ enum RecordCredentialAction {
   };
 }
 
-/// Transient secret entry, separate from retained nonsecret record drafts.
+/// Manual secret-text actions, separate from retained nonsecret record drafts.
 /// All association authority and I/O remain with the application coordinator.
 final class RecordCredentialControls extends StatefulWidget {
   const RecordCredentialControls({
@@ -164,9 +164,7 @@ final class _RecordCredentialControlsState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(widget.slot.label, style: Theme.of(context).textTheme.titleSmall),
-        Text(switch (widget.slot.kind) {
-          RecordCredentialKind.secretText => 'Secret text',
-        }),
+        const Text('Secret text'),
         Semantics(
           liveRegion: true,
           child: Text(switch (widget.status) {
@@ -298,6 +296,8 @@ String recordCredentialFailureMessage(
     'Credential not stored: enter nonempty valid text without NUL characters. The complete protected credential, including binding metadata and JSON escaping, must fit the ${CredentialSecret.maximumManualRecordBytes}-byte manual record limit.',
   RecordCredentialFailureKind.staleRecord =>
     'This record changed or its handle is stale. Reload is required before another operation. Unsaved record drafts are retained; no automatic retry was made.',
+  RecordCredentialFailureKind.staleRevision =>
+    'The managed credential has changed. No credential was replaced or forgotten.',
   RecordCredentialFailureKind.configurationFailure =>
     'Could not confirm the configuration state. Reload is required before another operation. Secure storage may already have changed; drafts are retained and no automatic retry was made.',
   RecordCredentialFailureKind.noReference =>

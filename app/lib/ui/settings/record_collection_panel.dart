@@ -427,11 +427,18 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
     } on ConfigurationRecordCredentialsPresent {
       if (!mounted) return;
       setState(() {
-        _recordErrors[record.id] =
-            'Record not deleted: credential associations must be removed first. '
-            'Use Check credential status and Forget credential for declared slots. '
-            'If unknown credential entries remain, manual TOML correction may be '
-            'necessary. No deletion was attempted; the record and drafts are kept.';
+        final slots = widget.service.records
+            .definition(record.type)
+            .credentialSlots;
+        _recordErrors[record.id] = [
+          'Record not deleted: credential associations must be removed first.',
+          if (slots.any((slot) => slot.kind == RecordCredentialKind.secretText))
+            'For manual slots, use Check credential status and Forget credential.',
+          if (slots.any((slot) => slot.kind == RecordCredentialKind.managed))
+            'Managed credentials cannot be removed in Settings.',
+          'If unknown credential entries remain, manual TOML correction may be necessary.',
+          'No deletion was attempted; the record and drafts are kept.',
+        ].join(' ');
       });
       return;
     } on ConfigurationConflictException catch (error) {
@@ -1007,20 +1014,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
       credentials: (expanded) => [
         for (final slot
             in widget.service.records.definition(record.type).credentialSlots)
-          RecordCredentialControls(
-            key: ValueKey(
-              'credential-slot-${record.collection}-${record.id}-${slot.id}',
-            ),
-            record: record,
-            slot: slot,
-            active: widget.active && expanded,
-            enabled: enabled && widget.credentialAssociations != null,
-            pending: _pendingCredential == (record.id, slot.id) && !_confirming,
-            status: _credentialStatuses[(record.id, slot.id)],
-            error: _credentialErrors[(record.id, slot.id)],
-            onAction: (action, secret) =>
-                _credentialOperation(record, slot, action, secret),
-          ),
+          _credentialSlot(record, slot, expanded: expanded, enabled: enabled),
       ],
       onEdit: enabled ? () => _edit(record) : null,
       onDelete: enabled ? () => _mutate(record) : null,
@@ -1040,6 +1034,42 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
               onCancel: _busy ? null : () => _cancel(record, draft),
             ),
     );
+  }
+
+  Widget _credentialSlot(
+    RecordView record,
+    RecordCredentialSlotDefinition slot, {
+    required bool expanded,
+    required bool enabled,
+  }) {
+    final key = ValueKey(
+      'credential-slot-${record.collection}-${record.id}-${slot.id}',
+    );
+    return switch (slot.kind) {
+      RecordCredentialKind.managed => Padding(
+        key: key,
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(slot.label, style: Theme.of(context).textTheme.titleSmall),
+            const Text('This credential is managed outside Settings.'),
+          ],
+        ),
+      ),
+      RecordCredentialKind.secretText => RecordCredentialControls(
+        key: key,
+        record: record,
+        slot: slot,
+        active: widget.active && expanded,
+        enabled: enabled && widget.credentialAssociations != null,
+        pending: _pendingCredential == (record.id, slot.id) && !_confirming,
+        status: _credentialStatuses[(record.id, slot.id)],
+        error: _credentialErrors[(record.id, slot.id)],
+        onAction: (action, secret) =>
+            _credentialOperation(record, slot, action, secret),
+      ),
+    };
   }
 }
 
