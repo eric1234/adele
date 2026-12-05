@@ -173,7 +173,7 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
       );
       validate();
       return _response(safeRequestId, {
-        'secret': CredentialSecret(secret).reveal(),
+        'secret': CredentialSecret.manualRecord(secret).reveal(),
       });
     } on AdeleCredentialFailure catch (failure) {
       return _failure(safeRequestId, failure.kind);

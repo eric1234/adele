@@ -1,3 +1,4 @@
+import 'protected_value_limits.dart';
 import 'src/native.dart';
 
 export 'src/failure.dart';
@@ -9,7 +10,8 @@ export 'src/failure.dart';
 /// owns asynchronous dispatch (for example, `Isolate.run`), ordering, admission,
 /// mutation verification, uncertain outcomes, and shutdown/draining.
 abstract final class NativeCredentialStore {
-  static const maximumBytes = maximumCredentialBytes;
+  /// Capacity of one opaque protected value, measured in UTF-8 bytes.
+  static const maximumBytes = maximumProtectedValueBytes;
 
   /// Whether this platform has an implemented backend, not keyring health.
   /// This getter performs no native call and does not initialize a store.
@@ -25,7 +27,7 @@ abstract final class NativeCredentialStore {
   static bool contains(String reference) =>
       invokeCredentials(4, reference, null).$1;
 
-  /// Stores nonempty, NUL-free, valid Unicode encoded as at most 2560 UTF-8 bytes.
+  /// Stores nonempty, NUL-free, valid Unicode of at most [maximumBytes] UTF-8 bytes.
   /// Must run on an operation isolate. A failure may have an uncertain outcome.
   static void write(String reference, String secret) {
     invokeCredentials(2, reference, secret);

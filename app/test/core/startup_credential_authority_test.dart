@@ -446,13 +446,22 @@ void main() {
         'not-json-$_secret',
         jsonEncode({...binding, 'extra': true}),
         jsonEncode({...binding, 'version': 1.0}),
+        // Good bindings under the host capacity but above manual record policy.
+        original.padRight(2561),
+        '\ufeff${original.padRight(2558)}',
+        jsonEncode({...binding, 'secret': '"' * 1300}),
       ]) {
         storage.values[reference] = invalid;
         await expectLater(
           read(view),
           _failure(AdeleCredentialFailureKind.invalidCredentialBinding),
         );
+        expect(storage.values[reference] == invalid, isTrue);
       }
+      expect(storage.writes, 1);
+      expect(storage.deletes, 0);
+      storage.values[reference] = '\ufeff${original.padRight(2557)}';
+      expect(await read(view), _secret);
       storage.values[reference] = original;
       expect(await read(view), _secret);
     },
@@ -555,6 +564,7 @@ void main() {
     () async {
       final record = await create('first');
       final snapshot = await capture();
+      final calls = storage.calls;
       await expectLater(
         service.attach(record, _slot, CredentialSecret('not-stored')),
         throwsA(
@@ -565,6 +575,23 @@ void main() {
           ),
         ),
       );
+      await expectLater(
+        service.replace(record, _slot, CredentialSecret('"' * 1300)),
+        throwsA(
+          isA<RecordCredentialFailure>()
+              .having(
+                (e) => e.kind,
+                'kind',
+                RecordCredentialFailureKind.invalidSecret,
+              )
+              .having(
+                (e) => e.preservesApplyState,
+                'prewrite rejection',
+                isTrue,
+              ),
+        ),
+      );
+      expect(storage.calls, calls);
       expect(await read(snapshot), _secret);
       expect(storage.writes, 1);
     },

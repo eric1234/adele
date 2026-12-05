@@ -358,10 +358,10 @@ The adapter runs synchronous native calls in background Dart isolates, using the
 internal `adele_credential_store` code asset. Linux x64 uses the OS Secret Service;
 other platforms explicitly remain unavailable pending qualification. Credential
 references use the internal [pure identity entrypoint](../packages/credential_store/lib/credential_reference.dart),
-not plugin authorization grants. Values are validated opaque text of at most 2,560 UTF-8
-bytes. Presence returns no secret material, though the native backend reads the
-one entry internally. Failures carry only fixed categories; mutation uncertainty
-requires explicit reconciliation before retry.
+not plugin authorization grants. Trusted host values are validated opaque text of
+at most 65,536 UTF-8 bytes. Presence returns no secret material, though the native
+backend reads the one entry internally. Failures carry only fixed categories;
+mutation uncertainty requires explicit reconciliation before retry.
 
 OS prompts can keep an admitted call and service close pending, but not the
 accepted application-exit response beyond its total budget. An isolate is not
@@ -373,7 +373,9 @@ OAuth, or Session execution.
 `global_settings_service.dart`, keeping association authority with private record
 handles. Its `inspect`, `reconcile`, `attach`, `replace`, `establishLocal`, and
 `forget` operations accept owner-bound views and declared slot IDs; writes also
-accept `CredentialSecret`. Results expose only a record view and local-storage
+accept `CredentialSecret`. Manual input and its complete v1 binding envelope
+remain limited to 2,560 UTF-8 bytes; storage capacity does not widen backend
+credential reads. Results expose only a record view and local-storage
 status, not references or protected payloads. Failures have fixed categories and,
 when available, the latest acknowledged record handle. The existing Settings worker
 owns validation and reference persistence; a shared admission gate spans OS waits.

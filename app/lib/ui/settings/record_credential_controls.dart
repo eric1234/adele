@@ -112,7 +112,7 @@ final class _RecordCredentialControlsState
     try {
       // This validates the input, not the full protected envelope's byte limit.
       // The coordinator validates that limit before either store is mutated.
-      final secret = CredentialSecret(_secret!.text);
+      final secret = CredentialSecret.manualRecord(_secret!.text);
       setState(_discardInput);
       await widget.onAction(action, secret);
     } on CredentialFailure {
@@ -295,7 +295,7 @@ String recordCredentialFailureMessage(
   RecordCredentialFailureKind.invalidSlot =>
     'This credential slot is not available in the current declaration. Correct the installation and restart ADELE.',
   RecordCredentialFailureKind.invalidSecret =>
-    'Credential not stored: enter nonempty valid text without NUL characters. The complete protected credential, including binding metadata, must fit the secure-storage size limit.',
+    'Credential not stored: enter nonempty valid text without NUL characters. The complete protected credential, including binding metadata and JSON escaping, must fit the ${CredentialSecret.maximumManualRecordBytes}-byte manual record limit.',
   RecordCredentialFailureKind.staleRecord =>
     'This record changed or its handle is stale. Reload is required before another operation. Unsaved record drafts are retained; no automatic retry was made.',
   RecordCredentialFailureKind.configurationFailure =>

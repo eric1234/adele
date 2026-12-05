@@ -19,7 +19,7 @@ void verifyPrivateRuntime({
   }
   const exports = {
     'adele_credentials_abi_version',
-    'adele_credentials_request_v1',
+    'adele_credentials_request_v2',
   };
   final found = <String>{};
   for (final line in dynamicSymbols.split('\n')) {

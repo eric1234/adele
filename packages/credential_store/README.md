@@ -20,14 +20,16 @@ build hooks and native backend availability are separate from Dart import access
 
 Import `package:adele_credential_store/adele_credential_store.dart`.
 `NativeCredentialStore` exposes only static `read`, `contains`, `write`, `delete`,
-`isSupported`, and `maximumBytes` (2560). All operations must run on an operation
+`isSupported`, and `maximumBytes` (65,536). All operations must run on an operation
 isolate, never the Flutter UI isolate. The app owns `Isolate.run` or equivalent
 dispatch and must drain admitted work before shutdown. Native calls can block on
 Secret Service, including unlock prompts; there is no cancellation or deadline
 guarantee here.
 
 References are exactly `cred1_` followed by 32 lowercase hexadecimal characters.
-Secrets are nonempty, NUL-free, strict UTF-8 with a maximum of 2560 encoded bytes.
+One logical protected value is nonempty, NUL-free, strict UTF-8 of at most
+65,536 encoded bytes (64 KiB). This is an ADELE bound, not a maximum OAuth token
+size or a promise about other platforms' keyrings.
 Dart rejects unpaired UTF-16 surrogates instead of silently encoding replacements.
 Both Dart and the native ABI validate inputs and returned values.
 
@@ -48,7 +50,9 @@ must reconcile it explicitly.
 
 Record binding envelopes and the attach/replace/forget lifecycle belong to the
 [app-private coordinator](../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle),
-not this package. Native storage continues to treat its protected text as opaque.
+not this package. The coordinator independently limits the entire manual
+`secretText` envelope to 2,560 bytes; backend reads retain their own 2,560-byte
+limit. Native storage treats its protected text as opaque.
 
 ## Backend and build
 
@@ -75,16 +79,30 @@ across collections. The OS daemon owns collection persistence, prompts and
 at-rest policy; this package does not independently guarantee those policies or
 substitute a file/session backend when the default collection is unavailable.
 
+The Linux implementation passes the complete value to the pinned store: it
+creates an item on absence and calls `SetSecret` on an existing match. Callers
+do not depend on native identifiers, entry counts, or transaction guarantees.
+A future platform may need a different OS-protected representation (the Windows
+[Credential Manager blob](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw)
+is limited to 2,560 bytes). It must meet the logical contract or report
+unavailable, never fall back to unprotected storage.
+
 ## ABI and memory
 
 `lib/src/native.dart` uses `@Native` code assets, not library-path discovery.
-`adele_credentials_abi_version` returns 1 without touching a keyring.
-`adele_credentials_request_v1` takes explicit lengths and distinct caller-owned
+`adele_credentials_abi_version` returns 2 without touching a keyring.
+`adele_credentials_request_v2` takes explicit lengths and distinct caller-owned
 buffers. Operations are read=1, write=2, delete=3, contains=4. Statuses are
 ok=0, missing=1, unavailable=2, failed=3, invalidReference=4, invalidSecret=5,
 corruptData=6. Unknown operations fail closed. Only successful reads publish
-bytes; the read buffer is exactly 2560 bytes and the output length resets to zero
+bytes; the read buffer is exactly 65,536 bytes and the output length resets to zero
 on entry. See the Rust function's safety contract before any non-Dart call.
+
+The exact read capacity changed, so callers and code assets must agree on ABI
+v2 before dispatch. This is not a storage format change. Existing small values
+remain readable under the same namespace and reference, with no migration or
+automatic rewrite. An old build with its matching v1 asset will reject reads
+of new values larger than its bound as corrupt rather than truncate them.
 
 Dart allocates buffers with `calloc`, clears them in `finally`, and frees them
 with the same allocator. Native code retains no pointers and does not allocate
@@ -137,8 +155,12 @@ cargo fmt --check
 Ordinary tests do not access a real keyring. They cover strict encoding/bounds,
 fixed error mapping, malformed ABI requests/responses, caller buffer ownership,
 panic containment/redaction, and build-audit rejection cases. See the maintained
-[testing guide](../../docs/development/testing.md) for repository target wiring
-and the separately opt-in disposable Secret Service smoke.
+[testing guide](../../docs/development/testing.md#credential-storage-checks) for
+repository target wiring and the separately opt-in disposable Secret Service
+smoke. On Linux x64 with GNOME Keyring 46.1, that fixture verified distinct
+65,536-byte creates and replacements, exact reads after a daemon and process
+restart, rejection at 65,537 bytes without mutation, and deletion. This is not
+evidence for other Secret Service implementations or operating systems.
 
 `native/src/probe.rs` is available only through the `fixture-probe` Cargo feature,
 not a production backend injection API. The smoke runner owns its private bus,

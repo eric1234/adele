@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 const _reference = 'cred1_0123456789abcdef0123456789abcdef';
 const _asset = 'package:adele_credential_store/src/native.dart';
+const _capacity = NativeCredentialStore.maximumBytes;
 
 @Native<Uint32 Function()>(
   symbol: 'adele_credentials_abi_version',
@@ -27,7 +28,7 @@ external int _version();
     UintPtr,
     Pointer<UintPtr>,
   )
->(symbol: 'adele_credentials_request_v1', assetId: _asset)
+>(symbol: 'adele_credentials_request_v2', assetId: _asset)
 external int _request(
   int operation,
   Pointer<Uint8> reference,
@@ -45,7 +46,7 @@ Matcher _failure(NativeCredentialFailureKind kind) =>
 void main() {
   test('platform support is explicit and has no keyring initialization', () {
     expect(NativeCredentialStore.isSupported, Abi.current() == Abi.linuxX64);
-    expect(NativeCredentialStore.maximumBytes, 2560);
+    expect(_capacity, 65536);
   });
 
   test('references are exact lowercase ASCII with no diagnostic payload', () {
@@ -79,8 +80,8 @@ void main() {
       '',
       '\u0000',
       'a\u0000b',
-      'x' * 2561,
-      '\u{1f512}' * 641,
+      'x' * (_capacity + 1),
+      '${'\u{1f512}' * (_capacity ~/ 4)}x',
       String.fromCharCode(0xd800),
       String.fromCharCode(0xdc00),
       String.fromCharCodes([0xd800, 0x61]),
@@ -94,15 +95,20 @@ void main() {
   });
 
   test('limit counts strict UTF-8 bytes, including exact-bound Unicode', () {
-    for (final value in ['x' * 2560, '\u00e9' * 1280, '\u{1f512}' * 640]) {
+    for (final value in [
+      'x' * _capacity,
+      '\u00e9' * (_capacity ~/ 2),
+      '\u{1f512}' * (_capacity ~/ 4),
+    ]) {
       final bytes = encodeSecret(value);
-      expect(bytes.length, 2560);
+      expect(bytes.length, _capacity);
       expect(utf8.decode(bytes) == value, isTrue);
       bytes.fillRange(0, bytes.length, 0);
       expect(bytes.every((byte) => byte == 0), isTrue);
     }
     expect(encodeSecret(' '), [32]);
     expect(encodeSecret('\n'), [10]);
+    expect(encodeSecret('x' * 2561).length, 2561);
   });
 
   test('all exception strings are fixed and expose no native cause', () {
@@ -166,7 +172,7 @@ void main() {
   );
 
   test('response lengths are bounded and checked before reading output', () {
-    for (final length in [-1, 2561]) {
+    for (final length in [-1, _capacity + 1]) {
       expect(
         () => decodeResponse(1, 0, length, null),
         throwsA(_failure(NativeCredentialFailureKind.failed)),
@@ -189,11 +195,20 @@ void main() {
   });
 
   test('decoded string owns its data after caller clears native output', () {
-    final bytes = encodeSecret('\u{1f512}' * 640);
+    final value = '\u{1f512}' * (_capacity ~/ 4);
+    final bytes = encodeSecret(value);
     final result = decodeResponse(1, 0, bytes.length, bytes);
     bytes.fillRange(0, bytes.length, 0);
     expect(result.$1, isTrue);
-    expect(result.$2 == '\u{1f512}' * 640, isTrue);
+    expect(result.$2 == value, isTrue);
+  });
+
+  test('leading BOM bytes round-trip as part of the opaque value', () {
+    for (final value in ['\ufeff', '\ufeff\ufeff${'x' * (_capacity - 6)}']) {
+      final bytes = encodeSecret(value);
+      expect(decodeResponse(1, 0, bytes.length, bytes).$2 == value, isTrue);
+      bytes.fillRange(0, bytes.length, 0);
+    }
   });
 
   test(
@@ -214,31 +229,42 @@ void main() {
     },
   );
 
+  test('only ABI v2 is compatible with the caller buffer contract', () {
+    expect(_version(), 2);
+    checkCredentialAbiVersion(_version());
+    for (final version in [0, 1, 3]) {
+      expect(
+        () => checkCredentialAbiVersion(version),
+        throwsA(_failure(NativeCredentialFailureKind.unavailable)),
+      );
+    }
+  });
+
   test('native ABI validation leaves caller-owned output untouched', () {
-    expect(_version(), 1);
     final key = calloc<Uint8>(38);
     final secret = calloc<Uint8>(2);
-    final output = calloc<Uint8>(2560);
+    final output = calloc<Uint8>(_capacity);
     final length = calloc<UintPtr>();
     try {
       key.asTypedList(38).setAll(0, encodeReference(_reference));
       secret.asTypedList(2).setAll(0, [0xff, 0]);
-      output.asTypedList(2560).fillRange(0, 2560, 0xa5);
+      final outputBytes = output.asTypedList(_capacity);
+      outputBytes.fillRange(0, _capacity, 0xa5);
       for (var i = 0; i < 3; i++) {
         length.value = 99;
         expect(_request(2, key, 38, secret, 1, nullptr, 0, length), 5);
         expect(length.value, 0);
         length.value = 99;
-        expect(_request(1, key, 37, nullptr, 0, output, 2560, length), 4);
+        expect(_request(1, key, 37, nullptr, 0, output, _capacity, length), 4);
         expect(length.value, 0);
-        expect(output.asTypedList(2560).every((byte) => byte == 0xa5), isTrue);
+        expect(outputBytes.every((byte) => byte == 0xa5), isTrue);
         expect(key.asTypedList(38).length, 38);
         expect(secret.asTypedList(2), [0xff, 0]);
       }
     } finally {
       key.asTypedList(38).fillRange(0, 38, 0);
       secret.asTypedList(2).fillRange(0, 2, 0);
-      output.asTypedList(2560).fillRange(0, 2560, 0);
+      output.asTypedList(_capacity).fillRange(0, _capacity, 0);
       length.value = 0;
       calloc.free(key);
       calloc.free(secret);

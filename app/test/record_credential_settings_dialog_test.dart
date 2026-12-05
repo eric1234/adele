@@ -607,7 +607,13 @@ void main() {
     );
   }
 
-  for (final state in ['unavailable', 'failed', 'corrupt', 'missing']) {
+  for (final state in [
+    'unavailable',
+    'failed',
+    'corrupt',
+    'oversized',
+    'missing',
+  ]) {
     scenario(
       'replacement rechecks $state storage and closes failed input without overwriting',
       (tester) async {
@@ -622,6 +628,9 @@ void main() {
         switch (state) {
           case 'corrupt':
             storage.values[ref] = '$_nativeDiagnostic $_firstSecret';
+          case 'oversized':
+            // A valid small secret and binding cannot excuse extra stored bytes.
+            storage.values[ref] = protected.padRight(2561);
           case 'missing':
             storage.values.remove(ref);
           default:
@@ -634,7 +643,7 @@ void main() {
         await submit(tester, 'changed', 'replace', secret: _replacement);
         _expectStatus('changed', switch (state) {
           'unavailable' => _unavailable,
-          'corrupt' => _invalid,
+          'corrupt' || 'oversized' => _invalid,
           'missing' => _missing,
           _ => _failed,
         });
@@ -708,7 +717,7 @@ void main() {
     ('empty', ''),
     ('NUL', 'invalid\x00secret'),
     ('unpaired surrogate', String.fromCharCode(0xd800)),
-    ('oversized input', 'x' * (CredentialSecret.maximumBytes + 1)),
+    ('oversized UTF-8 input', '${'\u00e9' * 1280}x'),
   ]) {
     scenario(
       '$label secret closes and clears input without persistence or vault I/O',
@@ -747,7 +756,7 @@ void main() {
   }
 
   for (final (label, secret) in [
-    ('binding overhead', 'x' * CredentialSecret.maximumBytes),
+    ('binding overhead', 'x' * CredentialSecret.maximumManualRecordBytes),
     ('JSON quotes', '"' * 1300),
     ('JSON backslashes', '\\' * 1300),
     ('UTF-8 bytes', '\u00e9' * 1250),
@@ -821,7 +830,8 @@ void main() {
       final envelope = jsonDecode(storage.values[ref]!) as Map<String, dynamic>;
       envelope['secret'] = '';
       final overhead = utf8.encode(jsonEncode(envelope)).length;
-      final secret = 'x' * (CredentialSecret.maximumBytes - overhead);
+      final secret =
+          'x' * (CredentialSecret.maximumManualRecordBytes - overhead);
       final before = file('limit').readAsBytesSync();
       final application = RecordApplicationProbe(_single);
       application.report(
@@ -848,10 +858,7 @@ void main() {
       await check(tester, 'limit');
       await submit(tester, 'limit', 'replace', secret: secret);
       _expectStatus('limit', _stored);
-      expect(
-        utf8.encode(storage.values[ref]!).length,
-        CredentialSecret.maximumBytes,
-      );
+      expect(utf8.encode(storage.values[ref]!).length, 2560);
       _expectSecret(storage, ref, secret);
       expect(reference('limit'), ref);
       expect(file('limit').readAsBytesSync(), before);

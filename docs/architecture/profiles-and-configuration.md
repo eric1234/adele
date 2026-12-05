@@ -1029,10 +1029,11 @@ entrypoint, without importing native operations. It is independent of record,
 plugin, account, display name, Profile, and runtime generation. Possession is not
 authorization to read or mutate a secret. A valid reference may have no local
 credential, for example on another machine; absence does not invalidate the
-reference. Secret values are nonempty, valid UTF-8 text without NUL, bounded to
-2560 encoded bytes. Redacted wrappers and fixed diagnostic categories limit
-accidental disclosure; Dart strings are not zeroizable and this is not isolation
-from other trusted host code in the process.
+reference. Trusted host storage accepts one opaque protected value of up to
+65,536 UTF-8 bytes, nonempty and without NUL. Its capacity is independent of
+manual record association and backend delivery policy. Redacted wrappers and
+fixed diagnostic categories limit accidental disclosure; Dart strings are not
+zeroizable and this is not isolation from other trusted host code in the process.
 
 The enabled native path is Linux x64 Secret Service through an explicit store,
 with an ADELE namespace and the reference as the item identity. It uses no plaintext
@@ -1042,6 +1043,12 @@ that provider's keyring configuration. macOS, Windows, and other architectures
 have no enabled backend and reject credential access as unavailable until
 separately implemented and validated. This does not disable the application's other
 functionality or desktop build paths.
+
+The bound applies to the logical value read and replaced by the host. Physical
+representation, entry counts and native identifiers are private to each backend.
+Future platforms must preserve confidentiality, integrity, association isolation,
+replacement verification and uncertain-outcome handling, or report unavailable.
+Callers cannot assume a particular keyring or a native transaction.
 
 Confirmed absence remains distinct from inaccessible, locked, corrupt, ambiguous,
 or failed storage. Reads never delete or repair malformed values. A fresh explicit
@@ -1093,12 +1100,14 @@ Immediately before OS mutation, the coordinator revalidates the same configurati
 baseline after queued operations and native preflight/unlock waits; a failed guard
 does not perform a mutation or create an uncertain-outcome fence.
 
-The OS-protected value is a JSON envelope with exactly `version`, `owner`,
-`type`, `collection`, `record`, `slot`, `reference` and `secret`. Version is integer
-`1`; every binding value must match the validated record and reference. The whole
-encoded envelope, including metadata and JSON escaping, must fit the existing
-2560-byte bound before either store is mutated. Copying a TOML reference to another
-owner/type/record/slot does not authorize using or deleting the protected value.
+For a manual `secretText` association, the OS-protected value is a JSON envelope
+with exactly `version`, `owner`, `type`, `collection`, `record`, `slot`, `reference`
+and `secret`. Version is integer `1`; every binding value must match the validated
+record and reference. The whole
+encoded envelope, including metadata and JSON escaping, must fit the manual
+2,560-byte bound before either store is mutated. An oversized stored envelope is
+invalid even when the underlying store can read it. Copying a TOML reference to
+another owner/type/record/slot does not authorize using or deleting the protected value.
 Malformed, foreign or unsupported envelopes remain invalid and are never repaired
 or deleted automatically.
 
