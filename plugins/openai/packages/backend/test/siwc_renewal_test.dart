@@ -6,7 +6,7 @@ import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
-import '../bin/src/siwc_renewal.dart';
+import '../bin/src/siwc_text_validation.dart';
 import 'support/siwc_provider_http.dart';
 import 'support/siwc_tokens.dart';
 
@@ -19,7 +19,7 @@ void main() {
   final start = DateTime.utc(2030);
   late SiwcSession session;
   late SiwcAuth auth;
-  late SiwcRenewal proof;
+  late SiwcTextValidation proof;
   late _OAuth oauth;
   late _Catalog catalog;
   late SiwcProviderHttp inference;
@@ -34,7 +34,7 @@ void main() {
     oauth = _OAuth(session);
     auth = SiwcAuth(session, http: oauth, now: () => now);
     catalog = _Catalog();
-    proof = SiwcRenewal(catalog);
+    proof = SiwcTextValidation(catalogHttp: catalog);
     response = SiwcProviderResponse();
     inference = SiwcProviderHttp([response]);
     log = [];
@@ -43,11 +43,13 @@ void main() {
 
   Future<void> run({
     String? model,
+    bool requireRenewal = true,
     Duration maxWait = const Duration(minutes: 65),
   }) => runZoned(
     () => proof.run(
       auth,
       session,
+      requireRenewal: requireRenewal,
       now: () => now,
       onDiagnostic: log.add,
       model: model,
@@ -103,6 +105,81 @@ void main() {
     });
     response.end();
   }
+
+  test(
+    'catalog proof reports projected metadata, byte counts and completed provider evidence without rotating',
+    () async {
+      catalog.expectedBearer = session.accessToken!;
+      final outcome = run(requireRenewal: false);
+      await response.listening.future;
+      expect(oauth.count, 0);
+      expect(catalog.count, 1);
+      expect(inference.urls, [
+        Uri.parse('https://api.openai.com/v1/responses'),
+      ]);
+      final sent = inference.requests.single;
+      expect(
+        sent.headers.value('Authorization') == 'Bearer ${session.accessToken}',
+        isTrue,
+      );
+      expect(jsonDecode(sent.body.toString())['model'], _sol);
+      complete();
+      await outcome;
+      expect(
+        log,
+        contains(contains('visible=2 known-efforts=1 unknown-efforts=1')),
+      );
+      expect(
+        log,
+        contains(
+          contains(
+            'model=$_sol display-name="Fixture Sol" explicit-efforts=low,medium,high,xhigh,max',
+          ),
+        ),
+      );
+      expect(
+        log,
+        contains(
+          contains(
+            'model=other-visible display-name=null explicit-efforts=unknown',
+          ),
+        ),
+      );
+      expect(
+        log,
+        contains(
+          contains(
+            'active-sample utf8-bytes access=${session.accessToken!.length}',
+          ),
+        ),
+      );
+      expect(
+        log.last,
+        'Catalog validation: stage=inference condition=completed service-reported=service-fixture',
+      );
+      expect(
+        log.any((s) => session.containsPrivateValue(s) || s.contains(_answer)),
+        false,
+      );
+      expect(timers.every((t) => !t.isActive), isTrue);
+      expect(await auth.signOut(), SiwcRevocation.confirmed);
+      expect(oauth.revokedInitial, isTrue);
+    },
+  );
+
+  test(
+    'catalog proof rejects a model not advertised before inference',
+    () async {
+      catalog.expectedBearer = session.accessToken!;
+      await expectLater(
+        run(requireRenewal: false, model: 'not-listed'),
+        throwsA(SiwcFailure.unsupported),
+      );
+      expect(catalog.count, 1);
+      expect(inference.urls, isEmpty);
+      expect(oauth.count, 0);
+    },
+  );
 
   test(
     'waits for actual due date, rotates, uses published bearer, and revokes latest',
@@ -305,7 +382,7 @@ final class _OAuth implements SiwcHttp {
   final SiwcSession initial;
   final started = Completer<void>();
   final reply = Completer<Map<String, dynamic>>();
-  var count = 0, revokedLatest = false;
+  var count = 0, revokedLatest = false, revokedInitial = false;
   @override
   Future<Map<String, dynamic>> refresh(String refreshToken, String clientId) {
     count++;
@@ -322,6 +399,9 @@ final class _OAuth implements SiwcHttp {
   Future<void> revoke(String refreshToken, String clientId) async {
     revokedLatest =
         refreshToken == _rotation && clientId == initial.registration.clientId;
+    revokedInitial =
+        refreshToken == initial.refreshToken &&
+        clientId == initial.registration.clientId;
   }
 
   @override
@@ -330,15 +410,18 @@ final class _OAuth implements SiwcHttp {
 
 final class _Catalog implements SiwcHttp {
   var count = 0;
+  var expectedBearer = _replacement;
   @override
-  Future<Map<String, dynamic>> getJson(Uri uri, {String? bearer}) async {
+  Future<Map<String, dynamic>> getModels(
+    String Function() authorize, {
+    required Future<void> cancelled,
+  }) async {
     count++;
-    expect(uri.toString(), 'https://api.openai.com/v1/models');
-    expect(bearer == _replacement, true);
+    expect(authorize() == expectedBearer, true);
     return {
       'models': [
         {'slug': 'other-visible', 'visibility': 'list'},
-        {'slug': _sol, 'visibility': 'list'},
+        {'slug': _sol, 'visibility': 'list', 'display_name': 'Fixture Sol'},
       ],
     };
   }

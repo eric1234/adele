@@ -19,6 +19,7 @@ import 'src/siwc_session.dart';
 export 'src/openai_configured_provider.dart';
 export 'src/openai_configured_refresh.dart';
 export 'src/openai_model_catalog.dart';
+export 'src/siwc_model_catalog.dart';
 
 part 'src/siwc_responses.dart';
 

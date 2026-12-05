@@ -51,6 +51,14 @@ void main() {
         mode: SiwcDevelopmentMode.renewal,
         model: _sol,
       ));
+      expect(siwcDevelopmentOptions(['live', '--catalog']), (
+        mode: SiwcDevelopmentMode.catalog,
+        model: null,
+      ));
+      expect(siwcDevelopmentOptions(['live', '--catalog', '--model', _sol]), (
+        mode: SiwcDevelopmentMode.catalog,
+        model: _sol,
+      ));
       for (final invalid in [
         ['live', '--model', _sol],
         ['live', '--tool-continuation', '--model'],
@@ -59,6 +67,10 @@ void main() {
         ['live', '--renewal', '--returning'],
         ['live', '--tool-continuation', '--renewal'],
         ['live', '--renewal', '--model', '--tool-continuation'],
+        ['--catalog'],
+        ['live', '--catalog', '--renewal'],
+        ['live', '--catalog', '--model'],
+        ['live', '--catalog', '--model', '--returning'],
       ]) {
         expect(siwcDevelopmentOptions(invalid), isNull);
       }
@@ -84,7 +96,7 @@ void main() {
       addTearDown(http.close);
       client = _LoopbackClient(server.port);
       addTearDown(() => client.close(force: true));
-      validation = SiwcToolContinuation(http);
+      validation = SiwcToolContinuation(catalogHttp: http);
       addTearDown(validation.cancel);
       server.listen((request) async {
         expect(
@@ -124,7 +136,6 @@ void main() {
       SiwcAuth(session, now: () => now).bind(),
       model: model,
       onDiagnostic: log.add,
-      now: () => now,
       httpClient: client,
       deadline: deadline,
     );

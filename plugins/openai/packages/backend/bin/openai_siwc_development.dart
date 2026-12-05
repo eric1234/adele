@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart'
     show DesktopOpenAiBrowserLauncher;
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
@@ -11,14 +12,14 @@ import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 
-import 'src/siwc_renewal.dart';
+import 'src/siwc_text_validation.dart';
 import 'src/siwc_tool_continuation.dart';
 
 const _manage =
     'Manage usage: https://chatgpt.com/settings/usage. '
     'To disconnect ADELE, review your connections in ChatGPT Settings.';
 
-enum SiwcDevelopmentMode { probe, returning, tools, renewal }
+enum SiwcDevelopmentMode { probe, returning, tools, renewal, catalog }
 
 ({SiwcDevelopmentMode mode, String? model})? siwcDevelopmentOptions(
   List<String> args,
@@ -30,12 +31,16 @@ enum SiwcDevelopmentMode { probe, returning, tools, renewal }
     model: null,
   ),
   ['live', '--renewal'] => (mode: SiwcDevelopmentMode.renewal, model: null),
+  ['live', '--catalog'] => (mode: SiwcDevelopmentMode.catalog, model: null),
   ['live', '--tool-continuation', '--model', final model]
       when model.isNotEmpty && !model.startsWith('-') =>
     (mode: SiwcDevelopmentMode.tools, model: model),
   ['live', '--renewal', '--model', final model]
       when model.isNotEmpty && !model.startsWith('-') =>
     (mode: SiwcDevelopmentMode.renewal, model: model),
+  ['live', '--catalog', '--model', final model]
+      when model.isNotEmpty && !model.startsWith('-') =>
+    (mode: SiwcDevelopmentMode.catalog, model: model),
   _ => null,
 };
 
@@ -45,7 +50,7 @@ Future<void> main(List<String> args) async {
     stderr.writeln(
       'Usage: dart run bin/openai_siwc_development.dart live '
       '[--returning | --tool-continuation [--model <visible-slug>] | '
-      '--renewal [--model <visible-slug>]]',
+      '--renewal [--model <visible-slug>] | --catalog [--model <visible-slug>]]',
     );
     exitCode = 64;
     return;
@@ -64,10 +69,10 @@ Future<void> main(List<String> args) async {
     stdin.transform(utf8.decoder).transform(const LineSplitter()),
   );
   final interrupted = Completer<void>();
-  final probeHttp = SiwcHttp(onProbeDiagnostic: stdout.writeln);
+  SiwcHttp? probeHttp;
   SiwcAttempt? attempt;
   SiwcToolContinuation? tools;
-  SiwcRenewal? renewal;
+  SiwcTextValidation? textValidation;
   SiwcAuth? auth;
   String? proofHost;
   final signals = <StreamSubscription<ProcessSignal>>[];
@@ -75,8 +80,8 @@ Future<void> main(List<String> args) async {
     if (!interrupted.isCompleted) interrupted.complete();
     attempt?.cancel();
     tools?.cancel();
-    renewal?.cancel();
-    probeHttp.close();
+    textValidation?.cancel();
+    probeHttp?.close();
   }
 
   Future<bool> confirm(String phrase) async {
@@ -136,14 +141,16 @@ Future<void> main(List<String> args) async {
         await confirm('Sign in again with this registration')) {
       session = await owner.reauthorize(authorize);
     }
+    final renewal = options.mode == SiwcDevelopmentMode.renewal;
+    final catalog = options.mode == SiwcDevelopmentMode.catalog;
     if (!session.planAuthorized) {
-      if (options.mode == SiwcDevelopmentMode.renewal) exitCode = 1;
+      if (renewal || catalog) exitCode = 1;
       stdout.writeln(
         'No plan-funded probe is available. No model discovery or inference was sent.',
       );
       return;
     }
-    if (options.mode == SiwcDevelopmentMode.renewal) {
+    if (renewal || catalog) {
       if (session.refreshToken == null) {
         exitCode = 1;
         stdout.writeln(
@@ -152,19 +159,28 @@ Future<void> main(List<String> args) async {
         return;
       }
       stdout.writeln(
-        'The renewal proof waits up to 65 minutes for the verified token to approach expiry. '
-        'It will rotate the renewable credential, discover visible models, and send '
-        'one fixed text prompt using your ChatGPT plan or applicable credits. '
+        renewal
+            ? 'The renewal proof waits up to 65 minutes for the verified token to approach expiry. '
+                  'It will rotate the renewable credential, discover visible models, and send '
+                  'one fixed text prompt using your ChatGPT plan or applicable credits.'
+            : 'The catalog proof will measure credential byte counts in memory, request visible models '
+                  'and send one fixed text prompt using your ChatGPT plan or applicable credits. '
+                  'Authorization may be renewed near expiry.',
+      );
+      stdout.writeln(
         'One transport interruption before output may be retried. '
         'No project data is sent. Ctrl-C stops the proof and starts cleanup. $_manage',
       );
-      if (!await confirm('Run renewal proof')) return;
+      if (!await confirm(renewal ? 'Run renewal proof' : 'Run catalog proof')) {
+        return;
+      }
       if (interrupted.isCompleted) throw SiwcFailure.cancelled;
-      renewal = SiwcRenewal(probeHttp);
+      textValidation = SiwcTextValidation();
       proofHost = hostId;
-      await renewal.run(
+      await textValidation.run(
         owner,
         session,
+        requireRenewal: renewal,
         model: options.model,
         onDiagnostic: stdout.writeln,
       );
@@ -182,7 +198,7 @@ Future<void> main(List<String> args) async {
       );
       if (!await confirm('Run tool continuation')) return;
       if (interrupted.isCompleted) throw SiwcFailure.cancelled;
-      tools = SiwcToolContinuation(probeHttp);
+      tools = SiwcToolContinuation();
       await tools.run(
         owner.bind(),
         model: options.model,
@@ -196,8 +212,9 @@ Future<void> main(List<String> args) async {
       'or applicable credits. No project data is sent. $_manage',
     );
     if (!await confirm('Run one probe')) return;
+    if (interrupted.isCompleted) throw SiwcFailure.cancelled;
     final result = await runSiwcProbe(
-      probeHttp,
+      probeHttp = SiwcHttp(onProbeDiagnostic: stdout.writeln),
       session,
       onDiagnostic: stdout.writeln,
     );
@@ -205,6 +222,11 @@ Future<void> main(List<String> args) async {
       'Model discovery and streamed assistant response completed. '
       'Requested: ${result.requestedModel}; service-reported: ${result.effectiveModel ?? 'not reported'}.',
     );
+  } on ModelCatalogFailure catch (failure) {
+    stderr.writeln(
+      'SIWC catalog stopped: ${failure.code}. ${failure.message} $_manage',
+    );
+    exitCode = 1;
   } on SiwcFailure catch (failure) {
     stderr.writeln('SIWC validation stopped: ${failure.name}. $_manage');
     exitCode = 1;
@@ -212,7 +234,7 @@ Future<void> main(List<String> args) async {
     stderr.writeln('SIWC validation could not be completed. $_manage');
     exitCode = 1;
   } finally {
-    probeHttp.close();
+    probeHttp?.close();
     try {
       if (auth != null) {
         switch (await auth.retire()) {
@@ -221,6 +243,7 @@ Future<void> main(List<String> args) async {
               'Renewable session revocation confirmed. The client registration remains.',
             );
           case SiwcRevocation.noRefreshToken:
+            if (proofHost != null) exitCode = 1;
             stdout.writeln(
               'No renewable credential remains locally. The client registration remains.',
             );
