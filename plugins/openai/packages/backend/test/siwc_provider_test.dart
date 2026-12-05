@@ -1,0 +1,1192 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:adele_model_provider/adele_model_provider.dart';
+import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:openai_model_provider_backend/src/siwc_session.dart';
+import 'package:test/test.dart';
+
+import 'support/siwc_provider_http.dart';
+import 'support/siwc_tokens.dart';
+
+final _now = DateTime.utc(2026, 11, 15);
+final _endpoint = Uri.parse('https://api.openai.com/v1/responses');
+const _model = 'gpt-6.2-sol';
+const _remote = 'untrusted-remote-marker';
+
+void main() {
+  late SiwcTestTokens tokens;
+  late SiwcSession session;
+  setUpAll(() async {
+    tokens = SiwcTestTokens();
+    session = await tokens.session(now: _now);
+  });
+
+  group('selected SIWC authorization', () {
+    test(
+      'only the selected bearer goes to the fixed Responses endpoint',
+      () async {
+        final other = await tokens.session(
+          now: _now,
+          clientId: 'oaiapp_other',
+          subject: 'other-subject',
+          accessToken: 'other-access-token',
+        );
+        final http = SiwcProviderHttp([
+          for (var i = 0; i < 2; i++)
+            _success()..headers.set('x-codex-turn-state', 'server-turn'),
+        ]);
+        final request = _request(
+          affinity: ModelProviderAffinity(
+            id: 'foreign-scope',
+            state: ModelProviderNativeEnvelope(
+              kind: 'openai.chatgpt.affinity.v1',
+              compatibility: {'version': 1},
+              data: {
+                'accountId': 'foreign-account',
+                'turnState': 'foreign-turn',
+                'fedRamp': true,
+              },
+            ),
+          ),
+        );
+
+        for (final selected in [session, other]) {
+          final events = await _provider(
+            http,
+            selected,
+          ).invoke(request).toList();
+          final terminal = _terminal(events, ModelProviderSettlement.completed);
+          expect(terminal.affinityState, isNull);
+          expect(terminal.nativeState, isNull);
+          final outgoing = http.requests.last;
+          expect(outgoing.followRedirects, isFalse);
+          // Compare privately: runner failures must never render credentials.
+          expect(
+            outgoing.headers.value('authorization') ==
+                'Bearer ${selected.accessToken}',
+            isTrue,
+          );
+          expect(outgoing.headers.contentType?.mimeType, 'application/json');
+          expect(outgoing.headers.value('accept'), 'text/event-stream');
+          expect(
+            outgoing.headers.fields.keys.toSet().difference({
+              'authorization',
+              'accept',
+              'content-type',
+            }).isEmpty,
+            isTrue,
+            reason: 'No API-key, account, FedRAMP, or Codex affinity headers',
+          );
+          for (final private in [
+            ..._private(selected),
+            'foreign-scope',
+            'foreign-account',
+            'foreign-turn',
+            'server-turn',
+          ]) {
+            expect(outgoing.body.toString().contains(private), isFalse);
+          }
+        }
+        expect(http.urls.length, 2);
+        expect(http.urls.every((url) => url == _endpoint), isTrue);
+      },
+    );
+
+    test(
+      'missing session, identity-only, withheld grant and expiry stop before HTTP',
+      () async {
+        final identity = await tokens.session(
+          now: _now,
+          scope: 'openid',
+          accessToken: null,
+          refreshToken: null,
+        );
+        final ungranted = await tokens.session(
+          now: _now,
+          scope: 'openid profile email resource.invoke',
+        );
+        for (final (selected, now, kind) in [
+          (null, _now, ModelProviderFailureKind.authentication),
+          (identity, _now, ModelProviderFailureKind.permission),
+          (ungranted, _now, ModelProviderFailureKind.permission),
+          (
+            session,
+            session.expiresAt!,
+            ModelProviderFailureKind.authentication,
+          ),
+        ]) {
+          final http = SiwcProviderHttp([]);
+          final events = await _provider(
+            http,
+            selected,
+            now: () => now,
+          ).invoke(_request()).toList();
+          _failed(events, kind);
+          expect(http.urls.length, 0);
+        }
+      },
+    );
+
+    test(
+      'failed asynchronous authorization cannot disclose its exception or fall back',
+      () async {
+        final gate = Completer<SiwcSession?>();
+        final http = SiwcProviderHttp([_success()]);
+        final provider = _provider(http, gate.future);
+        gate.completeError(StateError('${session.idToken} $_remote'));
+        // Resolution may fail before an invocation even subscribes.
+        await _turn();
+        final events = await provider.invoke(_request()).toList();
+        _failed(events, ModelProviderFailureKind.authentication);
+        _safeTerminal(events.single.terminal!, [..._private(session), _remote]);
+        expect(http.urls.length, 0);
+      },
+    );
+
+    for (final close in [false, true]) {
+      test(
+        '${close ? 'close' : 'cancel'} while authorization waits cannot start late HTTP',
+        () async {
+          final gate = Completer<SiwcSession?>();
+          final http = SiwcProviderHttp([_success()]);
+          final provider = _provider(http, gate.future);
+          final events = <ModelProviderEvent>[];
+          final done = Completer<void>();
+          final sub = provider
+              .invoke(_request())
+              .listen(events.add, onDone: done.complete);
+          await _turn();
+          expect(http.urls.length, 0);
+          if (close) {
+            provider.close();
+            await done.future;
+          } else {
+            await sub.cancel();
+          }
+          gate.complete(session);
+          await _turn();
+          expect(events.length, 0);
+          expect(http.urls.length, 0);
+          expect(http.closes, 0);
+        },
+      );
+    }
+
+    for (final cancel in [false, true]) {
+      test(
+        '${cancel ? 'cancel' : 'expiry'} during acquisition prevents late bearer submission',
+        () async {
+          final gate = Completer<void>();
+          var now = _now;
+          final http = SiwcProviderHttp([_success()], acquisition: gate.future);
+          final provider = _provider(http, session, now: () => now);
+          final events = <ModelProviderEvent>[];
+          final done = Completer<void>();
+          final sub = provider
+              .invoke(_request())
+              .listen(events.add, onDone: done.complete);
+          await http.acquiring.future;
+          if (cancel) {
+            await sub.cancel();
+          } else {
+            now = session.expiresAt!;
+          }
+          gate.complete();
+          await http.requests.single.aborted.future;
+          expect(http.urls.length, 1);
+          expect(
+            http.requests.single.headers.fields.containsKey('authorization'),
+            isFalse,
+          );
+          expect(http.requests.single.body.isEmpty, isTrue);
+          expect(http.requests.single.submitted, isFalse);
+          if (cancel) {
+            expect(events.length, 0);
+          } else {
+            await done.future;
+            _failed(events, ModelProviderFailureKind.authentication);
+          }
+        },
+      );
+    }
+
+    test('redirect never changes endpoint or resubmits credentials', () async {
+      final redirect = SiwcProviderResponse(statusCode: 307)
+        ..headers.set(
+          'location',
+          'https://chatgpt.com/backend-api/codex/responses',
+        )
+        ..end();
+      final http = SiwcProviderHttp([redirect, _success()]);
+      final events = await _provider(http, session).invoke(_request()).toList();
+      _terminal(events, ModelProviderSettlement.failed);
+      expect(http.urls.length, 1);
+      expect(http.urls.single == _endpoint, isTrue);
+      expect(http.requests.single.followRedirects, isFalse);
+    });
+  });
+
+  group('SIWC stream admission and semantic terminal', () {
+    for (final type in [null, 'Text/Event-Stream; charset=utf-8']) {
+      test(
+        'ordered observation, output and terminal with ${type ?? 'absent Content-Type'}',
+        () async {
+          final response = SiwcProviderResponse(contentType: type)
+            ..headers.set('x-request-id', 'req-fixture')
+            ..send(_delta('Partial'))
+            ..send(_message('Authoritative.'))
+            ..send({
+              'type': 'response.completed',
+              'response': {
+                'status': 'completed',
+                'model': 'reported-model',
+                'id': 'response-fixture',
+                'usage': {
+                  'input_tokens': 11,
+                  'output_tokens': 5,
+                  'total_tokens': 16,
+                  'input_tokens_details': {'cached_tokens': 2},
+                  'output_tokens_details': {'reasoning_tokens': 1},
+                },
+              },
+            })
+            ..send(_delta('after terminal'))
+            ..send({'type': 'error', 'message': _remote});
+          final http = SiwcProviderHttp([response]);
+          final events = await _provider(
+            http,
+            session,
+          ).invoke(_request()).toList();
+          final terminal = _terminal(events, ModelProviderSettlement.completed);
+          expect(events.map((e) => e.kind), [
+            ModelProviderEventKind.observation,
+            ModelProviderEventKind.output,
+            ModelProviderEventKind.terminal,
+          ]);
+          expect(events.first.observation!.textDelta, 'Partial');
+          expect(events[1].output!.text, 'Authoritative.');
+          expect(terminal.requestId, 'req-fixture');
+          expect(terminal.responseId, 'response-fixture');
+          expect(terminal.effectiveModel, 'reported-model');
+          expect(terminal.usage!.inputTokens, 11);
+          expect(terminal.usage!.outputTokens, 5);
+          expect(terminal.usage!.cacheReadTokens, 2);
+          expect(terminal.usage!.providerDetails, {
+            'totalTokens': 16,
+            'reasoningTokens': 1,
+          });
+          await response.disposed.future;
+          expect(http.urls.length, 1);
+        },
+      );
+    }
+
+    test(
+      'incompatible, empty or ambiguous Content-Type rejects even valid SSE',
+      () async {
+        for (final header in <Object>[
+          '',
+          'application/json',
+          'text/html',
+          'text/event-stream-bogus',
+          ['text/event-stream', 'application/json'],
+        ]) {
+          final response = _success()..headers.set('content-type', header);
+          final http = SiwcProviderHttp([response]);
+          final events = await _provider(
+            http,
+            session,
+          ).invoke(_request()).toList();
+          _failed(events, ModelProviderFailureKind.malformedResponse);
+          await response.disposed.future;
+          expect(http.urls.length, 1);
+        }
+      },
+    );
+
+    for (final (label, bytes, attempts) in [
+      ('HTML', utf8.encode('<html>not SSE</html>'), 1),
+      ('invalid UTF-8', [0xff, 0xfe], 1),
+      ('invalid JSON', utf8.encode('data: {invalid}\n\n'), 1),
+      (
+        'unterminated record',
+        utf8.encode('data: {"type":"response.completed"}\n'),
+        1,
+      ),
+      ('sentinel without terminal', utf8.encode('data: [DONE]\n\n'), 1),
+      (
+        'incomplete stream',
+        utf8.encode('data: {"type":"response.created"}\n\n'),
+        2,
+      ),
+    ]) {
+      test('untyped $label is not successful inference', () async {
+        final http = SiwcProviderHttp([
+          for (var i = 0; i < attempts; i++)
+            SiwcProviderResponse(contentType: null)
+              ..bytes.add(bytes)
+              ..end(),
+        ]);
+        final events = await _provider(
+          http,
+          session,
+        ).invoke(_request()).toList();
+        _failed(events, ModelProviderFailureKind.malformedResponse);
+        expect(http.urls.length, attempts);
+      });
+    }
+
+    test('refusal and incomplete are not coerced to successful text', () async {
+      final refusal = SiwcProviderResponse()
+        ..send(_message('Declined.', refusal: true))
+        ..complete();
+      final incomplete = SiwcProviderResponse()
+        ..send(_delta('Partial'))
+        ..send({
+          'type': 'response.incomplete',
+          'response': {
+            'status': 'incomplete',
+            'incomplete_details': {'reason': 'max_output_tokens'},
+          },
+        });
+      final http = SiwcProviderHttp([refusal, incomplete]);
+      final provider = _provider(http, session);
+      final first = await provider.invoke(_request()).toList();
+      final rejected = _terminal(first, ModelProviderSettlement.refused);
+      expect(first.length, 2);
+      expect(first.first.output!.text, 'Declined.');
+      expect(rejected.usage, isNull);
+      expect(rejected.effectiveModel, isNull);
+      final second = await provider.invoke(_request()).toList();
+      final partial = _terminal(second, ModelProviderSettlement.incomplete);
+      expect(second.length, 2);
+      expect(second.first.observation!.textDelta, 'Partial');
+      expect(
+        partial.incompleteReason,
+        ModelProviderIncompleteReason.outputLimit,
+      );
+      expect(partial.effectiveModel, isNull);
+      expect(http.urls.length, 2);
+    });
+  });
+
+  _serviceFailureTests(() => session);
+  _reliabilityTests(() => session);
+  _reflectionTests(() => session);
+}
+
+OpenAiModelProvider _provider(
+  SiwcProviderHttp http,
+  FutureOr<SiwcSession?> session, {
+  DateTime Function()? now,
+  Duration open = const Duration(seconds: 5),
+  Duration idle = const Duration(seconds: 5),
+  Duration retry = Duration.zero,
+  Duration cleanup = const Duration(seconds: 5),
+}) {
+  final provider = OpenAiModelProvider.siwc(
+    session: session,
+    httpClient: http,
+    now: now ?? () => _now,
+    responseOpenTimeout: open,
+    inactivityTimeout: idle,
+    transportRetryDelay: retry,
+    cleanupTimeout: cleanup,
+  );
+  addTearDown(provider.close);
+  return provider;
+}
+
+ModelProviderRequest _request({ModelProviderAffinity? affinity}) =>
+    ModelProviderRequest(
+      model: _model,
+      instructions: 'Fixture.',
+      input: [
+        ModelProviderInput(
+          kind: ModelProviderInputKind.message,
+          message: ModelProviderMessage(
+            role: ModelProviderMessageRole.user,
+            content: [
+              ModelProviderContent(
+                kind: ModelProviderContentKind.text,
+                text: 'Hello.',
+              ),
+            ],
+          ),
+          toolProposal: null,
+          toolOutcome: null,
+          itemId: null,
+          nativeMetadata: null,
+        ),
+      ],
+      tools: [
+        ModelProviderTool(
+          name: 'inspect',
+          description: 'Describe a value.',
+          argumentsSchema: {'type': 'object'},
+        ),
+      ],
+      toolChoice: ModelProviderToolChoice.auto,
+      maxOutputTokens: null,
+      reasoningEffort: null,
+      providerOptions: const {},
+      nativeState: null,
+      affinity: affinity,
+    );
+
+ModelProviderTerminal _terminal(
+  List<ModelProviderEvent> events,
+  ModelProviderSettlement settlement,
+) {
+  expect(events.where((e) => e.terminal != null).length, 1);
+  expect(events.last.kind, ModelProviderEventKind.terminal);
+  final terminal = events.last.terminal!;
+  expect(terminal.settlement, settlement);
+  return terminal;
+}
+
+ModelProviderFailure _failed(
+  List<ModelProviderEvent> events,
+  ModelProviderFailureKind kind, {
+  int published = 0,
+}) {
+  expect(events.length, published + 1);
+  final failure = _terminal(events, ModelProviderSettlement.failed).failure!;
+  expect(failure.kind, kind);
+  return failure;
+}
+
+Map<String, Object?> _delta(String text) => {
+  'type': 'response.output_text.delta',
+  'delta': text,
+  'item_id': 'msg-test',
+};
+
+Map<String, Object?> _item(Map<String, Object?> item) => {
+  'type': 'response.output_item.done',
+  'item': item,
+};
+
+Map<String, Object?> _message(
+  String text, {
+  bool refusal = false,
+  String? phase,
+  String id = 'msg-test',
+}) => _item({
+  'type': 'message',
+  'role': 'assistant',
+  'id': id,
+  'status': 'completed',
+  'phase': ?phase,
+  'content': [
+    if (refusal)
+      {'type': 'refusal', 'refusal': text}
+    else
+      {'type': 'output_text', 'text': text, 'annotations': <Object?>[]},
+  ],
+});
+
+SiwcProviderResponse _success() => SiwcProviderResponse()
+  ..send(_message('Final.'))
+  ..complete();
+
+List<String> _private(SiwcSession session) => [
+  ?session.accessToken,
+  ?session.refreshToken,
+  session.idToken,
+  session.registration.hostId,
+  session.registration.clientId,
+  session.registration.subject,
+  ?session.registration.email,
+];
+
+Future<void> _turn() => Future<void>(() {});
+
+void _serviceFailureTests(SiwcSession Function() selected) {
+  group('SIWC admission and subscription failures', () {
+    const cases = [
+      (
+        'subscription_sharing_user_not_eligible',
+        403,
+        ModelProviderFailureKind.permission,
+      ),
+      (
+        'subscription_sharing_usage_limit_exceeded',
+        429,
+        ModelProviderFailureKind.rateLimited,
+      ),
+      (
+        'subscription_sharing_usage_unavailable',
+        503,
+        ModelProviderFailureKind.unavailable,
+      ),
+      (
+        'subscription_sharing_unsupported_capability',
+        400,
+        ModelProviderFailureKind.unsupportedRequest,
+      ),
+      (
+        'subscription_sharing_route_not_supported',
+        403,
+        ModelProviderFailureKind.unsupportedRequest,
+      ),
+      (
+        'subscription_sharing_invalid_user',
+        401,
+        ModelProviderFailureKind.authentication,
+      ),
+      (
+        'chatpass_v2_scope_not_authorized',
+        403,
+        ModelProviderFailureKind.permission,
+      ),
+      (
+        'chatpass_v2_invalid_authorization_context',
+        403,
+        ModelProviderFailureKind.permission,
+      ),
+      (
+        'subscription_sharing_user_unavailable',
+        503,
+        ModelProviderFailureKind.unavailable,
+      ),
+    ];
+    for (final channel in ['http', 'error', 'response.failed']) {
+      test(
+        '$channel preserves documented service codes without auth/transport retries',
+        () async {
+          for (final (code, status, kind) in cases) {
+            final error = {'code': code, 'message': _remote, 'param': 'tools'};
+            final response = switch (channel) {
+              'http' => _jsonError(status, {'error': error}),
+              'error' =>
+                SiwcProviderResponse()..send({'type': 'error', ...error}),
+              _ =>
+                SiwcProviderResponse()..send({
+                  'type': 'response.failed',
+                  'response': {
+                    'id': 'resp-test',
+                    'status': 'failed',
+                    'error': error,
+                  },
+                }),
+            }..headers.set('x-request-id', 'req-test');
+            final http = SiwcProviderHttp([response]);
+            final events = await _provider(
+              http,
+              selected(),
+            ).invoke(_request()).toList();
+            final failure = _failed(events, kind);
+            _safeTerminal(events.last.terminal!, [_remote]);
+            expect(events.last.terminal!.requestId == 'req-test', isTrue);
+            expect(failure.providerCode == code, isTrue, reason: code);
+            expect(
+              failure.providerDetails['status'],
+              channel == 'http' ? status : 200,
+            );
+            expect(failure.providerDetails['param'] == 'tools', isTrue);
+            expect(http.urls.length, 1);
+            expect(http.urls.single == _endpoint, isTrue);
+          }
+        },
+      );
+    }
+
+    test(
+      'direct-admission prose and unknown remote codes remain untrusted',
+      () async {
+        for (final (status, kind) in [
+          (401, ModelProviderFailureKind.authentication),
+          (403, ModelProviderFailureKind.permission),
+          (503, ModelProviderFailureKind.unavailable),
+        ]) {
+          for (final body in [
+            {'detail': 'subscription_sharing_usage_limit_exceeded: $_remote'},
+            {
+              'error': {
+                'type': _remote,
+                'code': _remote,
+                'param': _remote,
+                'message': _remote,
+              },
+            },
+          ]) {
+            final http = SiwcProviderHttp([
+              _jsonError(status, body)
+                ..headers.set('x-oai-request-id', 'req-test'),
+            ]);
+            final events = await _provider(
+              http,
+              selected(),
+            ).invoke(_request()).toList();
+            final failure = _failed(events, kind);
+            final terminal = events.single.terminal!;
+            _safeTerminal(terminal, [
+              _remote,
+              'subscription_sharing_usage_limit_exceeded',
+            ]);
+            expect(terminal.requestId == 'req-test', isTrue);
+            expect(failure.providerDetails['status'], status);
+            expect(
+              failure.providerDetails['bodyShape'] == body.keys.single,
+              isTrue,
+            );
+            expect(http.urls.length, 1);
+          }
+        }
+      },
+    );
+
+    test(
+      'a stalled or oversized HTTP error retains the status without leaking or retrying',
+      () async {
+        for (final stall in [false, true]) {
+          final deadline = _ProviderTimer();
+          final response = SiwcProviderResponse(
+            statusCode: 403,
+            contentType: 'application/json',
+          );
+          final http = SiwcProviderHttp([response]);
+          final session = selected();
+          final work = deadline.run(
+            () => _provider(
+              http,
+              session,
+              open: deadline.delay,
+            ).invoke(_request()).toList(),
+          );
+          await response.listening.future;
+          response.bytes.add(
+            utf8.encode('{"detail":"${session.idToken}$_remote'),
+          );
+          if (stall) {
+            deadline.fire();
+          } else {
+            response.bytes.add(List.filled(16 * 1024 + 1, 65));
+          }
+          final events = await work;
+          final failure = _failed(events, ModelProviderFailureKind.permission);
+          expect(failure.providerDetails['responseBodyTruncated'], isTrue);
+          expect(failure.providerDetails['status'], 403);
+          _safeTerminal(events.single.terminal!, [
+            ..._private(session),
+            _remote,
+          ]);
+          await response.disposed.future;
+          expect(http.urls.length, 1);
+        }
+      },
+    );
+  });
+}
+
+SiwcProviderResponse _jsonError(int status, Map<String, Object?> body) =>
+    SiwcProviderResponse(statusCode: status, contentType: 'application/json')
+      ..bytes.add(utf8.encode(jsonEncode(body)))
+      ..end();
+
+void _reliabilityTests(SiwcSession Function() selected) {
+  group('SIWC shared stream lifecycle', () {
+    for (final expire in [false, true]) {
+      test(
+        'pre-output reset ${expire ? 'checks expiry before retry' : 'replays one identical request'}',
+        () async {
+          var now = _now;
+          final first = SiwcProviderResponse();
+          final http = SiwcProviderHttp([first, _success()]);
+          final session = selected();
+          final result = _provider(
+            http,
+            session,
+            now: () => now,
+          ).invoke(_request()).toList();
+          await first.listening.future;
+          first.send({'type': 'response.created'});
+          if (expire) now = session.expiresAt!;
+          first.bytes.addError(const SocketException(_remote));
+          final events = await result;
+          await first.disposed.future;
+          if (expire) {
+            _failed(events, ModelProviderFailureKind.authentication);
+            expect(http.urls.length, 1);
+          } else {
+            _terminal(events, ModelProviderSettlement.completed);
+            expect(http.urls.length, 2);
+            expect(http.urls.every((uri) => uri == _endpoint), isTrue);
+            expect(
+              http.requests.first.body.toString() ==
+                  http.requests.last.body.toString(),
+              isTrue,
+            );
+            expect(
+              http.requests.every(
+                (r) =>
+                    r.headers.value('authorization') ==
+                    'Bearer ${session.accessToken}',
+              ),
+              isTrue,
+            );
+          }
+        },
+      );
+    }
+
+    final items = {
+      'observation': _delta('Published'),
+      'text': _message('Published.'),
+      'native': _item({
+        'type': 'reasoning',
+        'id': 'rs-test',
+        'summary': [],
+        'encrypted_content': 'opaque',
+      }),
+      'proposal': _call(),
+    };
+    for (final entry in items.entries) {
+      test(
+        'published ${entry.key} prevents retry on transport failure',
+        () async {
+          final response = SiwcProviderResponse()
+            ..send(entry.value)
+            ..bytes.addError(const HttpException(_remote));
+          final http = SiwcProviderHttp([response, _success()]);
+          final events = await _provider(
+            http,
+            selected(),
+          ).invoke(_request()).toList();
+          final failure = _failed(
+            events,
+            ModelProviderFailureKind.transport,
+            published: 1,
+          );
+          expect(failure.providerDetails['outputPublished'], isTrue);
+          expect(failure.providerDetails['transportRetryCount'], 0);
+          expect(http.urls.length, 1);
+        },
+      );
+    }
+
+    test(
+      'bounded connection wait aborts late acquisition before bearer submission',
+      () async {
+        final deadline = _ProviderTimer();
+        final gate = Completer<void>();
+        final http = SiwcProviderHttp([
+          _success(),
+          _success(),
+        ], acquisition: gate.future);
+        final result = deadline.run(
+          () => _provider(
+            http,
+            selected(),
+            open: deadline.delay,
+          ).invoke(_request()).toList(),
+        );
+        await http.acquiring.future;
+        deadline.fire();
+        // Transport retries once. Wait for the second deadline rather than relying
+        // on a wall-clock interval or the relative order of zero-duration timers.
+        await deadline.next.future;
+        deadline.fire();
+        final failure = _failed(
+          await result,
+          ModelProviderFailureKind.transport,
+        );
+        expect(failure.providerCode, 'response_open_timeout');
+        expect(http.urls.length, 2);
+        gate.complete();
+        for (final request in http.requests) {
+          await request.aborted.future;
+          expect(request.headers.fields.isEmpty, isTrue);
+          expect(request.submitted, isFalse);
+        }
+      },
+    );
+
+    test(
+      'partial bytes reset inactivity; pause suspends and resume rearms the watchdog',
+      () async {
+        final watchdog = _ProviderTimer();
+        final response = SiwcProviderResponse();
+        final http = SiwcProviderHttp([response]);
+        final events = <ModelProviderEvent>[];
+        final done = Completer<void>();
+        final sub = watchdog.run(
+          () => _provider(
+            http,
+            selected(),
+            idle: watchdog.delay,
+          ).invoke(_request()).listen(events.add, onDone: done.complete),
+        );
+        addTearDown(sub.cancel);
+        await response.listening.future;
+        final first = watchdog.timer!;
+        response.bytes.add(utf8.encode(': partial'));
+        expect(first.isActive, isFalse);
+        expect(watchdog.timer!.isActive, isTrue);
+        response.bytes.add(utf8.encode('\n\n'));
+        response.send(_delta('Published.'));
+        await _turn();
+        expect(events.length, 1);
+        sub.pause();
+        expect(response.bytes.isPaused, isTrue);
+        expect(watchdog.timer!.isActive, isFalse);
+        watchdog.run(sub.resume);
+        await _turn();
+        expect(response.bytes.isPaused, isFalse);
+        watchdog.fire();
+        await done.future;
+        final failure = _failed(
+          events,
+          ModelProviderFailureKind.transport,
+          published: 1,
+        );
+        expect(failure.providerCode, 'sse_inactivity');
+        expect(http.urls.length, 1);
+        await response.disposed.future;
+      },
+    );
+
+    for (final stage in ['streaming', 'cleanup', 'retry delay']) {
+      test(
+        'cancellation fences $stage without retrying or closing shared client',
+        () async {
+          final cleanup = Completer<void>();
+          final retry = _ProviderTimer();
+          final response = SiwcProviderResponse(
+            cleanup: stage == 'cleanup' ? cleanup.future : null,
+          );
+          final http = SiwcProviderHttp([response, _success()]);
+          final events = <ModelProviderEvent>[];
+          final sub = retry.run(
+            () => _provider(
+              http,
+              selected(),
+              retry: retry.delay,
+            ).invoke(_request()).listen(events.add),
+          );
+          await response.listening.future;
+          if (stage != 'streaming') {
+            response.bytes.addError(const SocketException('reset'));
+            await response.disposed.future;
+            if (stage == 'retry delay') await retry.next.future;
+          }
+          final cancelled = sub.cancel();
+          cleanup.complete();
+          await cancelled;
+          await response.disposed.future;
+          expect(retry.timer?.isActive ?? false, isFalse);
+          response.send(_message('Stale.'));
+          response.complete();
+          await _turn();
+          expect(events.length, 0);
+          expect(http.urls.length, 1);
+          expect(http.closes, 0);
+        },
+      );
+    }
+  });
+}
+
+/// Drive one injected provider duration explicitly, preserving normal timer
+/// cancellation and leaving package:test deadlines and all other timers alone.
+final class _ProviderTimer {
+  final delay = const Duration(days: 1);
+  Timer? timer;
+  late void Function() _callback;
+  Completer<void> next = Completer<void>();
+
+  T run<T>(T Function() body) => runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, duration, callback) {
+        final handle = parent.createTimer(zone, duration, callback);
+        if (duration == delay) {
+          timer = handle;
+          _callback = () => zone.run(callback);
+          if (!next.isCompleted) next.complete();
+        }
+        return handle;
+      },
+    ),
+  );
+
+  void fire() {
+    expect(timer?.isActive, isTrue);
+    timer!.cancel();
+    next = Completer<void>();
+    _callback();
+  }
+}
+
+void _reflectionTests(SiwcSession Function() selected) {
+  group('SIWC reflected credentials and verified registration context', () {
+    final channels = <String, Map<String, Object?> Function(String)>{
+      'observation text': _delta,
+      'observation identifier': (v) => {..._delta('Ordinary.'), 'item_id': v},
+      'completed text': (v) => _message(v),
+      'refusal': (v) => _message(v, refusal: true),
+      'completed identifier': (v) => _message('Ordinary.', id: v),
+      'message metadata': (v) => _message('Ordinary.', phase: v),
+      'tool call identifier': (v) => _call(callId: v),
+      'tool item identifier': (v) => _call(id: v),
+      'tool name': (v) => _call(name: v),
+      'tool namespace': (v) => _call(namespace: v),
+      'tool argument key': (v) => _call(
+        arguments: {
+          'array': [
+            {v: true},
+          ],
+        },
+      ),
+      'tool argument value': (v) => _call(
+        arguments: {
+          'array': [v],
+        },
+      ),
+      'native encrypted content': (v) => _native(encrypted: v),
+      'native summary and presentation': (v) => _native(summary: v),
+      'native replay object key': (v) => _native(
+        extra: {
+          'nested': [
+            {v: 'ordinary'},
+          ],
+        },
+      ),
+    };
+    for (final channel in channels.entries) {
+      test(
+        '${channel.key} cannot publish, log or silently rewrite a reflected value',
+        () async {
+          final session = selected();
+          final private = _private(session);
+          for (var index = 0; index < private.length; index++) {
+            final response = SiwcProviderResponse()
+              ..send(channel.value('prefix-${private[index]}-suffix'))
+              ..complete();
+            final http = SiwcProviderHttp([response]);
+            final lines = <String>[];
+            final events = await runZoned(
+              () => _provider(http, session).invoke(_request()).toList(),
+              zoneSpecification: ZoneSpecification(
+                print: (_, _, _, text) => lines.add(text),
+              ),
+            );
+            expect(
+              events.length,
+              1,
+              reason: '${channel.key}, private field $index',
+            );
+            final terminal = _terminal(events, ModelProviderSettlement.failed);
+            _safeTerminal(terminal, private);
+            expect(
+              private.any((value) => lines.any((line) => line.contains(value))),
+              isFalse,
+            );
+            expect(http.urls.length, 1);
+          }
+        },
+      );
+    }
+
+    test(
+      'a bearer fragmented across adjacent deltas is not reconstructed downstream',
+      () async {
+        final session = selected();
+        final bearer = session.accessToken!;
+        final split = bearer.length ~/ 2;
+        final response = SiwcProviderResponse()
+          ..send(_delta('Ordinary. '))
+          ..send(_delta('prefix ${bearer.substring(0, split)}'))
+          ..send(_delta('${bearer.substring(split)} suffix'))
+          ..complete();
+        final http = SiwcProviderHttp([response]);
+        final events = await _provider(
+          http,
+          session,
+        ).invoke(_request()).toList();
+        final terminal = _terminal(events, ModelProviderSettlement.failed);
+        _safeTerminal(terminal, _private(session));
+        final observations = events
+            .map((e) => e.observation?.textDelta ?? '')
+            .join();
+        expect(observations.startsWith('Ordinary. '), isTrue);
+        expect(observations.contains(bearer), isFalse);
+        expect(http.urls.length, 1);
+      },
+    );
+
+    test(
+      'reflected header and terminal IDs never substitute a model or leak secrets',
+      () async {
+        final session = selected();
+        for (final secret in _private(session)) {
+          final reflected = 'reflect-$secret';
+          final response = SiwcProviderResponse()
+            ..headers.set('x-request-id', reflected)
+            ..send(_message('Ordinary.'))
+            ..send({
+              'type': 'response.completed',
+              'response': {
+                'id': reflected,
+                'model': reflected,
+                'status': 'completed',
+              },
+            });
+          final http = SiwcProviderHttp([response]);
+          final events = await _provider(
+            http,
+            session,
+          ).invoke(_request()).toList();
+          final terminal = _terminal(events, ModelProviderSettlement.completed);
+          _safeTerminal(terminal, _private(session));
+          expect(terminal.effectiveModel == null, isTrue);
+          expect(terminal.responseId == null, isTrue);
+          expect(terminal.requestId == null, isTrue);
+          expect(http.urls.length, 1);
+        }
+      },
+    );
+
+    test(
+      'absent or syntactically invalid model identity is not inferred',
+      () async {
+        for (final model in [null, '', 'not an id', 'bad\nmodel', 7]) {
+          final response = SiwcProviderResponse()
+            ..send(_message('Ordinary.'))
+            ..send({
+              'type': 'response.completed',
+              'response': {'id': 'resp', 'model': ?model},
+            });
+          final http = SiwcProviderHttp([response]);
+          final terminal = _terminal(
+            await _provider(http, selected()).invoke(_request()).toList(),
+            ModelProviderSettlement.completed,
+          );
+          expect(terminal.effectiveModel, isNull);
+        }
+      },
+    );
+
+    test(
+      'error fields, usage, stop reasons, IDs and transport errors never disclose private diagnostics',
+      () async {
+        final session = selected();
+        final private = _private(session);
+        for (final secret in private) {
+          final reflected = 'prefix-$secret-suffix';
+          final error = {
+            'code': reflected,
+            'message': reflected,
+            'param': reflected,
+            'type': reflected,
+          };
+          final responses = [
+            (
+              _jsonError(401, {'error': error, 'detail': reflected})
+                ..headers.set('retry-after', reflected),
+              ModelProviderSettlement.failed,
+            ),
+            (
+              SiwcProviderResponse()..send({'type': 'error', 'error': error}),
+              ModelProviderSettlement.failed,
+            ),
+            (
+              SiwcProviderResponse()..send({
+                'type': 'response.failed',
+                'response': {
+                  'id': reflected,
+                  'model': reflected,
+                  'error': error,
+                },
+              }),
+              ModelProviderSettlement.failed,
+            ),
+            (
+              SiwcProviderResponse()..send({
+                'type': 'response.incomplete',
+                'response': {
+                  'id': reflected,
+                  'model': reflected,
+                  'incomplete_details': {'reason': reflected},
+                  'usage': {reflected: reflected},
+                },
+              }),
+              ModelProviderSettlement.incomplete,
+            ),
+            (
+              SiwcProviderResponse()
+                ..bytes.addError(HandshakeException(reflected)),
+              ModelProviderSettlement.failed,
+            ),
+            (
+              SiwcProviderResponse()..send({'type': reflected}),
+              ModelProviderSettlement.failed,
+            ),
+          ];
+          for (final (response, expected) in responses) {
+            response.headers.set('x-oai-request-id', reflected);
+            final http = SiwcProviderHttp([response]);
+            final events = await _provider(
+              http,
+              session,
+            ).invoke(_request()).toList();
+            expect(events.length, 1);
+            _safeTerminal(_terminal(events, expected), private);
+            expect(http.urls.length, 1);
+          }
+        }
+      },
+    );
+  });
+}
+
+Map<String, Object?> _call({
+  String callId = 'call-test',
+  String name = 'inspect',
+  String id = 'fc-test',
+  String namespace = 'adele',
+  Map<String, Object?> arguments = const {},
+}) => _item({
+  'type': 'function_call',
+  'status': 'completed',
+  'id': id,
+  'namespace': namespace,
+  'name': name,
+  'call_id': callId,
+  'arguments': jsonEncode(arguments),
+});
+
+Map<String, Object?> _native({
+  String encrypted = 'opaque',
+  String summary = 'Visible.',
+  Map<String, Object?> extra = const {},
+}) => _item({
+  'type': 'reasoning',
+  'id': 'rs-test',
+  'encrypted_content': encrypted,
+  'summary': [
+    {'type': 'summary_text', 'text': summary},
+  ],
+  ...extra,
+});
+
+// Match only booleans outside this boundary. Never hand the test runner a raw
+// terminal string, native payload, token, or remote error when asserting safety.
+void _safeTerminal(ModelProviderTerminal t, List<String> private) {
+  final evidence = jsonEncode([
+    t.failure?.providerCode,
+    t.failure?.providerMessage,
+    t.failure?.providerDetails,
+    t.requestId,
+    t.responseId,
+    t.effectiveModel,
+    t.providerStopReason,
+    t.usage?.providerDetails,
+    for (final envelope in [t.nativeState, t.affinityState].nonNulls)
+      [envelope.kind, envelope.compatibility, envelope.data],
+  ]);
+  expect(private.any(evidence.contains), isFalse);
+}

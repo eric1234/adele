@@ -27,7 +27,7 @@ final class SiwcRegistration {
 
 /// In-memory credentials. Deliberately no serialization or diagnostic dump.
 final class SiwcSession {
-  const SiwcSession._({
+  SiwcSession._({
     required this.registration,
     required this.accessToken,
     required this.refreshToken,
@@ -52,8 +52,40 @@ final class SiwcSession {
   // Documented response field without a specified wire format or time unit.
   // Preserve an optional integer/string, but never use it to schedule refresh.
   final Object? earliestRefreshAt;
+
+  /// Construction has already verified the registration, token type and bearer
+  /// syntax. Only the returned grant and the *current* token lifetime authorize
+  /// plan use; neither identity nor possession of a refresh token is sufficient.
+  String requirePlanAccessToken(DateTime now) {
+    if (!planAuthorized) throw SiwcFailure.permission;
+    final token = accessToken;
+    if (token == null || expiresAt?.isAfter(now) != true) {
+      throw SiwcFailure.credentialRejected;
+    }
+    return token;
+  }
+
+  late final List<String> _privateValues = <String>[
+    ?accessToken,
+    ?refreshToken,
+    idToken,
+    registration.hostId,
+    registration.clientId,
+    registration.subject,
+    ?registration.email,
+  ];
+
+  bool containsPrivateValue(String value) => _privateValues.any(value.contains);
+  late final int privateValueOverlap = _privateValues.fold<int>(
+    0,
+    (n, value) => value.length - 1 > n ? value.length - 1 : n,
+  );
+
+  bool safeModelId(Object? value) =>
+      value is String && _slug.hasMatch(value) && !containsPrivateValue(value);
 }
 
+final _slug = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
 const _planScope = 'chatgpt.tokens.use.direct';
 final _bearer = RegExp(r'^[a-zA-Z0-9._~+/-]+=*$'); // RFC 6750 b64token
 final _visibleAscii = RegExp(r'^[\x21-\x7e]+$');

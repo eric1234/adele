@@ -213,7 +213,7 @@ class SiwcHttp {
       if (retired || _closed) throw SiwcFailure.cancelled;
       inTransport = false;
       final type = diagnostic != null || json != null
-          ? _contentTypeClass(res.headers)
+          ? siwcContentTypeClass(res.headers)
           : null;
       if (diagnostic != null) {
         report(
@@ -301,7 +301,7 @@ class SiwcHttp {
   }
 }
 
-String _contentTypeClass(HttpHeaders headers) {
+String siwcContentTypeClass(HttpHeaders headers) {
   final declared = headers[HttpHeaders.contentTypeHeader];
   if (declared == null) return 'missing';
   if (declared.length != 1 || declared.single.trim().isEmpty) return 'other';

@@ -213,22 +213,28 @@ void main() {
     },
   );
 
-  test('unattended development command stops before touching state', () async {
-    final dir = await Directory.systemTemp.createTemp('adele-siwc-cli-');
-    addTearDown(() => dir.delete(recursive: true));
-    final result = await Process.run(
-      Platform.resolvedExecutable,
-      ['bin/openai_siwc_development.dart', 'live'],
-      environment: {
-        'CI': 'true',
-        'XDG_STATE_HOME': dir.path,
-        'LOCALAPPDATA': dir.path,
-      },
-    );
-    expect(result.exitCode, 1);
-    expect(result.stderr, contains('interactive local terminal'));
-    expect(await dir.list().isEmpty, isTrue);
-  });
+  // This subprocess cold-compiles the real provider before reaching the
+  // terminal guard; allow time for competing compiler tests on small hosts.
+  test(
+    'unattended development command stops before touching state',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('adele-siwc-cli-');
+      addTearDown(() => dir.delete(recursive: true));
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        ['bin/openai_siwc_development.dart', 'live'],
+        environment: {
+          'CI': 'true',
+          'XDG_STATE_HOME': dir.path,
+          'LOCALAPPDATA': dir.path,
+        },
+      );
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains('interactive local terminal'));
+      expect(await dir.list().isEmpty, isTrue);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   test(
     'renewable session cleanup retries transient failures once only',

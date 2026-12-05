@@ -2,10 +2,11 @@
 
 `openai_model_provider_backend` is the pure-Dart OpenAI Responses implementation
 of public `adele_model_provider`. It runs as a prepared AOT backend through the
-shared plugin host, not as linked Flutter application code. It supports the
-public API-key route and a separately configured, explicitly experimental ChatGPT
-subscription-backed classic Responses route. The latter is interoperability
-support, not a stable third-party OpenAI integration contract.
+shared plugin host, not as linked Flutter application code. `OpenAiModelProvider`
+has three request profiles: public API-key Responses; the separately configured,
+experimental ChatGPT/Codex route; and official Sign in with ChatGPT (SIWC)
+Responses. Only the first two participate in application startup. The experimental
+route is interoperability support, not the documented third-party SIWC contract.
 
 Normal stock composition exposes configured API-key records alongside the separately
 configured ChatGPT context. Without a contributed Run model preference, the app
@@ -89,6 +90,103 @@ in ChatGPT Settings. Local token references are dropped, not securely zeroized.
 Do not retain authorization URLs, browser traces, callback data or token responses
 as validation artifacts.
 
+### Validating provider tool continuation
+
+After meeting the same local-use and privacy prerequisites, select the tool test
+**instead of** the text probe. From the bootstrapped checkout:
+
+```sh
+dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live --tool-continuation --model gpt-6.2-sol
+```
+
+Type `Continue with ChatGPT`, complete browser authorization, then type
+`Run tool continuation` to authorize the two model invocations. An explicit slug
+must be visible in this account. Without `--model`, the test prefers `gpt-6.2-sol`
+if visible, otherwise the first visible slug. A rejection never changes the model.
+The command declares two local functions but executes only a validated echo
+proposal. It derives a receipt from each actual call, appends the completed outputs
+and correlated outcomes in order, and requires the final assistant text to return
+the receipts. There is no repository input, shell or project tool execution.
+
+Look for `Tool validation:` lines for `proposal` and `continuation`, including
+requested and service-reported model IDs. Success ends with `outcome-confirmed`,
+the outcome count and counts of native items and encrypted reasoning items sent
+back, followed by the revocation result. Zero is a valid observed count, **not**
+evidence of encrypted replay. Replaying an item does not prove the service used
+its internal reasoning. Report stage/condition and cleanup, not raw responses,
+argument values or encrypted data. The original text-only control remains `live`
+without flags; neither it nor `--returning` is required for the tool test.
+
+**Live evidence:** The maintainer's tool validation discovered 12 catalog entries
+(8 visible). Both invocations requested `gpt-6.2-sol` with `medium` effort and
+reported `gpt-6.2-sol`. With two functions declared in `adele`, the first
+invocation returned one validated echo proposal. The second returned the exact
+receipt from its correlated outcome. Renewable-session revocation was confirmed;
+the client registration remained.
+
+The first invocation returned no native items, so the continuation replayed zero
+encrypted reasoning items. Encrypted replay and multiple proposals in one response
+are covered by deterministic fixtures, not by this live run. The separate live
+text-only control completed with an HTTP 200 that omitted `Content-Type`.
+
+### Official Responses profile
+
+[`OpenAiModelProvider.siwc`](lib/openai_model_provider_backend.dart) binds one
+verified, in-memory session. Before acquiring HTTP and again before submitting
+the bearer, including on retry, it requires the returned `chatgpt.tokens.use.direct`
+grant and an unexpired access token. Only `POST https://api.openai.com/v1/responses`
+is used. No redirect, account-routing header, turn-state header, API-key fallback,
+refresh or account selection is available. The small probe's total body/time caps
+do not govern model invocations; the shared [stream lifecycle](#streaming-reliability)
+does. Only the development proof adds a whole-test deadline.
+
+The [SIWC preview requirements](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+take precedence over options in the general Responses reference. SIWC uses
+`store: false`, `stream: true` and explicit ordered `input`, not
+`previous_response_id`. Nonempty ADELE instructions are the first developer
+message: [GPT-6.2 places top-level turn instructions after input](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged),
+whereas unchanged reusable guidance should keep its place before replayed history.
+An explicit output-token cap, provider options or invocation-native continuation
+fails before HTTP rather than weakening the request.
+
+Ordinary [functions](https://developers.openai.com/api/docs/guides/function-calling)
+are the ordered `tools` of one `{type: "namespace", name: "adele", ...}`
+definition. An empty list stays empty. `strict: false` preserves optional schema
+fields; `tool_choice: none` disables calls without redefining tools. A completed
+call must identify an enabled, declared name in that exact namespace. ADELE sees
+the unqualified name, argument object and call ID. Native metadata retains the
+namespace and any noncanonical argument JSON spelling for replay. Calls (possibly
+several) are proposals, not execution authority. A correlated outcome becomes a
+`function_call_output` for its original `call_id`.
+
+Explicit effort, summarized reasoning and encrypted continuation are independent.
+The [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning)
+documents `medium` for [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+and rules out `none` for both 6.2 Sol and Astra. SIWC sends the exact requested
+effort or fails; unknown account/model combinations remain subject to service
+rejection. It does **not** request a summary on 6.2 Sol. It uses the shared exact
+summary list plus the guide's 6.2 Astra example. Encrypted reasoning is now a
+documented stateless default; the existing explicit `reasoning.encrypted_content`
+include is still supported. Replay uses the returned native item, not its display
+summary or invented content.
+
+A 200 may omit `Content-Type` but a declared non-SSE media type is rejected.
+Neither a partial item nor `[DONE]` settles a response. A successful invocation
+requires completed-item evidence and an explicit completion; no assistant text
+is synthesized for a tool-only response. Untyped non-stream bodies do not earn
+an EOF retry. The shared provider otherwise permits at most one transport retry
+before publication, never after an observation or output. A 401 never triggers
+the experimental credential recovery path.
+
+[SIWC errors](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
+stop the invocation, whether returned as an HTTP rejection, `error`, or
+`response.failed`. Structured subscription and signed-context codes distinguish
+authentication, permission/policy, usage limits, unavailable routing/usage and
+unsupported capabilities. Direct admission `detail` prose is not a code. Failure
+evidence uses HTTP status, bounded safe identifiers, known codes/parameters and
+fixed messages, not remote bodies. For a usage limit, consult ChatGPT Settings >
+Usage; do not retry the same rejection or switch billing.
+
 ### Identity, permissions and storage
 
 [`startSiwcAuthorization`](lib/src/siwc_authorization.dart) binds
@@ -129,7 +227,7 @@ deleting it changes the host identity.
 
 Registration mappings and token sets are **memory only**. Production credential
 binding and OS storage, refresh, account selection, permission re-consent,
-normal execution, and production Responses/tools are not implemented here.
+and normal application execution are not implemented here.
 The existing API-key and experimental routes remain separately configured.
 
 ## Declarative Configuration
@@ -508,7 +606,7 @@ errors (which may indicate certificate/configuration problems), and unrecognized
 exceptions are nonretryable. HTTP statuses do not trigger transport retries.
 The existing ChatGPT 401 authorization recovery remains independently at most
 once. Together these permit **at most three Responses HTTP attempts**, without
-resetting either allowance. Redirects are disabled for both profiles, including
+resetting either allowance. Redirects are disabled for all profiles, including
 ChatGPT without affinity, so redirects cannot escape the endpoint or attempt bound.
 
 **Any observation or completed output is a publication barrier**, including text
@@ -516,7 +614,8 @@ deltas, native reasoning, and tool proposals. A subsequent interruption preserve
 that evidence, emits one failed terminal, and never retries. Ignored metadata and
 keepalives are not publication. There is no output buffering/rollback, model
 fallback, tool execution, or orchestration retry. A retry reuses the already encoded
-request and captured endpoint, model, configuration and authorization; only the
+request and captured endpoint, model, configuration and authorization (SIWC checks
+the captured token's expiry again); only the experimental ChatGPT
 explicit 401 path may recover that same authentication instance. It neither creates
 another model invocation/Run nor reloads context or repeats earlier tool effects.
 Configured API-key invocations retain one credential read and one temporary client
@@ -768,7 +867,7 @@ preserves it. IDs and tokens are bounded safe header values. Affinity tokens and
 account routing stay out of usage, native replay metadata, history, and ordinary
 diagnostics; failure text and diagnostic IDs redact known affinity values.
 
-Null affinity and the API-key profile add no affinity headers. This policy changes
+Null affinity, the API-key profile and SIWC add no affinity headers. This policy changes
 neither request bodies nor ordered replay: `nativeState` remains null,
 `providerOptions` remain unsupported, and no `prompt_cache_key`,
 `previous_response_id` or retention setting is introduced. Neither response IDs

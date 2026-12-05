@@ -6,26 +6,19 @@ import 'siwc_session.dart';
 
 typedef SiwcProbeResult = ({String requestedModel, String? effectiveModel});
 
-/// A single development probe, not a provider profile or cached model catalog.
-/// Select the first visible slug in server order unless [model] is supplied.
-/// An explicit [model] must match a visible slug exactly.
-Future<SiwcProbeResult> runSiwcProbe(
+/// Fresh, account-bound selection for the development controls, not a catalog
+/// service. [model] must match exactly; [preferredModel] only breaks the
+/// default choice of first visible slug in server order.
+Future<String> selectSiwcProbeModel(
   SiwcHttp http,
   SiwcSession session, {
   String? model,
+  String? preferredModel,
   DateTime Function() now = DateTime.now,
   void Function(String)? onDiagnostic,
 }) async {
-  if (!session.planAuthorized) throw SiwcFailure.permission;
-  final bearer = session.accessToken;
-  final expiry = session.expiresAt;
-  if (bearer == null || expiry == null) throw SiwcFailure.credentialRejected;
-  void checkExpiry() {
-    if (!expiry.isAfter(now())) throw SiwcFailure.credentialRejected;
-  }
-
-  checkExpiry();
-  if (model != null && !_safeModel(model, session)) {
+  final bearer = session.requirePlanAccessToken(now());
+  if (model != null && !session.safeModelId(model)) {
     onDiagnostic?.call(
       'Probe: stage=selection condition=invalid-requested-model',
     );
@@ -68,13 +61,17 @@ Future<SiwcProbeResult> runSiwcProbe(
     if (entry['visibility'] != 'list') continue;
     visible++;
     final slug = entry['slug'];
-    if (slug is! String || !_safeModel(slug, session)) {
+    if (slug is! String || !session.safeModelId(slug)) {
       onDiagnostic?.call(
         'Probe: stage=catalog.entry condition=invalid-visible-slug index=$index slug=${_fieldKind(entry, 'slug')}',
       );
       throw SiwcFailure.malformedResponse;
     }
-    if (model == null || model == slug) selected ??= slug;
+    if (model == slug || (model == null && preferredModel == slug)) {
+      selected = slug;
+    } else if (model == null) {
+      selected ??= slug;
+    }
   }
   onDiagnostic?.call(
     'Probe: stage=discovery condition=catalog-validated entries=${models.length} visible=$visible',
@@ -89,7 +86,26 @@ Future<SiwcProbeResult> runSiwcProbe(
     'Probe: stage=selection condition=selected model=$selected',
   );
 
-  checkExpiry(); // Discovery can outlive the token; never send it again then.
+  return selected;
+}
+
+/// The original single, text-only control; no provider, tools or continuation.
+Future<SiwcProbeResult> runSiwcProbe(
+  SiwcHttp http,
+  SiwcSession session, {
+  String? model,
+  DateTime Function() now = DateTime.now,
+  void Function(String)? onDiagnostic,
+}) async {
+  final selected = await selectSiwcProbeModel(
+    http,
+    session,
+    model: model,
+    now: now,
+    onDiagnostic: onDiagnostic,
+  );
+  // Discovery can outlive the token; never send it again then.
+  final bearer = session.requirePlanAccessToken(now());
   onDiagnostic?.call('Probe: stage=inference.http condition=request-start');
   final effective = await http.postStream(
     Uri.parse('$siwcResource/responses'),
@@ -119,21 +135,6 @@ String _fieldKind(Object? object, String key) {
     _ => 'other',
   };
 }
-
-// Both discovery and the terminal can reflect credentials or identity fields in
-// a syntactically valid identifier. Never rewrite or publish such a value.
-final _slugPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
-bool _safeModel(String value, SiwcSession session) =>
-    _slugPattern.hasMatch(value) &&
-    !<String>[
-      ?session.accessToken,
-      ?session.refreshToken,
-      session.idToken,
-      session.registration.hostId,
-      session.registration.clientId,
-      session.registration.subject,
-      ?session.registration.email,
-    ].any((sensitive) => sensitive.isNotEmpty && value.contains(sensitive));
 
 Future<String?> _completionModel(
   Stream<List<int>> bytes,
@@ -216,7 +217,7 @@ Future<String?> _completionModel(
             }
             final model = response['model'];
             if (model == null) return null;
-            if (model is! String || !_safeModel(model, session)) {
+            if (model is! String || !session.safeModelId(model)) {
               fail('terminal', 'invalid_model');
             }
             return model;
