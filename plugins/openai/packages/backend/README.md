@@ -311,8 +311,16 @@ a rejection never selects another model. Success requires completed assistant
 text and a service-reported model, followed by confirmed revocation and a
 host-ID-only check of the command's development state directory. Report fixed
 stage/condition, requested and service-reported model, and cleanup outcome; do
-not retain browser URLs, responses or token values. **Live renewal is not yet
-demonstrated.** The previous tool-continuation evidence above was not a refresh.
+not retain browser URLs, responses or token values.
+
+**Live evidence:** In the maintainer's local run, identity verification succeeded
+and plan access was granted. The command reported 3,288 seconds until the renewal
+window, then validated and published replacement credentials. Model discovery
+with the renewed bearer returned HTTP 200. `OpenAiModelProvider.siwc` completed a
+text response; the requested and service-reported model were both `gpt-6.2-sol`.
+Sign-out confirmed revocation of the latest renewable session without deleting
+the registration. The command verified that its development state directory
+contained only the original host ID and the empty lock file.
 
 ## Declarative Configuration
 
