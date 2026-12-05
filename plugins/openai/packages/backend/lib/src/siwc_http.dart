@@ -71,8 +71,8 @@ bool _trustedIssuerEndpoint(Uri uri) =>
     !uri.hasFragment &&
     uri.path.isNotEmpty;
 
-/// One owner per authorization attempt or development operation. Never uses the
-/// normal provider's configurable endpoint, retries, credentials or HTTP client.
+/// Bounded official SIWC HTTP operations, each with its own client. Never uses
+/// the normal provider's configurable endpoint, retries, or credentials.
 class SiwcHttp {
   SiwcHttp({void Function(String)? onProbeDiagnostic})
     : _route = _identity,
@@ -127,6 +127,20 @@ class SiwcHttp {
       consume: _jsonObject,
     );
   }
+
+  /// Account-bound discovery: borrow the bearer only after opening the exact
+  /// connection. Cancelling one observation never closes another HTTP owner.
+  Future<Map<String, dynamic>> getModels(
+    String Function() authorize, {
+    required Future<void> cancelled,
+  }) => _request(
+    'GET',
+    _models,
+    catalogAuthorization: authorize,
+    cancelled: cancelled,
+    limit: 4 * 1024 * 1024,
+    consume: _jsonObject,
+  );
 
   Future<Map<String, dynamic>> postForm(Uri uri, Map<String, String> fields) {
     if (uri != siwcTokenEndpoint) throw SiwcFailure.unsupported;
@@ -201,6 +215,8 @@ class SiwcHttp {
     String method,
     Uri uri, {
     String? bearer,
+    String Function()? catalogAuthorization,
+    Future<void>? cancelled,
     Map<String, String>? form,
     Map<String, Object?>? json,
     bool refreshGrant = false,
@@ -219,6 +235,7 @@ class SiwcHttp {
         : null;
     final diagnostic = probe == null ? null : _onProbeDiagnostic;
     var inTransport = true;
+    SiwcFailure? catalogStatus;
     void report(String stage, String condition) {
       if (diagnostic == null || retired || _closed) return;
       try {
@@ -242,8 +259,18 @@ class SiwcHttp {
         HttpHeaders.acceptHeader,
         json == null ? 'application/json' : 'text/event-stream',
       );
-      if (bearer != null) {
-        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
+      final String? authorization;
+      try {
+        authorization = catalogAuthorization?.call() ?? bearer;
+      } on Object {
+        req.abort();
+        rethrow;
+      }
+      if (authorization != null) {
+        req.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer $authorization',
+        );
       }
       if (form != null) {
         req.headers.contentType = ContentType(
@@ -270,6 +297,31 @@ class SiwcHttp {
       }
       if (res.statusCode != 200) {
         report('http', json == null ? 'http_error' : 'error_before_stream');
+        if (catalogAuthorization != null) {
+          final status = res.statusCode;
+          // An unusable error body cannot turn a known HTTP rejection into a
+          // malformed catalog or a transport failure. Never follow redirects.
+          final fallback = catalogStatus = switch (status) {
+            401 => SiwcFailure.credentialRejected,
+            403 => SiwcFailure.permission,
+            404 || 405 || 501 => SiwcFailure.unsupported,
+            429 => SiwcFailure.rateLimited,
+            408 || >= 500 => SiwcFailure.temporary,
+            _ => SiwcFailure.providerFailure,
+          };
+          if (status >= 400 &&
+              siwcContentTypeClass(res.headers) == 'application/json') {
+            SiwcFailure? reason;
+            try {
+              final body = await _jsonObject(bounded(res, 16 * 1024, 'json'));
+              reason = siwcServiceFailure(body['error']);
+            } on Object {
+              // The bounded error envelope is optional; status is not.
+            }
+            throw reason ?? fallback;
+          }
+          throw fallback;
+        }
         if (refreshGrant) throw await _refreshFailure(res);
         // Only an explicit token-endpoint invalid_grant permits fresh browser
         // authorization against a still-tentative client. Never resend a code.
@@ -325,7 +377,12 @@ class SiwcHttp {
       return await Future.any([
         send(),
         stop.future.then<T>((_) => throw SiwcFailure.cancelled),
-      ]).timeout(_timeout, onTimeout: () => throw SiwcFailure.deadline);
+        if (cancelled != null)
+          cancelled.then<T>((_) => throw SiwcFailure.cancelled),
+      ]).timeout(
+        _timeout,
+        onTimeout: () => throw catalogStatus ?? SiwcFailure.deadline,
+      );
     } on _InvalidJson catch (failure) {
       report('json', failure.condition);
       throw SiwcFailure.malformedResponse;
@@ -339,7 +396,9 @@ class SiwcHttp {
       throw SiwcFailure.malformedResponse;
     } catch (_) {
       if (inTransport) report('http', 'transport');
-      throw refreshGrant ? SiwcFailure.network : SiwcFailure.temporary;
+      throw refreshGrant || catalogAuthorization != null
+          ? SiwcFailure.network
+          : SiwcFailure.temporary;
     } finally {
       retired = true;
       client.close(force: true);

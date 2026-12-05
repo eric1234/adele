@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'openai_sse.dart';
+import 'siwc_catalog_projection.dart';
 import 'siwc_http.dart';
 import 'siwc_session.dart';
 
@@ -25,63 +26,21 @@ Future<String> selectSiwcProbeModel(
     throw SiwcFailure.unsupported;
   }
   onDiagnostic?.call('Probe: stage=discovery.http condition=request-start');
-  final catalog = await http.getJson(
+  final response = await http.getJson(
     Uri.parse('$siwcResource/models'),
     bearer: bearer,
   );
-  final models = catalog['models'];
-  if (models is! List<Object?>) {
-    // Describe only known fields/types, never enumerate arbitrary keys or IDs.
-    // An unexpected envelope is evidence to investigate, not a fallback.
-    if (onDiagnostic != null) {
-      final data = catalog['data'];
-      final first = data is List && data.isNotEmpty ? data.first : null;
-      onDiagnostic(
-        'Probe: stage=catalog condition=models-not-array '
-        'models=${_fieldKind(catalog, 'models')} data=${_fieldKind(catalog, 'data')} '
-        'objectIsList=${catalog['object'] == 'list'} '
-        'entries=${data is List ? data.length : 0} '
-        'firstId=${_fieldKind(first, 'id')} firstObjectIsModel=${first is Map && first['object'] == 'model'} '
-        'firstVisibility=${_fieldKind(first, 'visibility')} firstSlug=${_fieldKind(first, 'slug')}',
-      );
-    }
-    throw SiwcFailure.malformedResponse;
-  }
-  String? selected;
-  var visible = 0;
-  for (var index = 0; index < models.length; index++) {
-    final entry = models[index];
-    if (entry is! Map<String, Object?> || entry['visibility'] is! String) {
-      onDiagnostic?.call(
-        'Probe: stage=catalog.entry condition=${entry is Map ? 'invalid-visibility' : 'not-object'} '
-        'index=$index visibility=${_fieldKind(entry, 'visibility')} slug=${_fieldKind(entry, 'slug')} id=${_fieldKind(entry, 'id')}',
-      );
-      throw SiwcFailure.malformedResponse;
-    }
-    if (entry['visibility'] != 'list') continue;
-    visible++;
-    final slug = entry['slug'];
-    if (slug is! String || !session.safeModelId(slug)) {
-      onDiagnostic?.call(
-        'Probe: stage=catalog.entry condition=invalid-visible-slug index=$index slug=${_fieldKind(entry, 'slug')}',
-      );
-      throw SiwcFailure.malformedResponse;
-    }
-    if (model == slug || (model == null && preferredModel == slug)) {
-      selected = slug;
-    } else if (model == null) {
-      selected ??= slug;
-    }
-  }
-  onDiagnostic?.call(
-    'Probe: stage=discovery condition=catalog-validated entries=${models.length} visible=$visible',
+  final catalog = projectSiwcCatalog(
+    response,
+    session,
+    onDiagnostic: onDiagnostic,
   );
-  if (selected == null) {
-    onDiagnostic?.call(
-      'Probe: stage=selection condition=${visible == 0 ? 'no-visible-model' : 'requested-model-not-visible'}',
-    );
-    throw SiwcFailure.unsupported;
-  }
+  final selected = selectSiwcCatalogModel(
+    catalog,
+    model: model,
+    preferredModel: preferredModel,
+    onDiagnostic: onDiagnostic,
+  );
   onDiagnostic?.call(
     'Probe: stage=selection condition=selected model=$selected',
   );
@@ -121,19 +80,6 @@ Future<SiwcProbeResult> runSiwcProbe(
     consume: (stream) => _completionModel(stream, session, onDiagnostic),
   );
   return (requestedModel: selected, effectiveModel: effective);
-}
-
-String _fieldKind(Object? object, String key) {
-  if (object is! Map || !object.containsKey(key)) return 'absent';
-  return switch (object[key]) {
-    null => 'null',
-    String() => 'string',
-    List() => 'array',
-    Map() => 'object',
-    bool() => 'boolean',
-    num() => 'number',
-    _ => 'other',
-  };
 }
 
 Future<String?> _completionModel(

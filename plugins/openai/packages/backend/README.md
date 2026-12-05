@@ -90,6 +90,120 @@ in ChatGPT Settings. Local token references are dropped, not securely zeroized.
 Do not retain authorization URLs, browser traces, callback data or token responses
 as validation artifacts.
 
+### Authenticated model catalog
+
+[`SiwcModelCatalog`](lib/src/siwc_model_catalog.dart) implements ADELE's existing
+`ModelCatalogService`. Bind it and `OpenAiModelProvider.siwc` to **one**
+[`SiwcAuth`](#renewable-session-ownership) for the selected registration.
+Each `listModels()` acquires current plan authorization on demand. Concurrent
+inference and discovery can share one rotating exchange; neither consumer
+owns the renewal. Closing a catalog settles its calls without signing out,
+revoking, or cancelling an inference consumer. No catalog or inference capability
+is published for this route during application startup.
+
+Each call makes a fresh `GET https://api.openai.com/v1/models`. The bearer is
+checked after the connection opens, immediately before submission. Only an
+eligible **identical credential snapshot** may publish the response: expiry,
+sign-out, reauthorization, or a concurrent rotation can invalidate a pending
+observation. A subsequent explicit call can use the new revision after rotation;
+a new sign-in requires a new binding. There is no catalog cache, polling, redirect,
+retry (including on 401), custom endpoint, account-routing header, or API-key fallback.
+The operation owns its HTTP client. A 45-second absolute deadline bounds connection
+and body together; limits are 4 MiB for the catalog and 16 KiB for an error envelope.
+
+The [SIWC model-list guide](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+documents `models`, not the API-key `data` envelope. Discovery returns exact visible
+`slug`s (`visibility: "list"`) in server order. Missing or null `display_name` stays
+null; a supplied label must be nonblank, bounded, and free of control/format
+characters. Neither IDs nor labels may reflect the authenticating session's private
+values. All rows, including hidden ones, count toward the 1,024-entry limit; the
+existing SIWC slug syntax and [public catalog bounds](../../../../packages/model_provider/README.md#model-catalog)
+apply. Duplicate visible IDs or malformed data reject the entire observation.
+No visible rows is a successful empty observation, not a failed request.
+The guide specifies no descriptive field or reasoning-effort schema. Descriptions
+are therefore null; Codex fields and other undocumented metadata are ignored.
+
+The [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist#set-up-reasoningeffort)
+lists these complete model-specific explicit effort sets. SIWC uses the public
+Responses endpoint; its [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+do not specify a narrower effort set. Hints apply only to **exact IDs actually listed**:
+
+| Visible model | Explicit choices, in inference enum order |
+| --- | --- |
+| [gpt-6.2-astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra), [gpt-6.2-sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | `low`, `medium`, `high`, `xhigh`, `max` (no `none`) |
+| [gpt-6.1-terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna) | `none`, `low`, `medium`, `high`, `xhigh`, `max` |
+
+Other IDs have unknown support (`null`), not known-empty choices. These are not
+account guarantees, defaults, summaries, or evidence of native reasoning replay.
+The [tool proof](#validating-provider-tool-continuation) exercised `medium` on Sol,
+not every documented choice. Selection is a consumer concern: the text probe
+shares the decoder, while the provider-level proofs use the catalog service itself.
+
+Failures use fixed messages and empty details. Missing/invalid credentials and
+missing plan permission are distinct messages under `authentication` (there is
+no catalog `permission` code). `unavailable` distinguishes retired/changed access
+from temporary service or renewal failures by message. Usage limits map to
+`rate_limited`, unsupported routes to `unsupported_discovery`, network/deadline
+failures to `transport`, and invalid/oversized catalogs to `malformed_response`.
+Other HTTP rejections are `provider_failure`. Only recognized structured SIWC
+service codes refine the HTTP status; error prose and bodies are not diagnostics.
+
+### Validating live discovery
+
+After the [local-use prerequisites](#sign-in-with-chatgpt-local-development-only)
+and bootstrap, run this **instead of** `--returning`, `--tool-continuation`, or
+the long renewal proof:
+
+```sh
+dart run plugins/openai/packages/backend/bin/openai_siwc_development.dart live --catalog --model gpt-6.2-sol
+```
+
+Type `Continue with ChatGPT`, grant plan use and renewable access, then type
+`Run catalog proof`. The command reports the visible count and each visible model's
+projected ID, label and known effort choices (or `unknown`). It sends one short fixed text
+invocation through the sibling provider. Success requires completed nonblank
+assistant text and a service-reported model (reported separately from the requested
+model). Cleanup reports revocation and checks the development state directory.
+An explicit unavailable model fails; omitting `--model` prefers Sol if listed,
+otherwise the first visible model. Do not retain response text, browser URLs,
+raw JSON, credentials, or account identifiers as evidence.
+
+**Live evidence:** With verified identity and plan permission granted, the
+maintainer's catalog returned eight visible models. Four had the documented
+effort sets above; `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol` and `gpt-5.6-luna`
+remained unknown. These are projected hints, not effort choices exercised by
+this run. One text invocation using the same authentication owner completed:
+both the requested and service-reported model were `gpt-6.2-sol`. Sign-out
+confirmed renewable-session revocation; the client registration remained.
+The command verified that its development state contained only the host ID and
+empty lock file. The separate [renewal proof](#validating-live-renewal) exercised
+real rotation; the short catalog proof did not repeat it.
+
+The `active-sample` line reports **UTF-8 byte counts only** for the access,
+refresh and ID tokens, registration, verified authentication-continuity metadata,
+and scopes/lifetimes. Its estimate adds keys, quotes, escaping and delimiters
+for a hypothetical compact JSON object; no bundle is serialized. It models
+space-separated scopes, decimal timestamps and omitted nulls. The total excludes
+the host record-binding envelope, which must itself fit inside the [2,560-byte
+protected value limit](../../../../packages/credential_store/README.md).
+
+| Active-session sample | UTF-8 bytes |
+| --- | ---: |
+| Access token | 2,106 |
+| Refresh token | 196 |
+| ID token | 1,157 |
+| Registration metadata | 174 |
+| Verified authentication-continuity metadata | 98 |
+| Granted scopes and lifetime metadata | 129 |
+| Estimated compact JSON overhead | 296 |
+| **Estimated active bundle** | **4,156** |
+
+The three tokens alone totaled **3,459 bytes**. The estimated active bundle
+exceeded one protected value by **1,596 bytes** before adding a record-binding
+envelope or accounting for prior renewable credentials and uncertain cleanup.
+This sample rules out assuming the bundle fits in a single slot; it establishes
+neither a maximum token size nor a durable storage format.
+
 ### Validating provider tool continuation
 
 After meeting the same local-use and privacy prerequisites, select the tool test
@@ -292,6 +406,13 @@ reopening the owner. This coordination is **in-process only**: protected storage
 cross-process/backend-generation mutation, account selection, Settings and
 ordinary application integration remain unimplemented. The existing API-key
 and experimental routes keep their own lifecycles.
+
+**Durable-storage requirement:** ordinary backend retirement or application
+shutdown must preserve durable credentials, unlike deliberate user sign-out.
+The current in-memory `retire()` intentionally still signs out and revokes.
+The active bundle alone also does not describe prior renewable sessions awaiting
+revocation, a last-known token after ambiguous rotation, or the uncertainty of
+remote cleanup. Durable representation and coordination are not implemented here.
 
 ### Validating live renewal
 

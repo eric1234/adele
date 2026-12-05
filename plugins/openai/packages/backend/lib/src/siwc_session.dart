@@ -107,6 +107,83 @@ final class SiwcSession {
 
   bool safeModelId(Object? value) =>
       value is String && _slug.hasMatch(value) && !containsPrivateValue(value);
+
+  /// Size evidence for one active session, not a persistence format or a bound.
+  /// Count values and compact UTF-8 JSON overhead without encoding, joining, or
+  /// returning sensitive strings. No host envelope or owner cleanup state.
+  ({
+    int access,
+    int refresh,
+    int id,
+    int registration,
+    int continuity,
+    int grant,
+    int overhead,
+    int total,
+  })
+  measureCredentialBytes() {
+    var overhead = 2; // Object braces.
+    var fields = 0;
+    int field(String key, Object? value) {
+      if (value == null) return 0; // Omit absent fields.
+      overhead += key.length + 3 + (fields++ == 0 ? 0 : 1); // "key": and comma
+      if (value is int || value is bool) return value.toString().length;
+      overhead += 2; // String quotes. Scopes are one space-separated string.
+      final parts = value is String ? [value] : value as Set<String>;
+      var bytes = 0;
+      var first = true;
+      for (final part in parts) {
+        if (!first) bytes++;
+        first = false;
+        for (final rune in part.runes) {
+          // Verified values have no control characters. Quote/backslash escape.
+          if (rune == 0x22 || rune == 0x5c) overhead++;
+          bytes += switch (rune) {
+            < 0x80 => 1,
+            < 0x800 => 2,
+            < 0x10000 => 3,
+            _ => 4,
+          };
+        }
+      }
+      return bytes;
+    }
+
+    final access = field('access_token', accessToken);
+    final refresh = field('refresh_token', refreshToken);
+    final id = field('id_token', idToken);
+    final reg =
+        field('host_id', registration.hostId) +
+        field('client_id', registration.clientId) +
+        field('issuer', registration.issuer) +
+        field('subject', registration.subject) +
+        field('email', registration.email);
+    final ctx = _idContext;
+    final continuity =
+        field('nonce', ctx.nonce) +
+        field('original_iat', ctx.originalIat) +
+        field('latest_iat', ctx.latestIat) +
+        field('auth_time', ctx.authTime) +
+        field('has_azp', ctx.hasAzp) +
+        field('email_hint', ctx.emailHint);
+    final grant =
+        field('scope', scopes) +
+        field('token_type', tokenType) +
+        field('acquired_at_us', acquiredAt.microsecondsSinceEpoch) +
+        field('expires_in', expiresIn) +
+        field('expires_at_us', expiresAt?.microsecondsSinceEpoch) +
+        field('earliest_refresh_at', earliestRefreshAt);
+    return (
+      access: access,
+      refresh: refresh,
+      id: id,
+      registration: reg,
+      continuity: continuity,
+      grant: grant,
+      overhead: overhead,
+      total: access + refresh + id + reg + continuity + grant + overhead,
+    );
+  }
 }
 
 final _slug = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');

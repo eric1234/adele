@@ -51,6 +51,87 @@ void main() {
   final badResponse = throwsA(same(SiwcFailure.malformedResponse));
 
   test(
+    'measures only aggregate active-session sizes, including UTF-8 and JSON escapes',
+    () async {
+      const email = 'a"\u{1f310}@f.invalid';
+      const refresh = 'renew\\me';
+      final session = await verify(
+        body: {
+          ...response,
+          'id_token': tokens.sign({...claims, 'email': email}),
+          'refresh_token': refresh,
+        },
+      );
+      final sizes = session.measureCredentialBytes();
+      expect(sizes.access, session.accessToken!.length);
+      expect(sizes.refresh, refresh.length);
+      expect(
+        sizes.id,
+        session.idToken.length,
+      ); // Verified compact JWT is ASCII.
+      final emailBytes = utf8.encode(email).length;
+      expect(
+        sizes.registration,
+        host.length +
+            client.length +
+            siwcIssuer.length +
+            session.registration.subject.length +
+            emailBytes,
+      );
+      expect(
+        sizes.continuity,
+        nonce.length + 2 * '$seconds'.length + 'false'.length + emailBytes,
+      );
+      expect(
+        sizes.grant,
+        (response['scope'] as String).length +
+            'Bearer'.length +
+            '3600'.length +
+            '${now.microsecondsSinceEpoch}'.length +
+            '${session.expiresAt!.microsecondsSinceEpoch}'.length,
+      );
+
+      // Only empty strings/numeric placeholders, never construct a token bundle.
+      const structure = {
+        'access_token': '',
+        'refresh_token': '',
+        'id_token': '',
+        'host_id': '',
+        'client_id': '',
+        'issuer': '',
+        'subject': '',
+        'email': '',
+        'nonce': '',
+        'original_iat': 0,
+        'latest_iat': 0,
+        'has_azp': false,
+        'email_hint': '',
+        'scope': '',
+        'token_type': '',
+        'acquired_at_us': 0,
+        'expires_in': 0,
+        'expires_at_us': 0,
+      };
+      // Remove placeholder scalar value bytes and add three escape backslashes:
+      // one for the refresh token, one for each occurrence of the email hint.
+      expect(
+        sizes.overhead,
+        jsonEncode(structure).length - 5 - 'false'.length + 3,
+      );
+      expect(
+        sizes.total,
+        sizes.access +
+            sizes.refresh +
+            sizes.id +
+            sizes.registration +
+            sizes.continuity +
+            sizes.grant +
+            sizes.overhead,
+      );
+    },
+  );
+
+  test(
     'ID-only sign-in requires neither bearer credentials nor access expiry',
     () async {
       final body = <String, dynamic>{'id_token': response['id_token']};

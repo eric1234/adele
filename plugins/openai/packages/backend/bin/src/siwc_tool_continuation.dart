@@ -6,8 +6,8 @@ import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:crypto/crypto.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
+import 'package:openai_model_provider_backend/src/siwc_catalog_projection.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
-import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 
 const _preferredModel = 'gpt-6.2-sol';
@@ -42,9 +42,10 @@ final _tools = [
 
 /// Owns one bounded provider-level proof, not a general-purpose tool executor.
 final class SiwcToolContinuation {
-  SiwcToolContinuation(this._http);
+  SiwcToolContinuation({SiwcHttp? catalogHttp}) : _catalogHttp = catalogHttp;
 
-  final SiwcHttp _http;
+  final SiwcHttp? _catalogHttp;
+  SiwcModelCatalog? _catalog;
   OpenAiModelProvider? _provider;
   SiwcFailure? _stopped;
   final _stopSignal = Completer<void>();
@@ -55,7 +56,7 @@ final class SiwcToolContinuation {
     if (_stopped != null) return;
     _stopped = reason;
     _stopSignal.complete();
-    _http.close();
+    _catalog?.close();
     _provider?.close();
   }
 
@@ -63,7 +64,6 @@ final class SiwcToolContinuation {
     SiwcAuthBinding authorization, {
     required void Function(String) onDiagnostic,
     String? model,
-    DateTime Function() now = DateTime.now,
     HttpClient? httpClient,
     Duration deadline = const Duration(minutes: 3),
   }) async {
@@ -87,12 +87,17 @@ final class SiwcToolContinuation {
         _stopSignal.future.then<SiwcSession>((_) => throw _stopped!),
       ]);
       checkActive();
-      final selected = await selectSiwcProbeModel(
-        _http,
-        session,
+      final catalog = _catalog = SiwcModelCatalog(
+        authorization,
+        http: _catalogHttp,
+      );
+      final snapshot = await catalog.listModels();
+      checkActive();
+      authorization.accessToken(session);
+      final selected = selectSiwcCatalogModel(
+        snapshot,
         model: model,
         preferredModel: _preferredModel,
-        now: now,
         onDiagnostic: onDiagnostic,
       );
       checkActive();
@@ -272,7 +277,7 @@ final class SiwcToolContinuation {
         'outcome-confirmed invocations=2 outcomes=${receipts.length} '
         'native-items-replayed=$native encrypted-reasoning-replayed=$encrypted',
       );
-    } on SiwcFailure {
+    } catch (_) {
       // Closing discovery or an active invocation is cancellation, not merely
       // timing out its Future and leaving the work running.
       if (_stopped case final reason?) {
@@ -284,6 +289,8 @@ final class SiwcToolContinuation {
       timer.cancel();
       _provider?.close();
       _provider = null;
+      _catalog?.close();
+      _catalog = null;
     }
   }
 }
