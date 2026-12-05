@@ -321,7 +321,10 @@ Builds need rustup, the pinned compiler/target, a Linux linker, and GNU binutils
 (`nm` and `readelf`) for native artifact inspection. Normal hook-aware Dart/Flutter
 consumers build and bundle the library; no application-private loader or external
 credential-library path is required. Code assets are build output, not checked-in
-binaries. Cargo's local `native/target/` and Dart's `.dart_tool/` outputs are ignored.
+binaries. Rebuild the caller and the credential code asset together: the
+[ABI handshake](../../packages/credential_store/README.md#abi-and-memory) checks
+compatibility before dispatch. Cargo's local `native/target/` and Dart's
+`.dart_tool/` outputs are ignored.
 Existing CodeForge and AppFlowy source preparation and native TOML delivery remain
 unchanged and must coexist in the actual Linux profile build.
 

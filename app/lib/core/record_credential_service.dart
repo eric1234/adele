@@ -334,7 +334,7 @@ final class RecordCredentialService implements StartupCredentialReader {
       );
     }
     final reference = CredentialReference.generate();
-    // Includes all binding metadata and JSON escaping in P1's UTF-8 byte bound.
+    // Includes all binding metadata and JSON escaping in the manual record bound.
     // Validate before either store is mutated, not just before the native write.
     final payload = workflow.payload(reference, secret);
     await workflow.setReference(reference);
@@ -696,9 +696,12 @@ final class _RecordCredentialWorkflow {
   CredentialSecret payload(
     CredentialReference reference,
     CredentialSecret secret,
-  ) => CredentialSecret(
-    jsonEncode({...binding(reference), 'secret': secret.reveal()}),
-  );
+  ) {
+    final input = CredentialSecret.manualRecord(secret.reveal());
+    return CredentialSecret.manualRecord(
+      jsonEncode({...binding(reference), 'secret': input.reveal()}),
+    );
+  }
 }
 
 Map<String, Object> _credentialBinding({
@@ -723,7 +726,13 @@ CredentialSecret _verifyEnvelope(
   Map<String, Object> binding,
 ) {
   try {
-    final value = jsonDecode(protected.reveal());
+    // Check the actual stored bytes, not a compact re-encoding of parsed JSON.
+    final envelope = CredentialSecret.manualRecord(protected.reveal()).reveal();
+    // v1's UTF-8 decoder accepted one leading BOM on stored JSON. Keep that
+    // read compatibility, but only after counting its three bytes above.
+    final value = jsonDecode(
+      envelope.startsWith('\ufeff') ? envelope.substring(1) : envelope,
+    );
     if (value is! Map<String, dynamic> || value.length != binding.length + 1) {
       throw const FormatException();
     }
@@ -733,7 +742,7 @@ CredentialSecret _verifyEnvelope(
         throw const FormatException();
       }
     }
-    return CredentialSecret(value['secret'] as String);
+    return CredentialSecret.manualRecord(value['secret'] as String);
   } on Object {
     // Never retain decoder errors: FormatException may contain the input.
     throw const CredentialFailure(CredentialFailureKind.corruptData);

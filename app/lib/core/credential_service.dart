@@ -1,39 +1,47 @@
-import 'dart:convert';
-
 import 'package:adele_credential_store/credential_reference.dart';
+import 'package:adele_credential_store/protected_value_limits.dart'
+    show maximumProtectedValueBytes;
 
 export 'package:adele_credential_store/credential_reference.dart';
 
 /// Bounded opaque text. Deliberate host retrieval is through [reveal], not logs.
 /// Dart strings are not zeroizable and this is not host-process isolation.
 final class CredentialSecret {
-  CredentialSecret(String value) : _value = value {
-    if (!_valid(value)) {
+  CredentialSecret(String value) : this._(value, maximumBytes);
+
+  /// Manual record input, its complete protected envelope, and the text
+  /// delivered to a declared backend slot retain their smaller policy bound.
+  CredentialSecret.manualRecord(String value)
+    : this._(value, maximumManualRecordBytes);
+
+  CredentialSecret._(this._value, int limit) {
+    if (!_valid(_value, limit)) {
       throw const CredentialFailure(CredentialFailureKind.invalidSecret);
     }
   }
 
-  static const maximumBytes = 2560;
+  static const maximumBytes = maximumProtectedValueBytes;
+  static const maximumManualRecordBytes = 2560;
   final String _value;
 
-  static bool _valid(String value) {
-    if (value.isEmpty ||
-        value.length > maximumBytes ||
-        value.contains('\x00')) {
-      return false;
-    }
-    // Reject unpaired UTF-16 surrogates rather than letting UTF-8 replace them.
+  static bool _valid(String value, int limit) {
+    if (value.isEmpty || value.length > limit) return false;
+    // Count strict UTF-8 bytes without creating another buffer of secret data.
+    var bytes = 0;
     for (var i = 0; i < value.length; i++) {
       final unit = value.codeUnitAt(i);
+      if (unit == 0 || (unit >= 0xdc00 && unit <= 0xdfff)) return false;
       if (unit >= 0xd800 && unit <= 0xdbff) {
         if (++i == value.length) return false;
         final next = value.codeUnitAt(i);
         if (next < 0xdc00 || next > 0xdfff) return false;
-      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-        return false;
+        bytes += 4;
+      } else {
+        bytes += unit < 0x80 ? 1 : (unit < 0x800 ? 2 : 3);
       }
+      if (bytes > limit) return false;
     }
-    return utf8.encode(value).length <= maximumBytes;
+    return true;
   }
 
   String reveal() => _value;
@@ -173,10 +181,11 @@ final class CredentialService {
   Future<CredentialSecret?> _read(CredentialReference reference) async {
     final value = await _storage.read(reference);
     if (value == null) return null;
-    if (!CredentialSecret._valid(value)) {
+    try {
+      return CredentialSecret(value);
+    } on CredentialFailure {
       throw const CredentialFailure(CredentialFailureKind.corruptData);
     }
-    return CredentialSecret(value);
   }
 
   Future<void> _write(

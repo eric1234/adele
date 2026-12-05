@@ -184,8 +184,7 @@ refresh and ID tokens, registration, verified authentication-continuity metadata
 and scopes/lifetimes. Its estimate adds keys, quotes, escaping and delimiters
 for a hypothetical compact JSON object; no bundle is serialized. It models
 space-separated scopes, decimal timestamps and omitted nulls. The total excludes
-the host record-binding envelope, which must itself fit inside the [2,560-byte
-protected value limit](../../../../packages/credential_store/README.md).
+any host record-binding envelope or retained session-cleanup state.
 
 | Active-session sample | UTF-8 bytes |
 | --- | ---: |
@@ -199,10 +198,11 @@ protected value limit](../../../../packages/credential_store/README.md).
 | **Estimated active bundle** | **4,156** |
 
 The three tokens alone totaled **3,459 bytes**. The estimated active bundle
-exceeded one protected value by **1,596 bytes** before adding a record-binding
-envelope or accounting for prior renewable credentials and uncertain cleanup.
-This sample rules out assuming the bundle fits in a single slot; it establishes
-neither a maximum token size nor a durable storage format.
+exceeded the then-current 2,560-byte protected-value limit by **1,596 bytes**.
+The [internal store](../../../../packages/credential_store/README.md) now has
+more headroom, but the existing manual slot still limits its whole envelope to
+2,560 bytes. This sample establishes neither a maximum token size nor a durable
+storage format, and the development client does not persist this bundle there.
 
 ### Validating provider tool continuation
 

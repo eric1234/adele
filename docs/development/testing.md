@@ -1108,8 +1108,12 @@ HOME/XDG/control directories, never the developer's login keyring. Simply unsett
 user's runtime bus. Do not manually enable the gated app test against the normal
 desktop session. The fixture owns daemon/process cleanup and invokes the app probe
 and `app/test/credential_storage_responsiveness_test.dart` inside its isolated
-environment. The same runner invokes `app/test/credential_association_smoke_test.dart`
-in separate attach and reopen processes across a disposable daemon restart, using
+environment. It checks small values, a representative synthetic bundle larger
+than 2,560 bytes, and distinct creation and replacement at 65,536 UTF-8 bytes.
+It verifies exact contents from another process and after daemon restart, rejects
+over-limit writes without mutation, and confirms absence after deletion. The same
+runner invokes `app/test/credential_association_smoke_test.dart` in separate
+attach and reopen processes across a disposable daemon restart, using
 the real OpenAI declaration and temporary configuration roots. That fixture checks
 nonsecret TOML references, bound-envelope reconstruction, same-reference replacement
 and Forget before record deletion. This is where real persistence, storage failures

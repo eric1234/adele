@@ -225,11 +225,12 @@ const _reports = {
   'PASS absent bus is unavailable, not missing',
   'PASS private bus without Secret Service is unavailable, not missing',
   'PASS same-process native and application retry after initial unavailability',
-  'PASS production service CRUD, byte limit, reconstruction, FIFO and close drain',
-  'PASS independent native entries and reader-process persistence',
+  'PASS production service creates representative bundle and exact 64 KiB value, replaces across sizes',
+  'PASS production service reconstruction, FIFO, deletion and close drain',
+  'PASS independent native readers verify 64 KiB create and replace, oversized writes leave storage unchanged',
   'PASS malformed UTF-8 failure preserves exact stored bytes',
   'PASS locked existing read/write/delete fail without changing the value',
-  'PASS persistence across daemon and reader-process restart',
+  'PASS exact 64 KiB persistence across daemon and reader-process restart',
   'PASS bound record attachment with only a nonsecret TOML reference',
   'PASS bound record reconstruction across process and daemon restart, replacement and Forget',
   'PASS real blocked native call leaves Flutter frames responsive and close pending',
@@ -240,6 +241,7 @@ const _fixtureStages = {
   'isolated setup',
   'absent bus',
   'no service and same-process retry',
+  'production service capacity',
   'native independent entries',
   'corrupt bytes',
   'locked existing entry',
@@ -361,11 +363,16 @@ Future<void> _inside(Directory root, _Children children) async {
     stdout.writeln(
       'PASS same-process native and application retry after initial unavailability',
     );
+    stage = 'production service capacity';
+    await recovery.expect('PASS_CAPACITY', timeout: const Duration(minutes: 2));
+    stdout.writeln(
+      'PASS production service creates representative bundle and exact 64 KiB value, replaces across sizes',
+    );
     await recovery.expect('PASS_SERVICE');
     await recovery.expect('PASS_CLEANUP');
     await recovery.success();
     stdout.writeln(
-      'PASS production service CRUD, byte limit, reconstruction, FIFO and close drain',
+      'PASS production service reconstruction, FIFO, deletion and close drain',
     );
 
     stage = 'record attachment';
@@ -377,22 +384,34 @@ Future<void> _inside(Directory root, _Children children) async {
     stage = 'native independent entries';
     final a = 'cred1_${_random().substring(0, 32)}';
     final b = 'cred1_${_random().substring(0, 32)}';
-    final first = _random();
+    const maximum = 64 * 1024;
+    // Hex strings are ASCII: each input byte generates two UTF-8 bytes.
+    final first = _random(maximum ~/ 2);
     final second = _random();
-    final changed = _random();
+    final changed = _random(maximum ~/ 2);
+    final over = '${first}x'; // Even truncation must differ from `changed`.
+    _require(
+      first != changed && first.length == maximum && changed.length == maximum,
+    );
+    await missing(a);
+    await probe('write', a, input: over, statuses: {5});
     await missing(a);
     await probe('write', a, input: first);
     await probe('write', b, input: second);
+    await probe('contains', a);
     await probe('verify', a, input: first);
     await probe('verify', b, input: second);
     await probe('write', a, input: changed);
+    await probe('verify', a, input: changed);
+    await probe('write', a, input: over, statuses: {5});
+    await probe('contains', a);
     await probe('verify', a, input: changed);
     await probe('verify', b, input: second);
     await probe('delete', b);
     await missing(b);
     await probe('verify', a, input: changed);
     stdout.writeln(
-      'PASS independent native entries and reader-process persistence',
+      'PASS independent native readers verify 64 KiB create and replace, oversized writes leave storage unchanged',
     );
     stage = 'corrupt bytes';
     await probe('corrupt', b);
@@ -420,11 +439,23 @@ Future<void> _inside(Directory root, _Children children) async {
     stage = 'daemon restart';
     await keyring.stop();
     keyring = await daemon();
+    await probe('contains', a);
     await probe('verify', a, input: changed);
+    // A fresh production app service must reconstruct the native-written value.
+    // Only the nonsecret reference is an argument; exact expected bytes use stdin.
+    await children.command(
+      dart,
+      ['run', 'tool/credential_storage_probe.dart', '--reopen', a],
+      directory: app,
+      input: changed,
+      timeout: const Duration(minutes: 4),
+    );
     stdout.writeln(
       'PASS locked existing read/write/delete fail without changing the value',
     );
-    stdout.writeln('PASS persistence across daemon and reader-process restart');
+    stdout.writeln(
+      'PASS exact 64 KiB persistence across daemon and reader-process restart',
+    );
     stage = 'record reconstruction';
     await association('reopen');
     stdout.writeln(
@@ -466,10 +497,10 @@ Future<void> _inside(Directory root, _Children children) async {
   }
 }
 
-String _random() {
+String _random([int bytes = 32]) {
   final random = Random.secure();
   return List.generate(
-    32,
+    bytes,
     (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ).join();
 }

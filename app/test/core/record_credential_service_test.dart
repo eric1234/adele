@@ -711,7 +711,7 @@ void main() {
     }
 
     for (final secret in [
-      'x' * CredentialSecret.maximumBytes,
+      'x' * CredentialSecret.maximumManualRecordBytes,
       '"' * 1300,
       '\\' * 1300,
       '\u00e9' * 1250,
@@ -736,51 +736,60 @@ void main() {
       );
     }
 
-    test(
-      'exact full-envelope limit succeeds; one extra byte does not',
-      () async {
-        final record = await create('work');
-        final overhead = utf8
-            .encode(
-              jsonEncode(_envelope(record, _apiKey, _transferred, '', catalog)),
-            )
-            .length;
-        final secret = 'x' * (CredentialSecret.maximumBytes - overhead);
-        await _expectFailure(
-          () => service.attach(record, _apiKey, CredentialSecret('${secret}x')),
-          RecordCredentialFailureKind.invalidSecret,
-          secret: '${secret}x',
-        );
-        expect(storage.calls, isEmpty);
-        final saved = await attach(record, secret);
-        final ref = reference(saved);
-        expect(utf8.encode(storage.values[ref]!).length, 2560);
-        _expectEnvelope(storage, ref, saved, _apiKey, secret, catalog);
-      },
-    );
-
-    for (final operation in ['replace', 'establishLocal']) {
+    for (final operation in ['attach', 'replace', 'establishLocal']) {
       test(
-        '$operation rejects an oversized envelope without reading storage',
+        '$operation bounds raw and encoded input before either store changes',
         () async {
-          final record = operation == 'replace'
-              ? await attach(await create('work'))
-              : await transferredRecord('work');
-          final ref = reference(record);
+          final record = switch (operation) {
+            'attach' => await create('work'),
+            'replace' => await attach(await create('work')),
+            _ => await transferredRecord('work'),
+          };
+          final write = switch (operation) {
+            'attach' => service.attach,
+            'replace' => service.replace,
+            _ => service.establishLocal,
+          };
+          // A fresh reference has the same encoded length as the transferred one.
+          final ref = operation == 'attach' ? _transferred : reference(record);
           final protected = storage.values[ref];
           final before = file(record).readAsBytesSync();
           storage.calls.clear();
-          final secret = CredentialSecret('x' * CredentialSecret.maximumBytes);
-          await _expectFailure(
-            () => operation == 'replace'
-                ? service.replace(record, _apiKey, secret)
-                : service.establishLocal(record, _apiKey, secret),
-            RecordCredentialFailureKind.invalidSecret,
+          const prefix = ' \t"\\\n\u0001\u{1f642} ';
+          final base = jsonEncode(
+            _envelope(record, _apiKey, ref, prefix, catalog),
           );
-          expect(storage.calls, isEmpty);
-          expect(storage.values[ref] == protected, isTrue);
-          expect(file(record).readAsBytesSync(), before);
-          await _invoke(service, operation, record, _apiKey);
+          final exact = '$prefix${'x' * (2560 - utf8.encode(base).length)}';
+          for (final invalid in ['${exact}x', '${'\u00e9' * 1280}x']) {
+            // Deliberately use a host-sized wrapper, not the UI's manual one.
+            final failure = await _expectFailure(
+              () => write(record, _apiKey, CredentialSecret(invalid)),
+              RecordCredentialFailureKind.invalidSecret,
+              secret: invalid,
+            );
+            expect(failure.record, same(record));
+            expect(failure.preservesApplyState, isTrue);
+            expect(storage.calls, isEmpty);
+            expect(storage.values[ref] == protected, isTrue);
+            expect(file(record).readAsBytesSync(), before);
+          }
+          final saved = await write(record, _apiKey, CredentialSecret(exact));
+          _expectResult(saved, RecordCredentialStatus.stored, record);
+          final savedRef = reference(saved.record);
+          expect(utf8.encode(storage.values[savedRef]!).length, 2560);
+          _expectEnvelope(
+            storage,
+            savedRef,
+            saved.record,
+            _apiKey,
+            exact,
+            catalog,
+          );
+          _expectResult(
+            await service.inspect(saved.record, _apiKey),
+            RecordCredentialStatus.stored,
+            saved.record,
+          );
         },
       );
     }
@@ -1523,7 +1532,12 @@ void main() {
       },
     );
 
-    for (final corrupt in ['raw secret', 'owner binding', 'empty secret']) {
+    for (final corrupt in [
+      'raw secret',
+      'owner binding',
+      'empty secret',
+      'oversized padded envelope',
+    ]) {
       test(
         'failed $corrupt reconciliation retains the shared P1 fence',
         () async {
@@ -2047,6 +2061,8 @@ Future<RecordCredentialFailure> _expectFailure(
 
 const _corruptions = [
   'raw secret',
+  'oversized padded envelope',
+  'oversized escaped secret envelope',
   'empty storage value',
   'NUL storage value',
   'JSON list',
@@ -2077,6 +2093,11 @@ String _corruptEnvelope(Map<String, dynamic> envelope, String corruption) {
   switch (corruption) {
     case 'raw secret':
       return _firstSecret;
+    case 'oversized padded envelope':
+      // Valid binding and small decoded secret. Re-encoding would hide the excess.
+      return jsonEncode(envelope).padRight(2561);
+    case 'oversized escaped secret envelope':
+      envelope['secret'] = '"' * 1300;
     case 'empty storage value':
       return '';
     case 'NUL storage value':

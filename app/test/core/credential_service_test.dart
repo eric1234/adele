@@ -96,9 +96,23 @@ void main() {
   });
 
   group('CredentialSecret', () {
-    test('host and native boundary share the portable byte bound', () {
-      expect(CredentialSecret.maximumBytes, 2560);
+    test('host and native capacity are distinct from manual record policy', () {
+      expect(CredentialSecret.maximumBytes, 65536);
       expect(NativeCredentialStore.maximumBytes, CredentialSecret.maximumBytes);
+      expect(CredentialSecret.maximumManualRecordBytes, 2560);
+      final manual = '\u00e9' * 1280;
+      _expectSecret(CredentialSecret.manualRecord(manual), manual);
+      expect(
+        () => CredentialSecret.manualRecord('${manual}x'),
+        throwsA(
+          isA<CredentialFailure>().having(
+            (error) => error.kind,
+            'kind',
+            CredentialFailureKind.invalidSecret,
+          ),
+        ),
+      );
+      _expectSecret(CredentialSecret('${manual}x'), '${manual}x');
       expect(storage.calls, isEmpty);
     });
     test('reveals only deliberately and redacts nested diagnostics', () {
@@ -128,15 +142,14 @@ void main() {
     final valid = <String, String>{
       'whitespace remains opaque': ' \t\r\n ',
       'one ASCII byte': 'x',
-      'ASCII just below limit': 'x' * 2559,
-      'ASCII at limit': 'x' * 2560,
-      'two-byte code points at limit': '\u00e9' * 1280,
-      'three-byte code points at limit': '${'\u20ac' * 853}x',
-      'surrogate pairs at limit': '\u{1f642}' * 640,
+      'ASCII just below limit': 'x' * 65535,
+      'ASCII at limit': 'x' * 65536,
+      'two-byte code points at limit': '\u00e9' * 32768,
+      'three-byte code points at limit': '${'\u20ac' * 21845}x',
+      'surrogate pairs at limit': '\u{1f642}' * 16384,
     };
     for (final entry in valid.entries) {
       test('accepts ${entry.key} without altering content', () async {
-        expect(CredentialSecret.maximumBytes, 2560);
         final secret = CredentialSecret(entry.value);
         _expectSecret(secret, entry.value);
         await service.store(_a, secret);
@@ -166,16 +179,19 @@ void main() {
 
   group('lifecycle', () {
     test(
-      'independent associations survive renaming and reconstruction',
+      'large values and independent associations survive reconstruction',
       () async {
         final records = [
           {'name': 'Shared name', 'credential': _a.value},
           {'name': 'Shared name', 'credential': _b.value},
         ];
-        await service.store(_a, CredentialSecret(_firstValue));
+        final large = '\u{1f642}' * 16384;
+        final replacement = '${'\u20ac' * 21845}x';
+        await service.store(_a, CredentialSecret(large));
         await service.store(_b, CredentialSecret(_secondValue));
         records.first['name'] = 'Renamed account';
-        await service.replace(_a, CredentialSecret('replacement-credential'));
+        _expectSecret(await service.read(_a), large);
+        await service.replace(_a, CredentialSecret(replacement));
         _expectSecret(await service.read(_b), _secondValue);
         final serialized = jsonEncode(records);
         await service.close();
@@ -192,10 +208,7 @@ void main() {
             .toList();
         expect(restored, [_a, _b]);
         expect(await reopened.contains(restored.first), isTrue);
-        _expectSecret(
-          await reopened.read(restored.first),
-          'replacement-credential',
-        );
+        _expectSecret(await reopened.read(restored.first), replacement);
         _expectSecret(await reopened.read(restored.last), _secondValue);
         await reopened.delete(restored.first);
         expect(await reopened.contains(restored.first), isFalse);
@@ -339,6 +352,26 @@ void main() {
   });
 
   group('uncertain mutations', () {
+    test(
+      'last-byte mismatch at capacity fences the affected reference',
+      () async {
+        final prefix = 'x' * (CredentialSecret.maximumBytes - 1);
+        final intended = '${prefix}a';
+        final actual = '${prefix}b';
+        storage.actions('write').add(_Action(writtenValue: actual));
+        await _expectFailure(
+          () => service.store(_a, CredentialSecret(intended)),
+          CredentialFailureKind.failed,
+          uncertain: true,
+          secret: intended,
+        );
+        await _expectMutationsBlocked(service, storage);
+        _expectSecret(await service.read(_a), actual);
+        await service.replace(_a, CredentialSecret(intended));
+        _expectSecret(await service.read(_a), intended);
+      },
+    );
+
     for (final operation in ['store', 'replace', 'delete']) {
       for (final fault in ['drop', 'throw before', 'throw after']) {
         test(
@@ -764,10 +797,10 @@ Map<String, String> _invalidSecrets() => {
     0xde42,
     0xd800,
   ]),
-  'ASCII above limit': 'x' * 2561,
-  'two-byte above limit': '${'\u00e9' * 1280}x',
-  'three-byte above limit': '${'\u20ac' * 853}xx',
-  'surrogate pairs above limit': '${'\u{1f642}' * 640}x',
+  'ASCII above limit': 'x' * 65537,
+  'two-byte above limit': '${'\u00e9' * 32768}x',
+  'three-byte above limit': '${'\u20ac' * 21845}xx',
+  'surrogate pairs above limit': '${'\u{1f642}' * 16384}x',
 };
 
 void _expectSecret(CredentialSecret? actual, String expected) {

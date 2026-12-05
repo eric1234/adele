@@ -35,7 +35,10 @@ fn secret_validation_is_strict_and_byte_bounded() {
         assert_eq!(secret(&bytes), Err(INVALID_SECRET));
         assert_eq!(read_result(1, bytes).err(), Some(CORRUPT_DATA));
     }
-    assert_eq!(secret(&vec![b'x'; MAXIMUM_BYTES]), Ok(()));
+    assert_eq!(MAXIMUM_BYTES, 65_536);
+    for size in [1, 2560, 2561, MAXIMUM_BYTES] {
+        assert_eq!(secret(&vec![b'x'; size]), Ok(()));
+    }
     let unicode = "\u{1f512}".repeat(MAXIMUM_BYTES / 4);
     assert_eq!(unicode.len(), MAXIMUM_BYTES);
     assert_eq!(secret(unicode.as_bytes()), Ok(()));
@@ -77,8 +80,8 @@ fn backend_errors_have_fixed_non_diagnostic_categories() {
 
 #[test]
 fn invalid_abi_inputs_never_call_a_backend() {
-    let mut output = [0xa5; MAXIMUM_BYTES];
-    let mut length = 99;
+    let mut output = vec![0xa5; MAXIMUM_BYTES + 1];
+    let oversized = vec![b'x'; MAXIMUM_BYTES + 1];
     let invalid = [
         (
             1,
@@ -122,6 +125,27 @@ fn invalid_abi_inputs_never_call_a_backend() {
             MAXIMUM_BYTES - 1,
             FAILED,
         ),
+        // ABI v1's read buffer cannot be passed to the v2 entrypoint.
+        (
+            1,
+            KEY.as_ptr(),
+            38,
+            null(),
+            0,
+            output.as_mut_ptr(),
+            2560,
+            FAILED,
+        ),
+        (
+            1,
+            KEY.as_ptr(),
+            38,
+            null(),
+            0,
+            output.as_mut_ptr(),
+            MAXIMUM_BYTES + 1,
+            FAILED,
+        ),
         (
             4,
             KEY.as_ptr(),
@@ -158,14 +182,15 @@ fn invalid_abi_inputs_never_call_a_backend() {
             2,
             KEY.as_ptr(),
             38,
-            KEY.as_ptr(),
-            MAXIMUM_BYTES + 1,
+            oversized.as_ptr(),
+            oversized.len(),
             null_mut(),
             0,
             INVALID_SECRET,
         ),
     ];
     for (op, key, key_len, value, value_len, out, capacity, expected) in invalid {
+        let mut length = 99;
         let called = std::cell::Cell::new(false);
         let code = unsafe {
             request_with(
@@ -189,7 +214,7 @@ fn invalid_abi_inputs_never_call_a_backend() {
         assert!(output.iter().all(|byte| *byte == 0xa5));
     }
     assert_eq!(
-        unsafe { adele_credentials_request_v1(1, null(), 0, null(), 0, null_mut(), 0, null_mut()) },
+        unsafe { adele_credentials_request_v2(1, null(), 0, null(), 0, null_mut(), 0, null_mut()) },
         FAILED
     );
 }
@@ -199,7 +224,7 @@ fn exported_abi_rejects_malformed_bytes_before_keyring_access() {
     for value in [&b"\0"[..], &b"\xff"[..], &b"\xc0\x80"[..]] {
         let mut length = 42;
         let code = unsafe {
-            adele_credentials_request_v1(
+            adele_credentials_request_v2(
                 2,
                 KEY.as_ptr(),
                 KEY.len(),
@@ -213,7 +238,7 @@ fn exported_abi_rejects_malformed_bytes_before_keyring_access() {
         assert_eq!(code, INVALID_SECRET);
         assert_eq!(length, 0);
     }
-    assert_eq!(adele_credentials_abi_version(), 1);
+    assert_eq!(adele_credentials_abi_version(), 2);
 }
 
 #[test]
@@ -315,6 +340,10 @@ fn missing_errors_and_corruption_do_not_publish_partial_output() {
 fn contains_validates_without_returning_secret_bytes() {
     assert!(read_result(4, b"fixture".to_vec()).unwrap().is_empty());
     assert_eq!(read_result(4, vec![0xff]).err(), Some(CORRUPT_DATA));
+    assert_eq!(
+        read_result(4, vec![b'x'; MAXIMUM_BYTES + 1]).err(),
+        Some(CORRUPT_DATA)
+    );
     let mut length = 99;
     let status = unsafe {
         request_with(
@@ -331,6 +360,15 @@ fn contains_validates_without_returning_secret_bytes() {
     };
     assert_eq!(status, OK);
     assert_eq!(length, 0);
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[test]
+fn unsupported_backend_returns_unavailable() {
+    let key = reference(KEY).unwrap();
+    for operation in 1..=4 {
+        assert_eq!(operate(operation, key, b"fixture").err(), Some(UNAVAILABLE));
+    }
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

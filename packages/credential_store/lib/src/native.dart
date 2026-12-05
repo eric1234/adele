@@ -4,9 +4,9 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../protected_value_limits.dart';
 import 'failure.dart';
 
-const maximumCredentialBytes = 2560;
 const _asset = 'package:adele_credential_store/src/native.dart';
 
 bool get nativePlatformSupported => Abi.current() == Abi.linuxX64;
@@ -28,7 +28,7 @@ external int _abiVersion();
     UintPtr,
     Pointer<UintPtr>,
   )
->(symbol: 'adele_credentials_request_v1', assetId: _asset)
+>(symbol: 'adele_credentials_request_v2', assetId: _asset)
 external int _request(
   int operation,
   Pointer<Uint8> reference,
@@ -51,7 +51,7 @@ Uint8List encodeReference(String reference) {
 }
 
 Uint8List encodeSecret(String value) {
-  var valid = value.isNotEmpty && value.length <= maximumCredentialBytes;
+  var valid = value.isNotEmpty && value.length <= maximumProtectedValueBytes;
   for (var i = 0; valid && i < value.length; i++) {
     final unit = value.codeUnitAt(i);
     if (unit == 0 || (unit >= 0xdc00 && unit <= 0xdfff)) {
@@ -70,7 +70,7 @@ Uint8List encodeSecret(String value) {
     );
   }
   final bytes = utf8.encoder.convert(value);
-  if (bytes.length > maximumCredentialBytes) {
+  if (bytes.length > maximumProtectedValueBytes) {
     bytes.fillRange(0, bytes.length, 0);
     throw const NativeCredentialFailure(
       NativeCredentialFailureKind.invalidSecret,
@@ -88,7 +88,7 @@ Uint8List encodeSecret(String value) {
   Uint8List? output,
 ) {
   if (length < 0 ||
-      length > maximumCredentialBytes ||
+      length > maximumProtectedValueBytes ||
       ((operation != 1 || status != 0) && length != 0)) {
     throw const NativeCredentialFailure(NativeCredentialFailureKind.failed);
   }
@@ -115,10 +115,24 @@ Uint8List encodeSecret(String value) {
         NativeCredentialFailureKind.corruptData,
       );
     }
-    return (true, utf8.decode(bytes, allowMalformed: false));
+    final decoded = utf8.decode(bytes, allowMalformed: false);
+    // Utf8Decoder consumes one leading BOM. For opaque text it is data: losing
+    // it would change read-back verification and undercount stored envelopes.
+    final hasBom =
+        length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
+    return (true, hasBom ? '\ufeff$decoded' : decoded);
   } on FormatException {
     throw const NativeCredentialFailure(
       NativeCredentialFailureKind.corruptData,
+    );
+  }
+}
+
+// An incompatible library must be rejected before resolving its request symbol.
+void checkCredentialAbiVersion(int version) {
+  if (version != 2) {
+    throw const NativeCredentialFailure(
+      NativeCredentialFailureKind.unavailable,
     );
   }
 }
@@ -144,11 +158,7 @@ Uint8List encodeSecret(String value) {
       );
     }
     try {
-      if (_abiVersion() != 1) {
-        throw const NativeCredentialFailure(
-          NativeCredentialFailureKind.unavailable,
-        );
-      }
+      checkCredentialAbiVersion(_abiVersion());
     } on ArgumentError {
       throw const NativeCredentialFailure(
         NativeCredentialFailureKind.unavailable,
@@ -160,7 +170,7 @@ Uint8List encodeSecret(String value) {
       input = calloc<Uint8>(valueBytes.length);
       input.asTypedList(valueBytes.length).setAll(0, valueBytes);
     }
-    if (operation == 1) output = calloc<Uint8>(maximumCredentialBytes);
+    if (operation == 1) output = calloc<Uint8>(maximumProtectedValueBytes);
     length = calloc<UintPtr>();
     final status = _request(
       operation,
@@ -169,14 +179,14 @@ Uint8List encodeSecret(String value) {
       input,
       valueBytes?.length ?? 0,
       output,
-      operation == 1 ? maximumCredentialBytes : 0,
+      operation == 1 ? maximumProtectedValueBytes : 0,
       length,
     );
     return decodeResponse(
       operation,
       status,
       length.value,
-      operation == 1 ? output.asTypedList(maximumCredentialBytes) : null,
+      operation == 1 ? output.asTypedList(maximumProtectedValueBytes) : null,
     );
   } on NativeCredentialFailure {
     rethrow;
@@ -193,8 +203,8 @@ Uint8List encodeSecret(String value) {
     }
     if (output != nullptr) {
       output
-          .asTypedList(maximumCredentialBytes)
-          .fillRange(0, maximumCredentialBytes, 0);
+          .asTypedList(maximumProtectedValueBytes)
+          .fillRange(0, maximumProtectedValueBytes, 0);
       calloc.free(output);
     }
     if (length != nullptr) {

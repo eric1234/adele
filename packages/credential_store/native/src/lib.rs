@@ -1,8 +1,8 @@
-//! Synchronous ABI v1. The bridge retains no caller pointers or store/entry handles.
+//! Synchronous ABI v2. The bridge retains no caller pointers or store/entry handles.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use zeroize::Zeroizing;
 
-pub const MAXIMUM_BYTES: usize = 2560;
+pub const MAXIMUM_BYTES: usize = 65_536;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) const SERVICE: &str = "dev.adele.credentials.v1";
 const OK: u32 = 0;
@@ -131,13 +131,13 @@ pub(crate) fn guarded<T>(operation: impl FnOnce() -> Result<T, u32>) -> Result<T
 /// This query does not initialize or contact a credential backend.
 #[unsafe(no_mangle)]
 pub extern "C" fn adele_credentials_abi_version() -> u32 {
-    1
+    2
 }
 
 /// Operations: 1=read, 2=write, 3=delete, 4=contains.
 /// Statuses: 0=ok, 1=missing, 2=unavailable, 3=failed, 4=invalid reference,
 /// 5=invalid secret, 6=corrupt stored data. Unknown requests return 3.
-/// Read requires a caller-owned 2560-byte output; other operations require null
+/// Read requires a caller-owned [`MAXIMUM_BYTES`]-byte output; other operations require null
 /// output and zero capacity. Only successful reads write output bytes. The
 /// output length is reset on entry and remains zero on any failure.
 ///
@@ -146,7 +146,7 @@ pub extern "C" fn adele_credentials_abi_version() -> u32 {
 /// must be aligned and writable for one usize. Buffers must not overlap each
 /// other or `output_len`. No pointer is retained; callers clear and free buffers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn adele_credentials_request_v1(
+pub unsafe extern "C" fn adele_credentials_request_v2(
     operation: u32,
     key: *const u8,
     key_len: usize,
