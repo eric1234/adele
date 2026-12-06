@@ -225,6 +225,12 @@ const _associationAttached =
     'PASS manual and managed attachment with only nonsecret TOML references';
 const _associationReopened =
     'PASS manual and managed reconstruction after restart, replacement, stale managed revision rejection and Forget';
+const _reservationSettled =
+    'PASS live cross-process reservation excludes peer, permits unrelated association and publishes replacement; stale peer rejected';
+const _reservationInterrupted =
+    'PASS SIGKILL after verified pending publication leaves ordinary read, replace and reconciliation fenced';
+const _reservationRecovered =
+    'PASS fresh process after daemon restart requires explicit conditional recovery before ordinary use and Forget';
 const _reports = {
   'PASS absent bus is unavailable, not missing',
   'PASS private bus without Secret Service is unavailable, not missing',
@@ -237,6 +243,9 @@ const _reports = {
   'PASS exact 64 KiB persistence across daemon and reader-process restart',
   _associationAttached,
   _associationReopened,
+  _reservationSettled,
+  _reservationInterrupted,
+  _reservationRecovered,
   'PASS real blocked native call leaves Flutter frames responsive and close pending',
   'PASS disposable credential cleanup',
 };
@@ -251,10 +260,23 @@ const _fixtureStages = {
   'locked existing entry',
   'daemon restart',
   'record attachment',
+  'reservation establishment',
+  ..._contentionGates,
+  'reservation owner interruption',
   'record reconstruction',
   'Flutter responsiveness',
   'entry cleanup',
 };
+
+const _contentionGates = [
+  'peer-running',
+  'owner-ready',
+  'peer-observed',
+  'owner-reserved',
+  'peer-verified-busy',
+  'owner-committed',
+  'peer-verified-settlement',
+];
 
 Future<void> _inside(Directory root, _Children children) async {
   final env = Platform.environment;
@@ -292,8 +314,8 @@ Future<void> _inside(Directory root, _Children children) async {
     await probe('contains', reference, statuses: {1});
   }
 
-  Future<void> association(String phase) async {
-    await children.command(
+  Future<_Child> startAssociation(String phase) async {
+    final child = await children.start(
       '${env['FLUTTER_ROOT']}/bin/flutter',
       [
         'test',
@@ -306,8 +328,14 @@ Future<void> _inside(Directory root, _Children children) async {
       ],
       directory: app,
       environment: {...env, 'ADELE_CREDENTIAL_ASSOCIATION_PHASE': phase},
-      timeout: const Duration(minutes: 4),
     );
+    await child.process.stdin.close().timeout(_timeout);
+    return child;
+  }
+
+  Future<void> association(String phase) async {
+    final child = await startAssociation(phase);
+    await child.success(timeout: const Duration(minutes: 4));
     _require(File('$fixture/association-$phase.completed').existsSync());
   }
 
@@ -382,6 +410,30 @@ Future<void> _inside(Directory root, _Children children) async {
     stage = 'record attachment';
     await association('attach');
     stdout.writeln(_associationAttached);
+
+    stage = 'reservation establishment';
+    final gates = AssociationSmokeGates(fixture);
+    final owner = await startAssociation('owner');
+    await gates.wait('owner-running', exited: () => owner.exited);
+    final peer = await startAssociation('peer');
+    for (final gate in _contentionGates) {
+      stage = gate;
+      await gates.wait(gate, exited: () => owner.exited || peer.exited);
+    }
+    stdout.writeln(_reservationSettled);
+    stage = 'reservation owner interruption';
+    await gates.wait(
+      'owner-interrupting',
+      exited: () => owner.exited || peer.exited,
+    );
+    // This is the exit of the Flutter runner; its lock-owning test process
+    // kills itself with SIGKILL, not the runner or the shared private bus.
+    _require(await owner.exit.timeout(_timeout) != 0);
+    _require(!gates.reached('signal-failed'));
+    gates.signal('owner-exited');
+    await peer.success(timeout: _timeout);
+    _require(File('$fixture/association-peer.completed').existsSync());
+    stdout.writeln(_reservationInterrupted);
 
     stage = 'native independent entries';
     final a = 'cred_${_random(16)}';
@@ -461,6 +513,7 @@ Future<void> _inside(Directory root, _Children children) async {
     stage = 'record reconstruction';
     await association('reopen');
     stdout.writeln(_associationReopened);
+    stdout.writeln(_reservationRecovered);
     stage = 'Flutter responsiveness';
     File('$fixture/daemon.pid').writeAsStringSync('${keyring.process.pid}');
     await children.command(
@@ -494,6 +547,29 @@ Future<void> _inside(Directory root, _Children children) async {
   } on Object {
     stdout.writeln('FAIL fixture: $stage');
     rethrow;
+  }
+}
+
+/// One-shot, empty synchronization markers inside the private disposable root.
+/// Waits are bounded, but only an explicit marker (never elapsed time) advances
+/// a participant. No protected content or authority crosses the process boundary.
+final class AssociationSmokeGates {
+  AssociationSmokeGates(this.fixture);
+  final String fixture;
+
+  File _gate(String name) => File('$fixture/association-gate-$name');
+  void signal(String name) => _gate(name).createSync(exclusive: true);
+  bool reached(String name) => _gate(name).existsSync();
+
+  Future<void> wait(String name, {bool Function()? exited}) async {
+    final elapsed = Stopwatch()..start();
+    while (!reached(name)) {
+      if (exited?.call() == true ||
+          elapsed.elapsed > const Duration(minutes: 3)) {
+        throw StateError('Missing association fixture gate: $name.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
   }
 }
 

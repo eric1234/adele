@@ -1093,9 +1093,10 @@ The app-private `RecordCredentialService`, part of `GlobalSettingsService`, is t
 only association coordinator. Management callers supply an owner-bound `RecordView`, a declared
 slot, and a secret for writes, not an owner, record type, native key or reference.
 The existing Settings worker verifies the exact owner/revision, declaration and
-conditional byte baseline. A shared worker admission gate spans the entire
-management workflow, including OS waits, so ordinary configuration operations and other owners
-cannot interleave with it. Every TOML operation still runs on that worker; there is
+conditional byte baseline. A shared worker admission gate spans each **local**
+management workflow, including native storage waits, not the external interval
+of a managed mutation. Other owners in the process cannot interleave Settings
+operations within that workflow. Every TOML operation still runs on that worker; there is
 no second writer or native-document transfer to presentation. `CredentialService`
 retains its independent OS-operation queue and uncertain-outcome fence.
 Replacement and deletion revalidate the protected binding inside that queue, so
@@ -1108,7 +1109,9 @@ Both kinds use one flat, protected JSON envelope. It binds `kind` (`secret-text`
 or `managed`), `owner`, `type`, `collection`, `record`, `slot` and `reference`
 to the exact declared association. `secret` is nonempty, NUL-free, strict UTF-8
 text; the host does not interpret its contents. A managed envelope requires a
-`revision`; a manual envelope must not have one. All fields are strings. Missing,
+`revision` and operation `state` (`R` ready or `P` pending); a manual envelope
+must have neither. Both states occupy the same number of bytes, so admission
+does not reduce the accepted capacity of a ready payload. All fields are strings. Missing,
 extra or duplicate fields and mismatched bindings are invalid, even if the
 reference matches. Invalid values are not repaired, overwritten or deleted.
 
@@ -1160,7 +1163,7 @@ or protected payloads. Linux x64 remains the only enabled native credential back
 
 The credential revision (`rev_` and 32 securely generated lowercase hexadecimal
 digits) is stored **only inside the envelope**. A trusted read distinguishes no
-association, confirmed local absence and a validated payload with its revision;
+association, confirmed local absence and a validated **ready** payload with its revision;
 unavailability, invalid data, stale configuration and uncertainty are failures,
 not absence. The returned observation is bound to its coordinator, current
 record view, slot and reference. A revision alone grants no access. A fresh
@@ -1178,18 +1181,87 @@ owner can recover the same revision and payload, not reuse the old owner's view.
   value observed under that association. A present value is validated and its
   deletion confirmed before conditional detachment. This is local removal, not
   remote revocation. Failure to detach can leave a reference to missing data.
-- **Reconcile** reads actual local state, checks the binding and current record,
-  then returns the actual revision or confirmed absence. Normal reads do not
-  clear uncertainty, and reconciliation does not replay an attempted mutation.
+- **Reconcile** reads actual local state and checks the binding and current record
+  before clearing the local uncertainty fence. It reports ready, confirmed absence,
+  or recovery required. A readable pending value is not evidence that an external
+  operation had no effect. Reconciliation never retries a write or an external call.
 
 Changing a reference remains a whole-record configuration mutation. A managed
-replacement under the same reference does **not** write TOML, issue a new
+transition under the same reference does **not** write TOML, issue a new
 `RecordView`, advance the record-wide credential epoch, invalidate unrelated
 manual captures, or schedule provider apply. Only the protected credential
-revision changes. These comparisons serialize cooperating operations inside
-the retained host owners, not across processes. The uncertainty fence is in
-memory and does not survive termination; there is no cross-process keyring CAS,
-durable in-progress marker or reservation covering remote work.
+revision and protected state change.
+
+#### Managed mutation reservations
+
+An observation is evidence of an earlier state, not permission to rotate a
+remote credential. Every managed operation, including reads, local establishment,
+reconciliation, Forget and recovery, first takes the same exclusive association
+lock. Its key is derived from the declared owner, record type, collection,
+immutable record ID and slot. Neither the observed filename, current reference,
+revision nor secret contributes. The lock remains the same across edits, renames,
+detachment and reconstruction. Its stable, bounded digest filename under host
+local state contains no credential data. Lock files are never unlinked by ADELE.
+
+On the maintained Linux x64 runtime, all owners route through the Settings root
+isolate. An in-process registry keyed by physical lock-directory identity and
+digest excludes a second descriptor **before opening** the lock file, including
+through an alias of the local-state root. Dart's Unix file locks are process-wide
+and closing another descriptor for the file can drop them. Instead, the private
+Linux implementation holds a nonblocking exclusive `flock` on one open file
+description for other processes sharing the storage domain. Contention
+reports busy; inability to establish exclusion reports unavailable. Neither
+falls back to an uncoordinated operation. The acquisition order is association
+lock, Settings admission, serialized credential operation. Credential callbacks
+use the already-held Settings workflow, not another admission. Only the
+association lock is retained while the caller performs external work.
+
+| Operation | Confirmed protected result |
+| --- | --- |
+| Begin from the exact current ready observation | Same payload, **pending**, fresh revision. Only exact read-back grants a live, owner-bound reservation. |
+| Commit replacement | Only the exact live reservation may change its admitted pending revision to **ready**, with replacement contents and a fresh revision. |
+| Confirm no external effect | Same live precondition; restore the retained contents as **ready** with a fresh revision. The caller must have established non-mutation, not inferred it from a timeout, cancellation or an unknown response. |
+| Abandon, disconnect or process death | No rollback. The retained payload remains **pending** unless a ready settlement was actually written. Retirement does not cancel an external request. |
+| Explicit recovery | With exclusion and an exact interrupted observation, deliberately publish externally resolved replacement contents as **ready** with a fresh revision, or confirm local deletion before detaching. Removal does not revoke anything remotely. |
+
+The pending revision identifies the operation; there is no separate journal,
+token entry, timer or PID lease. Settlement consumes authority once, before any
+local waits. A caller retiring that exact authority during settlement fences a
+not-yet-invoked write and joins the local drain; it cannot undo an invoked write
+or publish a late result to the retired consumer. It does not retire siblings.
+Settlement revalidates the original record, slot, reference and protected
+pending contents inside the credential workflow. The worker additionally pins
+the file incarnation (including Linux inode/change metadata) and its record
+mutation epoch. An unrelated record edit can proceed; edits to the reserved
+record, its owner's collection Reload, or replacement/rename of its file can
+invalidate settlement. It cannot adopt a refreshed handle. A new observation at
+a validated new location can explicitly recover a still-bound pending value.
+The ordinary deletion guard and conditional TOML operations are unchanged.
+
+Before native invocation a failed guard or oversized replacement makes no
+protected write. After admission that leaves pending, not a restored credential.
+After invocation an unconfirmed write is fenced locally by `CredentialService`.
+Reconciliation (or reconstruction) uses the actual verified state: a stored
+ready replacement after lost acknowledgment differs from a stored pending
+operation. Once exclusion can be acquired, pending yields **recovery required**,
+not busy, absent, or a usable secret. Only a separately typed recovery observation
+can disclose the retained contents for explicit reconnection or cleanup. It cannot
+confirm no effect for the earlier operation. Shutdown retires live authority and
+drains admitted local work before descriptor release, without waiting for remote
+callers, revoking credentials or repeating a request.
+
+This guarantee covers cooperating ADELE owners and processes using the same
+local-state domain and maintained protected store. It is not native keyring CAS
+or a transaction between configuration, keyring and an external service. File
+checks bracket local publication; outside edits can race a native call already
+invoked, and a failed final check is not evidence of rollback. No guarantee
+covers arbitrary tampering, alias retargeting, storage rollback or sudden power
+loss. The host cannot recover a remote replacement that was never received,
+erase already-delivered data from a consumer, or determine if opaque replacement
+contents authenticate. Future backend integration must bind this authority to
+the exact live generation and retire it on disconnect; the plugin must classify
+the external outcome. There is no managed backend transport, automatic recovery,
+or read lock spanning an inference invocation.
 
 ### Record credential management
 

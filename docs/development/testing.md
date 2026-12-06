@@ -1049,7 +1049,7 @@ dart tools/adele.dart test --target adele_credential_store
 dart tools/adele.dart test --target adele_credential_store_native
 dart test test/tools/adele_test.dart test/tools/app_plugin_boundary_test.dart
 # app/
-flutter test --no-pub --concurrency 1 test/core/credential_service_test.dart test/core/record_credential_service_test.dart
+flutter test --no-pub --concurrency 1 test/core/credential_service_test.dart test/core/record_credential_service_test.dart test/core/managed_association_lock_test.dart
 flutter test --no-pub --concurrency 1 test/credential_application_lifecycle_test.dart test/record_credential_application_lifecycle_test.dart
 flutter test --no-pub --concurrency 1 test/record_credential_settings_dialog_test.dart test/application_test.dart
 ```
@@ -1070,10 +1070,14 @@ attach/replace/forget ordering, missing-local establishment, status-only inspect
 partial failures, explicit reconciliation and owner/revision/slot isolation. Select
 it with the existing worker regressions when changing admission: an OS wait must
 not allow ordinary CRUD or another owner's configuration requests to interleave.
-Its managed cases gate preflight, mutation and reconciliation to check revision
-conflicts and uncertain outcomes; the startup authority suite independently
-checks that same-reference managed rotation preserves unrelated manual grants.
-Neither suite establishes cross-process compare-and-swap.
+Its managed cases gate preflight, pending publication, settlement and retirement
+to check exact revisions, independent progress during external work, and the
+distinction between local uncertainty and interrupted-operation recovery. The
+startup authority suite independently checks that same-reference transitions
+preserve unrelated manual grants. The Linux x64 lock suite uses private temporary
+roots and util-linux `flock` to exercise contention, aliased roots and unsafe
+files without a keyring. The disposable fixture below exercises real protected
+state and loss of a live process. Neither mechanism is native keyring CAS.
 `app/test/record_credential_application_lifecycle_test.dart` adds lazy pairing,
 mount-time factory capture, rebuild retention, rejected-exit usability and blocked
 association drain to the existing standalone credential lifecycle tests.
@@ -1132,6 +1136,21 @@ from **that same reopened coordinator** must both fail without changing TOML or
 the protected value. Forget with a fresh observation must remove the OS value
 and permit record deletion. This is where real persistence, storage failures
 and off-UI native blocking are checked, rather than inferred from fake adapter tests.
+
+The same fixture starts two overlapping Flutter processes with shared disposable
+configuration and local-state roots. Empty gate files synchronize the actual
+`RecordCredentialService` calls; elapsed time is not evidence of contention.
+While the owner holds a reservation, the peer must receive `busy` with its
+own earlier observation and must still be able to settle an independent
+association. After owner settlement the peer must see the replacement and its
+old observation must fail with `staleRevision`. The owner then takes a second
+reservation and receives `SIGKILL` at a controlled synthetic external-operation
+boundary, after confirmed pending publication and before settlement. Once the
+owner has exited, read, conditional replacement and local reconciliation must
+report `recoveryRequired`. A fresh process repeats the fence checks after the
+disposable daemon restarts, explicitly recovers the exact pending association,
+then verifies ordinary use and deletion. This checks cooperating owners on
+Linux x64, not remote atomicity, sudden power loss or arbitrary keyring rollback.
 These commands describe validation procedures, not recorded successful outcomes.
 
 Native packaging changes also require the retained actual application build:

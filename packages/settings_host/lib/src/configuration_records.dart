@@ -287,31 +287,53 @@ final class ConfigurationRecordStore {
     return expected;
   }
 
-  /// Startup authority additionally pins the file incarnation. Ordinary UI
-  /// handles deliberately retain their existing byte-equivalence semantics.
+  /// Startup authority uses the incarnation captured during enumeration.
   Future<void> validateStartupCurrent(
     ConfigurationRecordSnapshot expected,
   ) async {
     _checkCatalog(expected);
     final identity = expected._startupIdentity;
-    if (identity == null) {
-      throw const ConfigurationStartupIdentityUnavailable();
-    }
-    final path = _file(expected.collection, expected.fileName).filePath;
+    if (identity == null) throw const ConfigurationStartupIdentityUnavailable();
     if (identity.$1 == null || identity.$1 != identity.$2) {
-      throw ConfigurationConflictException(path);
+      throw ConfigurationConflictException(
+        _file(expected.collection, expected.fileName).filePath,
+      );
     }
+    await _validateCredentialFile(expected, identity.$1);
+  }
+
+  /// A mutation reservation begins from an edit handle, not a startup capture.
+  /// Pin its file on first use; never substitute a new incarnation on settlement.
+  /// Ordinary Settings edits retain their existing byte-equivalence semantics.
+  Future<void> validateReservationCurrent(
+    ConfigurationRecordSnapshot expected,
+  ) async {
+    _checkCatalog(expected);
+    final pin = await _validateCredentialFile(
+      expected,
+      expected._reservationIdentity,
+    );
+    expected._reservationIdentity ??= pin;
+  }
+
+  Future<String> _validateCredentialFile(
+    ConfigurationRecordSnapshot expected,
+    String? identity,
+  ) async {
+    final path = _file(expected.collection, expected.fileName).filePath;
     final before = await _startupIdentities([path]);
     if (before == null) throw const ConfigurationStartupIdentityUnavailable();
-    if (before[path] != identity.$1) {
+    final pin = identity ?? before[path];
+    if (pin == null || before[path] != pin) {
       throw ConfigurationConflictException(path);
     }
     await validateCurrent(expected);
     final after = await _startupIdentities([path]);
     if (after == null) throw const ConfigurationStartupIdentityUnavailable();
-    if (after[path] != identity.$1) {
+    if (after[path] != pin) {
       throw ConfigurationConflictException(path);
     }
+    return pin;
   }
 
   /// Removes only this record in this layer, conditional on its observed bytes.
@@ -702,6 +724,7 @@ final class ConfigurationRecordSnapshot {
   final RecordCatalog _catalog;
   final ConfigurationSnapshot _baseline;
   (String?, String?)? _startupIdentity;
+  String? _reservationIdentity;
   final ConfigurationRecordId id;
 
   /// The observed basename, not the source of the record's semantic identity.

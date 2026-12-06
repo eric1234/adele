@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -11,6 +12,8 @@ import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_plugin_backend_support/adele_backend_records.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_settings_host/adele_settings_host.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:ffi/ffi.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'credential_service.dart';
@@ -20,6 +23,8 @@ export 'prepared_records.dart' show RecordDiagnosticView, StartupRecordsView;
 
 part 'record_credential_service.dart';
 part 'managed_record_credentials.dart';
+part 'managed_association_lock.dart';
+part 'managed_mutation_coordinator.dart';
 
 /// An application owner's lease on the main isolate's shared settings worker.
 ///
@@ -49,6 +54,7 @@ base class GlobalSettingsService {
   Future<void>? _closing;
   final _startupAuthorities = Expando<_StartupAuthority>();
   final Set<Future<void>> _startupReads = {};
+  final Set<_ManagedMutationCoordinator> _managedOwners = {};
 
   /// A failed load invalidates this owner's previous edit baseline.
   Future<GlobalSettingsView> load() => _enqueueSettings(_Operation.load);
@@ -313,9 +319,15 @@ base class GlobalSettingsService {
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
-    await _pending;
-    await Future.wait(_startupReads);
-    await _worker.release(_owner);
+    try {
+      await Future.wait([
+        for (final owner in _managedOwners.toList()) owner.close(),
+      ]);
+    } finally {
+      await _pending;
+      await Future.wait(_startupReads);
+      await _worker.release(_owner);
+    }
   }
 }
 
@@ -448,6 +460,7 @@ enum _Operation {
   updateRecord,
   deleteRecord,
   inspectCredential,
+  inspectReservedCredential,
   beginCredentialMutation,
   setCredentialReference,
   refreshRecord,
@@ -933,6 +946,7 @@ final class _SettingsOwner {
       case _Operation.updateRecord:
       case _Operation.deleteRecord:
       case _Operation.inspectCredential:
+      case _Operation.inspectReservedCredential:
       case _Operation.beginCredentialMutation:
       case _Operation.setCredentialReference:
       case _Operation.refreshRecord:
@@ -969,6 +983,16 @@ final class _SettingsOwner {
           );
         }
         try {
+          if (request.operation == _Operation.inspectReservedCredential) {
+            await records.validateReservationCurrent(expected);
+            return _CredentialValues(
+              expected.type.owner.value,
+              expected.credentials[request.credentialSlot!],
+              _recordMutation(
+                _recordPath(expected.collection, expected.fileName),
+              ),
+            );
+          }
           if (request.operation == _Operation.inspectCredential ||
               request.operation == _Operation.beginCredentialMutation) {
             await records.validateCurrent(expected);
