@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../tools/backend_artifacts.dart';
+import '../../tools/credential_storage_smoke.dart' show AssociationSmokeGates;
 import '../tool/credential_storage_probe.dart' show isCredentialSmokeFixture;
 
 void main() {
@@ -21,13 +23,25 @@ void main() {
     'real record association $phase across process and daemon reconstruction',
     () async {
       final fixture = Platform.environment['ADELE_CREDENTIAL_STORAGE_FIXTURE']!;
+      final gates = AssociationSmokeGates(fixture);
+      // Each Flutter invocation installs native libraries into the same build
+      // directory. Do not load/map them until both compilers have finished.
+      if (phase == 'owner') {
+        gates.signal('owner-running');
+        await gates.wait('peer-running');
+      } else if (phase == 'peer') {
+        gates.signal('peer-running');
+        await gates.wait('owner-ready');
+      }
       final installations = Directory('$fixture/association-plugins');
-      await publishStockPluginInstallation(
-        repositoryRoot: Directory.current.parent,
-        installationDirectory: Directory('${installations.path}/openai'),
-        pluginId: 'dev.adele.openai',
-        displayName: 'OpenAI',
-      );
+      if (phase == 'attach') {
+        await publishStockPluginInstallation(
+          repositoryRoot: Directory.current.parent,
+          installationDirectory: Directory('${installations.path}/openai'),
+          pluginId: 'dev.adele.openai',
+          displayName: 'OpenAI',
+        );
+      }
       final prepared = await PreparedPluginCatalog.discover(installations.path);
       expect(prepared.issues, isEmpty);
       final managedSlot = RecordCredentialSlotId('bundle');
@@ -139,6 +153,19 @@ void main() {
 
       ManagedCredentialRevision? attachedRevision;
       try {
+        if (phase != 'attach') {
+          await _exerciseReservation(
+            phase!,
+            gates: gates,
+            settings: settings,
+            associations: associations,
+            credentials: credentials,
+            roots: roots,
+            type: managedType,
+            slot: managedSlot,
+            independentId: managedId,
+          );
+        }
         if (phase == 'attach') {
           final record = await settings.createRecord(
             RecordTypeId('dev.adele.openai.api-key'),
@@ -178,7 +205,7 @@ void main() {
           expectStored(checked, bundle);
           expect(checked.revision, attached.revision);
           expectReferenceOnly(before, managedFile, managedSlot);
-        } else {
+        } else if (phase == 'reopen') {
           final record = (await settings.loadRecords(
             collection,
           )).records.single;
@@ -295,7 +322,159 @@ void main() {
       }
       File('$fixture/association-$phase.completed').writeAsStringSync('passed');
     },
-    skip: !isCredentialSmokeFixture || !['attach', 'reopen'].contains(phase),
-    timeout: const Timeout(Duration(minutes: 2)),
+    skip:
+        !isCredentialSmokeFixture ||
+        !['attach', 'owner', 'peer', 'reopen'].contains(phase),
+    timeout: const Timeout(Duration(minutes: 4)),
   );
+}
+
+Future<void> _exerciseReservation(
+  String phase, {
+  required AssociationSmokeGates gates,
+  required GlobalSettingsService settings,
+  required RecordCredentialService associations,
+  required CredentialService credentials,
+  required PlatformStorageRoots roots,
+  required RecordTypeDefinition type,
+  required RecordCredentialSlotId slot,
+  required ConfigurationRecordId independentId,
+}) async {
+  final id = ConfigurationRecordId('reserved-smoke');
+  final file = ConfigurationStore(roots).recordFile(
+    collectionId: type.collection.value,
+    fileName: '${id.value}.toml',
+  );
+  // Synthetic text known inside each test process; only gate names cross IPC.
+  final original = CredentialSecret('fixture-original');
+  final replacement = CredentialSecret('fixture-replacement');
+  final recovered = CredentialSecret('fixture-reconnected');
+
+  if (phase == 'owner') {
+    final record = await settings.createRecord(type.id, id, {});
+    final first = await associations.attachManaged(record, slot, original);
+    gates.signal('owner-ready');
+    await gates.wait('peer-observed');
+    final reservation = await associations.beginManagedMutation(
+      first.record,
+      slot,
+      first,
+    );
+    gates.signal('owner-reserved');
+    await gates.wait('peer-verified-busy');
+    await associations.commitManagedMutation(reservation, replacement);
+    gates.signal('owner-committed');
+    await gates.wait('peer-verified-settlement');
+    final current = await associations.readManaged(first.record, slot);
+    await associations.beginManagedMutation(current.record, slot, current);
+    // An external request could have been sent as soon as begin returned. The
+    // synthetic caller is at this boundary, with no outcome or settlement.
+    gates.signal('external-in-flight');
+    await gates.wait('interrupt');
+    gates.signal('owner-interrupting');
+    if (!Process.killPid(pid, ProcessSignal.sigkill)) {
+      gates.signal('signal-failed');
+      fail('Could not send SIGKILL to the live reservation holder.');
+    }
+    // Never abandon/settle or close gracefully in lieu of process death.
+    return Completer<void>().future;
+  }
+
+  final records = (await settings.loadRecords(type.collection)).records;
+  final record = records.singleWhere((item) => item.id == id);
+  Future<void> rejects(
+    Future<Object?> operation,
+    RecordCredentialFailureKind kind,
+  ) => expectLater(
+    operation,
+    throwsA(isA<RecordCredentialFailure>().having((e) => e.kind, 'kind', kind)),
+  );
+  const busy = RecordCredentialFailureKind.busy;
+  const interrupted = RecordCredentialFailureKind.recoveryRequired;
+  if (phase == 'peer') {
+    final old = await associations.readManaged(record, slot);
+    expect(old.secret?.reveal() == original.reveal(), isTrue);
+    gates.signal('peer-observed');
+    await gates.wait('owner-reserved');
+    await rejects(associations.beginManagedMutation(record, slot, old), busy);
+    await rejects(
+      associations.replaceManaged(record, slot, old, recovered),
+      busy,
+    );
+    await rejects(associations.readManaged(record, slot), busy);
+    final other = records.singleWhere((item) => item.id == independentId);
+    final independent = await associations.readManaged(other, slot);
+    final own = await associations.beginManagedMutation(
+      other,
+      slot,
+      independent,
+    );
+    await associations.confirmManagedNoEffect(own);
+    gates.signal('peer-verified-busy');
+    await gates.wait('owner-committed');
+    await rejects(
+      associations.replaceManaged(record, slot, old, original),
+      RecordCredentialFailureKind.staleRevision,
+    );
+    final next = await associations.readManaged(record, slot);
+    expect(
+      next.revision != old.revision &&
+          next.secret?.reveal() == replacement.reveal(),
+      isTrue,
+    );
+    gates.signal('peer-verified-settlement');
+    await gates.wait('external-in-flight');
+    await rejects(associations.readManaged(record, slot), busy);
+    gates.signal('interrupt');
+    await gates.wait('owner-exited');
+    // Same-process, exact earlier ready observation, not a fabricated expected
+    // revision or a handle from a different coordinator.
+    await rejects(
+      associations.replaceManaged(record, slot, next, original),
+      interrupted,
+    );
+    await rejects(associations.reconcileManaged(record, slot), interrupted);
+    await rejects(associations.readManaged(record, slot), interrupted);
+    return;
+  }
+
+  expect(phase, 'reopen');
+  // Both process and daemon are fresh. No observation or reservation was
+  // serialized for this owner. Successful lock acquisition is not readiness.
+  await rejects(associations.readManaged(record, slot), interrupted);
+  await rejects(associations.reconcileManaged(record, slot), interrupted);
+  final pending = await associations.observeInterruptedManaged(record, slot);
+  expect(pending.retainedSecret.reveal() == replacement.reveal(), isTrue);
+  final before = file.load();
+  final ref = CredentialReference.parse(
+    before.document.readScalar(['credentials', slot.value]) as String,
+  );
+  await associations.recoverManaged(record, slot, pending, recovered);
+  await rejects(
+    associations.recoverManaged(record, slot, pending, original),
+    RecordCredentialFailureKind.staleRevision,
+  );
+  final ready = await associations.readManaged(record, slot);
+  expect(
+    ready.secret?.reveal() == recovered.reveal() &&
+        ready.revision != pending.revision,
+    isTrue,
+  );
+  final updated = await associations.replaceManaged(
+    record,
+    slot,
+    ready,
+    replacement,
+  );
+  expect(updated.secret?.reveal() == replacement.reveal(), isTrue);
+  expect(file.load().document.source == before.document.source, isTrue);
+  final forgotten = await associations.forgetManaged(
+    updated.record,
+    slot,
+    updated,
+  );
+  expect(forgotten.status, RecordCredentialStatus.noReference);
+  expect(await credentials.contains(ref), isFalse);
+  await settings.deleteRecord(forgotten.record);
+  expect(File(file.filePath).existsSync(), isFalse);
 }

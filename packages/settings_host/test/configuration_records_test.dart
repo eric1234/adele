@@ -139,6 +139,28 @@ void main() {
   });
 
   test(
+    'reservation file pin is neither a startup capture nor a refreshed edit handle',
+    () async {
+      seed(work, source('display-name = "Work"\n'));
+      final record = await host.load(providers, work);
+      await host.validateReservationCurrent(record);
+      await expectLater(
+        host.validateStartupCurrent(record),
+        throwsA(isA<ConfigurationStartupIdentityUnavailable>()),
+      );
+      final original = file(work);
+      original.copySync('${original.path}.tmp').renameSync(original.path);
+      await expectLater(
+        host.validateReservationCurrent(record),
+        throwsA(isA<ConfigurationConflictException>()),
+      );
+      expect(await host.validateCurrent(record), same(record));
+      await host.validateReservationCurrent(await host.load(providers, work));
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
     'transient identity observation failure is unavailable, not stale',
     () async {
       seed(work, source('display-name = "Work"\n'));

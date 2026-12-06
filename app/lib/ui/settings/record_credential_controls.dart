@@ -314,4 +314,6 @@ String recordCredentialFailureMessage(
     'Secure storage failed. The association may have been saved. Check credential status or reconcile before choosing another action; no automatic retry was made.',
   RecordCredentialFailureKind.reconciliationRequired =>
     'The previous credential operation has an uncertain outcome. Use Reconcile to check local storage, then choose the next action. Reconciliation does not retry the operation.',
+  RecordCredentialFailureKind.recoveryRequired =>
+    'The managed credential has an interrupted operation. Its owner must explicitly recover it.',
 };

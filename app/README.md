@@ -380,11 +380,13 @@ view and local-storage status, not references or protected payloads. Failures ha
 fixed categories and, when available, the latest acknowledged record handle. The existing Settings worker
 owns validation and reference persistence; a shared admission gate spans OS waits.
 [`ManagedRecordCredentials`](lib/core/managed_record_credentials.dart) extends
-the same coordinator with trusted `readManaged`, `attachManaged`,
-`establishManagedLocal`, `replaceManaged`, `forgetManaged` and `reconcileManaged`
-operations. Only this interface returns protected revision-bearing observations;
-they cannot be used across owners, record handles or slots. Replacing a managed
-payload neither republishes a record view nor requests provider apply.
+the same coordinator with trusted local reads and conditional updates. All pass
+through the [managed mutation coordinator](lib/core/managed_mutation_coordinator.dart),
+which also admits one-use reservations after confirmed pending publication.
+Only per-association exclusion spans the caller's external work. Ready observations
+and interrupted recovery observations are distinct; neither can settle a live
+reservation. Same-reference transitions neither republish a record view nor
+request provider apply. None of these operations are plugin-facing.
 `AdeleApplication` supplies a callback for this retained coordinator through
 `GlobalSettingsDialog` to `RecordCollectionPanel`; presentation creates neither a
 second coordinator nor a credential storage adapter.
