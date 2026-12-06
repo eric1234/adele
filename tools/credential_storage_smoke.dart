@@ -231,6 +231,8 @@ const _reservationInterrupted =
     'PASS SIGKILL after verified pending publication leaves ordinary read, replace and reconciliation fenced';
 const _reservationRecovered =
     'PASS fresh process after daemon restart requires explicit conditional recovery before ordinary use and Forget';
+const _siwcReopened =
+    'PASS prepared SIWC reconstructs rotated credentials after daemon and backend restart; confirmed sign-out and removal';
 const _reports = {
   'PASS absent bus is unavailable, not missing',
   'PASS private bus without Secret Service is unavailable, not missing',
@@ -246,6 +248,7 @@ const _reports = {
   _reservationSettled,
   _reservationInterrupted,
   _reservationRecovered,
+  _siwcReopened,
   'PASS real blocked native call leaves Flutter frames responsive and close pending',
   'PASS disposable credential cleanup',
 };
@@ -260,6 +263,8 @@ const _fixtureStages = {
   'locked existing entry',
   'daemon restart',
   'record attachment',
+  'SIWC attachment and rotation',
+  'SIWC protected reconstruction',
   'reservation establishment',
   ..._contentionGates,
   'reservation owner interruption',
@@ -339,6 +344,27 @@ Future<void> _inside(Directory root, _Children children) async {
     _require(File('$fixture/association-$phase.completed').existsSync());
   }
 
+  Future<void> siwc(String phase) async {
+    await children.command(
+      '${env['FLUTTER_ROOT']}/bin/flutter',
+      [
+        'test',
+        '--no-pub',
+        '--reporter',
+        'expanded',
+        '--concurrency',
+        '1',
+        '--plain-name',
+        'prepared SIWC protected storage',
+        'test/core/prepared_siwc_integration_test.dart',
+      ],
+      directory: app,
+      environment: {...env, 'ADELE_SIWC_STORAGE_PHASE': phase},
+      timeout: const Duration(minutes: 4),
+    );
+    _require(File('$fixture/siwc/$phase.completed').existsSync());
+  }
+
   Future<_Child> daemon() async {
     final child = await children.start(
       'gnome-keyring-daemon',
@@ -410,6 +436,9 @@ Future<void> _inside(Directory root, _Children children) async {
     stage = 'record attachment';
     await association('attach');
     stdout.writeln(_associationAttached);
+
+    stage = 'SIWC attachment and rotation';
+    await siwc('attach');
 
     stage = 'reservation establishment';
     final gates = AssociationSmokeGates(fixture);
@@ -514,6 +543,9 @@ Future<void> _inside(Directory root, _Children children) async {
     await association('reopen');
     stdout.writeln(_associationReopened);
     stdout.writeln(_reservationRecovered);
+    stage = 'SIWC protected reconstruction';
+    await siwc('reopen');
+    stdout.writeln(_siwcReopened);
     stage = 'Flutter responsiveness';
     File('$fixture/daemon.pid').writeAsStringSync('${keyring.process.pid}');
     await children.command(

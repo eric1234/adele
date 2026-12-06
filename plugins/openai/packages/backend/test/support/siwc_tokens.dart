@@ -85,7 +85,7 @@ final class SiwcTestTokens {
 
   Future<SiwcSession> session({
     required DateTime now,
-    String hostId = 'host-example',
+    String hostId = 'urn:uuid:12345678-1234-4abc-8abc-123456789abc',
     String clientId = 'oaiapp_example',
     String subject = 'subject-example',
     String? email = 'example@example.invalid',

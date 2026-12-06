@@ -10,6 +10,7 @@ import 'package:openai_model_provider_backend/src/siwc_model_catalog.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
+import 'support/siwc_consumer_store.dart';
 import 'support/siwc_provider_http.dart';
 import 'support/siwc_tokens.dart';
 
@@ -323,6 +324,68 @@ void main() {
         expect(connection.forced, isTrue);
       },
     );
+  }
+
+  for (final publication in [false, true]) {
+    for (final close in [false, true]) {
+      test('${close ? 'catalog close' : 'external rotation'} during protected '
+          '${publication ? 'publication' : 'submission'} check', () async {
+        final store = SiwcConsumerStore(session);
+        final owner = await SiwcAuth.open(store, http: oauth, now: () => now);
+        addTearDown(owner.retire);
+        final service = SiwcModelCatalog(
+          owner.bind(),
+          http: SiwcHttp.forTesting(route),
+        );
+        addTearDown(service.close);
+        final connection = _PendingConnection();
+        final request = connection.request;
+        final result = HttpOverrides.runZoned(
+          service.listModels,
+          createHttpClient: (_) => connection,
+        );
+        final rejected = expectLater(result, failure('unavailable'));
+        await connection.opening.future;
+        if (publication) {
+          connection.release.complete();
+          await request.response.listening.future;
+        }
+        final validation = store.gateNextRead();
+        if (publication) {
+          request.response.bytes.add(
+            utf8.encode(
+              '{"models":[{"slug":"old-model","visibility":"list"}]}',
+            ),
+          );
+          request.response.end();
+        } else {
+          connection.release.complete();
+        }
+        await validation.entered.future;
+        if (close) {
+          service.close();
+          await rejected; // Must settle even with a stalled protected read.
+        } else {
+          await store.replace(
+            await tokens.session(
+              now: now,
+              accessToken: 'rotated-access',
+              refreshToken: 'rotated-refresh',
+            ),
+          );
+        }
+        validation.release.complete();
+        await rejected;
+        if (!publication) {
+          await request.aborted.future;
+          expect(request.headers.value('authorization'), isNull);
+        }
+        expect(request.submitted, publication);
+        expect(destinations, [Uri.parse('https://api.openai.com/v1/models')]);
+        expect(oauth.refreshes, 0);
+        expect(oauth.revocations, 0);
+      });
+    }
   }
 
   test('a bearer that expired during acquisition is never submitted', () async {

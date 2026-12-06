@@ -331,7 +331,7 @@ the probe. `earliest_refresh_at`, when supplied, is retained as server metadata;
 the [token reference](https://developers.openai.com/siwc/token-sharing-open-source/token-reference)
 does not specify units and the command does not schedule refreshes.
 
-Only a random UUIDv4 `urn:uuid:` host identifier and an empty coordination lock
+In the development command only a random UUIDv4 `urn:uuid:` host identifier and an empty coordination lock
 are saved, independently of Task worktrees. The [host-ID guide](https://developers.openai.com/siwc/token-sharing-open-source#a-client-vs-an-agent-host)
 prefers a JWK thumbprint, but supports UUIDs without generating another key.
 On Linux the file is `${XDG_STATE_HOME:-$HOME/.local/state}/adele/state/development/openai-siwc/host-id`;
@@ -346,8 +346,9 @@ deleting it changes the host identity.
 Create **one** [`SiwcAuth`](lib/src/siwc_auth.dart) for the selected registration
 and share its bindings, not its starting token set, with provider consumers.
 The registration identifies the host, issued client and verified issuer/subject.
-A binding identifies a particular sign-in; the credential revision changes
-without replacing that sign-in on normal rotation. A binding cannot follow a
+A binding identifies a particular sign-in by a random lifecycle ID in the
+protected state. The host's independent credential revision changes without
+replacing that sign-in on normal rotation. A binding cannot follow a
 new sign-in, even to the same registration. Closing a provider or cancelling an
 invocation fences its HTTP work, not another consumer's shared renewal. Each
 submitted attempt keeps its own reflection guards through stream settlement.
@@ -377,7 +378,7 @@ can replace the captured lifecycle and revision.
 | Refresh outcome | Admission and recovery |
 | --- | --- |
 | Confirmed unusable refresh token (`invalid_grant`, `invalid_refresh_token`, `token_expired`, `refresh_token_expired`, `refresh_token_invalidated`, `refresh_token_reused`) | Clear the token set. Explicitly sign in to the retained registration. |
-| `invalid_client` | Stop admission; check the registration. Do not dynamically register another client. |
+| `invalid_client` | Persist invalid registration status, disabling admission. Keep only revocation material; do not dynamically register another client. |
 | HTTP 429 or explicit temporary OAuth rejection | Keep credentials. Fail the shared attempt; later demand may retry after a 30-second cooldown. |
 | Explicit too-early rejection | Admit only the still-valid bearer and defer the next renewal to expiry. If already expired, fail and cool down. Never infer timing from error prose. |
 | Unknown rotation (lost connection, deadline/cancellation, ambiguous gateway response, malformed 200, or replacement verification failure) | Fail closed, including for the old access token. Do not submit that refresh token again. Sign in explicitly. Revoking a last-known token cannot confirm revocation of an undelivered replacement; disconnect ADELE in ChatGPT Settings. |
@@ -391,7 +392,8 @@ the full scope set: the [current consent guidance](https://developers.openai.com
 reserves `force_reconsent=true` for integrations with confirmed deployment.
 
 Sign-out fences admission immediately, then drains admitted credential-changing
-work. A late validated replacement goes to revocation, not back into the owner.
+work. A late validated replacement is settled first; sign-out must reserve the
+authoritative latest credentials, not revoke an earlier snapshot.
 Sign-in cannot start during cleanup. Distinct refresh tokens from previous
 explicit sign-ins are held only for revocation at sign-out, never for inference
 or renewal. Unlike a rotated predecessor, such a session may still be renewable.
@@ -400,19 +402,81 @@ sign-in rather than silently discarding cleanup authority. The
 [revocation exchange](https://www.rfc-editor.org/rfc/rfc7009#section-2)
 uses trusted discovery, the issued client ID and `token_type_hint=refresh_token`;
 temporary failures get at most one retry with backoff. Regardless of the remote
-outcome, local sign-out drops token references and retains the registration.
-It cannot recall authorization already sent. `retire()` additionally prevents
-reopening the owner. This coordination is **in-process only**: protected storage,
-cross-process/backend-generation mutation, account selection, Settings and
-ordinary application integration remain unimplemented. The existing API-key
-and experimental routes keep their own lifecycles.
+outcome, confirmed local sign-out clears **all** token material and retains the
+registration. An unconfirmed revocation also leaves a protected uncertainty flag:
+disconnect ADELE in ChatGPT Settings if complete remote cleanup matters. Failure
+to confirm the local write is **not** a successful sign-out. Admission stays fenced.
+`retire()` releases local authority and transport; it does **not** revoke durable
+authentication. The development command explicitly signs out its in-memory owner.
 
-**Durable-storage requirement:** ordinary backend retirement or application
-shutdown must preserve durable credentials, unlike deliberate user sign-out.
-The current in-memory `retire()` intentionally still signs out and revokes.
-The active bundle alone also does not describe prior renewable sessions awaiting
-revocation, a last-known token after ambiguous rotation, or the uncertainty of
-remote cleanup. Durable representation and coordination are not implemented here.
+### Protected association and restoration
+
+[`SiwcManagedStore`](lib/src/siwc_store.dart) owns a live `adele.credentials`
+configuration capture. Trusted composition supplies the record ID and stable host
+ID. The adapter selects one managed slot of the expected record type; an inference
+request, model slug, startup record map or token cannot select credentials. The
+[host](../../../../docs/architecture/profiles-and-configuration.md#managed-mutation-reservations)
+owns physical storage, binding, revision checks, cross-process exclusion and the
+durable pending marker. The plugin neither names a native key nor duplicates the
+host journal. Composition must close a stale capture, not silently follow a record
+edit. An acknowledged **Attach** of unregistered state requires a new, explicit
+capture of the intended record. **Establish** requires confirmed missing local
+contents. Neither admits a browser or replaces invalid or inaccessible state.
+
+[`SiwcProtectedState`](lib/src/siwc_protected_state.dart) is the current internal
+payload, not a configuration or import format. It binds the host, issued client,
+issuer and subject to the verified grant, optional email hint, token set, original
+acquisition and expiry, opaque refresh metadata and ID-token continuity facts.
+Registration without a session, invalid client, reauthorization required and an
+active session without plan permission are distinct. A ready envelope does not
+authorize inference. All these facts, including bounded prior renewables and
+unresolved cleanup evidence, stay inside the protected value. Strict decoding
+accepts only a managed payload, not a user-supplied JSON string. It rejects
+duplicate, foreign, contradictory or oversized contents. The plugin bounds its
+payload to 60 KiB of UTF-8 before host escaping. The host enforces
+65,536 UTF-8 bytes for the **entire escaped envelope**, not just the plugin payload;
+even a locally encodable candidate can be refused. Nothing is truncated.
+
+Restoration trusts the host-mediated protected association to carry facts the
+plugin previously verified. It does not authenticate an arbitrary assertion. It
+doesn't contact the issuer, reset token lifetimes, require a retained ID token to
+still be current, or match its old `at_hash` to a rotated bearer. Every newly
+received assertion still goes through the verifier. Invalid stored state fails
+closed, without automatic login, account replacement or billing fallback.
+
+An explicit browser sign-in or a demand-driven renewal first obtains a normal
+reservation: only **verified publication of pending state** admits the external
+operation. Refresh waiters on one owner share the result. A competing owner may
+get `busy`; stale evidence is never a license to submit a refresh token. Only a
+fully verified replacement committed under that reservation is eligible. Acquisition
+reads again after renewal; a peer's validated rotation within the same lifecycle
+is eligible, but a new sign-in requires a new binding. Each HTTP attempt checks
+again after opening its connection, and discovery checks again before publishing.
+There is no lock throughout inference: a validated request may be admitted just
+before another process changes credentials. Already transmitted HTTP cannot be
+retracted. Streams retain their attempt snapshot without keyring reads per event.
+
+A conclusively harmless rejection restores ready state with `confirmNoEffect()`.
+An uncertain exchange leaves the host's pending marker intact. A failed or lost
+commit acknowledgement does not imply rollback: the owner fences itself and never
+publishes memory-only credentials, retries that exchange, or revokes a possibly
+committed replacement. Explicit reconciliation on an intended capture establishes
+the **local** state only. Recovery requires a recovery reservation to expose retained
+contents. Reconnect uses fresh browser authorization, never the old refresh token;
+it retains the verified mapping if one exists and establishes a new lifecycle.
+Interrupted first registration can leave an unknown remote client. Recovery cannot
+claim to clean up unknown credentials or declare a prior operation harmless.
+Conditional Forget removes the local association only.
+
+`openai_model_provider_backend` tests exercise the shared owner with controlled
+signed assertions, clocks, concurrent demand and settlement faults. The
+[prepared SIWC fixture](../../../../app/test/core/prepared_siwc_integration_test.dart)
+uses the actual AOT backend, managed host transport and loopback OAuth, catalog and
+Responses services. It uses deterministic protected storage for write gates and a
+separate [disposable Secret Service run](../../../../docs/development/testing.md#credential-storage-checks)
+for actual restart persistence. No stock SIWC declaration, configured provider or
+Settings flow is installed. Production host identity and owner composition belong
+there, not in the adapter. API-key and experimental routes keep their own lifecycles.
 
 ### Validating live renewal
 

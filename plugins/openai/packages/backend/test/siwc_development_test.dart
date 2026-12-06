@@ -10,7 +10,8 @@ import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:test/test.dart';
 
-import '../bin/openai_siwc_development.dart' show siwcHostOnlyState;
+import '../bin/openai_siwc_development.dart'
+    show closeSiwcDevelopmentSession, siwcHostOnlyState;
 import 'support/siwc_tokens.dart';
 
 void main() {
@@ -176,8 +177,9 @@ void main() {
         ),
         isTrue,
       );
+      final owner = SiwcAuth(verified, http: http);
       expect(
-        await SiwcAuth(verified, http: http).signOut(),
+        await closeSiwcDevelopmentSession(owner),
         SiwcRevocation.confirmed,
       );
       expect(diagnostics.length, linesBeforeCleanup);
@@ -257,6 +259,28 @@ void main() {
       expect(await dir.list().isEmpty, isTrue);
     },
     timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'explicit cleanup of an interrupted proof never claims remote certainty',
+    () async {
+      final session = await SiwcTestTokens().session(now: DateTime.utc(2026));
+      final http = _Cleanup([]);
+      final owner = SiwcAuth(session, http: http);
+      await expectLater(
+        owner.reauthorize((_, _) async => throw SiwcFailure.network),
+        throwsA(SiwcFailure.network),
+      );
+      expect(
+        await closeSiwcDevelopmentSession(owner),
+        SiwcRevocation.unconfirmed,
+      );
+      expect(http.calls, 1);
+      await expectLater(
+        owner.bind().acquire(),
+        throwsA(SiwcFailure.sessionChanged),
+      );
+    },
   );
 
   test(

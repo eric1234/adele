@@ -5,7 +5,6 @@ import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'siwc_auth.dart';
 import 'siwc_catalog_projection.dart';
 import 'siwc_http.dart';
-import 'siwc_session.dart';
 
 /// One finite observation per call. Neither disposal nor failed discovery has
 /// authority to change the shared registration, credentials or billing route.
@@ -31,22 +30,29 @@ final class SiwcModelCatalog implements ModelCatalogService {
     if (_closed) throw _unavailable;
     final stop = Completer<void>();
     _operations.add(stop);
+    // Stop waiting promptly without cancelling the owner's protected operation.
+    Future<T> whileOpen<T>(Future<T> work) => Future.any([
+      work,
+      stop.future.then<T>((_) => throw SiwcFailure.cancelled),
+    ]);
     try {
-      // Stop waiting promptly without cancelling the owner's rotating exchange.
-      final session = await Future.any([
-        _binding.acquire(),
-        stop.future.then<SiwcSession>((_) => throw SiwcFailure.cancelled),
-      ]);
+      final session = await whileOpen(_binding.acquire());
       String authorize() {
         if (_closed) throw SiwcFailure.cancelled;
         return _binding.accessToken(session);
       }
 
       authorize();
-      final body = await _http.getModels(authorize, cancelled: stop.future);
+      final body = await _http.getModels(
+        authorize,
+        validate: () => _binding.validate(session),
+        cancelled: stop.future,
+      );
+      if (_closed) throw SiwcFailure.cancelled;
       final snapshot = projectSiwcCatalog(body, session);
-      // No await between this fence and publication. Even valid
-      // same-lifecycle rotation invalidates the *in-flight* observation.
+      await whileOpen(_binding.validate(session));
+      // No await between this local fence and publication. Even same-lifecycle
+      // rotation invalidates the observation of the old credential snapshot.
       authorize();
       return snapshot;
     } on SiwcFailure catch (reason) {
@@ -69,6 +75,7 @@ ModelCatalogFailure _catalogFailure(SiwcFailure failure) => switch (failure) {
     code: 'authentication',
     message: 'ChatGPT plan use is not authorized for this catalog.',
   ),
+  SiwcFailure.authenticationRequired ||
   SiwcFailure.credentialRejected ||
   SiwcFailure.invalidGrant ||
   SiwcFailure.invalidRefreshToken ||
@@ -81,6 +88,20 @@ ModelCatalogFailure _catalogFailure(SiwcFailure failure) => switch (failure) {
   SiwcFailure.rotationUncertain => const ModelCatalogFailure(
     code: 'authentication',
     message: 'A valid SIWC session is required for model discovery.',
+  ),
+  SiwcFailure.notConfigured ||
+  SiwcFailure.missingLocally ||
+  SiwcFailure.invalidStoredState ||
+  SiwcFailure.storageUnavailable ||
+  SiwcFailure.settlementUnconfirmed ||
+  SiwcFailure.staleConfiguration ||
+  SiwcFailure.staleObservation ||
+  SiwcFailure.generationRetired ||
+  SiwcFailure.recoveryRequired ||
+  SiwcFailure.reconciliationRequired => ModelCatalogFailure(
+    code: 'unavailable',
+    message:
+        'SIWC credential storage cannot authorize discovery (${failure.name}).',
   ),
   SiwcFailure.busy ||
   SiwcFailure.refreshTooEarly ||

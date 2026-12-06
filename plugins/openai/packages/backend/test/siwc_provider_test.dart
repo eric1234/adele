@@ -8,6 +8,7 @@ import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
+import 'support/siwc_consumer_store.dart';
 import 'support/siwc_provider_http.dart';
 import 'support/siwc_tokens.dart';
 
@@ -291,6 +292,117 @@ void main() {
         },
       );
     }
+
+    for (final fence in ['external rotation', 'cancel', 'close']) {
+      test('$fence during protected submission check prevents POST', () async {
+        final store = SiwcConsumerStore(session);
+        final oauth = SiwcProviderAuthHttp();
+        final auth = await SiwcAuth.open(store, http: oauth, now: () => _now);
+        addTearDown(auth.retire);
+        final connection = Completer<void>();
+        final http = SiwcProviderHttp([
+          _success(),
+        ], acquisition: connection.future);
+        final provider = _boundProvider(http, auth.bind());
+        final events = <ModelProviderEvent>[];
+        final done = Completer<void>();
+        final sub = provider
+            .invoke(_request())
+            .listen(events.add, onDone: done.complete);
+        await http.acquiring.future;
+        final validation = store.gateNextRead();
+        connection.complete();
+        await validation.entered.future;
+        switch (fence) {
+          case 'external rotation':
+            await store.replace(
+              await tokens.session(
+                now: _now,
+                accessToken: _renewedAccess,
+                refreshToken: _renewedRefresh,
+              ),
+            );
+          case 'cancel':
+            await sub.cancel();
+          case 'close':
+            provider.close();
+            await done.future;
+        }
+        validation.release.complete();
+        await http.requests.single.aborted.future;
+        await _turn(); // Drain the released validation and submission continuation.
+        expect(http.requests.single.submitted, isFalse);
+        expect(http.requests.single.headers.value('authorization'), isNull);
+        expect(http.requests.single.body.isEmpty, isTrue);
+        if (fence == 'external rotation') {
+          await done.future;
+          _terminal(events, ModelProviderSettlement.failed);
+        } else {
+          expect(events, isEmpty);
+        }
+        _expectPosts(http, 1);
+        expect(oauth.refreshes, 0);
+        expect(oauth.revocations, 0);
+      });
+    }
+
+    test('admitted SSE events use no further protected reads', () async {
+      final store = SiwcConsumerStore(session);
+      final auth = await SiwcAuth.open(
+        store,
+        http: SiwcProviderAuthHttp(),
+        now: () => _now,
+      );
+      addTearDown(auth.retire);
+      final response = SiwcProviderResponse();
+      final provider = _boundProvider(
+        SiwcProviderHttp([response]),
+        auth.bind(),
+      );
+      final result = provider.invoke(_request()).toList();
+      await response.listening.future;
+      final atSubmission = store.reads;
+      response
+        ..send(_delta('One'))
+        ..send(_delta(' two.'))
+        ..send(_message('One two.'))
+        ..complete();
+      _terminal(await result, ModelProviderSettlement.completed);
+      expect(store.reads, atSubmission);
+    });
+
+    test('pre-output transport retry uses the peer-committed bearer', () async {
+      final store = SiwcConsumerStore(session);
+      final oauth = SiwcProviderAuthHttp();
+      final auth = await SiwcAuth.open(store, http: oauth, now: () => _now);
+      addTearDown(auth.retire);
+      final first = SiwcProviderResponse();
+      final http = SiwcProviderHttp([first, _success()]);
+      final provider = _boundProvider(http, auth.bind());
+      final result = provider.invoke(_request()).toList();
+      await first.listening.future;
+      await store.replace(
+        await tokens.session(
+          now: _now,
+          accessToken: _renewedAccess,
+          refreshToken: _renewedRefresh,
+        ),
+      );
+      first.bytes.addError(const SocketException('reset'));
+      _terminal(await result, ModelProviderSettlement.completed);
+      _expectPosts(http, 2);
+      expect(
+        http.requests.first.headers.value('authorization') ==
+            'Bearer ${session.accessToken}',
+        isTrue,
+      );
+      expect(
+        http.requests.last.headers.value('authorization') ==
+            'Bearer $_renewedAccess',
+        isTrue,
+      );
+      expect(oauth.refreshes, 0);
+    });
 
     test('redirect never changes endpoint or resubmits credentials', () async {
       final redirect = SiwcProviderResponse(statusCode: 307)

@@ -45,6 +45,7 @@ void main() {
       );
       final attempt = _start(browser, http);
       authorization = await browser.first.future;
+      expect(attempt.mayHaveRemoteEffect, isTrue);
       expect(
         authorization.scheme == 'https' &&
             authorization.authority == 'auth.openai.com',
@@ -81,6 +82,7 @@ void main() {
       });
       expect(reply, HttpStatus.ok);
       final session = await _verified(attempt);
+      expect(attempt.mayHaveRemoteEffect, isTrue);
       expect(session.registration.clientId == _issued, isTrue);
       expect(session.registration.hostId == _host, isTrue);
       expect(session.planAuthorized, isFalse);
@@ -263,6 +265,8 @@ void main() {
         final reply = await _send(uri, fields);
         expect(reply, HttpStatus.badRequest);
         await _expectFailure(attempt, failure);
+        // No POST, but the initial registration browser was handed off.
+        expect(attempt.mayHaveRemoteEffect, isTrue);
         expect(http.posts.length, 0);
         expect(http.closed, isTrue);
         await _expectClosed(_redirect(uri));
@@ -328,6 +332,7 @@ void main() {
           isTrue,
         );
         expect(http.posts.single.$2['client_id'] == _issued, isTrue);
+        expect(attempt.mayHaveRemoteEffect, isTrue);
       },
     );
   }
@@ -351,6 +356,7 @@ void main() {
       expect(uri.queryParameters.containsKey('agent_name_hint'), isFalse);
       await _send(uri, {'client_id': 'oaiapp_other', 'code': 'code'});
       await _expectFailure(attempt, SiwcFailure.invalidCallback);
+      expect(attempt.mayHaveRemoteEffect, isFalse);
       expect(http.posts.length, 0);
     },
   );
@@ -377,6 +383,7 @@ void main() {
       uri = await browser.first.future;
       await _send(uri, {'client_id': _issued, 'code': 'code'});
       await _expectFailure(attempt, SiwcFailure.invalidIdentity);
+      expect(attempt.mayHaveRemoteEffect, isTrue);
       expect(http.posts.length, 1);
       expect(http.closed, isTrue);
     },
@@ -486,6 +493,7 @@ void main() {
           includeLoginHint: true,
         );
         await _expectFailure(attempt, reason);
+        expect(attempt.mayHaveRemoteEffect, isFalse);
         expect(browser.count, 0);
         expect(http.posts, isEmpty);
       }
@@ -525,6 +533,7 @@ void main() {
         final first = await browser.first.future;
         await _send(first, {'code': 'first', 'client_id': _issued});
         second = await browser.second.future;
+        expect(attempt.mayHaveRemoteEffect, isTrue);
         expect(second.queryParameters['client_id'] == _issued, isTrue);
         expect(second.queryParameters['ext_agent_host_id'] == _host, isTrue);
         for (final key in ['agent_name_hint', 'id_token_hint', 'login_hint']) {
@@ -554,6 +563,7 @@ void main() {
           );
         }
         expect(browser.count, 2);
+        expect(attempt.mayHaveRemoteEffect, isTrue);
         expect(http.posts.length, 2);
         final firstForm = http.posts.first.$2, secondForm = http.posts.last.$2;
         expect(
@@ -577,6 +587,42 @@ void main() {
     );
   }
 
+  test('returning retry resolves each explicitly rejected exchange', () async {
+    final browser = _Browser();
+    final atSubmission = <bool>[];
+    late SiwcAttempt attempt;
+    final http = _Http(tokens, (_) {
+      atSubmission.add(attempt.mayHaveRemoteEffect);
+      throw SiwcFailure.invalidGrant;
+    });
+    attempt = _start(browser, http, returning: selected);
+    final first = await browser.first.future;
+    expect(attempt.mayHaveRemoteEffect, isFalse);
+    await _send(first, {'code': 'first'});
+    final second = await browser.second.future;
+    expect(attempt.mayHaveRemoteEffect, isFalse);
+    await _send(second, {'code': 'second'});
+    await _expectFailure(attempt, SiwcFailure.invalidGrant);
+    expect(attempt.mayHaveRemoteEffect, isFalse);
+    expect(atSubmission, [true, true]);
+  });
+
+  test('retry denial cannot erase an initial browser registration', () async {
+    for (final returning in [null, selected]) {
+      final browser = _Browser();
+      final http = _Http(tokens, (_) => throw SiwcFailure.invalidGrant);
+      final attempt = _start(browser, http, returning: returning);
+      await _send(await browser.first.future, {
+        'client_id': _issued,
+        'code': 'first',
+      });
+      await _send(await browser.second.future, {'error': 'access_denied'});
+      await _expectFailure(attempt, SiwcFailure.denied);
+      expect(attempt.mayHaveRemoteEffect, returning == null);
+      expect(http.posts.length, 1);
+    }
+  });
+
   test('fresh recovery state cannot resubmit the rejected code', () async {
     final browser = _Browser(),
         http = _Http(tokens, (_) => throw SiwcFailure.invalidGrant);
@@ -598,10 +644,11 @@ void main() {
     for (final error in [
       SiwcFailure.temporary,
       SiwcFailure.malformedResponse,
+      SiwcFailure.credentialRejected,
       StateError('private-server-details'),
     ]) {
       final browser = _Browser(), http = _Http(tokens, (form) => throw error);
-      final attempt = _start(browser, http);
+      final attempt = _start(browser, http, returning: selected);
       await _send(await browser.first.future, {
         'code': 'possibly-consumed',
         'client_id': _issued,
@@ -611,6 +658,7 @@ void main() {
         error is SiwcFailure ? error : SiwcFailure.temporary,
       );
       expect(browser.count, 1);
+      expect(attempt.mayHaveRemoteEffect, isTrue);
       expect(http.posts.length, 1);
       expect(http.closed, isTrue);
     }
@@ -642,6 +690,7 @@ void main() {
         bind.complete(observed);
         await observed.closed.future;
         expect(observed.force, isTrue);
+        expect(attempt.mayHaveRemoteEffect, isFalse);
         expect(browser.count, 0);
         await _expectClosed(Uri.http('127.0.0.1:$port'));
       },
@@ -658,6 +707,7 @@ void main() {
         bind: () => throw StateError('private-bind-error'),
       );
       await _expectFailure(badBind, SiwcFailure.listener);
+      expect(badBind.mayHaveRemoteEffect, isFalse);
       expect(browser.count, 0);
       final launch = Completer<void>();
       final failing = _Browser(launch.future), secondHttp = _Http(tokens);
@@ -665,30 +715,49 @@ void main() {
       final uri = await failing.first.future;
       launch.completeError(StateError('private-launch-error'));
       await _expectFailure(attempt, SiwcFailure.browser);
+      expect(attempt.mayHaveRemoteEffect, isTrue);
       expect(secondHttp.posts.length, 0);
       expect(secondHttp.closed, isTrue);
       await _expectClosed(_redirect(uri));
     },
   );
 
-  test(
-    'cancel while browser launch is pending fences an already received callback',
-    () async {
-      final launch = Completer<void>();
-      final browser = _Browser(launch.future), http = _Http(tokens);
-      final attempt = _start(browser, http);
-      final uri = await browser.first.future;
-      await _send(uri, {'code': 'one-time-code', 'client_id': _issued});
-      attempt.cancel();
-      attempt.cancel();
-      await _expectFailure(attempt, SiwcFailure.cancelled);
-      await _expectClosed(_redirect(uri));
-      launch.complete();
-      await Future<void>(() {});
-      expect(http.posts.length, 0);
-      expect(http.closed, isTrue);
-    },
-  );
+  test('listener setup failure after bind does not imply handoff', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((_) {}); // A second subscription must fail before launch.
+    final browser = _Browser();
+    final attempt = _start(browser, _Http(tokens), bind: () async => server);
+    await _expectFailure(attempt, SiwcFailure.listener);
+    expect(attempt.mayHaveRemoteEffect, isFalse);
+    expect(browser.count, 0);
+  });
+
+  for (final initial in [false, true]) {
+    test(
+      'cancel before exchange fences a received callback (initial: $initial)',
+      () async {
+        final launch = Completer<void>();
+        final browser = _Browser(launch.future), http = _Http(tokens);
+        final attempt = _start(
+          browser,
+          http,
+          returning: initial ? null : selected,
+        );
+        final uri = await browser.first.future;
+        expect(attempt.mayHaveRemoteEffect, initial);
+        await _send(uri, {'code': 'one-time-code', 'client_id': _issued});
+        attempt.cancel();
+        attempt.cancel();
+        await _expectFailure(attempt, SiwcFailure.cancelled);
+        await _expectClosed(_redirect(uri));
+        launch.complete();
+        await Future<void>(() {});
+        expect(attempt.mayHaveRemoteEffect, initial);
+        expect(http.posts.length, 0);
+        expect(http.closed, isTrue);
+      },
+    );
+  }
 
   test(
     'cancellation fences late exchange success and invalid_grant recovery',
@@ -697,10 +766,11 @@ void main() {
         final token = Completer<Map<String, dynamic>>();
         final browser = _Browser(),
             http = _Http(tokens, (form) => token.future);
-        final attempt = _start(browser, http);
+        final attempt = _start(browser, http, returning: selected);
         final uri = await browser.first.future;
         await _send(uri, {'code': 'code', 'client_id': _issued});
         await http.postStarted.future;
+        expect(attempt.mayHaveRemoteEffect, isTrue);
         attempt.cancel();
         await _expectFailure(attempt, SiwcFailure.cancelled);
         if (failed) {
@@ -715,6 +785,7 @@ void main() {
           );
         }
         await Future<void>(() {});
+        expect(attempt.mayHaveRemoteEffect, isTrue);
         expect(http.metadataRequests, 0);
         expect(http.posts.length, 1);
         expect(browser.count, 1);

@@ -1,12 +1,22 @@
 part of '../openai_model_provider_backend.dart';
 
-// Both acquisition and the synchronous submission fence use fixed local
+// Acquisition, protected validation and the submission fence use fixed local
 // classifications. No token response, exception text or account is forwarded.
 _OpenAiRequestException _siwcAuthorizationFailure(SiwcFailure failure) =>
     _OpenAiRequestException(
       switch (failure) {
         SiwcFailure.permission => ModelProviderFailureKind.permission,
         SiwcFailure.rateLimited => ModelProviderFailureKind.rateLimited,
+        SiwcFailure.notConfigured ||
+        SiwcFailure.missingLocally ||
+        SiwcFailure.invalidStoredState ||
+        SiwcFailure.storageUnavailable ||
+        SiwcFailure.recoveryRequired ||
+        SiwcFailure.reconciliationRequired ||
+        SiwcFailure.staleConfiguration ||
+        SiwcFailure.staleObservation ||
+        SiwcFailure.generationRetired ||
+        SiwcFailure.settlementUnconfirmed ||
         SiwcFailure.temporary ||
         SiwcFailure.busy ||
         SiwcFailure.refreshTooEarly => ModelProviderFailureKind.unavailable,

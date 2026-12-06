@@ -64,8 +64,14 @@ final class SiwcAttempt {
   final _result = Completer<SiwcSession>();
   late final Timer _timer;
   _Loopback? _loopback;
+  bool _registrationMayExist = false, _exchangeMayHaveIssued = false;
 
   Future<SiwcSession> get result => _result.future;
+
+  /// Whether this attempt may have created a remote client or issued tokens.
+  /// Read after [result] settles for final evidence, not as a retry signal.
+  bool get mayHaveRemoteEffect =>
+      _registrationMayExist || _exchangeMayHaveIssued;
 
   void cancel() => _fail(SiwcFailure.cancelled);
 
@@ -172,7 +178,12 @@ final class SiwcAttempt {
               ),
             },
           );
-          grant = await loopback.receive(browser, authorization);
+          loopback.listen();
+          _check();
+          // Registration happens in the browser, even if the launcher fails to
+          // acknowledge the handoff or the callback never reaches us.
+          if (clientId == null) _registrationMayExist = true;
+          grant = await loopback.openAndReceive(browser, authorization);
         } finally {
           loopback.close();
           _loopback = null;
@@ -181,6 +192,7 @@ final class SiwcAttempt {
         _check();
         final Map<String, dynamic> response;
         try {
+          _exchangeMayHaveIssued = true;
           response = await _http.postForm(siwcTokenEndpoint, {
             'grant_type': 'authorization_code',
             'client_id': grant.clientId,
@@ -190,6 +202,14 @@ final class SiwcAttempt {
             'resource': siwcResource,
           });
         } on SiwcFailure catch (failure) {
+          if (_result.isCompleted ||
+              (failure != SiwcFailure.invalidGrant &&
+                  failure != SiwcFailure.invalidClient)) {
+            rethrow;
+          }
+          // An explicit rejection resolves only this exchange, not any earlier
+          // browser registration. Never revise evidence after cancellation.
+          _exchangeMayHaveIssued = false;
           if (round != 0 || failure != SiwcFailure.invalidGrant) rethrow;
           // This ID is still tentative. Start over with fresh browser consent
           // material; never resubmit this (possibly consumed) code.
@@ -238,7 +258,7 @@ final class _Loopback {
   bool _closed = false, _claimed = false, _opened = false;
   _Grant? _received;
 
-  Future<_Grant> receive(OpenAiBrowserLauncher browser, Uri authorization) {
+  void listen() {
     try {
       server.listen(
         (request) => unawaited(_handle(request)),
@@ -248,6 +268,12 @@ final class _Loopback {
     } catch (_) {
       throw SiwcFailure.listener;
     }
+  }
+
+  Future<_Grant> openAndReceive(
+    OpenAiBrowserLauncher browser,
+    Uri authorization,
+  ) {
     // A callback may arrive before the launch future returns. Both must
     // succeed; neither a late launch nor a second callback can reopen a round.
     unawaited(
@@ -273,7 +299,7 @@ final class _Loopback {
     if (_closed) return;
     _closed = true;
     _received = null;
-    // Also covers a bind returned after cancellation, before receive().
+    // Also covers a bind returned after cancellation, before listen().
     _result.future.ignore();
     _fail(SiwcFailure.cancelled);
     server.close(force: true).ignore();

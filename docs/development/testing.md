@@ -1171,6 +1171,16 @@ then verifies ordinary use and deletion. This checks cooperating owners on
 Linux x64, not remote atomicity, sudden power loss or arbitrary keyring rollback.
 These commands describe validation procedures, not recorded successful outcomes.
 
+The disposable runner also runs the native phases of
+[`prepared_siwc_integration_test.dart`](../../app/test/core/prepared_siwc_integration_test.dart).
+Separate app processes and prepared backends, on opposite sides of the daemon
+restart, establish and rotate a synthetic verified session, then reconstruct it
+for model discovery, inference and sign-out. The ordinary case in that file uses
+the same AOT transport with deterministic storage so it can gate publication,
+race two owners and interrupt a rotating exchange. Run it from `app/` with
+`flutter test --no-pub --plain-name 'prepared SIWC rotates' test/core/prepared_siwc_integration_test.dart`.
+Only the isolated smoke runner should enable the native case.
+
 Native packaging changes also require the retained actual application build:
 
 ```sh

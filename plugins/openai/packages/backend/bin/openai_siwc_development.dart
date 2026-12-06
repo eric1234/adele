@@ -113,10 +113,10 @@ Future<void> main(List<String> args) async {
     if (!await confirm('Continue with ChatGPT')) return;
 
     final hostId = loadSiwcHostId(siwcDevelopmentDirectory());
-    Future<SiwcSession> authorize([
+    Future<SiwcSession> authorize(
       SiwcRegistration? registration,
       SiwcSession? previous,
-    ]) async {
+    ) async {
       if (interrupted.isCompleted) throw SiwcFailure.cancelled;
       attempt = startSiwcAuthorization(
         browser: const DesktopOpenAiBrowserLauncher(),
@@ -135,7 +135,7 @@ Future<void> main(List<String> args) async {
       }
     }
 
-    var session = await authorize();
+    var session = await authorize(null, null);
     final owner = auth = SiwcAuth(session);
     if (options.mode == SiwcDevelopmentMode.returning &&
         await confirm('Sign in again with this registration')) {
@@ -237,7 +237,7 @@ Future<void> main(List<String> args) async {
     probeHttp?.close();
     try {
       if (auth != null) {
-        switch (await auth.retire()) {
+        switch (await closeSiwcDevelopmentSession(auth)) {
           case SiwcRevocation.confirmed:
             stdout.writeln(
               'Renewable session revocation confirmed. The client registration remains.',
@@ -264,12 +264,31 @@ Future<void> main(List<String> args) async {
           exitCode = 1;
         }
       }
+    } on SiwcFailure catch (failure) {
+      stderr.writeln('SIWC cleanup not confirmed: ${failure.name}. $_manage');
+      exitCode = 1;
+    } catch (_) {
+      stderr.writeln('SIWC cleanup not confirmed. $_manage');
+      exitCode = 1;
     } finally {
       await lines.cancel();
       for (final signal in signals) {
         await signal.cancel();
       }
     }
+  }
+}
+
+/// These interactive proofs explicitly sign out, even after an interrupted
+/// exchange. Revoking known tokens does not confirm cleanup of unknown ones.
+Future<SiwcRevocation> closeSiwcDevelopmentSession(SiwcAuth owner) async {
+  try {
+    return await owner.signOut();
+  } on SiwcFailure catch (reason) {
+    if (reason != SiwcFailure.recoveryRequired) rethrow;
+    return await owner.signOut(recovery: true);
+  } finally {
+    await owner.retire();
   }
 }
 

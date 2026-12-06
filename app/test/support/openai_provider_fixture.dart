@@ -44,7 +44,10 @@ final class PreparedOpenaiProvider {
   late final File host;
   late final File openai;
 
-  Future<void> prepare() async {
+  Future<void> prepare({
+    String entrypoint =
+        'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
+  }) async {
     _artifacts = await Directory.systemTemp.createTemp(
       'adele-openai-record-aot-',
     );
@@ -53,10 +56,7 @@ final class PreparedOpenaiProvider {
       'packages/plugin_backend_host/bin/adele_backend_host.dart',
       'host.aot',
     );
-    openai = await compileBackend(
-      'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
-      'openai.aot',
-    );
+    openai = await compileBackend(entrypoint, 'openai.aot');
   }
 
   Future<File> compileBackend(String entrypoint, String name) async {
@@ -128,6 +128,7 @@ final class ProviderStorage implements CredentialStorageAdapter {
   final calls = <String>[];
   final readReferences = <CredentialReference>[];
   ProviderReadGate? gate;
+  ProviderReadGate? verifyNextWrite;
   CredentialReference? failureReference;
   Object? failure;
   Object? writeFailure;
@@ -166,6 +167,10 @@ final class ProviderStorage implements CredentialStorageAdapter {
   ) async {
     calls.add('write');
     values[reference] = secret.reveal();
+    if (verifyNextWrite case final next?) {
+      verifyNextWrite = null;
+      gate = next;
+    }
     if (writeFailure != null) throw writeFailure!;
   }
 
