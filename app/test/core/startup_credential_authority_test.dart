@@ -6,6 +6,8 @@ import 'dart:ui' show IsolateNameServer;
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
+import 'package:adele_desktop/core/prepared_records.dart'
+    show CapturedManagedObservation;
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_settings/adele_settings.dart';
@@ -96,6 +98,13 @@ void main() {
                 'slots': ['token', if (legacy) _managedSlot.value],
               },
             ],
+            if (!legacy)
+              'managesCredentialSlots': [
+                {
+                  'recordType': _type,
+                  'slots': [_managedSlot.value],
+                },
+              ],
           },
         },
       }),
@@ -182,6 +191,229 @@ void main() {
     addTearDown(result.close);
     return result;
   }
+
+  Future<CapturedManagedObservation> managed(
+    StartupRecordsView view, {
+    void Function()? validate,
+    String? slot,
+    RecordCredentialService? reader,
+    String id = 'first',
+    bool reconcile = false,
+  }) => (reader ?? service).observeManagedCredential(
+    view,
+    collection: 'accounts',
+    recordType: _type,
+    recordId: id,
+    slot: slot ?? _managedSlot.value,
+    reconcile: reconcile,
+    validateGeneration: validate ?? () {},
+  );
+
+  Matcher managedFailure(AdeleManagedCredentialFailureKind kind) => throwsA(
+    isA<AdeleManagedCredentialFailure>().having((e) => e.kind, 'kind', kind),
+  );
+
+  test(
+    'managed bridge requires a genuine live capture, not startup, display or foreign authority',
+    () async {
+      final edit = await create('first');
+      final live = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      final calls = storage.calls;
+      for (final view in [
+        await capture(),
+        await settings.loadCurrentRecords(catalog, installation),
+        StartupRecordsView.fromProjection(
+          catalog,
+          installation,
+          records: live.records,
+        ),
+      ]) {
+        await expectLater(
+          managed(view),
+          managedFailure(AdeleManagedCredentialFailureKind.notAuthorized),
+        );
+      }
+      await expectLater(
+        managed(live, slot: 'token'),
+        managedFailure(AdeleManagedCredentialFailureKind.notAuthorized),
+      );
+      await expectLater(
+        managed(live, id: 'absent'),
+        managedFailure(AdeleManagedCredentialFailureKind.notAuthorized),
+      );
+      await expectLater(
+        managed(live, reader: coordinate(owner())),
+        managedFailure(AdeleManagedCredentialFailureKind.notAuthorized),
+      );
+      await expectLater(
+        managed(live, reader: coordinate(settings)),
+        managedFailure(AdeleManagedCredentialFailureKind.notAuthorized),
+      );
+      final initial = await managed(live);
+      expect(initial.state, 'notConfigured');
+      expect(initial.payload, isNull);
+      expect(storage.calls, calls);
+      await service.releaseStartupRecords(live);
+      await expectLater(
+        initial.attach('initial'),
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      // Capturing, observing absence and releasing cannot revoke UI authority.
+      await settings.updateRecord(edit, {'name': 'Edited'});
+      expect(storage.calls, calls);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'captured managed transitions do not publish an edit baseline or follow a changed reference',
+    () async {
+      final edit = await create('first');
+      final sibling = await create('sibling');
+      final before = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      final empty = await managed(before);
+      await empty.attach('initial');
+      await expectLater(
+        managed(before),
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      await expectLater(
+        settings.updateRecord(edit, edit.values),
+        throwsA(isA<ConfigurationConflictException>()),
+      );
+      await settings.updateRecord(sibling, {'name': 'Still editable'});
+      final live = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      final ready = await managed(live);
+      // Ordinary enumeration neither mints nor retires this capture's baseline.
+      final ui = (await settings.loadRecords(
+        _collection,
+      )).records.firstWhere((r) => r.id == edit.id);
+      final bytes = file('first').readAsBytesSync();
+      final reservation = await ready.beginMutation();
+      await reservation.commit('next');
+      final current = await managed(live);
+      expect(current.payload == 'next', isTrue);
+      expect(await read(live), _secret);
+      expect(file('first').readAsBytesSync(), bytes);
+      await expectLater(
+        ready.beginMutation(),
+        managedFailure(AdeleManagedCredentialFailureKind.staleObservation),
+      );
+      await settings.updateRecord(
+        ui,
+        ui.values,
+      ); // Even a host-managed no-op fences this file epoch.
+      expect(
+        () => current.validatePublication(),
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      final fresh = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      await (await managed(fresh)).forget();
+      await expectLater(
+        managed(fresh),
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      expect(
+        (await managed(
+          await service.captureCurrentConfiguration(catalog, installation),
+        )).state,
+        'notConfigured',
+      );
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'retirement after conditional Attach leaves its reference but cannot start keyring creation',
+    () async {
+      await create('first', attach: false);
+      final live = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      final selected = await managed(
+        live,
+        validate: () {
+          if (file('first').readAsStringSync().contains('cred_')) {
+            throw const AdeleCredentialFailure(
+              AdeleCredentialFailureKind.generationUnavailable,
+            );
+          }
+        },
+      );
+      final calls = storage.calls;
+      await expectLater(
+        selected.attach('initial'),
+        managedFailure(AdeleManagedCredentialFailureKind.generationUnavailable),
+      );
+      expect(storage.calls, calls);
+      await expectLater(
+        managed(live),
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      final next = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      final missing = await managed(next);
+      expect(missing.state, 'missingLocally');
+      await missing.establish('chosen');
+      expect((await managed(next)).payload == 'chosen', isTrue);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'byte-identical file replacement during a captured transition prevents native write',
+    () async {
+      await service.attachManaged(
+        await create('first'),
+        _managedSlot,
+        CredentialSecret('initial'),
+      );
+      await create('sibling');
+      final live = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      final ready = await managed(live);
+      final writes = storage.writes;
+      storage.blockRead();
+      final beginning = ready.beginMutation();
+      final rejected = expectLater(
+        beginning,
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      await storage.entered!.future;
+      final target = file('first');
+      final replacement = File('${target.path}.replacement')
+        ..writeAsBytesSync(target.readAsBytesSync());
+      replacement.renameSync(target.path);
+      storage.unblockRead();
+      await rejected;
+      expect(storage.writes, writes);
+      final calls = storage.calls;
+      await expectLater(
+        managed(live),
+        managedFailure(AdeleManagedCredentialFailureKind.staleConfiguration),
+      );
+      expect(storage.calls, calls);
+      expect(await read(live, id: 'sibling'), _secret);
+    },
+    skip: !Platform.isLinux,
+  );
 
   test(
     'live capture uses fresh genuine worker authority, not observation',

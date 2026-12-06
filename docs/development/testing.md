@@ -658,11 +658,12 @@ Production backend startup packaging changes also require the maintained
 `dart tools/adele.dart build linux --profile`; an isolated AOT fixture alone does
 not validate desktop packaging.
 
-Credential-slot consumption has distinct coverage from nonsecret record delivery.
-The `plugin_runtime` target validates default-deny, exact owned types/slots, P3a
-type opt-in prerequisites, duplicates, bounds, malformed/missing schemas and
-component-local failure. Stock publication tests assert OpenAI's exact `api-key`
-permission without changing its production schema. The backend-support target's
+Credential authority has distinct coverage from nonsecret record delivery.
+The `plugin_runtime` target validates the separate manual-read and managed-lifecycle
+declarations: default denial, exact owned types and slot kinds, record opt-in,
+duplicates, bounds, malformed/missing schemas and component-local failure.
+Stock publication tests assert OpenAI's manual `api-key` permission; managed
+authority is exercised with synthetic installations. The backend-support target's
 `packages/plugin_backend_support/test/backend_credentials_test.dart` checks startup
 and live-capture wire shapes, bounded immutable records, independent scopes, local
 release/late-publication fencing, fixed failures, malformed responses and strict
@@ -705,10 +706,27 @@ Both direct connection revocation and normal bootstrap close settle pending reve
 requests before the OS gate is released. An actual accepted `AdeleApplication` exit
 also proves admission fencing and dependency draining with a live AOT read.
 
+For managed credentials, run the `managed AOT` cases in that same integration
+suite on Linux x64. It starts a managed-only backend through normal prepared
+bootstrap and checks its grant against a manual-only sibling. The fixture attaches
+a synthetic value above the manual delivery limit, recaptures, then holds the
+verification read for pending publication while an independent coordinator tries
+to reserve the same association. After replacement and stale-handle checks it
+stops the backend with a second reservation outstanding. A fresh generation on
+the **same shared host**, using the retained Settings and credential owners, must
+observe interrupted state, explicitly recover, and conditionally Forget. The
+fixture checks payload equality inside the AOT backend. The accepted-exit case
+gates an invoked managed replacement before verification: exit fences the backend
+and drains the write, without pretending it was rolled back. No model, network
+or OS keyring is involved. Test actual process death and Secret Service persistence
+separately with the [disposable keyring fixture](#credential-storage-checks).
+
 After bootstrap, focused credential-delivery iteration from `app/` is:
 
 ```sh
 flutter test --no-pub --concurrency 1 test/core/backend_credential_host_test.dart test/core/startup_credential_authority_test.dart test/core/backend_credential_integration_test.dart test/core/openai_record_startup_integration_test.dart
+# Managed lifecycle only; compiles the real host and backend fixture.
+flutter test --no-pub --plain-name 'managed AOT' test/core/backend_credential_integration_test.dart
 ```
 
 Retain the P1/P2, Settings, application lifecycle, Source/Review and bootstrap

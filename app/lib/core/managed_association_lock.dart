@@ -24,7 +24,7 @@ final class _ManagedAssociationLock {
     RecordView record,
     RecordCredentialSlotId slot,
   ) async {
-    if (!identical(record._owner, settings._identity)) {
+    if (!settings._ownsAssociation(record)) {
       throw const RecordCredentialFailure(
         RecordCredentialFailureKind.staleRecord,
       );

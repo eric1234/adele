@@ -47,6 +47,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
     hostInfrastructureContext: context ?? 'absent-test-context',
   );
   final captures = <AdeleCredentialCapture>[];
+  final managed = _ManagedProbe(captures);
 
   Map<String, Object?> captured(int index) => {
     'index': index,
@@ -63,6 +64,8 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
     try {
       final payload = Map<String, Object?>.from(command['payload'] as Map);
       switch (command['method']) {
+        case 'managed':
+          return await managed.run(payload);
         case 'records':
           return {'records': records};
         case 'snapshot':
@@ -154,6 +157,8 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         default:
           return {'failure': 'unsupportedTestOperation'};
       }
+    } on AdeleManagedCredentialFailure catch (error) {
+      return {'failure': error.kind.name};
     } on AdeleCredentialFailure catch (error) {
       return failure(error);
     } on AdeleRemoteFailure catch (error) {
@@ -221,5 +226,62 @@ bool _rejectsMutation(void Function() mutate) {
     return false;
   } on UnsupportedError {
     return true;
+  }
+}
+
+// Keep real typed observations and reservations inside this generation. The test
+// controller exchanges only labels, not handles, protected values or revisions.
+final class _ManagedProbe {
+  _ManagedProbe(this.captures);
+  final List<AdeleCredentialCapture> captures;
+  final observations = <String, AdeleManagedObservation>{};
+  AdeleManagedReservation? reservation;
+
+  // Locally generated synthetic contents exceed the separate manual read limit.
+  String contents(String label) => 'synthetic-managed:$label:${'ab' * 1500}';
+
+  Future<Map<String, Object?>> run(Map<String, Object?> command) async {
+    final key = command['observation'] as String;
+    switch (command['op']) {
+      case 'read':
+        final value = await captures[command['index'] as int]
+            .managedCredential(
+              collection: command['collection'] as String,
+              recordType: command['recordType'] as String,
+              recordId: command['recordId'] as String,
+              slot: command['slot'] as String,
+            )
+            .read();
+        observations[key] = value;
+        return switch (value) {
+          AdeleManagedNotConfigured() => {'state': 'notConfigured'},
+          AdeleManagedMissingLocally() => {'state': 'missingLocally'},
+          AdeleManagedReady() => {
+            'state': 'ready',
+            'matches':
+                value.payload.reveal() == contents(command['label'] as String),
+          },
+          AdeleManagedInterrupted() => {'state': 'interrupted'},
+        };
+      case 'attach':
+        await (observations[key] as AdeleManagedNotConfigured).attach(
+          contents('initial'),
+        );
+      case 'begin':
+        reservation = await (observations[key] as AdeleManagedReady)
+            .beginMutation();
+      case 'recover':
+        final res = await (observations[key] as AdeleManagedInterrupted)
+            .beginRecovery();
+        reservation = res;
+        return {'matches': res.payload.reveal() == contents('replacement')};
+      case 'commit':
+        await reservation!.commit(contents(command['label'] as String));
+      case 'forget':
+        await (observations[key] as AdeleManagedReady).forget();
+      default:
+        throw StateError('Unknown managed fixture operation.');
+    }
+    return {'done': true};
   }
 }

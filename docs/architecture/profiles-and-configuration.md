@@ -623,8 +623,10 @@ publication in its [explicit refresh lifecycle](#configured-openai-providers).
 entry names one exact installation-owned, already consumed record type and a
 list of its declared **manual** slots. Naming a managed slot is invalid. Invalid,
 duplicate or foreign requests fail the
-backend component, not independent schemas/frontends. An absent or effectively
-empty permission registers no credential service and performs no vault access.
+backend component, not independent schemas/frontends. `managesCredentialSlots`
+independently selects **managed** slots using the same ownership and consumption
+rules. Neither grant implies the other. If both are absent or effectively empty,
+there is no credential service. Declaration and capture do not access the vault.
 The [prepared catalog](../../packages/plugin_runtime/README.md) owns declaration
 syntax and limits; the [transport boundary](contracts-and-capabilities.md#backend-credential-access)
 owns the narrow request contract.
@@ -641,7 +643,7 @@ checks. Stable IDs and matching plugin namespaces are selectors, not authority.
 Omitted/malformed records and records created later are never eligible within that
 capture.
 
-An explicit backend read first verifies the captured association and current
+A manual backend read first verifies the captured association and current
 configuration in the worker, then uses the existing `CredentialService` with
 `reconcile: false`. Protected-envelope decoding is shared with the association
 coordinator: the kind must be manual, the owner, type, collection, record, slot
@@ -703,14 +705,15 @@ or authenticated network request.
 
 `AdeleCredentialClient.captureCurrentConfiguration()` explicitly obtains current
 nonsecret records and fresh credential authority within the same running backend
-generation. The host fixes the exact prepared catalog/installation and both existing
-`consumesRecordTypes` and `consumesCredentialSlots` declarations. There is no new
-permission list or caller-selected scope. Startup `readCredential` remains bound to
+generation. The host fixes the exact prepared catalog/installation, consumed types,
+and separate manual and managed slot declarations. There is no caller-selected
+owner or configuration baseline. Startup `readCredential` remains bound to
 its original capture; `AdeleConfigurationClient.currentRecords()` remains
 nonauthorizing, even when its values equal a credential capture's records.
 
 `RecordCredentialService.captureCurrentConfiguration` reuses
-`GlobalSettingsService.loadStartupRecords` and its genuine worker-owned batch,
+the same Settings-worker projection as `GlobalSettingsService.loadStartupRecords`,
+with a genuine worker-owned batch that additionally binds declared managed slots,
 not editable collection Reload, an observation-to-authority conversion, or a second
 reader/parser. Ordinary records and the private references, baselines and mutation
 epochs are captured together from the same validated snapshots. Capture performs no
@@ -1090,8 +1093,10 @@ safe guidance for deliberate manual correction and Reload, without echoing crede
 content. Removing a TOML entry manually does not delete its OS-stored value.
 
 The app-private `RecordCredentialService`, part of `GlobalSettingsService`, is the
-only association coordinator. Management callers supply an owner-bound `RecordView`, a declared
-slot, and a secret for writes, not an owner, record type, native key or reference.
+only association coordinator. Trusted Settings operations supply an owner-bound
+`RecordView`. A managed backend operation instead selects within the worker's
+original live capture; it does not acquire an ordinary Settings edit handle.
+Neither caller selects an owner, native key or reference.
 The existing Settings worker verifies the exact owner/revision, declaration and
 conditional byte baseline. A shared worker admission gate spans each **local**
 management workflow, including native storage waits, not the external interval
@@ -1151,11 +1156,11 @@ credential dependency;
 rejected exit leaves the existing owners usable. A blocked OS prompt can delay this
 drain without timeout, cancellation or an inferred rollback.
 
-This is a host-only lifecycle, not a cross-store transaction or cross-process
+This is a host-owned lifecycle, not a cross-store transaction or cross-process
 keyring compare-and-swap. Manual filesystem edits remain outside it and can race
-conditional checks. The separate read-only [backend delivery](#backend-credential-delivery)
-path reuses its binding validation without granting management operations. Neither
-path adds OAuth, provider activation, Profile or Agent semantics.
+conditional checks. The [backend service](#backend-credential-delivery) grants
+only manual reads or the explicitly selected managed lifecycle. Neither path
+adds OAuth, provider activation, Profile or Agent semantics.
 Generic record views expose no credential references
 or protected payloads. Linux x64 remains the only enabled native credential backend.
 
@@ -1222,7 +1227,8 @@ association lock is retained while the caller performs external work.
 | Commit replacement | Only the exact live reservation may change its admitted pending revision to **ready**, with replacement contents and a fresh revision. |
 | Confirm no external effect | Same live precondition; restore the retained contents as **ready** with a fresh revision. The caller must have established non-mutation, not inferred it from a timeout, cancellation or an unknown response. |
 | Abandon, disconnect or process death | No rollback. The retained payload remains **pending** unless a ready settlement was actually written. Retirement does not cancel an external request. |
-| Explicit recovery | With exclusion and an exact interrupted observation, deliberately publish externally resolved replacement contents as **ready** with a fresh revision, or confirm local deletion before detaching. Removal does not revoke anything remotely. |
+| Begin explicit recovery | Verify the actual interrupted revision and contents under the same exclusion. Leave pending intact while the caller uses the recovery reservation's retained payload for reconnection or cleanup. |
+| Resolve interruption | Commit externally resolved replacement contents as **ready** with a fresh revision. Abandonment leaves pending; recovery has no confirm-no-effect settlement. Conditional local Forget can instead delete and detach without remote revocation. |
 
 The pending revision identifies the operation; there is no separate journal,
 token entry, timer or PID lease. Settlement consumes authority once, before any
@@ -1233,8 +1239,10 @@ Settlement revalidates the original record, slot, reference and protected
 pending contents inside the credential workflow. The worker additionally pins
 the file incarnation (including Linux inode/change metadata) and its record
 mutation epoch. An unrelated record edit can proceed; edits to the reserved
-record, its owner's collection Reload, or replacement/rename of its file can
-invalidate settlement. It cannot adopt a refreshed handle. A new observation at
+record or replacement/rename of its file can invalidate settlement. For a
+Settings edit handle, collection Reload also retires that baseline; live backend
+captures are independent of editable collection views. Neither can adopt a
+refreshed handle. A new observation at
 a validated new location can explicitly recover a still-bound pending value.
 The ordinary deletion guard and conditional TOML operations are unchanged.
 
@@ -1244,7 +1252,7 @@ After invocation an unconfirmed write is fenced locally by `CredentialService`.
 Reconciliation (or reconstruction) uses the actual verified state: a stored
 ready replacement after lost acknowledgment differs from a stored pending
 operation. Once exclusion can be acquired, pending yields **recovery required**,
-not busy, absent, or a usable secret. Only a separately typed recovery observation
+not busy, absent, or a usable secret. Only the admitted recovery reservation
 can disclose the retained contents for explicit reconnection or cleanup. It cannot
 confirm no effect for the earlier operation. Shutdown retires live authority and
 drains admitted local work before descriptor release, without waiting for remote
@@ -1258,10 +1266,12 @@ invoked, and a failed final check is not evidence of rollback. No guarantee
 covers arbitrary tampering, alias retargeting, storage rollback or sudden power
 loss. The host cannot recover a remote replacement that was never received,
 erase already-delivered data from a consumer, or determine if opaque replacement
-contents authenticate. Future backend integration must bind this authority to
-the exact live generation and retire it on disconnect; the plugin must classify
-the external outcome. There is no managed backend transport, automatic recovery,
-or read lock spanning an inference invocation.
+contents authenticate. The [backend credential service](contracts-and-capabilities.md#backend-credential-access)
+binds this authority to the exact live generation and capture. Attaching or
+detaching changes configuration: the plugin must explicitly recapture rather
+than following that change, including after a partial failure. The plugin, not
+the host, classifies the external outcome. There is no automatic recovery or
+read lock spanning an inference invocation.
 
 ### Record credential management
 
@@ -1554,7 +1564,7 @@ Implemented foundations and current limits:
 - Host credential storage has a Linux x64 Secret Service adapter and an app-private
   record association lifecycle with declaration-generated Global Settings controls,
   separately from narrow host-authorized backend credential delivery. Plugins have
-  no direct native storage or association-management access.
+  no direct native storage access.
 - Durable product records and plugin-owned relational Session state provide no
   Profile, general settings, configured-instance, credential, or workbench storage.
 - Backend infrastructure access is generation-local, distinct from both

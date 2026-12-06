@@ -1323,6 +1323,12 @@ void main() {
         );
         final recordsSchema = recordsInstallation.recordsSchema!;
         expect(
+          catalog.installations.expand(
+            (installation) => installation.backendManagedCredentialSlots,
+          ),
+          isEmpty,
+        );
+        expect(
           recordsSchema.artifactUri,
           installations.uri.resolve('openai/records.schema.json'),
         );

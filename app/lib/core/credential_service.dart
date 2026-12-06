@@ -118,21 +118,24 @@ final class CredentialService {
   Future<CredentialSecret?> read(
     CredentialReference reference, {
     void Function(CredentialSecret)? validate,
-    void Function()? beforeRead,
+    void Function()? checkLive,
     Future<void> Function()? checkAssociation,
     bool reconcile = true,
   }) => _admit(() async {
     // The optional association check uses only an already-held Settings gate.
     // Never acquire that gate while holding this queue.
     if (checkAssociation != null) await checkAssociation();
-    beforeRead?.call();
+    checkLive?.call();
     if (!reconcile) _requireVerified(reference);
     final value = await _read(reference);
     if (value != null) validate?.call(value);
     // Association reconciliation must not clear a fence on a stale binding.
     // This guard uses the workflow's already-held Settings admission.
     if (checkAssociation != null) await checkAssociation();
-    if (reconcile) _uncertain.remove(reference);
+    if (reconcile) {
+      checkLive?.call();
+      _uncertain.remove(reference);
+    }
     return value;
   });
 
@@ -143,6 +146,7 @@ final class CredentialService {
     CredentialSecret secret, {
     Future<void> Function()? beforePreflight,
     Future<void> Function()? beforeMutation,
+    void Function()? checkLive,
   }) => _admit(
     () => _write(
       reference,
@@ -150,6 +154,7 @@ final class CredentialService {
       replacing: false,
       beforePreflight: beforePreflight,
       beforeMutation: beforeMutation,
+      checkLive: checkLive,
     ),
   );
 
@@ -180,17 +185,20 @@ final class CredentialService {
     Future<void> Function()? beforePreflight,
     void Function(CredentialSecret)? validateExisting,
     Future<void> Function()? beforeMutation,
+    void Function()? checkLive,
   }) => _admit(() async {
     _requireVerified(reference);
     if (beforePreflight != null) await beforePreflight();
+    checkLive?.call();
     if (!await _storage.contains(reference)) {
       if (requirePresent) {
         throw const CredentialFailure(CredentialFailureKind.missing);
       }
       return;
     }
-    await _validateExisting(reference, validateExisting);
+    await _validateExisting(reference, validateExisting, checkLive);
     await beforeMutation?.call();
+    checkLive?.call();
     await _mutation(reference, () async {
       await _storage.delete(reference);
       if (await _storage.contains(reference)) {
@@ -220,6 +228,7 @@ final class CredentialService {
   }) async {
     _requireVerified(reference);
     if (beforePreflight != null) await beforePreflight();
+    checkLive?.call();
     final present = await _storage.contains(reference);
     if (present != replacing) {
       throw CredentialFailure(
@@ -228,7 +237,7 @@ final class CredentialService {
             : CredentialFailureKind.missing,
       );
     }
-    await _validateExisting(reference, validateExisting);
+    await _validateExisting(reference, validateExisting, checkLive);
     // A cross-service owner can revalidate after queue/preflight waits. A failed
     // guard has not invoked a mutation and must not create an uncertain fence.
     await beforeMutation?.call();
@@ -246,8 +255,10 @@ final class CredentialService {
   Future<void> _validateExisting(
     CredentialReference reference,
     void Function(CredentialSecret)? validate,
+    void Function()? checkLive,
   ) async {
     if (validate == null) return;
+    checkLive?.call();
     final value = await _read(reference);
     if (value == null) {
       throw const CredentialFailure(CredentialFailureKind.missing);

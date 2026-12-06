@@ -77,6 +77,10 @@ const _stockBackendConsumedCredentialSlots = {
   ],
 };
 
+// Managed lifecycle access is independent of manual reads. No stock opt-ins.
+const _stockBackendManagedCredentialSlots =
+    <String, List<Map<String, Object?>>>{};
+
 Future<Map<String, Object>> desktopPreparationToolStats(Directory root) =>
     buildInputStats([
       for (final path in [
@@ -667,6 +671,8 @@ Future<void> publishStockPluginInstallation({
             'appliesRecordTypes': ?_stockBackendRecordApplyHandlers[pluginId],
             'consumesCredentialSlots':
                 ?_stockBackendConsumedCredentialSlots[pluginId],
+            'managesCredentialSlots':
+                ?_stockBackendManagedCredentialSlots[pluginId],
           },
         if (frontend)
           'frontend': <String, Object?>{

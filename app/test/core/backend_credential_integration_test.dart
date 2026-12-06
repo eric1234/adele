@@ -10,17 +10,22 @@ import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/backend_credential_host.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_plugin_backend_support/adele_backend_credentials.dart'
+    show backendCredentialServiceId;
 import 'package:adele_settings/adele_settings.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+
+part 'backend_managed_credential_aot_cases.dart';
 
 const _owner = 'test.credentials';
 const _child = 'test.credentials.child';
@@ -64,7 +69,7 @@ void main() {
   });
   tearDownAll(() => artifacts.delete(recursive: true));
 
-  Future<_Fixture> prepare() async {
+  Future<_Fixture> prepare({bool managedOnly = false}) async {
     final directory = await Directory(
       '${artifacts.path}/case-${sequence++}',
     ).create();
@@ -97,6 +102,8 @@ void main() {
                 'credentialSlots': [
                   for (final slot in ['key', 'secondary'])
                     {'id': slot, 'label': slot, 'kind': 'secret-text'},
+                  if (managedOnly)
+                    {'id': 'session', 'label': 'Session', 'kind': 'managed'},
                 ],
               },
           ],
@@ -129,7 +136,14 @@ void main() {
             'backend': {
               'artifact': 'backend.aot',
               'consumesRecordTypes': ['$id.account'],
-              if (id != _noOptIn)
+              if (managedOnly && id == _owner)
+                'managesCredentialSlots': [
+                  {
+                    'recordType': '$id.account',
+                    'slots': ['session'],
+                  },
+                ]
+              else if (id != _noOptIn)
                 'consumesCredentialSlots': [
                   {
                     'recordType': '$id.account',
@@ -156,6 +170,8 @@ void main() {
     addTearDown(fixture.close);
     return fixture;
   }
+
+  _managedCredentialAotCases(() => prepare(managedOnly: true));
 
   test(
     'real shared host scopes two credentials and denies selectors before storage',
@@ -824,110 +840,162 @@ void main() {
     );
   }
 
-  testWidgets(
-    'accepted application exit fences backend reads and drains admitted storage',
-    (tester) => tester.runAsync(() async {
-      final fixture = await prepare();
-      await fixture.start();
-      await fixture.close();
-      final appRuntime = NativeAdeleRuntime();
-      final appCredentials = CredentialService(fixture.storage);
-      final closeStarted = Completer<void>();
-      late Future<void> starting;
-      _ReadGate? gate;
-      try {
-        await tester.pumpWidget(
-          AdeleApplication(
-            createRuntime: () => appRuntime,
-            createCredentials: () => appCredentials,
-            configurationRoots: fixture.roots,
-            readChatGptConfiguration: () => null,
-            bootstrapPlugins: (plugins) => starting = plugins.start(
-              installationRoot: fixture.installations.path,
-              dartaotruntimeExecutable: fixture.runtime,
-              hostArtifactPath: fixture.host,
+  for (final managed in [false, true]) {
+    testWidgets(
+      managed
+          ? 'managed AOT settlement drains on accepted application exit'
+          : 'accepted application exit fences backend reads and drains admitted storage',
+      (tester) => tester.runAsync(() async {
+        final fixture = await prepare(managedOnly: managed);
+        await fixture.start();
+        await fixture.close();
+        final appRuntime = NativeAdeleRuntime();
+        final appCredentials = CredentialService(fixture.storage);
+        final closeStarted = Completer<void>();
+        late Future<void> starting;
+        _ReadGate? gate;
+        try {
+          await tester.pumpWidget(
+            AdeleApplication(
+              createRuntime: () => appRuntime,
+              createCredentials: () => appCredentials,
+              configurationRoots: fixture.roots,
+              readChatGptConfiguration: () => null,
+              bootstrapPlugins: (plugins) => starting = plugins.start(
+                installationRoot: fixture.installations.path,
+                dartaotruntimeExecutable: fixture.runtime,
+                hostArtifactPath: fixture.host,
+              ),
             ),
-          ),
-        );
-        appRuntime.extensions
-            .discover(commandContributions)
-            .singleWhere(
-              (binding) => binding.value.id == showCommandPaletteCommandId,
-            )
-            .onRetire(closeStarted.complete);
-        await starting;
-        expect(appRuntime.plugins.state, ApplicationPluginState.ready);
-        final backend = appRuntime.plugins.backends.singleWhere(
-          (entry) => entry.installation.metadata.id.value == _owner,
-        );
-        expect(
-          backend.state,
-          InstalledBackendState.active,
-          reason: '${backend.failure}',
-        );
-        final connection = backend.connection!;
-        expect(fixture.storage.calls, isEmpty);
-        expect(
-          IsolateNameServer.lookupPortByName('dev.adele.global-settings-owner'),
-          isNotNull,
-        );
-        final pendingGate = gate = fixture.storage.gate = _ReadGate();
-        final pending = connection
-            .request('read', _selectors('work'))
-            .then<Object?>(
-              (value) => value,
-              onError: (Object error) {
-                _expectRedacted(error, fixture);
-                return {'closed': error is PluginConnectionClosed};
-              },
+          );
+          appRuntime.extensions
+              .discover(commandContributions)
+              .singleWhere(
+                (binding) => binding.value.id == showCommandPaletteCommandId,
+              )
+              .onRetire(closeStarted.complete);
+          await starting;
+          expect(appRuntime.plugins.state, ApplicationPluginState.ready);
+          final backend = appRuntime.plugins.backends.singleWhere(
+            (entry) => entry.installation.metadata.id.value == _owner,
+          );
+          expect(
+            backend.state,
+            InstalledBackendState.active,
+            reason: '${backend.failure}',
+          );
+          final connection = backend.connection!;
+          expect(fixture.storage.calls, isEmpty);
+          expect(
+            IsolateNameServer.lookupPortByName(
+              'dev.adele.global-settings-owner',
+            ),
+            isNotNull,
+          );
+          final pendingGate = gate = _ReadGate();
+          final Map<String, Object?> request;
+          if (managed) {
+            request = await _prepareManagedExit(connection);
+            fixture.storage.calls.clear();
+            fixture.storage.verifyNextWrite = pendingGate;
+          } else {
+            request = _selectors('work');
+            fixture.storage.gate = pendingGate;
+          }
+          final pending = connection
+              .request(managed ? 'managed' : 'read', request)
+              .then<Object?>(
+                (value) => value,
+                onError: (Object error) {
+                  _expectRedacted(error, fixture);
+                  return {'closed': error is PluginConnectionClosed};
+                },
+              );
+          await Future.any([
+            pendingGate.entered.future,
+            pending.then((_) {
+              if (!pendingGate.entered.isCompleted) {
+                fail('Storage gate was not reached.');
+              }
+            }),
+          ]);
+          final calls = List.of(fixture.storage.calls);
+          if (managed) {
+            expect(calls.where((op) => op == 'write'), hasLength(1));
+          } else {
+            expect(calls, ['read']);
+          }
+          var exited = false;
+          final exiting = tester.binding.handleRequestAppExit().then((result) {
+            exited = true;
+            return result;
+          });
+          await closeStarted.future;
+          if (managed) {
+            expect(
+              await connection.request('managed', {
+                ...request,
+                'op': 'read',
+                'index': 1,
+              }),
+              {'failure': 'generationUnavailable'},
             );
-        await pendingGate.entered.future;
-        var exited = false;
-        final exiting = tester.binding.handleRequestAppExit().then((result) {
-          exited = true;
-          return result;
-        });
-        await closeStarted.future;
-        _expectFailure(
-          Map<String, Object?>.from(
-            await connection.request('read', _selectors('personal')) as Map,
-          ),
-          'generationUnavailable',
-          fixture,
-        );
-        expect(fixture.storage.calls, ['read']);
-        expect(exited, isFalse);
-        expect(pendingGate.returned.isCompleted, isFalse);
-        pendingGate.release();
-        final result = await pending;
-        _expectRedacted(result, fixture);
-        expect(
-          result,
-          anyOf(
-            {'closed': true},
-            {
-              'failure': 'generationUnavailable',
-              'display': 'Credential access failed (generationUnavailable).',
-            },
-          ),
-        );
-        expect(await exiting, AppExitResponse.exit);
-        expect(appRuntime.plugins.state, ApplicationPluginState.closed);
-        expect(pendingGate.returned.isCompleted, isTrue);
-        expect(fixture.storage.calls, ['read']);
-        expect(
-          IsolateNameServer.lookupPortByName('dev.adele.global-settings-owner'),
-          isNull,
-        );
-        expect(tester.takeException(), isNull);
-      } finally {
-        gate?.release();
-        await tester.pumpWidget(const SizedBox.shrink());
-        await appRuntime.close();
-        await appCredentials.close();
-      }
-    }),
-  );
+          } else {
+            _expectFailure(
+              Map<String, Object?>.from(
+                await connection.request('read', _selectors('personal')) as Map,
+              ),
+              'generationUnavailable',
+              fixture,
+            );
+          }
+          expect(fixture.storage.calls, calls);
+          expect(exited, isFalse);
+          expect(pendingGate.returned.isCompleted, isFalse);
+          pendingGate.release();
+          final result = await pending;
+          _expectRedacted(result, fixture);
+          expect(
+            result,
+            anyOf([
+              {'closed': true},
+              if (managed)
+                {'failure': 'generationUnavailable'}
+              else
+                {
+                  'failure': 'generationUnavailable',
+                  'display':
+                      'Credential access failed (generationUnavailable).',
+                },
+            ]),
+          );
+          expect(await exiting, AppExitResponse.exit);
+          expect(appRuntime.plugins.state, ApplicationPluginState.closed);
+          expect(pendingGate.returned.isCompleted, isTrue);
+          expect(fixture.storage.calls, calls);
+          if (managed) {
+            final ref = fixture.storage.referenceFor('unconfigured');
+            expect(
+              (jsonDecode(fixture.storage.values[ref]!) as Map)['state'] == 'R',
+              isTrue,
+            );
+          }
+          expect(
+            IsolateNameServer.lookupPortByName(
+              'dev.adele.global-settings-owner',
+            ),
+            isNull,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          gate?.release();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await appRuntime.close();
+          await appCredentials.close();
+        }
+      }),
+    );
+  }
 
   test(
     'pending read rechecks configuration without blocking Settings',
@@ -1054,6 +1122,7 @@ void _expectRedacted(Object? value, _Fixture fixture) {
     _personalSecret,
     _replacementSecret,
     _createdSecret,
+    'synthetic-managed:',
     'cred_',
     fixture.roots.configurationRoot,
     'native diagnostic',
@@ -1230,6 +1299,7 @@ final class _Storage implements CredentialStorageAdapter {
   final values = <CredentialReference, String>{};
   final calls = <String>[];
   _ReadGate? gate;
+  _ReadGate? verifyNextWrite;
   Object? failure;
   Object? writeFailure;
 
@@ -1267,6 +1337,10 @@ final class _Storage implements CredentialStorageAdapter {
   ) async {
     calls.add('write');
     values[reference] = secret.reveal();
+    if (verifyNextWrite case final verify?) {
+      verifyNextWrite = null;
+      gate = verify;
+    }
     if (writeFailure case final error?) throw error;
   }
 

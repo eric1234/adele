@@ -4,6 +4,9 @@ import 'package:adele_contract/adele_contract.dart';
 
 import 'adele_backend_records.dart';
 import 'adele_plugin_backend_support.dart' show AdeleHostRequestMultiplexer;
+import 'src/backend_record_identity.dart';
+
+part 'src/managed_credentials.dart';
 
 /// The explicitly granted, generation-scoped credential infrastructure service.
 const backendCredentialServiceId = 'adele.credentials';
@@ -30,11 +33,11 @@ final class AdeleCredentialFailure implements Exception {
   String toString() => 'Credential access failed (${kind.name}).';
 }
 
-/// Read-only access to declared record slots through one captured host grant.
+/// Access to declared record slots through one generation's host grant.
 ///
 /// Binding does not grant authority. The host checks the exact installation,
 /// record binding and generation; neither a record ID nor this client is a
-/// credential reference. This client exposes no credential enumeration or mutation.
+/// credential reference. Managed access requires an explicit live capture.
 final class AdeleCredentialClient {
   AdeleCredentialClient({
     required AdeleHostRequestMultiplexer hostRequests,
@@ -147,6 +150,35 @@ final class AdeleCredentialCapture {
 
   bool _released = false;
   Future<void>? _releasing;
+  int _managedInFlight = 0;
+
+  /// Selects a managed slot within this capture, without reading or authorizing
+  /// it. The host checks the actual capture and `managesCredentialSlots` grant.
+  AdeleManagedCredential managedCredential({
+    required String collection,
+    required String recordType,
+    required String recordId,
+    required String slot,
+  }) {
+    if (_released) throw _managedStaleCapture;
+    if (!adeleValidManagedCredentialSelector(
+      collection: collection,
+      recordType: recordType,
+      recordId: recordId,
+      slot: slot,
+    )) {
+      throw const AdeleManagedCredentialFailure(
+        AdeleManagedCredentialFailureKind.notAuthorized,
+      );
+    }
+    return AdeleManagedCredential._(
+      this,
+      collection,
+      recordType,
+      recordId,
+      slot,
+    );
+  }
 
   /// Reads one declared slot from this capture, never the startup scope.
   /// No failure retains a response payload or underlying exception.
@@ -177,7 +209,7 @@ final class AdeleCredentialCapture {
     throw _credentialFailure(response);
   }
 
-  /// Synchronously revokes local reads and late publication, then releases host
+  /// Synchronously revokes local access and late publication, then releases host
   /// bookkeeping. Repeated calls return the same future, including on failure.
   /// Already delivered secrets cannot be revoked or erased by this operation.
   Future<void> release() {
@@ -245,8 +277,7 @@ AdeleCredentialFailure _credentialFailure(Object? response) {
   );
 }
 
-bool _validSecret(String value) {
-  const maximumBytes = 2560;
+bool _validSecret(String value, [int maximumBytes = 2560]) {
   if (value.isEmpty || value.length > maximumBytes) return false;
   var bytes = 0;
   for (var i = 0; i < value.length; i++) {

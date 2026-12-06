@@ -374,7 +374,7 @@ OAuth, or Session execution.
 handles. Its `inspect`, `reconcile`, `attach`, `replace`, `establishLocal`, and
 `forget` operations accept owner-bound views and declared slot IDs; writes also
 accept `CredentialSecret`. These operations require a manual slot. Manual input
-and its complete binding envelope are limited to 2,560 UTF-8 bytes; backend
+and its complete binding envelope are limited to 2,560 UTF-8 bytes; manual backend
 credential reads have their own 2,560-byte limit. Results expose only a record
 view and local-storage status, not references or protected payloads. Failures have
 fixed categories and, when available, the latest acknowledged record handle. The existing Settings worker
@@ -386,7 +386,8 @@ which also admits one-use reservations after confirmed pending publication.
 Only per-association exclusion spans the caller's external work. Ready observations
 and interrupted recovery observations are distinct; neither can settle a live
 reservation. Same-reference transitions neither republish a record view nor
-request provider apply. None of these operations are plugin-facing.
+request provider apply. Only the [backend credential host](#backend-credentials)
+bridges explicitly declared managed slots into this coordinator.
 `AdeleApplication` supplies a callback for this retained coordinator through
 `GlobalSettingsDialog` to `RecordCollectionPanel`; presentation creates neither a
 second coordinator nor a credential storage adapter.
@@ -614,18 +615,19 @@ capture below; dynamic provider application is not supplied by either operation.
 `AdeleApplication` also binds `configureCredentialAssociations` to its retained
 `RecordCredentialService`. Bootstrap appends
 [`BackendCredentialHost`](lib/core/backend_credential_host.dart) only when the exact
-installation requests nonempty `backendConsumedCredentialSlots`; a standalone
-bootstrap must explicitly supply the matching coordinator. The app-private
-`StartupCredentialReader` seam keeps the Flutter worker out of `AdeleRuntime`'s
-pure-Dart graph. Registration performs no vault access.
+installation requests manual read or managed lifecycle access to at least one slot.
+A standalone bootstrap must explicitly supply the matching coordinator. The
+app-private `StartupCredentialReader` and `CapturedManagedCredentialReader` seams
+keep the Flutter worker out of `AdeleRuntime`'s pure-Dart graph. Registration
+performs no vault access.
 
 The Settings worker retains a separate authority batch alongside its record
 projection, never replacing editable record handles. The coordinator accepts only
 genuine captures owned by that worker. The dispatcher binds startup authority and
 independently releasable live captures to the actual connection, permitting only
 captured records and declared slots through the existing reverse infrastructure
-transport. `RecordCredentialService.captureCurrentConfiguration` reuses
-`GlobalSettingsService.loadStartupRecords` for a fresh batch without vault access;
+transport. `RecordCredentialService.captureCurrentConfiguration` reuses the
+startup projection's Settings worker for a fresh batch without vault access;
 it never upgrades `loadCurrentRecords` observations. The backend chooses four read
 selectors, never a credential reference or native key; live handles remain private
 to the public capture facade.
@@ -633,11 +635,25 @@ to the public capture facade.
 `readStartupCredential` reuses protected-envelope decoding and P1 nonreconciling
 reads, with worker checks before/after storage and generation checks after waits.
 Separate drain tracking allows ordinary Settings operations while a backend read
-waits for OS unlock. Same-reference replacement and ordinary configuration changes
+waits for OS unlock. Same-reference manual replacement and ordinary configuration changes
 invalidate old authority instead of rebinding it. Explicit release revokes only its
 live scope; close revokes all scopes and pending publication synchronously, then
 drains captures and batch cleanup without pretending to cancel native operations.
 The application drains admitted operations before owner disposal.
+
+Managed reads and mutation admission require a genuine **live** capture. The
+host retains bounded mappings to trusted observations and one-use reservations;
+neither a revision nor a caller's copy of a record is an access grant. Capture
+release or disconnect retires these mappings without closing the shared owners.
+An invoked local write may still settle. Recovery retains association exclusion
+while an authorized backend uses the interrupted payload; abandoning it leaves
+the earlier external outcome unresolved.
+
+Only the explicit capture requests managed authority from the worker. A reference
+write uses the worker's original conditional baseline and checks the live scope
+before invocation. A successful Attach may finish its initial protected write
+using a private receipt for that write, discarded when the local workflow ends.
+The original capture never follows a changed reference.
 
 The [canonical credential model](../docs/architecture/profiles-and-configuration.md#backend-credential-delivery)
 owns capture, staleness, external-writer limits and the inability to revoke a secret
