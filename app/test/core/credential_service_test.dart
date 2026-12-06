@@ -8,8 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _firstValue = 'test-only-first-credential-value';
 const _secondValue = 'test-only-second-credential-value';
-final _a = CredentialReference.parse('cred1_0123456789abcdef0123456789abcdef');
-final _b = CredentialReference.parse('cred1_fedcba9876543210fedcba9876543210');
+final _a = CredentialReference.parse('cred_0123456789abcdef0123456789abcdef');
+final _b = CredentialReference.parse('cred_fedcba9876543210fedcba9876543210');
 
 void main() {
   late _Storage storage;
@@ -29,7 +29,7 @@ void main() {
       );
       expect(references.toSet().length, references.length);
       for (final reference in references) {
-        expect(reference.value, matches(r'^cred1_[0-9a-f]{32}$'));
+        expect(reference.value, matches(r'^cred_[0-9a-f]{32}$'));
         final serialized = jsonEncode({'credential': reference.value});
         final decoded = jsonDecode(serialized) as Map<String, dynamic>;
         final restored = CredentialReference.parse(
@@ -45,6 +45,7 @@ void main() {
       expect(storage.calls, isEmpty);
     });
 
+    final short = _a.value.substring(0, _a.value.length - 1);
     final invalid = <String, String>{
       'empty': '',
       'display name': 'Work account',
@@ -58,19 +59,19 @@ void main() {
       'path prefix': '../${_a.value}',
       'encoded separator': '${_a.value}%2fchild',
       'backslash': '${_a.value}\\child',
-      'short': _a.value.substring(0, 37),
+      'short': short,
       'long': '${_a.value}0',
-      'wrong version': _a.value.replaceFirst('cred1_', 'cred2_'),
-      'uppercase prefix': _a.value.replaceFirst('cred1_', 'CRED1_'),
-      'uppercase hex': _a.value.toUpperCase().replaceFirst('CRED1_', 'cred1_'),
-      'nonhex': '${_a.value.substring(0, 37)}g',
+      'wrong prefix': _a.value.replaceFirst('cred_', 'item_'),
+      'uppercase prefix': _a.value.replaceFirst('cred_', 'CRED_'),
+      'uppercase hex': _a.value.toUpperCase().replaceFirst('CRED_', 'cred_'),
+      'nonhex': '${short}g',
       'wrong separator': _a.value.replaceFirst('_', '-'),
       'leading whitespace': ' ${_a.value}',
       'trailing whitespace': '${_a.value} ',
       'trailing newline': '${_a.value}\n',
-      'embedded newline': '${_a.value.substring(0, 37)}\n',
-      'NUL': '${_a.value.substring(0, 37)}\x00',
-      'non-ASCII digit': '${_a.value.substring(0, 37)}\u0661',
+      'embedded newline': '$short\n',
+      'NUL': '$short\x00',
+      'non-ASCII digit': '$short\u0661',
     };
     for (final entry in invalid.entries) {
       test('rejects ${entry.key} without storage access', () async {

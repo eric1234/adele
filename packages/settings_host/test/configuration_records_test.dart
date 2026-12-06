@@ -823,8 +823,8 @@ future = ["untouched"]
   }, skip: !Platform.isLinux);
 
   group('credential associations', () {
-    final reference = CredentialReference.parse('cred1_${'0' * 32}');
-    final replacement = CredentialReference.parse('cred1_${'1' * 32}');
+    final reference = CredentialReference.parse('cred_${'0' * 32}');
+    final replacement = CredentialReference.parse('cred_${'1' * 32}');
 
     test(
       'absent and empty credentials tables are valid without materialization',
@@ -1099,10 +1099,10 @@ future = ["untouched"]
     for (final malformed in [
       'api-key = "secret-canary"',
       'api-key = ""',
-      'api-key = "CRED1_${'0' * 32}"',
-      'api-key = "cred1_${'0' * 31}"',
+      'api-key = "CRED_${'0' * 32}"',
+      'api-key = "cred_${'0' * 31}"',
       'api-key = "${reference.value}\\n"',
-      'api-key = "cred1_${'0' * 31}\\u0000"',
+      'api-key = "cred_${'0' * 31}\\u0000"',
       'api-key = false',
       'api-key = 42',
       'api-key = 1.5',

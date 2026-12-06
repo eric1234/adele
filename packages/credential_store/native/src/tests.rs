@@ -1,18 +1,19 @@
 use super::*;
 use std::ptr::{null, null_mut};
 
-const KEY: &[u8] = b"cred1_0123456789abcdef0123456789abcdef";
+const KEY: &[u8] = b"cred_0123456789abcdef0123456789abcdef";
 
 #[test]
 fn reference_validation_is_canonical() {
     assert!(reference(KEY).is_ok());
     for bytes in [
         &b""[..],
-        &KEY[..37],
-        b"cred1_0123456789abcdef0123456789abcdeF",
-        b"cred2_0123456789abcdef0123456789abcdef",
-        b"cred1_0123456789abcdef0123456789abcdeg",
-        b"cred1_0123456789abcdef0123456789abcde\0",
+        &KEY[..KEY.len() - 1],
+        b"cred_0123456789abcdef0123456789abcdef0",
+        b"cred_0123456789abcdef0123456789abcdeF",
+        b"Cred_0123456789abcdef0123456789abcdef",
+        b"cred_0123456789abcdef0123456789abcdeg",
+        b"cred_0123456789abcdef0123456789abcde\0",
     ] {
         assert_eq!(reference(bytes).err(), Some(INVALID_REFERENCE));
     }
@@ -86,7 +87,7 @@ fn invalid_abi_inputs_never_call_a_backend() {
         (
             1,
             null(),
-            38,
+            KEY.len(),
             null(),
             0,
             output.as_mut_ptr(),
@@ -96,19 +97,19 @@ fn invalid_abi_inputs_never_call_a_backend() {
         (
             1,
             KEY.as_ptr(),
-            37,
+            KEY.len() - 1,
             null(),
             0,
             output.as_mut_ptr(),
             MAXIMUM_BYTES,
             INVALID_REFERENCE,
         ),
-        (0, KEY.as_ptr(), 38, null(), 0, null_mut(), 0, FAILED),
-        (5, KEY.as_ptr(), 38, null(), 0, null_mut(), 0, FAILED),
+        (0, KEY.as_ptr(), KEY.len(), null(), 0, null_mut(), 0, FAILED),
+        (5, KEY.as_ptr(), KEY.len(), null(), 0, null_mut(), 0, FAILED),
         (
             1,
             KEY.as_ptr(),
-            38,
+            KEY.len(),
             null(),
             0,
             null_mut(),
@@ -118,28 +119,17 @@ fn invalid_abi_inputs_never_call_a_backend() {
         (
             1,
             KEY.as_ptr(),
-            38,
+            KEY.len(),
             null(),
             0,
             output.as_mut_ptr(),
             MAXIMUM_BYTES - 1,
             FAILED,
         ),
-        // ABI v1's read buffer cannot be passed to the v2 entrypoint.
         (
             1,
             KEY.as_ptr(),
-            38,
-            null(),
-            0,
-            output.as_mut_ptr(),
-            2560,
-            FAILED,
-        ),
-        (
-            1,
-            KEY.as_ptr(),
-            38,
+            KEY.len(),
             null(),
             0,
             output.as_mut_ptr(),
@@ -149,19 +139,28 @@ fn invalid_abi_inputs_never_call_a_backend() {
         (
             4,
             KEY.as_ptr(),
-            38,
+            KEY.len(),
             null(),
             0,
             output.as_mut_ptr(),
             0,
             FAILED,
         ),
-        (4, KEY.as_ptr(), 38, null(), 0, null_mut(), 1, FAILED),
-        (3, KEY.as_ptr(), 38, KEY.as_ptr(), 1, null_mut(), 0, FAILED),
+        (4, KEY.as_ptr(), KEY.len(), null(), 0, null_mut(), 1, FAILED),
+        (
+            3,
+            KEY.as_ptr(),
+            KEY.len(),
+            KEY.as_ptr(),
+            1,
+            null_mut(),
+            0,
+            FAILED,
+        ),
         (
             2,
             KEY.as_ptr(),
-            38,
+            KEY.len(),
             null(),
             0,
             null_mut(),
@@ -171,7 +170,7 @@ fn invalid_abi_inputs_never_call_a_backend() {
         (
             2,
             KEY.as_ptr(),
-            38,
+            KEY.len(),
             null(),
             1,
             null_mut(),
@@ -181,7 +180,7 @@ fn invalid_abi_inputs_never_call_a_backend() {
         (
             2,
             KEY.as_ptr(),
-            38,
+            KEY.len(),
             oversized.as_ptr(),
             oversized.len(),
             null_mut(),
@@ -214,7 +213,7 @@ fn invalid_abi_inputs_never_call_a_backend() {
         assert!(output.iter().all(|byte| *byte == 0xa5));
     }
     assert_eq!(
-        unsafe { adele_credentials_request_v2(1, null(), 0, null(), 0, null_mut(), 0, null_mut()) },
+        unsafe { adele_credentials_request(1, null(), 0, null(), 0, null_mut(), 0, null_mut()) },
         FAILED
     );
 }
@@ -224,7 +223,7 @@ fn exported_abi_rejects_malformed_bytes_before_keyring_access() {
     for value in [&b"\0"[..], &b"\xff"[..], &b"\xc0\x80"[..]] {
         let mut length = 42;
         let code = unsafe {
-            adele_credentials_request_v2(
+            adele_credentials_request(
                 2,
                 KEY.as_ptr(),
                 KEY.len(),
@@ -238,7 +237,6 @@ fn exported_abi_rejects_malformed_bytes_before_keyring_access() {
         assert_eq!(code, INVALID_SECRET);
         assert_eq!(length, 0);
     }
-    assert_eq!(adele_credentials_abi_version(), 2);
 }
 
 #[test]

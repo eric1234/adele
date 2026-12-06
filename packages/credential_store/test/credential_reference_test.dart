@@ -2,7 +2,7 @@ import 'package:adele_credential_store/credential_reference.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const value = 'cred1_0123456789abcdef0123456789abcdef';
+  const value = 'cred_0123456789abcdef0123456789abcdef';
 
   test('pure identity roundtrips with value equality and hashing', () {
     final reference = CredentialReference.parse(value);
@@ -12,7 +12,7 @@ void main() {
     expect(reference, same);
     expect(reference.hashCode, same.hashCode);
     expect({reference, same}, hasLength(1));
-    expect(reference, isNot(CredentialReference.parse('cred1_${'0' * 32}')));
+    expect(reference, isNot(CredentialReference.parse('cred_${'0' * 32}')));
     expect(reference, isNot(value));
   });
 
@@ -22,8 +22,8 @@ void main() {
     };
     expect(references, hasLength(100));
     for (final reference in references) {
-      expect(reference.value, matches(r'^cred1_[0-9a-f]{32}$'));
-      expect(reference.value.length, 38);
+      expect(reference.value, matches(r'^cred_[0-9a-f]{32}$'));
+      expect(reference.value.length, 37);
       expect(CredentialReference.parse(reference.value), reference);
     }
   });
@@ -38,11 +38,12 @@ void main() {
       '${value}a',
       value.substring(1),
       value.toUpperCase(),
-      'cred2_${'0' * 32}',
-      'cred1_${'0' * 31}g',
-      'cred1_${'0' * 31}\x00',
-      'cred1_${'0' * 31}\u00e9',
-      'cred1_${'0' * 31}\n',
+      'Cred_${'0' * 32}',
+      'cred_${'0' * 31}',
+      'cred_${'0' * 31}g',
+      'cred_${'0' * 31}\x00',
+      'cred_${'0' * 31}\u00e9',
+      'cred_${'0' * 31}\n',
       String.fromCharCode(0xd800),
     ]) {
       expect(

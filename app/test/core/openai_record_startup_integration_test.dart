@@ -338,7 +338,7 @@ void main() {
       final serialized = jsonEncode(projected.records);
       for (final forbidden in [
         'credentials',
-        'cred1_',
+        'cred_',
         'test-only-',
         roots.configurationRoot,
         'revision',
@@ -617,7 +617,7 @@ void main() {
 
 void _expectCredentialRedacted(Object? result) {
   final text = '$result';
-  for (final forbidden in ['test-only-', 'cred1_', '"secret"', '"reference"']) {
+  for (final forbidden in ['test-only-', 'cred_', '"secret"', '"reference"']) {
     expect(
       text.contains(forbidden),
       isFalse,

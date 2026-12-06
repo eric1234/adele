@@ -4,8 +4,15 @@ part of 'global_settings_service.dart';
 final class ManagedCredentialRevision {
   const ManagedCredentialRevision._(this._value);
 
+  factory ManagedCredentialRevision._parse(String value) {
+    if (_format.matchAsPrefix(value)?.end != value.length) {
+      throw const FormatException();
+    }
+    return ManagedCredentialRevision._(value);
+  }
+
   static final _random = Random.secure();
-  static final _format = RegExp(r'^rev1_[0-9a-f]{32}$');
+  static final _format = RegExp(r'rev_[0-9a-f]{32}');
   final String _value;
 
   static ManagedCredentialRevision _fresh(ManagedCredentialRevision? previous) {
@@ -15,7 +22,7 @@ final class ManagedCredentialRevision {
         16,
         (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
       ).join();
-      next = ManagedCredentialRevision._('rev1_$hex');
+      next = ManagedCredentialRevision._('rev_$hex');
     } while (next == previous);
     return next;
   }
@@ -74,51 +81,15 @@ final class _ManagedContents {
   final CredentialSecret secret;
   final ManagedCredentialRevision revision;
 
-  CredentialSecret encode(Map<String, Object> binding) => CredentialSecret(
-    jsonEncode({
-      ...binding,
-      'revision': revision._value,
-      'secret': secret.reveal(),
-    }),
-  );
+  CredentialSecret encode(_CredentialBinding binding) =>
+      binding.encode(secret, revision: revision);
 
   static _ManagedContents decode(
     CredentialSecret protected,
-    Map<String, Object> binding,
+    _CredentialBinding binding,
   ) {
-    try {
-      // CredentialService checked the actual stored text (not a compact
-      // re-encoding). The v2 object is flat; reject ambiguous duplicate keys.
-      final seen = <String>{};
-      final value = jsonDecode(
-        protected.reveal(),
-        reviver: (key, value) {
-          if (key != null && (key is! String || !seen.add(key))) {
-            throw const FormatException();
-          }
-          return value;
-        },
-      );
-      if (value is! Map<String, dynamic> ||
-          value.length != binding.length + 2 ||
-          value['version'] is! int ||
-          binding.entries.any((entry) => value[entry.key] != entry.value)) {
-        throw const FormatException();
-      }
-      final revision = value['revision'];
-      if (revision is! String ||
-          revision.length != 37 ||
-          !ManagedCredentialRevision._format.hasMatch(revision)) {
-        throw const FormatException();
-      }
-      return _ManagedContents(
-        CredentialSecret(value['secret'] as String),
-        ManagedCredentialRevision._(revision),
-      );
-    } on Object {
-      // Parser/type errors can include the input. Do not retain them.
-      throw const CredentialFailure(CredentialFailureKind.corruptData);
-    }
+    final contents = binding.decode(protected);
+    return _ManagedContents(contents.secret, contents.revision!);
   }
 
   void requireMatch(_ManagedContents actual) {

@@ -262,19 +262,17 @@ final class RecordCredentialService implements StartupCredentialReader {
             AdeleCredentialFailureKind.missingLocally,
           );
         }
-        final secret = _verifyEnvelope(
-          protected,
-          _credentialBinding(
-            owner: bound.owner,
-            type: recordType,
-            collection: collection,
-            record: recordId,
-            slot: slot,
-            reference: reference,
-          ),
-        );
+        final contents = _CredentialBinding(
+          owner: bound.owner,
+          type: recordType,
+          collection: collection,
+          record: recordId,
+          slot: slot,
+          reference: reference,
+          kind: RecordCredentialKind.secretText,
+        ).decode(protected);
         validate();
-        return secret.reveal();
+        return contents.secret.reveal();
       } on AdeleCredentialFailure {
         rethrow;
       } on CredentialFailure catch (failure) {
@@ -489,7 +487,7 @@ final class RecordCredentialService implements StartupCredentialReader {
     _RecordCredentialWorkflow workflow,
     CredentialSecret protected,
   ) {
-    _verifyEnvelope(protected, workflow.binding(workflow.requireReference()));
+    workflow.binding(workflow.requireReference()).decode(protected);
   }
 
   Future<T> _admit<T>(
@@ -714,8 +712,8 @@ final class _RecordCredentialWorkflow {
         RecordCredentialFailureKind.noReference,
       ));
 
-  Map<String, Object> binding(CredentialReference reference) =>
-      _credentialBinding(
+  _CredentialBinding binding(CredentialReference reference) =>
+      _CredentialBinding(
         owner: owner,
         type: record.type.value,
         collection: record.collection.value,
@@ -728,57 +726,90 @@ final class _RecordCredentialWorkflow {
   CredentialSecret payload(
     CredentialReference reference,
     CredentialSecret secret,
-  ) {
-    final input = CredentialSecret.manualRecord(secret.reveal());
-    return CredentialSecret.manualRecord(
-      jsonEncode({...binding(reference), 'secret': input.reveal()}),
-    );
-  }
+  ) => binding(reference).encode(secret);
 }
 
-Map<String, Object> _credentialBinding({
-  required String owner,
-  required String type,
-  required String collection,
-  required String record,
-  required String slot,
-  required CredentialReference reference,
-  RecordCredentialKind kind = RecordCredentialKind.secretText,
-}) => {
-  'version': kind == RecordCredentialKind.managed ? 2 : 1,
-  if (kind == RecordCredentialKind.managed) 'kind': 'managed',
-  'owner': owner,
-  'type': type,
-  'collection': collection,
-  'record': record,
-  'slot': slot,
-  'reference': reference.value,
-};
+/// The validated association, never a kind or selector taken from vault data.
+final class _CredentialBinding {
+  _CredentialBinding({
+    required String owner,
+    required String type,
+    required String collection,
+    required String record,
+    required String slot,
+    required CredentialReference reference,
+    required this.kind,
+  }) : _fields = {
+         'kind': switch (kind) {
+           RecordCredentialKind.secretText => 'secret-text',
+           RecordCredentialKind.managed => 'managed',
+         },
+         'owner': owner,
+         'type': type,
+         'collection': collection,
+         'record': record,
+         'slot': slot,
+         'reference': reference.value,
+       };
 
-CredentialSecret _verifyEnvelope(
-  CredentialSecret protected,
-  Map<String, Object> binding,
-) {
-  try {
-    // Check the actual stored bytes, not a compact re-encoding of parsed JSON.
-    final envelope = CredentialSecret.manualRecord(protected.reveal()).reveal();
-    // v1's UTF-8 decoder accepted one leading BOM on stored JSON. Keep that
-    // read compatibility, but only after counting its three bytes above.
-    final value = jsonDecode(
-      envelope.startsWith('\ufeff') ? envelope.substring(1) : envelope,
-    );
-    if (value is! Map<String, dynamic> || value.length != binding.length + 1) {
-      throw const FormatException();
+  final RecordCredentialKind kind;
+  final Map<String, String> _fields;
+
+  CredentialSecret _bounded(String text) => switch (kind) {
+    RecordCredentialKind.secretText => CredentialSecret.manualRecord(text),
+    RecordCredentialKind.managed => CredentialSecret(text),
+  };
+
+  CredentialSecret encode(
+    CredentialSecret secret, {
+    ManagedCredentialRevision? revision,
+  }) {
+    if ((kind == RecordCredentialKind.managed) != (revision != null)) {
+      throw StateError('Revision does not match the credential kind.');
     }
-    for (final entry in binding.entries) {
-      if (value[entry.key] != entry.value ||
-          (entry.key == 'version' && value[entry.key] is! int)) {
+    return _bounded(
+      jsonEncode({
+        ..._fields,
+        if (revision != null) 'revision': revision._value,
+        'secret': _bounded(secret.reveal()).reveal(),
+      }),
+    );
+  }
+
+  ({CredentialSecret secret, ManagedCredentialRevision? revision}) decode(
+    CredentialSecret protected,
+  ) {
+    try {
+      // Check the actual stored text, not a compact re-encoding of parsed JSON.
+      final text = _bounded(protected.reveal()).reveal();
+      final seen = <String>{};
+      final value = jsonDecode(
+        text,
+        reviver: (key, value) {
+          // The envelope is flat. Check every property before repeated names
+          // collapse in the map, including names spelled with JSON escapes.
+          if (key != null &&
+              (key is! String || value is! String || !seen.add(key))) {
+            throw const FormatException();
+          }
+          return value;
+        },
+      );
+      final managed = kind == RecordCredentialKind.managed;
+      if (value is! Map<String, dynamic> ||
+          value.length != _fields.length + (managed ? 2 : 1) ||
+          _fields.entries.any((entry) => value[entry.key] != entry.value)) {
         throw const FormatException();
       }
+      return (
+        secret: _bounded(value['secret'] as String),
+        revision: managed
+            ? ManagedCredentialRevision._parse(value['revision'] as String)
+            : null,
+      );
+    } on Object {
+      // Never retain decoder errors: FormatException may contain the input.
+      throw const CredentialFailure(CredentialFailureKind.corruptData);
     }
-    return CredentialSecret.manualRecord(value['secret'] as String);
-  } on Object {
-    // Never retain decoder errors: FormatException may contain the input.
-    throw const CredentialFailure(CredentialFailureKind.corruptData);
   }
 }

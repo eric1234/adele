@@ -26,10 +26,11 @@ dispatch and must drain admitted work before shutdown. Native calls can block on
 Secret Service, including unlock prompts; there is no cancellation or deadline
 guarantee here.
 
-References are exactly `cred1_` followed by 32 lowercase hexadecimal characters.
+References are exactly `cred_` followed by 32 lowercase hexadecimal characters.
 One logical protected value is nonempty, NUL-free, strict UTF-8 of at most
 65,536 encoded bytes (64 KiB). This is an ADELE bound, not a maximum OAuth token
-size or a promise about other platforms' keyrings.
+size or a promise about other platforms' keyrings. Reads preserve the exact
+stored bytes, including a leading UTF-8 BOM when it is part of the opaque text.
 Dart rejects unpaired UTF-16 surrogates instead of silently encoding replacements.
 Both Dart and the native ABI validate inputs and returned values.
 
@@ -57,7 +58,7 @@ limit. Native storage treats its protected text as opaque.
 ## Backend and build
 
 Linux x64 is the only supported credential backend. The fixed namespace is
-`dev.adele.credentials.v1`; callers cannot select a namespace, collection, backend,
+`dev.adele.credentials`; callers cannot select a namespace, collection, backend,
 or fallback. `isSupported` checks the platform only and does not probe keyring
 health. macOS, Windows, and non-x64 Linux are explicitly unavailable. The hook
 uses the same host-native target mappings as `adele_toml_document`, building an
@@ -90,19 +91,13 @@ unavailable, never fall back to unprotected storage.
 ## ABI and memory
 
 `lib/src/native.dart` uses `@Native` code assets, not library-path discovery.
-`adele_credentials_abi_version` returns 2 without touching a keyring.
-`adele_credentials_request_v2` takes explicit lengths and distinct caller-owned
-buffers. Operations are read=1, write=2, delete=3, contains=4. Statuses are
+Its sole entrypoint, `adele_credentials_request`, takes explicit lengths and
+distinct caller-owned buffers. Operations are read=1, write=2, delete=3,
+contains=4. Statuses are
 ok=0, missing=1, unavailable=2, failed=3, invalidReference=4, invalidSecret=5,
 corruptData=6. Unknown operations fail closed. Only successful reads publish
 bytes; the read buffer is exactly 65,536 bytes and the output length resets to zero
 on entry. See the Rust function's safety contract before any non-Dart call.
-
-The exact read capacity changed, so callers and code assets must agree on ABI
-v2 before dispatch. This is not a storage format change. Existing small values
-remain readable under the same namespace and reference, with no migration or
-automatic rewrite. An old build with its matching v1 asset will reject reads
-of new values larger than its bound as corrupt rather than truncate them.
 
 Dart allocates buffers with `calloc`, clears them in `finally`, and frees them
 with the same allocator. Native code retains no pointers and does not allocate
@@ -121,7 +116,7 @@ general claim that Rust hooks are per-library.
 
 The hook forces `prefer-dynamic=no` and `panic=unwind`. Before bundling, it checks
 the actual ELF for local `std::panicking::HOOK` and exception-runtime symbols,
-absence of imported/exported Rust symbols, exactly the two C ABI exports, and
+absence of imported/exported Rust symbols, a single export (the request), and
 only allowlisted system shared-library dependencies. Missing inspection tools or
 unproven isolation fail the build. Static linking, sanitizers, shared libstd,
 `rlib`/`staticlib` reuse, another toolchain, or another supported platform would

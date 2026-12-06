@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_configuration_store/adele_configuration_store.dart';
@@ -65,8 +66,9 @@ void main() {
       );
       final collection = RecordCollectionId('providers');
       final slot = RecordCredentialSlotId('api-key');
-      final file = File(
-        '${roots.configurationRoot}/providers/disposable-linux-association.toml',
+      final manualFile = ConfigurationStore(roots).recordFile(
+        collectionId: collection.value,
+        fileName: 'disposable-linux-association.toml',
       );
       const value = 'disposable-association-fixture-not-an-api-key';
       final managedId = ConfigurationRecordId('managed-smoke');
@@ -74,7 +76,54 @@ void main() {
         collectionId: managedType.collection.value,
         fileName: '${managedId.value}.toml',
       );
-      final path = ['credentials', managedSlot.value];
+      CredentialReference reference(
+        ConfigurationSnapshot snapshot,
+        RecordCredentialSlotId slot,
+      ) => CredentialReference.parse(
+        snapshot.document.readScalar(['credentials', slot.value]) as String,
+      );
+
+      void expectReferenceOnly(
+        ConfigurationSnapshot before,
+        ConfigurationStore file,
+        RecordCredentialSlotId slot,
+      ) {
+        final saved = file.load();
+        final ref = reference(saved, slot);
+        final expected = before.document.ensureTable(['credentials']).setScalar(
+          ['credentials', slot.value],
+          ref.value,
+        );
+        expect(saved.document.source == expected.source, isTrue);
+      }
+
+      Future<void> expectProtected(
+        CredentialReference ref,
+        String kind,
+        String secret,
+      ) async {
+        final protected = await credentials.read(ref, reconcile: false);
+        final Object? body;
+        try {
+          body = jsonDecode(protected!.reveal());
+        } on FormatException {
+          fail('Invalid protected credential JSON.');
+        }
+        if (body is! Map<String, dynamic>) fail('Expected a protected object.');
+        expect(body['kind'] == kind && body['reference'] == ref.value, isTrue);
+        expect(body['secret'] == secret, isTrue);
+        if (kind == 'managed') {
+          final revision = body['revision'];
+          expect(
+            revision is String &&
+                RegExp(r'^rev_[0-9a-f]{32}$').hasMatch(revision),
+            isTrue,
+          );
+        } else {
+          expect(body.containsKey('revision'), isFalse);
+        }
+      }
+
       // Deterministic synthetic text across both processes, never sent via argv,
       // output, or a plaintext handoff file. Both values exceed the manual limit.
       final bundle = 'fixture-bundle-"\\' * 256;
@@ -96,6 +145,7 @@ void main() {
             ConfigurationRecordId('smoke'),
             {'display-name': 'Disposable Linux association'},
           );
+          final beforeManual = manualFile.load();
           final result = await associations.attach(
             record,
             slot,
@@ -106,14 +156,14 @@ void main() {
             (await associations.inspect(result.record, slot)).status,
             RecordCredentialStatus.stored,
           );
-          expect(file.readAsStringSync().contains(value), isFalse);
+          expectReferenceOnly(beforeManual, manualFile, slot);
 
           final account = await settings.createRecord(
             managedType.id,
             managedId,
             {},
           );
-          final before = managedFile.load().document;
+          final before = managedFile.load();
           final attached = await associations.attachManaged(
             account,
             managedSlot,
@@ -127,14 +177,7 @@ void main() {
           );
           expectStored(checked, bundle);
           expect(checked.revision, attached.revision);
-          final saved = managedFile.load().document;
-          final ref = CredentialReference.parse(
-            saved.readScalar(path) as String,
-          );
-          final referenceOnly = before
-              .ensureTable(['credentials'])
-              .setScalar(path, ref.value);
-          expect(saved.source == referenceOnly.source, isTrue);
+          expectReferenceOnly(before, managedFile, managedSlot);
         } else {
           final record = (await settings.loadRecords(
             collection,
@@ -144,27 +187,33 @@ void main() {
             (await associations.inspect(record, slot)).status,
             RecordCredentialStatus.stored,
           );
-          final original = file.readAsStringSync();
+          final original = manualFile.load();
+          final manualRef = reference(original, slot);
+          await expectProtected(manualRef, 'secret-text', value);
           final replaced = await associations.replace(
             record,
             slot,
             CredentialSecret('$value-replaced'),
           );
           expect(replaced.status, RecordCredentialStatus.stored);
-          expect(file.readAsStringSync(), original);
+          expect(
+            manualFile.load().document.source == original.document.source,
+            isTrue,
+          );
+          await expectProtected(manualRef, 'secret-text', '$value-replaced');
           final forgotten = await associations.forget(replaced.record, slot);
           expect(forgotten.status, RecordCredentialStatus.noReference);
+          expect(await credentials.contains(manualRef), isFalse);
           await settings.deleteRecord(forgotten.record);
-          expect(file.existsSync(), isFalse);
+          expect(File(manualFile.filePath).existsSync(), isFalse);
 
           final account = (await settings.loadRecords(
             managedType.collection,
           )).records.single;
           expect(account.id, managedId);
-          final before = managedFile.load().document;
-          final ref = CredentialReference.parse(
-            before.readScalar(path) as String,
-          );
+          final before = managedFile.load();
+          final ref = reference(before, managedSlot);
+          await expectProtected(ref, 'managed', bundle);
           final old = await associations.readManaged(account, managedSlot);
           expectStored(old, bundle);
           final current = await associations.replaceManaged(
@@ -203,7 +252,10 @@ void main() {
           );
           expectStored(after, rotated);
           expect(after.revision, current.revision);
-          expect(managedFile.load().document.source == before.source, isTrue);
+          expect(
+            managedFile.load().document.source == before.document.source,
+            isTrue,
+          );
           final detached = await associations.forgetManaged(
             after.record,
             managedSlot,

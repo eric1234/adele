@@ -292,7 +292,7 @@ void main() {
       final view = await capture();
       expect(storage.calls, before);
       expect(jsonEncode(view.records), isNot(contains(_secret)));
-      expect(jsonEncode(view.records), isNot(contains('cred1_')));
+      expect(jsonEncode(view.records), isNot(contains('cred_')));
       expect(await read(view), _secret);
       expect(await read(view, id: 'second'), _secret);
       for (final request in [
@@ -656,7 +656,7 @@ void main() {
         'record',
         'slot',
         'reference',
-        'version',
+        'kind',
         'secret',
       ]) {
         storage.values[reference] = jsonEncode({
@@ -671,10 +671,11 @@ void main() {
       for (final invalid in [
         'not-json-$_secret',
         jsonEncode({...binding, 'extra': true}),
-        jsonEncode({...binding, 'version': 1.0}),
+        jsonEncode({...binding, 'revision': 'rev_${'0' * 32}'}),
+        '{"kind":"managed",${original.substring(1)}',
+        '\ufeff$original',
         // Good bindings under the host capacity but above manual record policy.
         original.padRight(2561),
-        '\ufeff${original.padRight(2558)}',
         jsonEncode({...binding, 'secret': '"' * 1300}),
       ]) {
         storage.values[reference] = invalid;
@@ -686,10 +687,12 @@ void main() {
       }
       expect(storage.writes, 1);
       expect(storage.deletes, 0);
-      storage.values[reference] = '\ufeff${original.padRight(2557)}';
+      storage.values[reference] = original.padRight(2560);
       expect(await read(view), _secret);
-      storage.values[reference] = original;
-      expect(await read(view), _secret);
+      // JSON-looking text and a payload BOM are data, not envelope syntax.
+      const opaque = '\ufeff{"secret":null,"secret":1} $_secret';
+      storage.values[reference] = jsonEncode({...binding, 'secret': opaque});
+      expect(await read(view) == opaque, isTrue);
     },
     skip: !Platform.isLinux,
   );

@@ -1054,7 +1054,7 @@ void _expectRedacted(Object? value, _Fixture fixture) {
     _personalSecret,
     _replacementSecret,
     _createdSecret,
-    'cred1_',
+    'cred_',
     fixture.roots.configurationRoot,
     'native diagnostic',
   ]) {

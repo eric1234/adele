@@ -25,7 +25,7 @@ final _mixed = RecordTypeId('dev.example.credentials.mixed');
 final _plain = RecordTypeId('dev.example.credentials.plain');
 final _token = RecordCredentialSlotId('token');
 final _transferred = CredentialReference.parse(
-  'cred1_0123456789abcdef0123456789abcdef',
+  'cred_0123456789abcdef0123456789abcdef',
 );
 const _firstSecret = 'test-only-first-credential';
 const _secondSecret = 'test-only-second-credential';
@@ -1616,9 +1616,9 @@ void _expectRedacted(WidgetTester tester, File file) {
       reason: 'Private value appeared in TOML.',
     );
   }
-  expect(text, isNot(contains('cred1_')));
-  expect(text.contains('rev1_'), isFalse);
-  expect(toml.contains('rev1_'), isFalse);
+  expect(text, isNot(contains('cred_')));
+  expect(text.contains('rev_'), isFalse);
+  expect(toml.contains('rev_'), isFalse);
   expect(text, isNot(contains('"secret":')));
 }
 

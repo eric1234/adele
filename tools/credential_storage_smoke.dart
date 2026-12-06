@@ -384,8 +384,8 @@ Future<void> _inside(Directory root, _Children children) async {
     stdout.writeln(_associationAttached);
 
     stage = 'native independent entries';
-    final a = 'cred1_${_random().substring(0, 32)}';
-    final b = 'cred1_${_random().substring(0, 32)}';
+    final a = 'cred_${_random(16)}';
+    final b = 'cred_${_random(16)}';
     const maximum = 64 * 1024;
     // Hex strings are ASCII: each input byte generates two UTF-8 bytes.
     final first = _random(maximum ~/ 2);

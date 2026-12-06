@@ -4,18 +4,13 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../credential_reference.dart';
 import '../protected_value_limits.dart';
 import 'failure.dart';
 
 const _asset = 'package:adele_credential_store/src/native.dart';
 
 bool get nativePlatformSupported => Abi.current() == Abi.linuxX64;
-
-@Native<Uint32 Function()>(
-  symbol: 'adele_credentials_abi_version',
-  assetId: _asset,
-)
-external int _abiVersion();
 
 @Native<
   Uint32 Function(
@@ -28,7 +23,7 @@ external int _abiVersion();
     UintPtr,
     Pointer<UintPtr>,
   )
->(symbol: 'adele_credentials_request_v2', assetId: _asset)
+>(symbol: 'adele_credentials_request', assetId: _asset)
 external int _request(
   int operation,
   Pointer<Uint8> reference,
@@ -41,13 +36,13 @@ external int _request(
 );
 
 Uint8List encodeReference(String reference) {
-  if (reference.length != 38 ||
-      !RegExp(r'^cred1_[0-9a-f]{32}$').hasMatch(reference)) {
+  try {
+    return utf8.encoder.convert(CredentialReference.parse(reference).value);
+  } on FormatException {
     throw const NativeCredentialFailure(
       NativeCredentialFailureKind.invalidReference,
     );
   }
-  return utf8.encoder.convert(reference);
 }
 
 Uint8List encodeSecret(String value) {
@@ -87,7 +82,9 @@ Uint8List encodeSecret(String value) {
   int length,
   Uint8List? output,
 ) {
-  if (length < 0 ||
+  if (operation < 1 ||
+      operation > 4 ||
+      length < 0 ||
       length > maximumProtectedValueBytes ||
       ((operation != 1 || status != 0) && length != 0)) {
     throw const NativeCredentialFailure(NativeCredentialFailureKind.failed);
@@ -128,15 +125,6 @@ Uint8List encodeSecret(String value) {
   }
 }
 
-// An incompatible library must be rejected before resolving its request symbol.
-void checkCredentialAbiVersion(int version) {
-  if (version != 2) {
-    throw const NativeCredentialFailure(
-      NativeCredentialFailureKind.unavailable,
-    );
-  }
-}
-
 (bool, String?) invokeCredentials(
   int operation,
   String reference,
@@ -157,13 +145,6 @@ void checkCredentialAbiVersion(int version) {
         NativeCredentialFailureKind.unavailable,
       );
     }
-    try {
-      checkCredentialAbiVersion(_abiVersion());
-    } on ArgumentError {
-      throw const NativeCredentialFailure(
-        NativeCredentialFailureKind.unavailable,
-      );
-    }
     key = calloc<Uint8>(keyBytes.length);
     key.asTypedList(keyBytes.length).setAll(0, keyBytes);
     if (valueBytes != null) {
@@ -172,16 +153,26 @@ void checkCredentialAbiVersion(int version) {
     }
     if (operation == 1) output = calloc<Uint8>(maximumProtectedValueBytes);
     length = calloc<UintPtr>();
-    final status = _request(
-      operation,
-      key,
-      keyBytes.length,
-      input,
-      valueBytes?.length ?? 0,
-      output,
-      operation == 1 ? maximumProtectedValueBytes : 0,
-      length,
-    );
+    // Even an empty response must explicitly publish its length.
+    length.value = maximumProtectedValueBytes + 1;
+    final int status;
+    try {
+      status = _request(
+        operation,
+        key,
+        keyBytes.length,
+        input,
+        valueBytes?.length ?? 0,
+        output,
+        operation == 1 ? maximumProtectedValueBytes : 0,
+        length,
+      );
+    } on ArgumentError {
+      // The bundled asset or its sole entrypoint could not be resolved.
+      throw const NativeCredentialFailure(
+        NativeCredentialFailureKind.unavailable,
+      );
+    }
     return decodeResponse(
       operation,
       status,

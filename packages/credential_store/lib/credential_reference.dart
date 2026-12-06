@@ -10,18 +10,18 @@ final class CredentialReference {
   factory CredentialReference.generate() {
     final random = Random.secure();
     return CredentialReference._(
-      'cred1_${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}',
+      'cred_${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}',
     );
   }
 
   factory CredentialReference.parse(String value) {
-    if (value.length != 38 || !_format.hasMatch(value)) {
+    if (_format.matchAsPrefix(value)?.end != value.length) {
       throw const FormatException('Invalid credential reference.');
     }
     return CredentialReference._(value);
   }
 
-  static final _format = RegExp(r'^cred1_[0-9a-f]{32}$');
+  static final _format = RegExp(r'cred_[0-9a-f]{32}');
   final String value;
 
   @override

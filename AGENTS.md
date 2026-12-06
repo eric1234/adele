@@ -12,6 +12,8 @@ Prefer existing ownership boundaries, extension points, lifecycle mechanisms, an
 
 Make the smallest coherent change that fully satisfies the current requirement. Do not generalize infrastructure, create abstractions, or resolve deferred architectural questions without a concrete present need.
 
+ADELE is unreleased. Prefer one current internal design; do not add decoders, migrations, adapters, or version negotiation just to preserve earlier internal interfaces or development data. Preserve current behavior and validation, security and authorization boundaries, operational state revisions, and external protocol requirements.
+
 Preserve explicit boundaries and failure semantics. Do not add silent fallback, substitution, or cross-layer access merely to make an implementation convenient.
 
 Keep sources of truth singular. Reference or extend maintained configuration, registries, and architecture documents rather than duplicating their information elsewhere.

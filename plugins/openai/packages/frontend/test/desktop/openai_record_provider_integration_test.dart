@@ -587,7 +587,7 @@ void main() {
       await fixture.selectCatalog('work');
       fixture.catalogStatus = HttpStatus.unauthorized;
       fixture.catalogBody = {
-        'error': 'test-work-key ${fixture.origin}/work/models cred1_private',
+        'error': 'test-work-key ${fixture.origin}/work/models cred_private',
       };
       final rejected = await fixture.listModels('work');
       _expectCatalogFailure(rejected, 'authentication');

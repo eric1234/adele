@@ -10,8 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 const _plugin = 'test.configuration';
-const _private =
-    '/private/config/cred1_01234567890123456789012345678901-secret';
+const _private = '/private/config/cred_01234567890123456789012345678901-secret';
 
 void main() {
   late Directory temporary;

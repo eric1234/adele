@@ -8,15 +8,14 @@ const _symbols = '''
 3: 0002 8 FUNC LOCAL DEFAULT 14 __rustc::__rust_panic_cleanup
 ''';
 const _dynamic = '''
-adele_credentials_abi_version T 1000 10
-adele_credentials_request_v2 T 1010 10
+adele_credentials_request T 1010 10
 malloc@GLIBC_2.2.5 U
 __gmon_start__ w
 ''';
 const _needed = '0x0000000000000001 (NEEDED) Shared library: [libc.so.6]';
 
 void main() {
-  test('private runtime and fixed C exports pass', () {
+  test('private runtime and sole C request export pass', () {
     verifyPrivateRuntime(
       symbols: _symbols,
       dynamicSymbols: _dynamic,
@@ -45,8 +44,10 @@ void main() {
   test('dynamic Rust symbols or extra/missing native exports fail closed', () {
     for (final dynamic in [
       '',
-      _dynamic.replaceAll('request_v2', 'request_v1'),
-      '$_dynamic\nadele_credentials_request_v1 T 1020 10',
+      _dynamic.replaceAll(
+        'adele_credentials_request T 1010 10',
+        'adele_credentials_request U',
+      ),
       '$_dynamic\nstd::panicking::set_hook U',
       '$_dynamic\n_RNvNtCs123_3std9panicking4HOOK U',
       '$_dynamic\n__rust_start_panic U',
