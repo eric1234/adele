@@ -414,8 +414,10 @@ final class _Catalog implements SiwcHttp {
   @override
   Future<Map<String, dynamic>> getModels(
     String Function() authorize, {
+    required Future<void> Function() validate,
     required Future<void> cancelled,
   }) async {
+    await validate();
     count++;
     expect(authorize() == expectedBearer, true);
     return {

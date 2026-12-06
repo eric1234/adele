@@ -397,8 +397,9 @@ void main() {
         (401, 'invalid_client', SiwcFailure.invalidClient),
         (400, 'refresh_too_early', SiwcFailure.refreshTooEarly),
         (429, 'invalid_grant', SiwcFailure.rateLimited),
-        (503, 'temporarily_unavailable', SiwcFailure.temporary),
-        (500, {'code': 'server_error'}, SiwcFailure.temporary),
+        (400, 'temporarily_unavailable', SiwcFailure.temporary),
+        (503, 'temporarily_unavailable', SiwcFailure.rotationUncertain),
+        (500, {'code': 'server_error'}, SiwcFailure.rotationUncertain),
         (500, 'invalid_grant', SiwcFailure.rotationUncertain),
         (408, 'invalid_grant', SiwcFailure.rotationUncertain),
         (400, {'message': 'invalid_grant'}, SiwcFailure.rotationUncertain),
@@ -425,7 +426,12 @@ void main() {
       body = '{"error":"invalid_client"}';
       await expectLater(
         http.postForm(siwcTokenEndpoint, {'code': private}),
-        throwsA(SiwcFailure.credentialRejected),
+        throwsA(SiwcFailure.invalidClient),
+      );
+      body = '{"error":"invalid_grant","id_token":"conflicting"}';
+      await expectLater(
+        http.postForm(siwcTokenEndpoint, {'code': private}),
+        throwsA(SiwcFailure.malformedResponse),
       );
       checkDiagnostics([]);
     },
@@ -447,6 +453,17 @@ void main() {
       for (final (s, payload, reason) in [
         (503, <int>[], SiwcFailure.rotationUncertain),
         (502, utf8.encode('Bad Gateway'), SiwcFailure.rotationUncertain),
+        (429, <int>[], SiwcFailure.rateLimited),
+        (
+          429,
+          utf8.encode('{"id_token":"conflicting"}'),
+          SiwcFailure.malformedResponse,
+        ),
+        (
+          400,
+          utf8.encode('{"error":"server_error","error":"invalid_grant"}'),
+          SiwcFailure.malformedResponse,
+        ),
         (201, utf8.encode('{}'), SiwcFailure.rotationUncertain),
         (
           400,

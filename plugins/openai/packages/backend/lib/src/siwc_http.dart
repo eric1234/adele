@@ -33,6 +33,17 @@ enum SiwcFailure implements Exception {
   rotationUncertain,
   sessionChanged,
   busy,
+  notConfigured,
+  missingLocally,
+  authenticationRequired,
+  invalidStoredState,
+  recoveryRequired,
+  reconciliationRequired,
+  storageUnavailable,
+  staleConfiguration,
+  staleObservation,
+  generationRetired,
+  settlementUnconfirmed,
 }
 
 const siwcIssuer = 'https://auth.openai.com';
@@ -132,11 +143,13 @@ class SiwcHttp {
   /// connection. Cancelling one observation never closes another HTTP owner.
   Future<Map<String, dynamic>> getModels(
     String Function() authorize, {
+    required Future<void> Function() validate,
     required Future<void> cancelled,
   }) => _request(
     'GET',
     _models,
     catalogAuthorization: authorize,
+    validateCatalog: validate,
     cancelled: cancelled,
     limit: 4 * 1024 * 1024,
     consume: _jsonObject,
@@ -216,6 +229,7 @@ class SiwcHttp {
     Uri uri, {
     String? bearer,
     String Function()? catalogAuthorization,
+    Future<void> Function()? validateCatalog,
     Future<void>? cancelled,
     Map<String, String>? form,
     Map<String, Object?>? json,
@@ -261,6 +275,11 @@ class SiwcHttp {
       );
       final String? authorization;
       try {
+        if (validateCatalog != null) {
+          await validateCatalog();
+          if (_closed || retired) throw SiwcFailure.cancelled;
+        }
+        // No await between borrowing the current bearer and submitting the GET.
         authorization = catalogAuthorization?.call() ?? bearer;
       } on Object {
         req.abort();
@@ -325,11 +344,15 @@ class SiwcHttp {
         if (refreshGrant) throw await _refreshFailure(res);
         // Only an explicit token-endpoint invalid_grant permits fresh browser
         // authorization against a still-tentative client. Never resend a code.
-        if (uri == siwcTokenEndpoint && res.statusCode == 400) {
+        if (uri == siwcTokenEndpoint &&
+            (res.statusCode == 400 || res.statusCode == 401)) {
           final error = await _jsonObject(_bounded(res, 16 * 1024));
-          if (error['error'] == 'invalid_grant') throw SiwcFailure.invalidGrant;
+          if (_hasIssuedTokens(error)) throw SiwcFailure.malformedResponse;
+          if (res.statusCode == 400 && error['error'] == 'invalid_grant') {
+            throw SiwcFailure.invalidGrant;
+          }
           if (error['error'] == 'invalid_client') {
-            throw SiwcFailure.credentialRejected;
+            throw SiwcFailure.invalidClient;
           }
         }
         if (bearer != null &&
@@ -409,23 +432,19 @@ class SiwcHttp {
 
 Future<SiwcFailure> _refreshFailure(HttpClientResponse res) async {
   final status = res.statusCode;
-  if (status == 429) return SiwcFailure.rateLimited;
-  final serviceError = status == 500 || status == 503;
-  if (status != 400 && status != 401 && !serviceError) {
+  if (status != 400 && status != 401 && status != 429) {
     // A gateway error, redirect, or unexpected success status does not prove
     // that the upstream issuer rejected the rotating token before consuming it.
     return SiwcFailure.rotationUncertain;
   }
-  final Map<String, dynamic> body;
-  try {
-    body = await _jsonObject(_bounded(res, 16 * 1024));
-  } on _InvalidJson {
-    if (serviceError) return SiwcFailure.rotationUncertain;
-    rethrow;
-  }
-  if (body.containsKey('access_token') || body.containsKey('refresh_token')) {
+  final body = await _jsonObject(
+    _bounded(res, 16 * 1024),
+    allowEmpty: status == 429,
+  );
+  if (_hasIssuedTokens(body)) {
     return SiwcFailure.malformedResponse;
   }
+  if (status == 429) return SiwcFailure.rateLimited;
   final error = body['error'];
   // RFC 6749 uses an error string. A structured error can supply an exact
   // code instead. Never infer revocation or expiry from descriptions or prose.
@@ -433,7 +452,6 @@ Future<SiwcFailure> _refreshFailure(HttpClientResponse res) async {
   if (code == 'server_error' || code == 'temporarily_unavailable') {
     return SiwcFailure.temporary;
   }
-  if (serviceError) return SiwcFailure.rotationUncertain;
   return switch (code) {
     'invalid_grant' => SiwcFailure.invalidGrant,
     'invalid_refresh_token' => SiwcFailure.invalidRefreshToken,
@@ -446,6 +464,9 @@ Future<SiwcFailure> _refreshFailure(HttpClientResponse res) async {
     _ => SiwcFailure.rotationUncertain,
   };
 }
+
+bool _hasIssuedTokens(Map<String, dynamic> body) =>
+    const ['access_token', 'refresh_token', 'id_token'].any(body.containsKey);
 
 String siwcContentTypeClass(HttpHeaders headers) {
   final declared = headers[HttpHeaders.contentTypeHeader];
@@ -490,11 +511,15 @@ enum _InvalidJson {
   final String condition;
 }
 
-Future<Map<String, dynamic>> _jsonObject(Stream<List<int>> stream) async {
+Future<Map<String, dynamic>> _jsonObject(
+  Stream<List<int>> stream, {
+  bool allowEmpty = false,
+}) async {
   final bytes = BytesBuilder(copy: false);
   await for (final chunk in stream) {
     bytes.add(chunk);
   }
+  if (allowEmpty && bytes.isEmpty) return {};
   final String text;
   try {
     text = utf8.decode(bytes.takeBytes());
@@ -503,10 +528,26 @@ Future<Map<String, dynamic>> _jsonObject(Stream<List<int>> stream) async {
   }
   final Object? value;
   try {
-    value = jsonDecode(text);
+    value = decodeSiwcJson(text);
   } catch (_) {
     throw _InvalidJson.syntax;
   }
   if (value is! Map<String, dynamic>) throw _InvalidJson.nonObject;
+  return value;
+}
+
+/// Dart normally collapses duplicate JSON names. Neither a credential nor an
+/// OAuth rejection can be inferred from a last-key-wins interpretation.
+Object? decodeSiwcJson(String text) {
+  var members = 0;
+  final Object? value = jsonDecode(
+    text,
+    reviver: (key, value) {
+      if (key is String) members++;
+      if (value is Map<String, dynamic>) members -= value.length;
+      return value;
+    },
+  );
+  if (members != 0) throw SiwcFailure.malformedResponse;
   return value;
 }

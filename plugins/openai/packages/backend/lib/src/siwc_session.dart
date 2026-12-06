@@ -1,9 +1,14 @@
 import 'dart:convert';
 
+import 'package:adele_plugin_backend_support/adele_backend_credentials.dart'
+    show AdeleManagedPayload;
 import 'package:crypto/crypto.dart';
 import 'package:jose/jose.dart';
 
+import 'siwc_host_id.dart' show validSiwcHostId;
 import 'siwc_http.dart';
+
+part 'siwc_protected_state.dart';
 
 /// Identity established by the signed ID token. Email is a display hint only.
 final class SiwcIdentity {
@@ -23,6 +28,13 @@ final class SiwcRegistration {
   String get issuer => identity.issuer;
   String get subject => identity.subject;
   String? get email => identity.email;
+
+  // Email is a display/login hint, never an account selector.
+  bool sameAccount(SiwcRegistration other) =>
+      hostId == other.hostId &&
+      clientId == other.clientId &&
+      issuer == other.issuer &&
+      subject == other.subject;
 }
 
 // Verified facts about the original authentication, not a new browser attempt.
@@ -45,7 +57,7 @@ final class _IdContext {
   final String? emailHint;
 }
 
-/// In-memory credentials. Deliberately no serialization or diagnostic dump.
+/// Verified credentials. Only [SiwcProtectedState] serializes these facts.
 final class SiwcSession {
   SiwcSession._({
     required this.registration,
@@ -74,6 +86,26 @@ final class SiwcSession {
   // Documented response field without a specified wire format or time unit.
   // Preserve an optional integer/string, but never use it to schedule refresh.
   final Object? earliestRefreshAt;
+
+  /// Exact protected snapshot, including the hints and original sign-in facts.
+  bool sameCredentials(SiwcSession other) =>
+      registration.sameAccount(other.registration) &&
+      registration.email == other.registration.email &&
+      accessToken == other.accessToken &&
+      refreshToken == other.refreshToken &&
+      idToken == other.idToken &&
+      _idContext.nonce == other._idContext.nonce &&
+      _idContext.originalIat == other._idContext.originalIat &&
+      _idContext.latestIat == other._idContext.latestIat &&
+      _idContext.authTime == other._idContext.authTime &&
+      _idContext.hasAzp == other._idContext.hasAzp &&
+      _idContext.emailHint == other._idContext.emailHint &&
+      scopes.length == other.scopes.length &&
+      scopes.containsAll(other.scopes) &&
+      acquiredAt == other.acquiredAt &&
+      expiresIn == other.expiresIn &&
+      expiresAt == other.expiresAt &&
+      earliestRefreshAt == other.earliestRefreshAt;
 
   /// Construction has already verified the registration, token type and bearer
   /// syntax. Only the returned grant and the *current* token lifetime authorize
@@ -194,6 +226,14 @@ final _scopeToken = RegExp(r'^[\x21\x23-\x5b\x5d-\x7e]+$'); // RFC 6749
 
 bool _opaque(Object? value) => value is String && _visibleAscii.hasMatch(value);
 
+bool _validExpiresIn(Object? seconds) =>
+    seconds is int && seconds > 0 && seconds <= 0x7fffffff;
+
+bool _validEarliestRefresh(Object? value) =>
+    value == null ||
+    (value is int && value >= 0) ||
+    (value is String && value.length <= 128 && _opaque(value));
+
 Future<SiwcSession> verifySiwcSession({
   required SiwcHttp http,
   required Map<String, dynamic> response,
@@ -302,15 +342,13 @@ Future<SiwcSession> _verifyTokenResponse({
                 raw == refresh)) ||
         type is! String ||
         type.toLowerCase() != 'bearer' ||
-        seconds is! int ||
-        seconds <= 0 ||
-        seconds > 0x7fffffff) {
+        !_validExpiresIn(seconds)) {
       throw SiwcFailure.malformedResponse;
     }
     access = raw;
-    expiresIn = seconds;
+    expiresIn = seconds as int;
     try {
-      expiry = received.add(Duration(seconds: seconds));
+      expiry = received.add(Duration(seconds: expiresIn));
     } on ArgumentError {
       throw SiwcFailure.malformedResponse;
     }
@@ -330,9 +368,7 @@ Future<SiwcSession> _verifyTokenResponse({
     expiry = null;
   }
   final Object? earliest = response['earliest_refresh_at'];
-  if (earliest != null &&
-      !(earliest is int && earliest >= 0) &&
-      !(earliest is String && earliest.length <= 128 && _opaque(earliest))) {
+  if (!_validEarliestRefresh(earliest)) {
     throw SiwcFailure.malformedResponse;
   }
   if (!_opaque(hostId) ||
@@ -360,16 +396,11 @@ Future<SiwcSession> _verifyTokenResponse({
       current,
       original,
     );
-    if (expected != null &&
-        (expected.hostId != hostId ||
-            expected.clientId != clientId ||
-            expected.issuer != identity.issuer ||
-            expected.subject != identity.subject)) {
+    final verified = SiwcRegistration._(hostId, clientId, identity);
+    if (expected != null && !expected.sameAccount(verified)) {
       throw SiwcFailure.invalidIdentity;
     }
-    registration =
-        previous?.registration ??
-        SiwcRegistration._(hostId, clientId, identity);
+    registration = previous?.registration ?? verified;
     final iat = claims['iat'] as int;
     context = _IdContext(
       nonce,
@@ -415,26 +446,8 @@ Future<Map<String, dynamic>> _verifiedClaims(
       throw SiwcFailure.invalidIdentity;
     }
     final header = jws.commonProtectedHeader.toJson();
+    _checkSigningHeader(header);
     final Object? kid = header['kid'];
-    final Object? type = header['typ'];
-    if (header['alg'] != 'RS256' ||
-        !_opaque(kid) ||
-        (header.containsKey('typ') &&
-            (type is! String ||
-                !const {
-                  'jwt',
-                  'application/jwt',
-                }.contains(type.toLowerCase()))) ||
-        const [
-          'crit',
-          'b64',
-          'jwk',
-          'jku',
-          'x5u',
-          'x5c',
-        ].any(header.containsKey)) {
-      throw SiwcFailure.invalidIdentity;
-    }
     final Object? keys = jwks['keys'];
     if (keys is! List<Object?>) throw SiwcFailure.invalidIdentity;
     final key = keys
@@ -502,12 +515,62 @@ List<int> _keyInteger(Object? s, int maxBytes) {
 
 bool _unixSeconds(Object? v) => v is int && v >= 0 && v <= 8640000000000;
 
+void _checkSigningHeader(Map<String, dynamic> header) {
+  final Object? type = header['typ'];
+  if (header['alg'] != 'RS256' ||
+      !_opaque(header['kid']) ||
+      (header.containsKey('typ') &&
+          (type is! String ||
+              !const {
+                'jwt',
+                'application/jwt',
+              }.contains(type.toLowerCase()))) ||
+      const [
+        'crit',
+        'b64',
+        'jwk',
+        'jku',
+        'x5u',
+        'x5c',
+      ].any(header.containsKey)) {
+    throw SiwcFailure.invalidIdentity;
+  }
+}
+
 SiwcIdentity _identity(
   Map<String, dynamic> claims,
   String clientId,
   String nonce,
   String? accessToken,
   DateTime now,
+  _IdContext? original,
+) {
+  final identity = _boundIdentity(claims, clientId, nonce, original);
+  final seconds = now.millisecondsSinceEpoch ~/ 1000;
+  if ((claims['exp'] as int) <= seconds ||
+      (claims['iat'] as int) > seconds ||
+      (claims['nbf'] as int? ?? 0) > seconds) {
+    throw SiwcFailure.invalidIdentity;
+  }
+  if (claims.containsKey('at_hash')) {
+    if (accessToken == null) throw SiwcFailure.invalidIdentity;
+    final digest = sha256.convert(ascii.encode(accessToken)).bytes;
+    if (claims['at_hash'] !=
+        base64Url
+            .encode(digest.sublist(0, digest.length ~/ 2))
+            .replaceAll('=', '')) {
+      throw SiwcFailure.invalidIdentity;
+    }
+  }
+  return identity;
+}
+
+// Clock- and bearer-independent facts shared by verification and protected
+// restore. A retained assertion may predate the current access grant.
+SiwcIdentity _boundIdentity(
+  Map<String, dynamic> claims,
+  String clientId,
+  String nonce,
   _IdContext? original,
 ) {
   final Object? aud = claims['aud'];
@@ -533,14 +596,11 @@ SiwcIdentity _identity(
   final Object? iat = claims['iat'];
   final Object? nbf = claims['nbf'];
   final Object? authTime = claims['auth_time'];
-  final seconds = now.millisecondsSinceEpoch ~/ 1000;
-  // Strict local clock: validity starts at nbf and ends just before exp.
   if (exp is! int ||
       !_unixSeconds(exp) ||
-      exp <= seconds ||
       iat is! int ||
       !_unixSeconds(iat) ||
-      iat > seconds ||
+      exp <= iat ||
       (original != null && iat < original.latestIat) ||
       (claims.containsKey('auth_time') &&
           (authTime is! int ||
@@ -549,18 +609,8 @@ SiwcIdentity _identity(
               (original?.authTime != null &&
                   authTime != original!.authTime))) ||
       (claims.containsKey('nbf') &&
-          (nbf is! int || !_unixSeconds(nbf) || nbf > seconds))) {
+          (nbf is! int || !_unixSeconds(nbf) || nbf >= exp))) {
     throw SiwcFailure.invalidIdentity;
-  }
-  if (claims.containsKey('at_hash')) {
-    if (accessToken == null) throw SiwcFailure.invalidIdentity;
-    final digest = sha256.convert(ascii.encode(accessToken)).bytes;
-    if (claims['at_hash'] !=
-        base64Url
-            .encode(digest.sublist(0, digest.length ~/ 2))
-            .replaceAll('=', '')) {
-      throw SiwcFailure.invalidIdentity;
-    }
   }
   return SiwcIdentity._(siwcIssuer, sub, _emailHint(claims['email']));
 }

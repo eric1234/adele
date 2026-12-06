@@ -10,6 +10,7 @@ import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
+import 'support/siwc_consumer_store.dart';
 import 'support/siwc_provider_http.dart';
 import 'support/siwc_tokens.dart';
 
@@ -44,7 +45,7 @@ void main() {
   late SiwcProviderHttp inference;
   late SiwcHttp http;
   late Completer<void> refreshing, releaseRefresh;
-  Completer<void>? nextClockRead;
+  late SiwcConsumerStore store;
   late FutureOr<String> Function() list;
   final routes = <Uri>[];
   final catalogBearers = <String?>[], revoked = <String?>[];
@@ -66,7 +67,6 @@ void main() {
 
   setUp(() async {
     now = issued;
-    nextClockRead = null;
     refreshing = Completer<void>();
     releaseRefresh = Completer<void>();
     list = () => _model;
@@ -132,17 +132,8 @@ void main() {
       routes.add(uri);
       return uri.replace(scheme: 'http', host: '127.0.0.1', port: server.port);
     });
-    owner = SiwcAuth(
-      initial,
-      http: http,
-      now: () {
-        // A second consumer reads the clock on acquire. Signal its admission
-        // while the first exchange is still blocked at the loopback peer.
-        nextClockRead?.complete();
-        nextClockRead = null;
-        return now;
-      },
-    );
+    store = SiwcConsumerStore(initial);
+    owner = await SiwcAuth.open(store, http: http, now: () => now);
     addTearDown(() async {
       if (!releaseRefresh.isCompleted) releaseRefresh.complete();
       try {
@@ -216,9 +207,9 @@ void main() {
       now = owner.renewalAt!;
       final listing = catalog.listModels();
       await refreshing.future;
-      final joined = nextClockRead = Completer<void>();
+      final joined = store.nextLocalCheck();
       final invocation = completed(provider);
-      await joined.future;
+      await joined;
       expect(attempts(_models), 1);
       expect(inference.urls.length, 1);
       releaseRefresh.complete();
@@ -245,9 +236,9 @@ void main() {
       now = owner.renewalAt!;
       final abandoned = expectLater(catalog.listModels(), _unavailable);
       await refreshing.future;
-      final joined = nextClockRead = Completer<void>();
+      final joined = store.nextLocalCheck();
       final invocation = completed(provider);
-      await joined.future;
+      await joined;
       catalog.close();
       await abandoned; // Must finish even though the refresh POST is outstanding.
       expect(revoked.length, 0);
@@ -272,9 +263,9 @@ void main() {
       final events = <ModelProviderEvent>[];
       final sub = provider.invoke(_request).listen(events.add);
       await refreshing.future;
-      final joined = nextClockRead = Completer<void>();
+      final joined = store.nextLocalCheck();
       final listing = catalog.listModels();
-      await joined.future;
+      await joined;
       await sub.cancel();
       releaseRefresh.complete();
       expect((await listing).models.single.modelId, _model);
@@ -292,9 +283,9 @@ void main() {
       now = owner.renewalAt!;
       final listing = expectLater(catalog.listModels(), _unavailable);
       await refreshing.future;
-      final joined = nextClockRead = Completer<void>();
+      final joined = store.nextLocalCheck();
       final invocation = provider.invoke(_request).toList();
-      await joined.future;
+      await joined;
       final logout = owner.signOut();
       await expectFenced();
       releaseRefresh.complete();

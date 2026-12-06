@@ -1,11 +1,29 @@
 import 'dart:async';
 
+import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
+import 'package:openai_model_provider_backend/src/siwc_store.dart';
 import 'package:test/test.dart';
 
 import 'support/siwc_tokens.dart';
+
+final class _RefusedBrowser implements OpenAiBrowserLauncher {
+  _RefusedBrowser(this.store);
+  final SiwcStore store;
+  var reserved = false;
+  @override
+  Future<void> open(Uri url) async {
+    try {
+      final observation = await store.observe();
+      await observation.release();
+    } on SiwcFailure catch (e) {
+      reserved = e == SiwcFailure.busy;
+    }
+    throw SiwcFailure.browser;
+  }
+}
 
 // No timers, real tokens or external endpoints. Sign-out and reauthorization
 // can be admitted at exact points on either side of remote settlement.
@@ -143,7 +161,14 @@ void main() {
         await remote.started.future;
         remote.reply.completeError(reason);
         await failure;
-        await expectLater(binding.acquire(), throwsA(reason));
+        await expectLater(
+          binding.acquire(),
+          throwsA(SiwcFailure.sessionChanged),
+        );
+        await expectLater(
+          owner.bind().acquire(),
+          throwsA(SiwcFailure.authenticationRequired),
+        );
         expect(await owner.signOut(), SiwcRevocation.noRefreshToken);
         expect(remote.revoked.isEmpty, isTrue);
         await owner.reauthorize((r, previous) async {
@@ -171,7 +196,11 @@ void main() {
     remote.reply.completeError(SiwcFailure.invalidClient);
     await failed;
     now = now.add(const Duration(days: 1));
-    await expectLater(binding.acquire(), throwsA(SiwcFailure.invalidClient));
+    await expectLater(binding.acquire(), throwsA(SiwcFailure.sessionChanged));
+    await expectLater(
+      owner.bind().acquire(),
+      throwsA(SiwcFailure.invalidClient),
+    );
     expect(remote.exchanges, 1);
     expect(await owner.signOut(), SiwcRevocation.confirmed);
   });
@@ -249,10 +278,10 @@ void main() {
         now = now.add(const Duration(days: 1));
         await expectLater(
           binding.acquire(),
-          throwsA(SiwcFailure.rotationUncertain),
+          throwsA(SiwcFailure.recoveryRequired),
         );
         expect(remote.exchanges, 1);
-        expect(await owner.signOut(), SiwcRevocation.unconfirmed);
+        expect(await owner.signOut(recovery: true), SiwcRevocation.unconfirmed);
         expect(remote.revoked.single == initial.refreshToken, isTrue);
         await owner.reauthorize((_, previous) {
           expect(previous, isNull);
@@ -275,12 +304,12 @@ void main() {
       now = now.add(const Duration(hours: 1));
       await expectLater(
         binding.acquire(),
-        throwsA(SiwcFailure.rotationUncertain),
+        throwsA(SiwcFailure.recoveryRequired),
       );
       await owner.reauthorize((_, previous) {
         expect(previous, isNull);
         return tokens.session(now: now, refreshToken: 'reconnected-refresh');
-      });
+      }, recovery: true);
       await owner.bind().acquire();
       expect(remote.exchanges, 1);
       // The new grant is usable. Its revocation cannot confirm the unknown
@@ -348,7 +377,7 @@ void main() {
       await replacement;
       await expectLater(binding.acquire(), throwsA(SiwcFailure.sessionChanged));
       final current = owner.bind();
-      final session = await current.acquire();
+      await current.acquire();
       await expectLater(
         owner.reauthorize((_, _) async => throw SiwcFailure.cancelled),
         throwsA(SiwcFailure.cancelled),
@@ -356,10 +385,14 @@ void main() {
       await expectLater(
         owner.reauthorize(
           (_, _) => tokens.session(now: now, subject: 'another-subject'),
+          recovery: true,
         ),
         throwsA(SiwcFailure.invalidIdentity),
       );
-      expect(identical(await current.acquire(), session), isTrue);
+      await expectLater(
+        current.acquire(),
+        throwsA(SiwcFailure.recoveryRequired),
+      );
     },
   );
 
@@ -434,13 +467,13 @@ void main() {
       expect(remote.revoked.contains(initial.refreshToken), isTrue);
       await expectLater(
         owner.bind().acquire(),
-        throwsA(SiwcFailure.credentialRejected),
+        throwsA(SiwcFailure.authenticationRequired),
       );
     },
   );
 
   test(
-    'permanent retirement drains uncertain refresh and cannot be reopened',
+    'retirement does not wait on an external refresh, revoke or reopen',
     () async {
       now = owner.renewalAt!;
       final first = expectLater(
@@ -448,10 +481,10 @@ void main() {
         throwsA(SiwcFailure.sessionChanged),
       );
       await remote.started.future;
-      final retired = owner.retire();
+      await owner.retire();
+      expect(remote.revoked, isEmpty);
       remote.reply.completeError(SiwcFailure.network);
       await first;
-      expect(await retired, SiwcRevocation.unconfirmed);
       await expectLater(
         owner.reauthorize((_, _) => fail('Retired')),
         throwsA(SiwcFailure.sessionChanged),
@@ -469,11 +502,92 @@ void main() {
       remote.onRevoke = () async => throw SiwcFailure.temporary;
       expect(await owner.signOut(), SiwcRevocation.unconfirmed);
       expect(remote.revoked.length, 2);
-      expect(await owner.signOut(), SiwcRevocation.noRefreshToken);
+      expect(await owner.signOut(), SiwcRevocation.unconfirmed);
+      expect(remote.revoked.length, 2);
       await expectLater(
         owner.bind().acquire(),
-        throwsA(SiwcFailure.credentialRejected),
+        throwsA(SiwcFailure.authenticationRequired),
       );
+    },
+  );
+
+  for (final returning in [false, true]) {
+    test(
+      'browser handoff failure under an admitted ${returning ? 'returning' : 'initial'} reservation',
+      () async {
+        final state = SiwcProtectedState(
+          hostId: initial.registration.hostId,
+          status: returning ? SiwcStatus.active : SiwcStatus.unregistered,
+          registration: returning ? initial.registration : null,
+          session: returning ? initial : null,
+          lifecycle: returning ? '0' * 32 : null,
+        );
+        final store = SiwcMemoryStore(state);
+        final selected = await SiwcAuth.open(store, now: () => now);
+        addTearDown(selected.retire);
+        final browser = _RefusedBrowser(store);
+        final bound = selected.bind();
+        await expectLater(
+          selected.authorize(browser: browser),
+          throwsA(SiwcFailure.browser),
+        );
+        expect(browser.reserved, isTrue);
+        if (returning) {
+          // No code exchange or dynamic registration could have taken place.
+          expect((await bound.acquire()).sameCredentials(initial), isTrue);
+        } else {
+          // First-registration handoff alone can create a client. No automatic
+          // browser retry, invented mapping, or conclusive revocation of it.
+          await expectLater(
+            bound.acquire(),
+            throwsA(SiwcFailure.recoveryRequired),
+          );
+          await expectLater(
+            selected.authorize(browser: browser),
+            throwsA(SiwcFailure.recoveryRequired),
+          );
+          expect(
+            await selected.signOut(recovery: true),
+            SiwcRevocation.unconfirmed,
+          );
+          final cleared = await store.observe();
+          expect(cleared.state?.status, SiwcStatus.unregistered);
+          expect(cleared.state?.unknownRemote, isTrue);
+          expect(cleared.state?.registration, isNull);
+          await cleared.release();
+        }
+      },
+    );
+  }
+
+  test(
+    'stale sign-out cannot revoke a peer\'s deliberate new sign-in',
+    () async {
+      final store = SiwcMemoryStore(
+        SiwcProtectedState(
+          hostId: initial.registration.hostId,
+          registration: initial.registration,
+          session: initial,
+          lifecycle: 'c' * 32,
+          status: SiwcStatus.active,
+        ),
+      );
+      final first = await SiwcAuth.open(store, now: () => now, http: remote);
+      final peerHttp = _Remote();
+      final peer = await SiwcAuth.open(store, now: () => now, http: peerHttp);
+      addTearDown(first.retire);
+      addTearDown(peer.retire);
+      final old = first.bind();
+      await old.acquire();
+      await peer.reauthorize(
+        (_, _) => tokens.session(now: now, refreshToken: 'new-authorization'),
+      );
+      await expectLater(first.signOut(), throwsA(SiwcFailure.sessionChanged));
+      await expectLater(old.acquire(), throwsA(SiwcFailure.sessionChanged));
+      expect(remote.revoked.isEmpty, isTrue);
+      await peer.bind().acquire();
+      expect(await peer.signOut(), SiwcRevocation.confirmed);
+      expect(peerHttp.revoked.length, 2);
     },
   );
 }

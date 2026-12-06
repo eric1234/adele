@@ -407,6 +407,12 @@ final class OpenAiModelProvider implements ModelProviderService {
           }
           current.request = outgoing;
           current.stage = 'request_submission';
+          if (siwc != null) {
+            await _siwcAuth!.validate(siwc);
+            // Validation may outlive this invocation or its connection deadline.
+            // stop() owns the acquired request and aborts it on either path.
+            if (!current.active || cancelled || _closed) return;
+          }
           // Redirects would escape both the captured endpoint and attempt budget.
           outgoing.followRedirects = false;
           final bearer = switch (_profile) {

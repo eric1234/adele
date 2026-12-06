@@ -1,309 +1,560 @@
 import 'dart:async';
+import 'dart:math';
 
+import 'openai_chatgpt_auth.dart' show OpenAiBrowserLauncher;
+import 'siwc_authorization.dart';
 import 'siwc_http.dart';
 import 'siwc_session.dart';
+import 'siwc_store.dart';
 
 enum SiwcRevocation { confirmed, noRefreshToken, unconfirmed }
 
-/// A provider retains this fence, not the tokens used when it was created.
+/// A binding follows rotations, never another sign-in. Consumers must validate
+/// the attempt snapshot after opening the connection, then synchronously check
+/// their own cancellation and borrow the bearer in the same submission turn.
 final class SiwcAuthBinding {
   SiwcAuthBinding._(this._owner, this._lifecycle);
-
   final SiwcAuth _owner;
-  final int _lifecycle;
+  final String? _lifecycle;
 
   Future<SiwcSession> acquire() => _owner._acquire(_lifecycle);
-
-  /// Synchronous last check after connection acquisition, before submission.
+  Future<void> validate(SiwcSession snapshot) =>
+      _owner._validate(_lifecycle, snapshot);
   String accessToken(SiwcSession snapshot) =>
       _owner._accessToken(_lifecycle, snapshot);
 }
 
-/// One owner per selected registration. Consumers borrow bindings; only the
-/// composition owner reauthorizes, signs out, or permanently retires it.
+String _newLifecycle() {
+  final random = Random.secure();
+  return List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
+SiwcProtectedState _active(
+  SiwcSession session,
+  String lifecycle, {
+  Set<String> prior = const {},
+  bool unknown = false,
+}) => SiwcProtectedState(
+  hostId: session.registration.hostId,
+  status: SiwcStatus.active,
+  registration: session.registration,
+  session: session,
+  lifecycle: lifecycle,
+  priorRenewables: prior,
+  unknownRemote: unknown,
+);
+
+/// One OAuth owner for one selected association. The last validated snapshot
+/// supports synchronous local fencing and reflection guards; it is not a read
+/// authority. Only the store can authorize a mutation of the external session.
 final class SiwcAuth {
-  SiwcAuth(
+  factory SiwcAuth(
     SiwcSession initial, {
     SiwcHttp? http,
     DateTime Function() now = DateTime.now,
-    this.revocationBackoff = const Duration(milliseconds: 500),
-  }) : registration = initial.registration,
-       _session = initial,
-       _now = now,
-       _http = http ?? SiwcHttp();
-
-  final SiwcRegistration registration;
-  final Duration revocationBackoff;
-  final DateTime Function() _now;
-  final SiwcHttp _http;
-
-  SiwcSession? _session;
-  int _lifecycle = 0, _revision = 0;
-  int get revision => _revision;
-  bool _retired = false;
-  Future<void>? _refreshing, _reauthorizing;
-  Future<SiwcRevocation>? _signingOut;
-  _Cleanup? _cleanup;
-  SiwcFailure? _blocked;
-  DateTime? _retryAt;
-  // After an ambiguous rotation this is *only* for best-effort revocation.
-  String? _uncertainToken;
-  // Returning sign-in is not rotation: an independently issued session may
-  // still need revocation. Never revoke it while a newer session is active.
-  final _priorRenewables = <String>{};
-  // Reconnecting permits inference again, but cannot retroactively confirm
-  // what happened to an undelivered remote session.
-  bool _unknownRemote = false;
-
-  DateTime? get renewalAt {
-    final s = _session;
-    if (s == null || s.refreshToken == null || s.expiresIn == null) return null;
-    final lifetime = Duration(seconds: s.expiresIn!);
-    const cap = Duration(minutes: 5);
-    final tenth = lifetime ~/ 10;
-    final skew = tenth < cap ? tenth : cap;
-    return s.expiresAt!.subtract(skew);
+    Duration revocationBackoff = const Duration(milliseconds: 500),
+  }) {
+    final state = _active(initial, _newLifecycle());
+    return SiwcAuth._(
+      SiwcMemoryStore(state),
+      state,
+      http ?? SiwcHttp(),
+      now,
+      revocationBackoff,
+    );
   }
 
+  SiwcAuth._(
+    this._store,
+    SiwcProtectedState? initial,
+    this._http,
+    this._now,
+    this.revocationBackoff,
+  ) {
+    _remember(initial);
+  }
+
+  /// Takes ownership of the exact store/capture, including on failed open.
+  /// Reconciliation is an explicit storage operation, not remote recovery.
+  static Future<SiwcAuth> open(
+    SiwcStore store, {
+    SiwcHttp? http,
+    DateTime Function() now = DateTime.now,
+    Duration revocationBackoff = const Duration(milliseconds: 500),
+    bool reconcile = false,
+  }) async {
+    try {
+      final observation = await store.observe(reconcile: reconcile);
+      final state = observation.state;
+      await observation.release();
+      store.checkLive();
+      return SiwcAuth._(
+        store,
+        state,
+        http ?? SiwcHttp(),
+        now,
+        revocationBackoff,
+      );
+    } catch (_) {
+      http?.close();
+      await store.close();
+      rethrow;
+    }
+  }
+
+  final SiwcStore _store;
+  final SiwcHttp _http;
+  final DateTime Function() _now;
+  final Duration revocationBackoff;
+  SiwcRegistration? _registration;
+  SiwcRegistration? get registration => _registration;
+  String? _lifecycle;
+  SiwcStatus? _status;
+  SiwcSession? _snapshot;
+  int _revision = 0;
+  // Local change counter for the live development proof, not host authority.
+  int get revision => _revision;
+  bool _retired = false, _logoutFence = false, _settlementLost = false;
+  SiwcFailure? _cooldown;
+  DateTime? _retryAt;
+  SiwcAttempt? _attempt;
+  Future<SiwcSession>? _acquiring, _reauthorizing;
+  Future<SiwcRevocation>? _signingOut;
+  Future<void>? _closing;
+
+  void _remember(SiwcProtectedState? state) {
+    _registration = state?.registration;
+    _status = state?.status;
+    _lifecycle = state?.lifecycle;
+    _snapshot = state?.session;
+    _cooldown = null;
+    _retryAt = null;
+  }
+
+  static DateTime? _renewalAt(SiwcSession? s) {
+    if (s == null || s.refreshToken == null || s.expiresIn == null) return null;
+    final tenth = Duration(seconds: s.expiresIn!) ~/ 10;
+    const cap = Duration(minutes: 5);
+    return s.expiresAt!.subtract(tenth < cap ? tenth : cap);
+  }
+
+  DateTime? get renewalAt => _renewalAt(_snapshot);
   SiwcAuthBinding bind() => SiwcAuthBinding._(this, _lifecycle);
 
-  void _check(int lifecycle) {
-    if (_retired || _cleanup != null || lifecycle != _lifecycle) {
+  void _live() {
+    if (_retired) throw SiwcFailure.sessionChanged;
+    if (_settlementLost) throw SiwcFailure.settlementUnconfirmed;
+    _store.checkLive();
+  }
+
+  void _check(String? lifecycle) {
+    _live();
+    if (_logoutFence || lifecycle != _lifecycle) {
       throw SiwcFailure.sessionChanged;
     }
     if (_reauthorizing != null) throw SiwcFailure.busy;
   }
 
-  String _accessToken(int lifecycle, SiwcSession captured) {
+  void _selected(SiwcProtectedState s) {
+    if (s.hostId != _store.hostId ||
+        _status != s.status ||
+        _lifecycle != s.lifecycle ||
+        (_registration == null
+            ? s.registration != null
+            : s.registration == null ||
+                  !_registration!.sameAccount(s.registration!))) {
+      _snapshot = null;
+      throw SiwcFailure.sessionChanged;
+    }
+  }
+
+  SiwcProtectedState _ready(SiwcObservation observation) {
+    final state = observation.state;
+    if (state == null) {
+      _snapshot = null;
+      throw SiwcFailure.recoveryRequired;
+    }
+    _selected(state);
+    return state;
+  }
+
+  String _accessToken(String? lifecycle, SiwcSession captured) {
     _check(lifecycle);
-    if (_blocked case final reason?
+    if (!identical(_snapshot, captured)) throw SiwcFailure.sessionChanged;
+    if (_renewing) throw SiwcFailure.busy;
+    if (_cooldown case final reason?
         when reason != SiwcFailure.refreshTooEarly) {
       throw reason;
     }
-    if (_refreshing != null) throw SiwcFailure.busy;
-    if (!identical(_session, captured)) throw SiwcFailure.sessionChanged;
     return captured.requirePlanAccessToken(_now());
   }
 
-  Future<SiwcSession> _acquire(int lifecycle) async {
-    _check(lifecycle);
-    final captured = _session;
-    if (captured == null) throw _blocked ?? SiwcFailure.credentialRejected;
-    if (!captured.planAuthorized) throw SiwcFailure.permission;
-    final now = _now();
-    final due = renewalAt;
-    final blocked = _blocked;
-    if (blocked != null && (_retryAt == null || now.isBefore(_retryAt!))) {
-      if (blocked != SiwcFailure.refreshTooEarly ||
-          !captured.expiresAt!.isAfter(now)) {
-        throw blocked;
+  Future<void> _validate(String? lifecycle, SiwcSession snapshot) async {
+    _accessToken(lifecycle, snapshot);
+    final observation = await _store.observe();
+    try {
+      _check(lifecycle);
+      final state = _ready(observation);
+      if (state.session?.sameCredentials(snapshot) != true) {
+        if (identical(_snapshot, snapshot)) _snapshot = null;
+        throw SiwcFailure.sessionChanged;
       }
-    } else if (_refreshing != null || (due != null && !now.isBefore(due))) {
-      final revision = _revision;
-      await (_refreshing ??= Future.microtask(
-        () => _rotate(lifecycle, revision, captured),
-      ).whenComplete(() => _refreshing = null));
+    } finally {
+      await observation.release();
     }
-    _check(lifecycle);
-    final current = _session;
-    if (current == null) throw _blocked ?? SiwcFailure.credentialRejected;
-    _accessToken(lifecycle, current);
-    return current;
+    _accessToken(lifecycle, snapshot);
   }
 
-  Future<void> _rotate(
-    int lifecycle,
-    int revision,
-    SiwcSession captured,
+  Future<SiwcSession> _acquire(String? lifecycle) async {
+    _check(lifecycle);
+    final result = await (_acquiring ??=
+        Future.microtask(() => _load(lifecycle)).whenComplete(() {
+          _acquiring = null;
+          _renewing = false;
+        }));
+    _accessToken(lifecycle, result);
+    return result;
+  }
+
+  bool _renewing = false;
+  Future<SiwcSession> _load(String? lifecycle) async {
+    // One re-observation on a stale reservation, and one after settlement.
+    // Never blindly resubmit a rotating request, including after an uncertain
+    // commit or when a freshly issued but very short-lived grant is already due.
+    var stale = false, settled = false;
+    while (true) {
+      _check(lifecycle);
+      final observation = await _store.observe();
+      SiwcLease? lease;
+      try {
+        _check(lifecycle);
+        final state = _ready(observation);
+        final current = state.session;
+        if (current == null) {
+          throw state.status == SiwcStatus.invalidClient
+              ? SiwcFailure.invalidClient
+              : SiwcFailure.authenticationRequired;
+        }
+        if (_snapshot?.sameCredentials(current) != true) {
+          _remember(state);
+          _revision++;
+        }
+        if (!current.planAuthorized) throw SiwcFailure.permission;
+        final now = _now();
+        final due = _renewalAt(current);
+        if (_cooldown case final reason? when _retryAt!.isAfter(now)) {
+          if (reason != SiwcFailure.refreshTooEarly ||
+              !current.expiresAt!.isAfter(now)) {
+            throw reason;
+          }
+        } else if (!settled && due != null && !now.isBefore(due)) {
+          try {
+            _renewing = true;
+            lease = await observation.reserve();
+          } on SiwcFailure catch (failure) {
+            if (failure != SiwcFailure.staleObservation || stale) rethrow;
+            stale = true;
+            continue;
+          }
+        }
+        if (lease == null) return _snapshot!;
+      } finally {
+        await _release(observation, lease);
+      }
+      await _operate(lease, (op) async {
+        try {
+          _check(lifecycle);
+        } on SiwcFailure {
+          // Local sign-out or reauthorization won admission before the POST.
+          await op.noEffect();
+          rethrow;
+        }
+        await _rotate(op);
+      });
+      settled = true;
+    }
+  }
+
+  // Release evidence before waiting on remote work. A failed release after a
+  // successful admission must not strand that reservation.
+  Future<void> _release(SiwcObservation observation, SiwcLease? lease) async {
+    try {
+      await observation.release();
+    } catch (_) {
+      if (lease != null) await _Operation(this, lease).abandon();
+      rethrow;
+    }
+  }
+
+  Future<T> _operate<T>(
+    SiwcLease lease,
+    Future<T> Function(_Operation) body,
   ) async {
-    if (lifecycle != _lifecycle) throw SiwcFailure.sessionChanged;
-    final token = captured.refreshToken!;
+    final op = _Operation(this, lease);
+    try {
+      _live();
+      return await body(op);
+    } finally {
+      if (!op.finished && !_retired) await op.abandon();
+    }
+  }
+
+  Future<void> _rotate(_Operation op) async {
+    final before = op.lease.state;
+    final previous = before.session!;
     final started = _now();
     var exchanged = false;
-    final SiwcSession replacement;
+    final SiwcSession verified;
     try {
-      final response = await _http.refresh(token, registration.clientId);
+      final response = await _http.refresh(
+        previous.refreshToken!,
+        previous.registration.clientId,
+      );
+      _live();
       exchanged = true;
-      replacement = await verifySiwcRefresh(
+      verified = await verifySiwcRefresh(
         http: _http,
-        previous: captured,
+        previous: previous,
         response: response,
         acquiredAt: started,
         now: _now,
       );
     } catch (error) {
-      // Even a temporary JWKS error *after* a 200 is ambiguous. Only a
-      // classified rejection of the token request establishes non-rotation.
+      _live();
       final reason = error is SiwcFailure
           ? error
           : SiwcFailure.rotationUncertain;
-      final outcome = exchanged ? _Outcome.unknown : _outcome(reason);
-      if (lifecycle != _lifecycle || revision != _revision) {
-        if (_cleanup case final cleanup?) {
-          if (outcome == _Outcome.unusable) cleanup.tokens.remove(token);
-          if (outcome == _Outcome.unknown) cleanup.uncertain = true;
-        }
-        throw SiwcFailure.sessionChanged;
-      }
-      _blocked = reason;
-      _retryAt = null;
-      switch (outcome) {
-        case _Outcome.unknown:
-          _unknownRemote = true;
-          _uncertainToken = token;
-          _blocked = SiwcFailure.rotationUncertain;
-          _session = null;
-          _revision++;
-        case _Outcome.unusable:
-          _session = null;
-          _revision++;
+      switch (exchanged ? _Outcome.unknown : _outcome(reason)) {
         case _Outcome.temporary:
+          await op.noEffect();
+          _cooldown = reason;
           final now = _now();
           if (reason == SiwcFailure.refreshTooEarly &&
-              captured.expiresAt!.isAfter(now)) {
-            _retryAt = captured.expiresAt;
+              previous.expiresAt!.isAfter(now)) {
+            _retryAt = previous.expiresAt;
             return;
           }
           _retryAt = now.add(const Duration(seconds: 30));
-        case _Outcome.invalidClient:
-          break;
-      }
-      // A discovery/key service failure after the exchange is not a temporary
-      // rejection of the refresh token. Don't present it as retryable.
-      if (exchanged && _outcome(reason) != _Outcome.unknown) {
-        throw SiwcFailure.rotationUncertain;
+        case _Outcome.unusable || _Outcome.invalidClient:
+          await op.disable(reason);
+        case _Outcome.unknown:
+          _snapshot = null;
+          if (exchanged && _outcome(reason) != _Outcome.unknown) {
+            throw SiwcFailure.rotationUncertain;
+          }
       }
       throw reason;
     }
-    if (lifecycle != _lifecycle || revision != _revision) {
-      // Never publish into the detached lifecycle. Transfer only cleanup
-      // authority to the sign-out that is draining this exact operation.
-      _cleanup?.tokens
-        ?..remove(token)
-        ..add(replacement.refreshToken!);
-      throw SiwcFailure.sessionChanged;
-    }
-    _publish(replacement);
+    await op.commit(
+      _active(
+        verified,
+        before.lifecycle!,
+        prior: {...before.priorRenewables}..remove(verified.refreshToken),
+        unknown: before.unknownRemote,
+      ),
+    );
   }
 
-  void _publish(SiwcSession replacement) {
-    _priorRenewables.remove(replacement.refreshToken);
-    _session = replacement;
-    _revision++;
-    _blocked = null;
-    _retryAt = null;
-    _uncertainToken = null;
+  /// Real browser authorization, admitted *before* starting any browser work.
+  Future<SiwcSession> authorize({
+    required OpenAiBrowserLauncher browser,
+    bool recovery = false,
+    bool requestPlanConsent = false,
+    SiwcHttp Function()? createHttp,
+  }) {
+    SiwcAttempt? attempt;
+    return _authorize(
+      (r, session) {
+        attempt = _attempt = startSiwcAuthorization(
+          browser: browser,
+          hostId: _store.hostId,
+          returningRegistration: r,
+          returning: session,
+          requestPlanConsent: requestPlanConsent,
+          createHttp: createHttp,
+          now: _now,
+        );
+        return attempt!.result;
+      },
+      recovery: recovery,
+      harmless: () => attempt?.mayHaveRemoteEffect == false,
+    );
   }
 
-  /// Admission precedes the browser flow. Do not pass an already-started
-  /// attempt: its remote exchange could race the preceding rotation/revocation.
+  /// Returning authorization with a trusted verifier (also used by the local
+  /// live proof). An opaque callback cannot attest to absence of remote effect.
   Future<SiwcSession> reauthorize(
-    Future<SiwcSession> Function(SiwcRegistration, SiwcSession?) authorize,
-  ) {
+    Future<SiwcSession> Function(SiwcRegistration, SiwcSession?) authorize, {
+    bool recovery = false,
+  }) => _authorize(
+    (r, session) {
+      if (r == null) throw SiwcFailure.authenticationRequired;
+      return authorize(r, session);
+    },
+    recovery: recovery,
+    harmless: () => false,
+  );
+
+  Future<SiwcSession> _authorize(
+    Future<SiwcSession> Function(SiwcRegistration?, SiwcSession?) run, {
+    required bool recovery,
+    required bool Function() harmless,
+  }) {
     if (_retired) return Future.error(SiwcFailure.sessionChanged);
-    if (_cleanup != null ||
-        _reauthorizing != null ||
-        _priorRenewables.length >= 8) {
+    if (_logoutFence || _reauthorizing != null) {
       return Future.error(SiwcFailure.busy);
     }
-    final lifecycle = _lifecycle;
-    final refresh = _refreshing;
-    final operation = Future.microtask(() async {
-      await _settled(refresh);
-      if (lifecycle != _lifecycle) throw SiwcFailure.sessionChanged;
-      final SiwcSession verified;
-      try {
-        verified = await authorize(registration, _session);
-        final r = verified.registration;
-        if (r.hostId != registration.hostId ||
-            r.clientId != registration.clientId ||
-            r.issuer != registration.issuer ||
-            r.subject != registration.subject) {
-          throw SiwcFailure.invalidIdentity;
-        }
-      } catch (error) {
-        final reason = error is SiwcFailure
-            ? error
-            : SiwcFailure.providerFailure;
-        // The browser adapter may have failed during/after code exchange.
-        // Don't install or revoke unverified material, or claim that revoking
-        // the previous session proves cleanup of this attempt as well.
-        if (!const {
-          SiwcFailure.denied,
-          SiwcFailure.invalidGrant,
-          SiwcFailure.invalidCallback,
-          SiwcFailure.browser,
-          SiwcFailure.listener,
-          SiwcFailure.hostIdentity,
-          SiwcFailure.invalidClient,
-        }.contains(reason)) {
-          if (_cleanup case final cleanup?) {
-            cleanup.uncertain = true;
-          } else {
-            _unknownRemote = true;
-          }
-        }
-        throw reason;
-      }
-      if (lifecycle != _lifecycle) {
-        if (verified.refreshToken case final token?) {
-          _cleanup?.tokens.add(token);
-        }
-        throw SiwcFailure.sessionChanged;
-      }
-      final prior = _session?.refreshToken ?? _uncertainToken;
-      if (prior != null && prior != verified.refreshToken) {
-        _priorRenewables.add(prior);
-      }
-      _lifecycle++;
-      _publish(verified);
-      return verified;
-    }).whenComplete(() => _reauthorizing = null);
-    _reauthorizing = operation;
-    return operation;
-  }
-
-  Future<SiwcRevocation> signOut() {
-    if (_signingOut case final pending?) return pending;
-    final cleanup = _Cleanup({
-      ?_session?.refreshToken,
-      ?_uncertainToken,
-      ..._priorRenewables,
-    }, uncertain: _unknownRemote);
-    _priorRenewables.clear();
-    _cleanup = cleanup;
-    _session = null;
-    _uncertainToken = null;
-    _unknownRemote = false;
-    _retryAt = null;
-    _blocked = null;
-    _lifecycle++;
-    _revision++;
-    final refresh = _refreshing, browser = _reauthorizing;
-    return _signingOut =
+    final acquiring = _acquiring;
+    return _reauthorizing =
         Future.microtask(() async {
-          await _settled(refresh);
-          await _settled(browser);
-          if (cleanup.tokens.isEmpty && !cleanup.uncertain) {
-            return SiwcRevocation.noRefreshToken;
-          }
-          for (final token in cleanup.tokens) {
-            if (!await _revoke(token)) cleanup.uncertain = true;
-          }
-          return cleanup.uncertain
-              ? SiwcRevocation.unconfirmed
-              : SiwcRevocation.confirmed;
+          await _settled(acquiring);
+          _live();
+          if (_logoutFence) throw SiwcFailure.sessionChanged;
+          final lease = await _controlLease(recovery, forAuthorization: true);
+          return _operate(lease, (op) async {
+            final before = lease.state;
+            if (_logoutFence) {
+              if (!recovery) await op.noEffect();
+              throw SiwcFailure.sessionChanged;
+            }
+            final SiwcSession verified;
+            try {
+              verified = await run(
+                before.registration,
+                recovery ? null : before.session,
+              );
+            } catch (e) {
+              _live();
+              if (!recovery && harmless()) {
+                if (e == SiwcFailure.invalidClient &&
+                    before.registration != null) {
+                  await op.disable(SiwcFailure.invalidClient);
+                } else {
+                  await op.noEffect();
+                }
+              }
+              throw e is SiwcFailure ? e : SiwcFailure.providerFailure;
+            }
+            if (verified.registration.hostId != before.hostId ||
+                before.registration?.sameAccount(verified.registration) ==
+                    false) {
+              throw SiwcFailure.invalidIdentity;
+            }
+            final prior = {
+              ...before.priorRenewables,
+              ?before.session?.refreshToken,
+            }..remove(verified.refreshToken);
+            final candidate = _active(
+              verified,
+              _newLifecycle(),
+              prior: prior,
+              unknown: before.unknownRemote || recovery,
+            );
+            await op.commit(candidate);
+            _live();
+            if (_logoutFence) throw SiwcFailure.sessionChanged;
+            // The caller can only bind to the committed lifecycle, and the binding
+            // must observe again to acquire an eligible grant (including scope).
+            return verified;
+          });
         }).whenComplete(() {
-          cleanup.tokens.clear();
-          _cleanup = null;
-          _signingOut = null;
+          _attempt = null;
+          _reauthorizing = null;
         });
   }
 
-  Future<bool> _revoke(String token) async {
+  Future<SiwcLease> _controlLease(
+    bool recovery, {
+    bool forAuthorization = false,
+  }) async {
+    final obs = await _store.observe();
+    SiwcLease? lease;
+    void select(SiwcProtectedState state) {
+      // Opening an interrupted store intentionally reveals no registration.
+      if (_status != null || !recovery) _selected(state);
+      if (forAuthorization) {
+        if (state.status == SiwcStatus.invalidClient) {
+          throw SiwcFailure.invalidClient;
+        }
+        if (state.priorRenewables.length >= 8) throw SiwcFailure.busy;
+      }
+    }
+
+    try {
+      _live();
+      if (obs.interrupted != recovery) {
+        throw obs.interrupted
+            ? SiwcFailure.recoveryRequired
+            : SiwcFailure.staleObservation;
+      }
+      if (!recovery) select(obs.state!);
+      lease = recovery ? await obs.recover() : await obs.reserve();
+      if (recovery) {
+        try {
+          select(lease.state);
+        } catch (_) {
+          await lease.abandon();
+          lease = null;
+          rethrow;
+        }
+      }
+      return lease;
+    } finally {
+      await _release(obs, lease);
+    }
+  }
+
+  Future<SiwcRevocation> signOut({bool recovery = false}) {
+    if (_signingOut case final pending?) return pending;
+    if (_retired) return Future.error(SiwcFailure.sessionChanged);
+    _logoutFence = true;
+    final acquisition = _acquiring, browser = _reauthorizing;
+    return _signingOut = Future.microtask(() async {
+      await _settled(acquisition);
+      await _settled(browser);
+      _live();
+      final lease = await _controlLease(recovery);
+      return _operate(lease, (op) async {
+        final state = lease.state;
+        final tokens = {?state.session?.refreshToken, ...state.priorRenewables};
+        var unknown = state.unknownRemote || lease.recovery;
+        for (final token in tokens) {
+          _live();
+          if (!await _revoke(token, state.registration!.clientId)) {
+            unknown = true;
+          }
+        }
+        await op.commit(
+          SiwcProtectedState(
+            hostId: state.hostId,
+            registration: state.registration,
+            status: state.registration == null
+                ? SiwcStatus.unregistered
+                : state.status == SiwcStatus.invalidClient
+                ? SiwcStatus.invalidClient
+                : SiwcStatus.signedOut,
+            unknownRemote: unknown,
+          ),
+        );
+        _live();
+        _logoutFence = false;
+        return unknown
+            ? SiwcRevocation.unconfirmed
+            : tokens.isEmpty
+            ? SiwcRevocation.noRefreshToken
+            : SiwcRevocation.confirmed;
+      });
+    }).whenComplete(() => _signingOut = null);
+  }
+
+  Future<bool> _revoke(String token, String clientId) async {
     for (var i = 0; i < 2; i++) {
+      _live();
       try {
-        await _http.revoke(token, registration.clientId);
+        await _http.revoke(token, clientId);
         return true;
       } catch (e) {
         if (i != 0 ||
@@ -318,11 +569,71 @@ final class SiwcAuth {
     return false;
   }
 
-  /// Permanent shutdown, not provider disposal. Drain rather than abort a
-  /// rotating POST that might already have consumed its input.
-  Future<SiwcRevocation> retire() {
+  /// Normal generation shutdown. Capture release fences late remote completion
+  /// without presuming cancellation, rollback, or successful remote cleanup.
+  Future<void> retire() {
     _retired = true;
-    return signOut().whenComplete(_http.close);
+    _attempt?.cancel();
+    _http.close();
+    _remember(null);
+    return _closing ??= _store.close();
+  }
+}
+
+final class _Operation {
+  _Operation(this.owner, this.lease);
+  final SiwcAuth owner;
+  final SiwcLease lease;
+  bool finished = false;
+
+  Future<void> _settle(Future<void> Function() settle) async {
+    finished = true;
+    try {
+      owner._live();
+      await settle();
+    } catch (_) {
+      owner._snapshot = null;
+      owner._settlementLost = true;
+      // Even a locally refused/oversize commit can leave a live reservation.
+      // Release the exact capture; don't guess whether a host write happened.
+      try {
+        await owner._store.close();
+      } catch (_) {}
+      throw SiwcFailure.settlementUnconfirmed;
+    }
+    owner._live();
+  }
+
+  Future<void> abandon() async {
+    owner._snapshot = null;
+    await _settle(lease.abandon);
+  }
+
+  Future<void> noEffect() => _settle(lease.confirmNoEffect);
+  Future<void> disable(SiwcFailure reason) {
+    final before = lease.state;
+    final invalid = reason == SiwcFailure.invalidClient;
+    return commit(
+      SiwcProtectedState(
+        hostId: before.hostId,
+        registration: before.registration,
+        status: invalid
+            ? SiwcStatus.invalidClient
+            : SiwcStatus.reauthorizationRequired,
+        priorRenewables: {
+          ...before.priorRenewables,
+          if (invalid) ?before.session?.refreshToken,
+        },
+        unknownRemote: before.unknownRemote,
+      ),
+    );
+  }
+
+  Future<void> commit(SiwcProtectedState replacement) async {
+    await _settle(() => lease.commit(replacement));
+    owner._live();
+    owner._remember(replacement);
+    owner._revision++;
   }
 }
 
@@ -346,13 +657,6 @@ Future<void> _settled(Future<void>? operation) async {
   try {
     await operation;
   } catch (_) {
-    // The caller observes its failure. The next *explicit* control operation
-    // needs settlement, not success, before it can touch remote credentials.
+    // Explicit controls need settlement, not success, before observing again.
   }
-}
-
-final class _Cleanup {
-  _Cleanup(this.tokens, {required this.uncertain});
-  final Set<String> tokens;
-  bool uncertain;
 }
