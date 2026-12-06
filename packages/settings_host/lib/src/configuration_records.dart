@@ -229,8 +229,9 @@ final class ConfigurationRecordStore {
   Future<ConfigurationRecordSnapshot> setCredentialReference(
     ConfigurationRecordSnapshot expected,
     RecordCredentialSlotId slot,
-    CredentialReference? reference,
-  ) async {
+    CredentialReference? reference, {
+    Future<void> Function()? beforeWrite,
+  }) async {
     _checkCatalog(expected);
     if (!expected.type.credentialSlots.any(
       (definition) => definition.id == slot,
@@ -259,6 +260,7 @@ final class ConfigurationRecordStore {
       expected.id,
       expected.fileName,
     );
+    if (beforeWrite != null) await beforeWrite();
     final saved = file.save(expected._baseline, document);
     return ConfigurationRecordSnapshot._(
       catalog,

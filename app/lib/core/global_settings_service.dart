@@ -22,6 +22,7 @@ import 'prepared_records.dart';
 export 'prepared_records.dart' show RecordDiagnosticView, StartupRecordsView;
 
 part 'record_credential_service.dart';
+part 'captured_managed_credentials.dart';
 part 'managed_record_credentials.dart';
 part 'managed_association_lock.dart';
 part 'managed_mutation_coordinator.dart';
@@ -56,6 +57,11 @@ base class GlobalSettingsService {
   final Set<Future<void>> _startupReads = {};
   final Set<_ManagedMutationCoordinator> _managedOwners = {};
 
+  bool _ownsAssociation(RecordView record) => identical(
+    record is _CapturedManagedRecord ? record.authority.owner : record._owner,
+    _identity,
+  );
+
   /// A failed load invalidates this owner's previous edit baseline.
   Future<GlobalSettingsView> load() => _enqueueSettings(_Operation.load);
 
@@ -86,7 +92,7 @@ base class GlobalSettingsService {
   Future<StartupRecordsView> loadStartupRecords(
     PreparedPluginCatalog prepared,
     PreparedPluginInstallation installation,
-  ) => _loadRecordProjection(prepared, installation, startup: true);
+  ) => _loadRecordProjection(prepared, installation, _RecordProjection.startup);
 
   /// Fresh read-only values for this exact installation's opted-in types.
   /// Reuses the validated projection without capturing credential authority or
@@ -94,13 +100,13 @@ base class GlobalSettingsService {
   Future<StartupRecordsView> loadCurrentRecords(
     PreparedPluginCatalog prepared,
     PreparedPluginInstallation installation,
-  ) => _loadRecordProjection(prepared, installation, startup: false);
+  ) => _loadRecordProjection(prepared, installation, _RecordProjection.current);
 
   Future<StartupRecordsView> _loadRecordProjection(
     PreparedPluginCatalog prepared,
-    PreparedPluginInstallation installation, {
-    required bool startup,
-  }) {
+    PreparedPluginInstallation installation,
+    _RecordProjection projection,
+  ) {
     if (_closing != null) {
       return Future.error(StateError('The settings service is closed.'));
     }
@@ -124,12 +130,18 @@ base class GlobalSettingsService {
           );
         }
       }
+      final managedSlots = {
+        if (projection == _RecordProjection.liveCapture)
+          for (final entry in installation.backendManagedCredentialSlots)
+            if (entry.slots.isNotEmpty) entry.recordType: entry.slots,
+      };
       final result =
           _enqueue<_StartupRecordValues>(
             _Operation.loadRecordProjection,
             startupRecordTypes: installation.backendConsumedRecordTypes,
+            managedSlots: managedSlots,
             startupCredentialSlots: {
-              if (startup)
+              if (projection != _RecordProjection.current)
                 for (final declaration
                     in installation.backendConsumedCredentialSlots)
                   if (declaration.slots.isNotEmpty)
@@ -137,7 +149,7 @@ base class GlobalSettingsService {
             },
           ).then((loaded) async {
             try {
-              if (!startup && _closing != null) {
+              if (projection == _RecordProjection.current && _closing != null) {
                 throw StateError('The settings service is closed.');
               }
               final view = StartupRecordsView.fromProjection(
@@ -147,7 +159,12 @@ base class GlobalSettingsService {
                 diagnostics: loaded.diagnostics,
               );
               if (loaded.batch case final batch?) {
-                _startupAuthorities[view] = _StartupAuthority(batch);
+                _startupAuthorities[view] = _StartupAuthority(
+                  _identity,
+                  batch,
+                  managedSlots,
+                  loaded.managedTargets,
+                );
               }
               return view;
             } on Object {
@@ -277,6 +294,7 @@ base class GlobalSettingsService {
     Map<String, Object?>? recordValues,
     List<RecordTypeId>? startupRecordTypes,
     Map<RecordTypeId, List<RecordCredentialSlotId>>? startupCredentialSlots,
+    Map<RecordTypeId, List<RecordCredentialSlotId>>? managedSlots,
   }) {
     if (_closing != null) {
       return Future.error(StateError('The settings service is closed.'));
@@ -306,6 +324,7 @@ base class GlobalSettingsService {
               recordValues: recordValues,
               startupRecordTypes: startupRecordTypes,
               startupCredentialSlots: startupCredentialSlots,
+              managedSlots: managedSlots,
             ),
           )
           as T;
@@ -331,10 +350,23 @@ base class GlobalSettingsService {
   }
 }
 
-final class _StartupAuthority {
-  _StartupAuthority(this.batch);
+enum _RecordProjection { startup, current, liveCapture }
 
+typedef _ManagedTargetKey = (
+  RecordCollectionId,
+  RecordTypeId,
+  ConfigurationRecordId,
+);
+typedef _ManagedTarget = ({String fileName, (int, int) epoch});
+
+final class _StartupAuthority {
+  _StartupAuthority(this.owner, this.batch, this.managedSlots, this.targets);
+
+  final Object owner;
   final int batch;
+  Object? liveAssociationOwner;
+  final Map<RecordTypeId, List<RecordCredentialSlotId>> managedSlots;
+  final Map<_ManagedTargetKey, _ManagedTarget> targets;
   bool released = false;
   Future<void>? release;
   final Set<Future<void>> reads = {};
@@ -407,15 +439,38 @@ final class RecordView {
       type = record.type,
       values = Map.unmodifiable(record.values);
 
+  RecordView._captured(
+    this._owner,
+    this.collection,
+    this.type,
+    this.id,
+    this.fileName,
+  ) : _revision = null,
+      values = const {};
+
   final RecordCollectionId collection;
   final ConfigurationRecordId id;
   final RecordTypeId type;
   final Map<String, Object> values;
   final Object _owner;
-  final int _revision;
+  final int? _revision;
 
   /// Observed basename, not a write target or a derived name.
   final String fileName;
+}
+
+/// Never accepted as a UI edit handle: its owner is a capture, not Settings.
+/// The worker resolves it against that batch, not the ordinary revision map.
+final class _CapturedManagedRecord extends RecordView {
+  _CapturedManagedRecord(
+    this.authority,
+    _ManagedTargetKey key,
+    _ManagedTarget target,
+  ) : epoch = target.epoch,
+      super._captured(authority, key.$1, key.$2, key.$3, target.fileName);
+
+  final _StartupAuthority authority;
+  final (int, int) epoch;
 }
 
 final class _StartupRecordValues {
@@ -437,6 +492,7 @@ final class _StartupRecordValues {
   final List<Map<String, Object?>> records;
   final List<RecordDiagnosticView> diagnostics;
   final int? batch;
+  final managedTargets = <_ManagedTargetKey, _ManagedTarget>{};
 }
 
 RecordDiagnosticView _recordDiagnostic(
@@ -455,6 +511,7 @@ enum _Operation {
   loadRecords,
   loadRecordProjection,
   inspectStartupCredential,
+  releaseAttachment,
   releaseStartupRecords,
   createRecord,
   updateRecord,
@@ -484,7 +541,10 @@ final class _Request {
     this.recordValues,
     this.startupRecordTypes,
     this.startupCredentialSlots,
+    this.managedSlots,
     this.startupBatch,
+    this.attachment,
+    this.writeGate,
     this.credentialSlot,
     this.credentialKind,
     this.credentialReference,
@@ -505,7 +565,10 @@ final class _Request {
   final Map<String, Object?>? recordValues;
   final List<RecordTypeId>? startupRecordTypes;
   final Map<RecordTypeId, List<RecordCredentialSlotId>>? startupCredentialSlots;
+  final Map<RecordTypeId, List<RecordCredentialSlotId>>? managedSlots;
   final int? startupBatch;
+  final int? attachment;
+  final SendPort? writeGate;
   final RecordCredentialSlotId? credentialSlot;
   final RecordCredentialKind? credentialKind;
   final CredentialReference? credentialReference;
@@ -749,6 +812,16 @@ final class _SettingsOwner {
   final SendPort mutationUpdates;
   final startupBatches = <int, _StartupBatch>{};
   int startupRevision = 0;
+  // Only for the remainder of one local Attach workflow, never installed in a
+  // capture or published as a Settings edit revision. The serial gate spans it.
+  ({
+    int receipt,
+    _CapturedStartupRecord original,
+    RecordCredentialSlotId slot,
+    _CapturedStartupRecord saved,
+  })?
+  attachment;
+  int attachmentRevision = 0;
 
   String _recordPath(RecordCollectionId collection, String fileName) {
     var directory = File(
@@ -780,15 +853,26 @@ final class _SettingsOwner {
   (int, int) _recordMutation(String path) =>
       mutationEpochs.putIfAbsent(path, () => (mutationEpochs.length, 0));
 
-  Future<void> _mutating(RecordCollectionId collection, String fileName) async {
+  Future<void> _mutating(
+    RecordCollectionId collection,
+    String fileName, {
+    SendPort? writeGate,
+  }) async {
     final path = _recordPath(collection, fileName);
     final previous = _recordMutation(path);
     final next = (previous.$1, previous.$2 + 1);
-    mutationEpochs[path] = next;
     final acknowledged = ReceivePort();
     try {
-      mutationUpdates.send((next.$1, next.$2, acknowledged.sendPort));
-      await acknowledged.first;
+      (writeGate ?? mutationUpdates).send((
+        next.$1,
+        next.$2,
+        acknowledged.sendPort,
+      ));
+      final refusal = await acknowledged.first;
+      if (refusal is RecordCredentialFailureKind) {
+        throw RecordCredentialFailure(refusal);
+      }
+      mutationEpochs[path] = next;
     } finally {
       acknowledged.close();
     }
@@ -798,6 +882,7 @@ final class _SettingsOwner {
     switch (request.operation) {
       case _Operation.loadRecordProjection:
         final slots = request.startupCredentialSlots!;
+        final managed = request.managedSlots!;
         final types = {
           for (final id in request.startupRecordTypes!)
             id: records.catalog.definition(id),
@@ -810,9 +895,10 @@ final class _SettingsOwner {
         for (final collection in collections) {
           final loaded = await records.enumerate(
             collection,
-            captureStartupIdentity: slots.keys.any(
-              (id) => types[id]?.collection == collection,
-            ),
+            captureStartupIdentity: {
+              ...slots.keys,
+              ...managed.keys,
+            }.any((id) => types[id]?.collection == collection),
           );
           projected.addAll(
             loaded.records.where(
@@ -827,7 +913,9 @@ final class _SettingsOwner {
           final type = a.type.id.value.compareTo(b.type.id.value);
           return type != 0 ? type : a.id.value.compareTo(b.id.value);
         });
-        final batch = slots.isEmpty ? null : ++startupRevision;
+        final batch = slots.isEmpty && managed.isEmpty
+            ? null
+            : ++startupRevision;
         final result = _StartupRecordValues(projected, diagnostics, batch);
         if (batch != null) {
           final captured =
@@ -836,80 +924,43 @@ final class _SettingsOwner {
                 _CapturedStartupRecord
               >{};
           for (final record in projected) {
-            if (!slots.containsKey(record.type.id)) continue;
+            if (!slots.containsKey(record.type.id) &&
+                !managed.containsKey(record.type.id)) {
+              continue;
+            }
             final path = _recordPath(record.collection, record.fileName);
+            final epoch = _recordMutation(path);
             captured[(record.collection, record.id)] = _CapturedStartupRecord(
               record,
               path,
-              _recordMutation(path),
+              epoch,
             );
+            if (managed.containsKey(record.type.id)) {
+              result.managedTargets[(
+                record.collection,
+                record.type.id,
+                record.id,
+              )] = (
+                fileName: record.fileName,
+                epoch: epoch,
+              );
+            }
           }
-          startupBatches[batch] = _StartupBatch(slots, captured);
+          startupBatches[batch] = _StartupBatch(slots, managed, captured);
         }
         return result;
       case _Operation.releaseStartupRecords:
         startupBatches.remove(request.startupBatch);
         return null;
+      case _Operation.releaseAttachment:
+        if (attachment?.receipt == request.attachment) attachment = null;
+        return null;
       case _Operation.inspectStartupCredential:
-        final batch = startupBatches[request.startupBatch];
-        if (batch == null) {
-          throw const AdeleCredentialFailure(
-            AdeleCredentialFailureKind.staleConfiguration,
-          );
-        }
-        final key = (request.collection!, request.recordId!);
-        final captured = batch.records[key];
-        if (captured == null ||
-            captured.record.type.id != request.recordType ||
-            !captured.record.type.credentialSlots.any(
-              (entry) =>
-                  entry.id == request.credentialSlot &&
-                  entry.kind == RecordCredentialKind.secretText,
-            ) ||
-            !(batch.slots[request.recordType]?.contains(
-                  request.credentialSlot,
-                ) ??
-                false)) {
-          throw const AdeleCredentialFailure(
-            AdeleCredentialFailureKind.notAuthorized,
-          );
-        }
+        final captured = await _captured(
+          request,
+          RecordCredentialKind.secretText,
+        );
         final record = captured.record;
-        if (batch.stale.contains(key) ||
-            mutationEpochs[captured.path] != captured.mutation) {
-          batch.stale.add(key);
-          throw const AdeleCredentialFailure(
-            AdeleCredentialFailureKind.staleConfiguration,
-          );
-        }
-        try {
-          void checkLocation() {
-            if (_recordPath(record.collection, record.fileName) !=
-                captured.path) {
-              throw ConfigurationConflictException(captured.path);
-            }
-          }
-
-          checkLocation();
-          await records.validateStartupCurrent(record);
-          checkLocation();
-        } on ConfigurationStartupIdentityUnavailable {
-          throw const AdeleCredentialFailure(
-            AdeleCredentialFailureKind.storageUnavailable,
-          );
-        } on Object catch (error) {
-          if (error is ConfigurationConflictException ||
-              error is ConfigurationRecordFormatException ||
-              error is ConfigurationSymlinkException) {
-            batch.stale.add(key);
-            throw const AdeleCredentialFailure(
-              AdeleCredentialFailureKind.staleConfiguration,
-            );
-          }
-          throw const AdeleCredentialFailure(
-            AdeleCredentialFailureKind.credentialAccessFailed,
-          );
-        }
         return _CredentialValues(
           record.type.owner.value,
           record.credentials[request.credentialSlot],
@@ -950,6 +1001,7 @@ final class _SettingsOwner {
       case _Operation.beginCredentialMutation:
       case _Operation.setCredentialReference:
       case _Operation.refreshRecord:
+        if (request.startupBatch != null) return _capturedManaged(request);
         final key = (request.collection!, request.recordId!);
         final current = recordBaselines[key];
         if (current == null ||
@@ -1058,6 +1110,129 @@ final class _SettingsOwner {
     return _RecordValues(revision, record);
   }
 
+  Future<_CapturedStartupRecord> _captured(
+    _Request request,
+    RecordCredentialKind kind,
+  ) async {
+    const stale = AdeleCredentialFailure(
+      AdeleCredentialFailureKind.staleConfiguration,
+    );
+    final batch = startupBatches[request.startupBatch];
+    if (batch == null) throw stale;
+    final slots = kind == RecordCredentialKind.managed
+        ? batch.managedSlots
+        : batch.slots;
+    final key = (request.collection!, request.recordId!);
+    final original = batch.records[key];
+    if (original == null ||
+        original.record.type.id != request.recordType ||
+        !(slots[request.recordType]?.contains(request.credentialSlot) ??
+            false) ||
+        !original.record.type.credentialSlots.any(
+          (s) => s.id == request.credentialSlot && s.kind == kind,
+        )) {
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.notAuthorized,
+      );
+    }
+    // A successful Attach may finish its native create using only its own
+    // acknowledged write, within the same local workflow. Other operations,
+    // including every later read from this capture, use the original snapshot.
+    final receipt = request.attachment;
+    final continuation = attachment;
+    if (receipt != null &&
+        (continuation == null ||
+            continuation.receipt != receipt ||
+            !identical(continuation.original, original) ||
+            continuation.slot != request.credentialSlot)) {
+      throw stale;
+    }
+    final captured = receipt == null ? original : continuation!.saved;
+    final record = captured.record;
+    if ((receipt == null && batch.stale.contains(key)) ||
+        mutationEpochs[captured.path] != captured.mutation) {
+      batch.stale.add(key);
+      throw stale;
+    }
+    void checkLocation() {
+      if (_recordPath(record.collection, record.fileName) != captured.path) {
+        throw ConfigurationConflictException(captured.path);
+      }
+    }
+
+    try {
+      checkLocation();
+      if (receipt == null) {
+        await records.validateStartupCurrent(record);
+      } else {
+        await records.validateReservationCurrent(record);
+      }
+      checkLocation();
+      return captured;
+    } on ConfigurationStartupIdentityUnavailable {
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.storageUnavailable,
+      );
+    } on Object catch (error) {
+      if (error is ConfigurationConflictException ||
+          error is ConfigurationRecordFormatException ||
+          error is ConfigurationSymlinkException) {
+        batch.stale.add(key);
+        throw stale;
+      }
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.credentialAccessFailed,
+      );
+    }
+  }
+
+  Future<Object?> _capturedManaged(_Request request) async {
+    final captured = await _captured(request, RecordCredentialKind.managed);
+    final record = captured.record;
+    final slot = request.credentialSlot!;
+    if (request.operation == _Operation.inspectReservedCredential) {
+      return _CredentialValues(
+        record.type.owner.value,
+        record.credentials[slot],
+        captured.mutation,
+      );
+    }
+    if (request.operation != _Operation.setCredentialReference ||
+        request.attachment != null ||
+        request.writeGate == null) {
+      throw const RecordCredentialFailure(
+        RecordCredentialFailureKind.invalidSlot,
+      );
+    }
+    final saved = await records.setCredentialReference(
+      record,
+      slot,
+      request.credentialReference,
+      beforeWrite: () async {
+        await _captured(request, RecordCredentialKind.managed);
+        await _mutating(
+          record.collection,
+          record.fileName,
+          writeGate: request.writeGate,
+        );
+        recordBaselines.remove((record.collection, record.id));
+      },
+    );
+    if (request.credentialReference == null) return null;
+    // Pin the just-written file before any OS preflight. Failure may have left
+    // an attached reference, but cannot authorize following a newer baseline.
+    await records.validateReservationCurrent(saved);
+    final epoch = _recordMutation(captured.path);
+    final receipt = ++attachmentRevision;
+    attachment = (
+      receipt: receipt,
+      original: captured,
+      slot: slot,
+      saved: _CapturedStartupRecord(saved, captured.path, epoch),
+    );
+    return (receipt, epoch);
+  }
+
   void _validateRecordValues(
     RecordTypeDefinition type,
     ConfigurationRecordId id,
@@ -1108,9 +1283,10 @@ final class _SettingsOwner {
 }
 
 final class _StartupBatch {
-  _StartupBatch(this.slots, this.records);
+  _StartupBatch(this.slots, this.managedSlots, this.records);
 
   final Map<RecordTypeId, List<RecordCredentialSlotId>> slots;
+  final Map<RecordTypeId, List<RecordCredentialSlotId>> managedSlots;
   final Set<(RecordCollectionId, ConfigurationRecordId)> stale = {};
   final Map<(RecordCollectionId, ConfigurationRecordId), _CapturedStartupRecord>
   records;

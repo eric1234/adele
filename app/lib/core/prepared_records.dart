@@ -25,6 +25,40 @@ abstract interface class StartupCredentialReader {
   Future<void> releaseStartupRecords(StartupRecordsView snapshot);
 }
 
+/// Only an explicit live capture may select a managed association. The
+/// dispatcher owns its connection and handle table; the association owner
+/// retains the actual worker baseline, protected evidence and reservation.
+abstract interface class CapturedManagedCredentialReader {
+  Future<CapturedManagedObservation> observeManagedCredential(
+    StartupRecordsView snapshot, {
+    required String collection,
+    required String recordType,
+    required String recordId,
+    required String slot,
+    required bool reconcile,
+    required void Function() validateGeneration,
+  });
+}
+
+abstract interface class CapturedManagedObservation {
+  String get state;
+  String? get payload;
+  void validatePublication();
+  Future<void> attach(String payload);
+  Future<void> establish(String payload);
+  Future<void> forget();
+  Future<CapturedManagedReservation> beginMutation();
+  Future<CapturedManagedReservation> beginRecovery();
+}
+
+abstract interface class CapturedManagedReservation {
+  String? get retainedPayload;
+  void validatePublication();
+  Future<void> commit(String payload);
+  Future<void> confirmNoEffect();
+  Future<void> abandon();
+}
+
 /// App-private fresh observation seam; it carries no credential authority.
 typedef CurrentRecordsLoader =
     Future<StartupRecordsView> Function(

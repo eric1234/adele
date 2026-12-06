@@ -229,23 +229,24 @@ consumption. The [catalog schema](../../packages/plugin_runtime/README.md#compon
 owns exact representation, limits, and constructor behavior; application startup
 owns the read-only projection of configured data, not prepared discovery.
 
-Credential consumption requires a separate default-empty
-`consumesCredentialSlots` declaration on the backend. Each entry names an exact
-record type already in that backend's `consumesRecordTypes` and explicit local
-`secret-text` slot IDs declared on the same installation's owned schema definition.
-A `managed` slot describes a trusted-host association, not a backend permission:
-requesting one here invalidates the backend, not the record schema. Record
-availability, ordinary record consumption, namespace prefixes (including nested
-owners), shared collections, and another installation's declarations cannot
-substitute for that opt-in. Malformed or unresolved declarations omit only the
-backend, retaining independent schemas and frontend components. Metadata-only
-and frontend-only installations acquire no credential consumption from publishing
-record or slot declarations.
+The backend has two independent, default-empty credential declarations.
+`consumesCredentialSlots` requests read access to manual (`secret-text`) slots.
+`managesCredentialSlots` requests managed payload reads and lifecycle operations
+for `managed` slots. A backend can request managed access without manual access;
+neither declaration can name slots of the other kind. Both name exact local slots
+on a type in that backend's `consumesRecordTypes` and in the **same installation's**
+owned record schema. Ordinary record consumption, namespace prefixes, shared
+collections, and another installation's declarations cannot substitute for either
+opt-in. Malformed or unresolved requests omit the whole backend, preserving healthy
+schemas and the independent frontend.
 
-This is data-only requested consumption, not a secret or reference, a credential
-read at discovery/startup, or authority for frontend code. Actual access must be
-bound by the host to the exact live backend generation and its captured record
-authority; prepared declarations alone establish no such binding. The
+These are requested permissions, not credentials, references, or authority for
+frontend code. Publishing the schema or declaring either permission does not read
+protected storage. The host binds actual access to the exact live backend
+generation and captured record authority. Managed operations require an explicit
+live configuration capture; neither startup records nor a manual read grant
+provides that authority. See
+[backend credential access](contracts-and-capabilities.md#backend-credential-access). The
 [catalog schema](../../packages/plugin_runtime/README.md#component-declarations)
 owns the exact representation, bounds, and immutable typed API.
 
@@ -371,7 +372,7 @@ Backend exposures cross a later boundary than installed metadata:
 
 | Boundary | Information established |
 | --- | --- |
-| Prepared backend component | An artifact is available for a backend activation attempt, with any declared Capability, owned record-type, or separate exact credential-slot consumption requests. |
+| Prepared backend component | An artifact is available for a backend activation attempt, with its declared Capability and owned record-type requests, and separate exact manual-read and managed-lifecycle slot requests. |
 | Installation authorization expectation | An exact installation is expected to contribute a named authorization policy when applicable, independently of activation success. No executable registration or route is established. |
 | Backend ready handshake | This live backend generation advertises its current public capability/extension contributions, possibly none. |
 | Host activation | Validated/adapted contributions enter the existing registries with exact-generation lifetime. |

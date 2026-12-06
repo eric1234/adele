@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'src/backend_record_identity.dart';
+
 /// Immutable nonsecret records captured for one backend generation.
 ///
 /// The caller validates declaration ownership, allowed fields and required values
@@ -24,8 +26,8 @@ final class AdeleBackendRecords {
   static const maxRecords = 256;
   static const maxFields = 128;
   static const maxProperties = 16;
-  static const maxLocalIdLength = 64;
-  static const maxTypeIdLength = 256;
+  static const maxLocalIdLength = backendRecordMaxLocalIdLength;
+  static const maxTypeIdLength = backendRecordMaxTypeIdLength;
   static const maxStringLength = 64 * 1024;
   static const maxJsonBytes = 1024 * 1024;
 
@@ -74,7 +76,7 @@ List<Map<String, Object>> adeleCopyBackendRecords(Object? records) {
   }
 
   String memberKey(Object? key, {required bool first}) {
-    if (!_localId(key)) {
+    if (!backendRecordLocalId(key)) {
       throw const FormatException(
         'Backend record has an invalid field or property ID.',
       );
@@ -96,11 +98,9 @@ List<Map<String, Object>> adeleCopyBackendRecords(Object? records) {
     final collection = record['collection'];
     final type = record['type'];
     final id = record['id'];
-    if (!_localId(collection, portable: true) ||
-        !_localId(id, portable: true) ||
-        type is! String ||
-        type.length > AdeleBackendRecords.maxTypeIdLength ||
-        !_fullMatch(_publicId, type)) {
+    if (!backendRecordLocalId(collection, portable: true) ||
+        !backendRecordLocalId(id, portable: true) ||
+        !backendRecordTypeId(type)) {
       throw const FormatException('Backend record has an invalid identity.');
     }
     if (!identities.add((collection as String, id as String))) {
@@ -118,7 +118,7 @@ List<Map<String, Object>> adeleCopyBackendRecords(Object? records) {
     final values = <String, Object>{};
     final entry = <String, Object>{
       'collection': collection,
-      'type': type,
+      'type': type as String,
       'id': id,
       'values': values,
     };
@@ -148,18 +148,3 @@ List<Map<String, Object>> adeleCopyBackendRecords(Object? records) {
   }
   return List<Map<String, Object>>.unmodifiable(copied);
 }
-
-final _localIdentity = RegExp(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$');
-final _portableDevice = RegExp(r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$');
-final _publicId = RegExp(
-  r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)+$',
-);
-
-bool _fullMatch(RegExp grammar, String value) =>
-    grammar.firstMatch(value)?.end == value.length;
-
-bool _localId(Object? value, {bool portable = false}) =>
-    value is String &&
-    value.length <= AdeleBackendRecords.maxLocalIdLength &&
-    _fullMatch(_localIdentity, value) &&
-    (!portable || !_portableDevice.hasMatch(value));

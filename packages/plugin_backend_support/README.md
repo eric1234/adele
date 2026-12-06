@@ -7,9 +7,9 @@ server-streaming clients calling explicitly scoped host services. It imports
 neither Flutter nor internal host implementations. Its public Capability consumer
 facade lets generated plugin
 clients use declared context-free unary access without importing runtime packages.
-Its credential client reads explicitly declared record slots from startup or fresh
-configuration captures through the existing generation infrastructure grant,
-without native credential-store dependencies.
+Its credential client reads declared manual slots and, with a separate grant,
+manages protected contents through a live configuration capture. Neither operation
+uses native credential-store dependencies.
 Its configuration client obtains fresh nonsecret record observations through that
 grant, separately from startup snapshots and credential authority.
 Its Capability publisher manages exact registration groups within that same
@@ -267,9 +267,9 @@ Binding grants no access: the host owns declaration, record binding, configurati
 freshness, and exact-generation authorization. No secrets or references are added
 to bootstrap settings or records.
 
-Both startup and captured reads are limited to declared `secret-text` slots.
-A `managed` slot cannot be requested through `consumesCredentialSlots`; this
-service exposes no managed payload, revision, or mutation operation.
+Both startup and captured `readCredential` calls are limited to `secret-text`
+slots declared in `consumesCredentialSlots`. That grant cannot name a `managed`
+slot; the separate [managed API](#managed-credentials) has no startup form.
 
 `readCredential(collection: ..., recordType: ..., recordId: ..., slot: ...)`
 returns `Future<String>` from the original startup scope. It is unchanged by later
@@ -288,14 +288,16 @@ wrappers so they can cross spawned AOT isolate groups.
 `Future<AdeleCredentialCapture>`. Send the backend ready handshake first and keep
 handling the generation's existing multiplexer responses while calls are pending.
 The host requires the exact prepared installation's validated `consumesRecordTypes`
-and effectively nonempty `consumesCredentialSlots`; this is not an upgrade of a
-`currentRecords()` observation or a copied record list.
+and an effectively nonempty `consumesCredentialSlots` or `managesCredentialSlots`
+grant. This is not an upgrade of a `currentRecords()` observation or a copied
+record list. Having a capture does not grant access to both operation families.
 
 | Capture API | Meaning |
 | --- | --- |
 | `records` | Deeply copied, unmodifiable nonsecret records using the bounded `{collection,type,id,values}` grammar above. |
 | `isComplete` | False when invalid entries were omitted from scanned collections, including an all-invalid result. |
 | `readCredential(collection: ..., recordType: ..., recordId: ..., slot: ...)` | Read one declared slot within this capture, never the startup scope or another capture. |
+| `managedCredential(collection: ..., recordType: ..., recordId: ..., slot: ...)` | Select a managed slot without reading it; each managed operation checks the exact declaration and capture. |
 | `release()` | Return `Future<void>` for the host acknowledgement, with synchronous local fencing of new reads and late publication. Repeated calls return the same future, including after failure; no retry is sent. |
 
 Capture reads persisted configuration without accessing the vault or changing UI
@@ -341,7 +343,8 @@ capture alone never applies provider changes.
 
 ### Failures and validation
 
-Failures throw `AdeleCredentialFailure` with one `AdeleCredentialFailureKind`:
+Manual reads, capture creation and capture release throw `AdeleCredentialFailure`
+with one `AdeleCredentialFailureKind`:
 `notAuthorized`, `notConfigured`, `missingLocally`, `storageUnavailable`,
 `invalidCredentialBinding`, `reconciliationRequired`, `staleConfiguration`,
 `generationUnavailable`, or `credentialAccessFailed`. The exception retains only
@@ -349,15 +352,110 @@ the kind and formats a fixed bounded diagnostic. Missing-service transport denia
 maps to `notAuthorized`; transport grant revocation maps to `generationUnavailable`.
 Malformed responses, failed capture scans/projections, exhausted capture capacity
 and other transport failures use `credentialAccessFailed`, never a raw native error
-or payload-bearing decoder exception. Live capture adds no failure enum values.
+or payload-bearing decoder exception.
 
-The facade supplies no credential enumeration, mutation, filesystem, keyring,
+The manual facade supplies no credential enumeration, mutation, filesystem, keyring,
 Flutter, or host implementation access, and never renews a retired grant. See the
 [configuration architecture](../../docs/architecture/profiles-and-configuration.md#credentials-and-secrets)
 for host ownership. [`backend_credentials_test.dart`](test/backend_credentials_test.dart)
 covers exact wire shapes, immutable bounded captures, independent request scopes,
 release and late-publication fencing, all failure kinds, secret bounds, and redaction
 through the existing maintained backend-support test target.
+
+## Managed Credentials
+
+`capture.managedCredential(...)` selects one captured record and slot. The
+backend-only `managesCredentialSlots` declaration allows reading and managing the
+named `managed` slots on owned, consumed record types. A manual grant is neither
+required nor sufficient. See the [prepared declaration](../plugin_runtime/README.md#component-declarations).
+
+`await selection.read()` returns an `AdeleManagedObservation`. Its concrete type
+determines what the backend can do next. None of these observations authorizes an
+external operation by itself.
+
+| Observation | Conditional operations |
+| --- | --- |
+| `AdeleManagedNotConfigured` | `attach(String payload)` attaches initial contents to a record with no association. |
+| `AdeleManagedMissingLocally` | `establish(String payload)` establishes contents only under the same confirmed-missing association; `forget()` detaches it. |
+| `AdeleManagedReady` | `payload.reveal()` deliberately retrieves the contents. `beginMutation()` obtains a one-use reservation; `forget()` conditionally removes the association. |
+| `AdeleManagedInterrupted` | No payload accessor. `beginRecovery()` obtains exclusive recovery authority and retained contents; `forget()` conditionally removes the local association. |
+
+Call `observation.release()` when evidence is no longer needed. It does not retire
+a reservation already admitted from the observation. Always release the capture
+when finished. Attach and Forget change configuration; explicitly recapture
+after either rather than treating the previous selection as current.
+
+Await `beginMutation()` **before** starting external work. Successful admission
+means the host has acquired exclusion and verified durable pending contents.
+`commit(String replacement)` publishes new ready contents. Use `confirmNoEffect()`
+only when the plugin has conclusive evidence that its external operation did
+nothing. Use `abandon()` for an uncertain external outcome; it leaves pending
+contents for later recovery. Settlement and abandonment are one-use, return
+`Future<void>`, and never return a replacement observation implicitly.
+
+After `reconciliationRequired`, `await selection.reconcile()` explicitly checks
+actual local storage. If it finds pending contents, the result is still
+`AdeleManagedInterrupted`. Only `AdeleManagedRecoveryReservation` exposes the
+retained `payload`. Recovery can commit explicitly resolved contents or abandon;
+it has no `confirmNoEffect()`. Neither recovery admission nor local removal
+establishes what happened remotely.
+
+### Managed Wire Contract
+
+These unary calls use the existing `adele.credentials` infrastructure context.
+Each request is a fresh plain map with five required string fields:
+`capture`, `collection`, `recordType`, `recordId`, `slot`. The capture handle uses
+the established capture grammar, **not** the managed handle grammar. Collection
+and record IDs follow the portable R1 grammar; slot IDs use the local grammar
+(up to 64 characters each). Record types use the public reverse-domain grammar
+(up to 256 characters). No owner, generation, native reference, revision or path
+is a selector. Only the additional fields below are allowed.
+
+| Method | Additional request fields | Exact successful response |
+| --- | --- | --- |
+| `managedRead`, `managedReconcile` | None | `{state, observation}` for `notConfigured`, `missingLocally`, `interrupted`; `{state: 'ready', observation, payload}` for ready. |
+| `managedAttach`, `managedEstablish` | `observation`, `payload` | `{done: true}` |
+| `managedForget`, `managedReleaseObservation` | `observation` | `{done: true}` |
+| `managedBegin` | `observation` | `{reservation}` |
+| `managedBeginRecovery` | `observation` | `{reservation, payload}` |
+| `managedCommit` | `reservation`, `payload` | `{done: true}` |
+| `managedConfirmNoEffect`, `managedAbandon` | `reservation` | `{done: true}` |
+
+`observation` and `reservation` are opaque strings of exactly 32 lowercase hex
+characters. Their authority is host-retained and scoped to the issuing generation,
+capture and selector; knowing the grammar cannot manufacture authority. Payloads
+are nonempty, NUL-free strings of at most **65,536 strict UTF-8 bytes**. The host
+enforces that same limit on the **complete** protected envelope, including binding
+and escaping, so a valid wire payload may still be too large. Neither side
+normalizes or truncates contents. Types and field sets are exact in both directions.
+
+Every managed method can instead return exactly `{failure: '<kind>'}`. The
+client throws `AdeleManagedCredentialFailure` with only a fixed kind:
+
+- `notAuthorized`, `notConfigured`, `missingLocally`, `invalidCredentialBinding`, `invalidPayload`;
+- `staleConfiguration` (capture or record), `staleObservation` (retired or changed evidence), `retiredReservation`;
+- `busy` (association or capacity), `storageUnavailable`, `reconciliationRequired`, `recoveryRequired`;
+- `generationUnavailable`, `credentialAccessFailed` (including unknown or malformed replies).
+
+In particular, locked, unavailable, corrupt or interrupted is not missing.
+Conflicts are not proof of an uncertain write, and a lost acknowledgement is
+not proof of rollback. The facade never retries a protected mutation. An
+unconfirmed handle allocation or settlement fences and releases the **known
+capture**, not a handle extracted from a malformed reply. If the caller stops
+awaiting admission (for example by timing out its own Future), release the
+capture explicitly. If capture release itself cannot be confirmed, do not reuse
+the fenced capture or assume cleanup completed; retiring the generation releases
+its remaining host-owned reservations. Neither path cancels an external effect or erases a payload
+already delivered to backend memory.
+
+The facade admits at most 16 concurrent managed calls per capture. The host
+independently bounds pending captures, observations, reservations (including
+those draining) and concurrent operations; it does not evict a live reservation
+to make room. See [credential host lifetime](../../docs/architecture/contracts-and-capabilities.md#backend-credential-access).
+`AdeleManagedPayload`, observations, reservations and exceptions do not print
+protected contents. The plugin must protect any deliberately revealed string;
+these API boundaries are not an OS sandbox. [Client contract tests](test/managed_credentials_test.dart)
+exercise exact wire shapes, safe failures, payload bounds and capture retirement.
 
 ## Capability Consumption
 

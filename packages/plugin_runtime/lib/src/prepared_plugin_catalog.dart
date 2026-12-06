@@ -22,6 +22,8 @@ final class PreparedPluginInstallation {
     Iterable<PreparedRecordApplyHandler> backendRecordApplyHandlers = const [],
     Iterable<PreparedBackendCredentialSlots> backendConsumedCredentialSlots =
         const [],
+    Iterable<PreparedBackendCredentialSlots> backendManagedCredentialSlots =
+        const [],
     Iterable<ExtensionId> authorizationPolicies = const [],
     Map<ExtensionId, SettingId> authorizationPolicyEnabledSettings = const {},
     ExtensionId? runModelPreferenceSource,
@@ -36,6 +38,7 @@ final class PreparedPluginInstallation {
          backendConsumedRecordTypes: backendConsumedRecordTypes,
          backendRecordApplyHandlers: backendRecordApplyHandlers,
          backendConsumedCredentialSlots: backendConsumedCredentialSlots,
+         backendManagedCredentialSlots: backendManagedCredentialSlots,
          authorizationPolicies: authorizationPolicies,
          authorizationPolicyEnabledSettings: authorizationPolicyEnabledSettings,
          runModelPreferenceSource: runModelPreferenceSource,
@@ -53,6 +56,8 @@ final class PreparedPluginInstallation {
     Iterable<RecordTypeId> backendConsumedRecordTypes = const [],
     Iterable<PreparedRecordApplyHandler> backendRecordApplyHandlers = const [],
     Iterable<PreparedBackendCredentialSlots> backendConsumedCredentialSlots =
+        const [],
+    Iterable<PreparedBackendCredentialSlots> backendManagedCredentialSlots =
         const [],
     Iterable<ExtensionId> authorizationPolicies = const [],
     Map<ExtensionId, SettingId> authorizationPolicyEnabledSettings = const {},
@@ -77,9 +82,10 @@ final class PreparedPluginInstallation {
          backendRecordApplyHandlers,
        ),
        backendConsumedCredentialSlots = List.unmodifiable(
-         backendConsumedCredentialSlots.take(
-           maxBackendConsumedCredentialSlotTypes + 1,
-         ),
+         backendConsumedCredentialSlots.take(maxBackendCredentialSlotTypes + 1),
+       ),
+       backendManagedCredentialSlots = List.unmodifiable(
+         backendManagedCredentialSlots.take(maxBackendCredentialSlotTypes + 1),
        ) {
     if (!allowUnavailableExpectations && backendArtifactUri == null) {
       if (this.authorizationPolicies.isNotEmpty) {
@@ -111,6 +117,14 @@ final class PreparedPluginInstallation {
     }
     _validateBackendCredentialSlots(
       this.backendConsumedCredentialSlots,
+      kind: RecordCredentialKind.secretText,
+      owner: metadata.id,
+      schema: recordsSchema,
+      consumedRecordTypes: this.backendConsumedRecordTypes,
+    );
+    _validateBackendCredentialSlots(
+      this.backendManagedCredentialSlots,
+      kind: RecordCredentialKind.managed,
       owner: metadata.id,
       schema: recordsSchema,
       consumedRecordTypes: this.backendConsumedRecordTypes,
@@ -131,12 +145,6 @@ final class PreparedPluginInstallation {
         'consumesRecordTypes requires a backend component.',
       );
     }
-    if (backendArtifactUri == null &&
-        this.backendConsumedCredentialSlots.isNotEmpty) {
-      throw const FormatException(
-        'consumesCredentialSlots requires a backend component.',
-      );
-    }
     if (settingsSchema?.definitions.any(
           (definition) => definition.owner.value != metadata.id.value,
         ) ??
@@ -153,7 +161,7 @@ final class PreparedPluginInstallation {
 
   static const maxBackendConsumedCapabilities = 128;
   static const maxBackendConsumedRecordTypes = 128;
-  static const maxBackendConsumedCredentialSlotTypes = 128;
+  static const maxBackendCredentialSlotTypes = 128;
 
   final PluginMetadata metadata;
   final Directory installationDirectory;
@@ -188,7 +196,15 @@ final class PreparedPluginInstallation {
   /// Separately requested secret-text slots of exact consumed record types.
   /// Managed slots are ineligible for this backend read declaration.
   final List<PreparedBackendCredentialSlots> backendConsumedCredentialSlots;
+
+  /// Separately requested managed slots, for captured reads and lifecycle operations.
+  final List<PreparedBackendCredentialSlots> backendManagedCredentialSlots;
   final PreparedFrontendComponent? frontend;
+
+  /// Whether the backend requests any actual credential slot in either family.
+  bool get hasBackendCredentialAccess =>
+      backendConsumedCredentialSlots.any((entry) => entry.slots.isNotEmpty) ||
+      backendManagedCredentialSlots.any((entry) => entry.slots.isNotEmpty);
 
   /// Installation-level declarations, independent of executable components.
   final PreparedSettingsSchema? settingsSchema;
@@ -210,10 +226,13 @@ final class PreparedPluginInstallation {
   /// Encodes only the backend's consumesCredentialSlots array with fresh copies.
   List<Map<String, Object?>> backendConsumedCredentialSlotsToJson() => [
     for (final declaration in backendConsumedCredentialSlots)
-      {
-        'recordType': declaration.recordType.value,
-        'slots': [for (final slot in declaration.slots) slot.value],
-      },
+      declaration.toJson(),
+  ];
+
+  /// Encodes only the backend's managesCredentialSlots array with fresh copies.
+  List<Map<String, Object?>> backendManagedCredentialSlotsToJson() => [
+    for (final declaration in backendManagedCredentialSlots)
+      declaration.toJson(),
   ];
 }
 
@@ -274,35 +293,48 @@ final class PreparedRecordApplyHandler {
   }
 }
 
-/// Backend-only credential consumption metadata for one exact record type.
-/// Installation construction validates ownership and the declared type/slots.
+/// Backend-only slot selection for one exact record type. The enclosing
+/// declaration determines the required slot kind and requested authority.
 final class PreparedBackendCredentialSlots {
   PreparedBackendCredentialSlots({
+    required RecordTypeId recordType,
+    required Iterable<RecordCredentialSlotId> slots,
+  }) : this._(
+         recordType: recordType,
+         slots: slots,
+         label: 'credential slot declaration',
+       );
+
+  PreparedBackendCredentialSlots._({
     required this.recordType,
     required Iterable<RecordCredentialSlotId> slots,
+    required String label,
   }) : slots = List.unmodifiable(
          slots.take(PreparedRecordsSchema.maxCredentialSlots + 1),
        ) {
     _schemaText(
       recordType.value,
-      'backend.consumesCredentialSlots recordType',
+      '$label.recordType',
       PreparedRecordsSchema.maxIdLength,
     );
     if (this.slots.length > PreparedRecordsSchema.maxCredentialSlots) {
-      throw const FormatException(
-        'backend.consumesCredentialSlots slots must not exceed '
+      throw FormatException(
+        '$label.slots must not exceed '
         '${PreparedRecordsSchema.maxCredentialSlots} entries.',
       );
     }
     if (this.slots.toSet().length != this.slots.length) {
-      throw const FormatException(
-        'backend.consumesCredentialSlots slots must not contain duplicates.',
-      );
+      throw FormatException('$label.slots must not contain duplicates.');
     }
   }
 
   final RecordTypeId recordType;
   final List<RecordCredentialSlotId> slots;
+
+  Map<String, Object?> toJson() => {
+    'recordType': recordType.value,
+    'slots': [for (final slot in slots) slot.value],
+  };
 }
 
 /// Validated declarative settings captured without executing plugin code.
@@ -1313,6 +1345,8 @@ final class PreparedPluginCatalog {
         List<PreparedRecordApplyHandler> backendRecordApplyHandlers = const [];
         List<PreparedBackendCredentialSlots> backendConsumedCredentialSlots =
             const [];
+        List<PreparedBackendCredentialSlots> backendManagedCredentialSlots =
+            const [];
         PreparedFrontendComponent? frontend;
         PreparedSettingsSchema? settingsSchema;
         PreparedRecordsSchema? recordsSchema;
@@ -1490,7 +1524,8 @@ final class PreparedPluginCatalog {
                       'consumesCapabilities',
                       'consumesRecordTypes',
                       'appliesRecordTypes',
-                      'consumesCredentialSlots',
+                      _credentialSlotField(RecordCredentialKind.secretText),
+                      _credentialSlotField(RecordCredentialKind.managed),
                     });
                 final consumedCapabilities = _backendConsumedCapabilityKeys(
                   _capabilityKeys(
@@ -1523,16 +1558,29 @@ final class PreparedPluginCatalog {
                   owner: pluginMetadata.id,
                   schema: recordsSchema,
                 );
-                final consumedCredentialSlots = _backendCredentialSlots(
-                  backend.containsKey('consumesCredentialSlots')
-                      ? backend['consumesCredentialSlots']
-                      : const <Object?>[],
+                List<PreparedBackendCredentialSlots> slotsFor(
+                  RecordCredentialKind kind,
+                ) {
+                  final field = _credentialSlotField(kind);
+                  if (!backend.containsKey(field)) return const [];
+                  final slots = _backendCredentialSlots(
+                    backend[field],
+                    'backend.$field',
+                  );
+                  _validateBackendCredentialSlots(
+                    slots,
+                    kind: kind,
+                    owner: pluginMetadata.id,
+                    schema: recordsSchema,
+                    consumedRecordTypes: consumedRecordTypes,
+                  );
+                  return slots;
+                }
+                final consumedCredentialSlots = slotsFor(
+                  RecordCredentialKind.secretText,
                 );
-                _validateBackendCredentialSlots(
-                  consumedCredentialSlots,
-                  owner: pluginMetadata.id,
-                  schema: recordsSchema,
-                  consumedRecordTypes: consumedRecordTypes,
+                final managedCredentialSlots = slotsFor(
+                  RecordCredentialKind.managed,
                 );
                 final applyHandlers = backend.containsKey('appliesRecordTypes')
                     ? _recordApplyHandlers(backend['appliesRecordTypes'])
@@ -1547,6 +1595,7 @@ final class PreparedPluginCatalog {
                 backendConsumedRecordTypes = consumedRecordTypes;
                 backendRecordApplyHandlers = applyHandlers;
                 backendConsumedCredentialSlots = consumedCredentialSlots;
+                backendManagedCredentialSlots = managedCredentialSlots;
               case PreparedPluginComponent.frontend:
                 frontend = await _frontend(
                   components['frontend'],
@@ -1595,6 +1644,7 @@ final class PreparedPluginCatalog {
             backendConsumedRecordTypes: backendConsumedRecordTypes,
             backendRecordApplyHandlers: backendRecordApplyHandlers,
             backendConsumedCredentialSlots: backendConsumedCredentialSlots,
+            backendManagedCredentialSlots: backendManagedCredentialSlots,
             authorizationPolicies: authorizationPolicies,
             authorizationPolicyEnabledSettings: policyEnabledSettings,
             runModelPreferenceSource: runModelPreferenceSource,
@@ -2921,21 +2971,25 @@ void _validateApplyConsumption(
   }
 }
 
-List<PreparedBackendCredentialSlots> _backendCredentialSlots(Object? value) {
+String _credentialSlotField(RecordCredentialKind kind) => switch (kind) {
+  RecordCredentialKind.secretText => 'consumesCredentialSlots',
+  RecordCredentialKind.managed => 'managesCredentialSlots',
+};
+
+List<PreparedBackendCredentialSlots> _backendCredentialSlots(
+  Object? value,
+  String label,
+) {
   if (value is! List<Object?> ||
-      value.length >
-          PreparedPluginInstallation.maxBackendConsumedCredentialSlotTypes) {
-    throw const FormatException(
-      'backend.consumesCredentialSlots must be an array with at most '
-      '${PreparedPluginInstallation.maxBackendConsumedCredentialSlotTypes} entries.',
+      value.length > PreparedPluginInstallation.maxBackendCredentialSlotTypes) {
+    throw FormatException(
+      '$label must be an array with at most '
+      '${PreparedPluginInstallation.maxBackendCredentialSlotTypes} entries.',
     );
   }
   return [
     for (var index = 0; index < value.length; index++)
-      _backendCredentialSlotDeclaration(
-        value[index],
-        'backend.consumesCredentialSlots[$index]',
-      ),
+      _backendCredentialSlotDeclaration(value[index], '$label[$index]'),
   ];
 }
 
@@ -2976,20 +3030,27 @@ PreparedBackendCredentialSlots _backendCredentialSlotDeclaration(
       );
     }
   }
-  return PreparedBackendCredentialSlots(recordType: recordType, slots: slotIds);
+  return PreparedBackendCredentialSlots._(
+    recordType: recordType,
+    slots: slotIds,
+    label: label,
+  );
 }
 
 void _validateBackendCredentialSlots(
   List<PreparedBackendCredentialSlots> declarations, {
+  required RecordCredentialKind kind,
   required PluginId owner,
   required PreparedRecordsSchema? schema,
   required List<RecordTypeId> consumedRecordTypes,
 }) {
+  if (declarations.isEmpty) return;
+  final label = 'backend.${_credentialSlotField(kind)}';
   if (declarations.length >
-      PreparedPluginInstallation.maxBackendConsumedCredentialSlotTypes) {
-    throw const FormatException(
-      'backend.consumesCredentialSlots must not exceed '
-      '${PreparedPluginInstallation.maxBackendConsumedCredentialSlotTypes} entries.',
+      PreparedPluginInstallation.maxBackendCredentialSlotTypes) {
+    throw FormatException(
+      '$label must not exceed '
+      '${PreparedPluginInstallation.maxBackendCredentialSlotTypes} entries.',
     );
   }
   final consumed = consumedRecordTypes.toSet();
@@ -3000,24 +3061,22 @@ void _validateBackendCredentialSlots(
   final seen = <RecordTypeId>{};
   for (final declaration in declarations) {
     if (!seen.add(declaration.recordType)) {
-      throw const FormatException(
-        'backend.consumesCredentialSlots must not repeat record types.',
-      );
+      throw FormatException('$label must not repeat record types.');
     }
     final definition = owned[declaration.recordType];
     if (definition == null || !consumed.contains(declaration.recordType)) {
-      throw const FormatException(
-        'backend.consumesCredentialSlots must name exact owned recordsSchema '
+      throw FormatException(
+        '$label must name exact owned recordsSchema '
         'definitions already in consumesRecordTypes.',
       );
     }
-    final manualSlots = {
+    final allowedSlots = {
       for (final slot in definition.credentialSlots)
-        if (slot.kind == RecordCredentialKind.secretText) slot.id,
+        if (slot.kind == kind) slot.id,
     };
-    if (!manualSlots.containsAll(declaration.slots)) {
-      throw const FormatException(
-        'backend.consumesCredentialSlots must name declared secret-text slots of that record type.',
+    if (!allowedSlots.containsAll(declaration.slots)) {
+      throw FormatException(
+        '$label must name declared ${kind == RecordCredentialKind.managed ? 'managed' : 'secret-text'} slots of that record type.',
       );
     }
   }

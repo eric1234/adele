@@ -654,9 +654,7 @@ final class ApplicationPluginBootstrap {
           )).valuesForInstallation(backend.installation);
           if (_cannotStart) return;
           final List<Map<String, Object?>> records;
-          if (backend.installation.backendConsumedCredentialSlots.any(
-            (declaration) => declaration.slots.isNotEmpty,
-          )) {
+          if (backend.installation.hasBackendCredentialAccess) {
             if (_credentialAssociations == null) {
               throw StateError('Backend credential access is not configured.');
             }
@@ -673,9 +671,7 @@ final class ApplicationPluginBootstrap {
               catalog,
               backend.installation,
             );
-            if (backend.installation.backendConsumedCredentialSlots.any(
-              (declaration) => declaration.slots.isNotEmpty,
-            )) {
+            if (backend.installation.hasBackendCredentialAccess) {
               credentialAssociations = _credentialAssociations!();
             }
           }

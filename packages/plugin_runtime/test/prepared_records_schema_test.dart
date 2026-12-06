@@ -108,7 +108,10 @@ void main() {
                 schema: _schema([
                   {
                     ..._type(),
-                    'credentialSlots': [_slot()],
+                    'credentialSlots': [
+                      _slot(),
+                      _slot(id: 'state', kind: 'managed'),
+                    ],
                   },
                 ]),
                 components: {
@@ -132,6 +135,8 @@ void main() {
               expect(installation.backendConsumedRecordTypes, isEmpty);
               expect(installation.backendRecordApplyHandlers, isEmpty);
               expect(installation.backendConsumedCredentialSlots, isEmpty);
+              expect(installation.backendManagedCredentialSlots, isEmpty);
+              expect(installation.hasBackendCredentialAccess, isFalse);
               expect(
                 () => installation.backendConsumedCredentialSlots.clear(),
                 throwsUnsupportedError,
@@ -896,6 +901,8 @@ void main() {
       expect(parsed.backendConsumedCapabilities, hasLength(1));
       expect(parsed.backendConsumedRecordTypesToJson(), types);
       expect(parsed.backendConsumedCredentialSlotsToJson(), declarations);
+      expect(parsed.backendManagedCredentialSlots, isEmpty);
+      expect(parsed.hasBackendCredentialAccess, isTrue);
       final slots = [
         RecordCredentialSlotId('token'),
         RecordCredentialSlotId('api-key'),
@@ -1000,6 +1007,105 @@ void main() {
     },
   );
 
+  for (final manual in [false, true]) {
+    test(
+      'managed opt-in is independent of manual reads (manual=$manual)',
+      () async {
+        final management = [
+          _credentialDeclaration(slots: ['state', 'authentication']),
+        ];
+        final consumption = [_credentialDeclaration()];
+        final components = _credentialConsumer(
+          management,
+          field: 'managesCredentialSlots',
+        );
+        if (manual) {
+          final backend = components['backend']! as Map<String, Object?>;
+          backend['consumesCredentialSlots'] = consumption;
+        }
+        final directory = await install(
+          'plugin',
+          schema: _schema([
+            {
+              ..._type(),
+              'credentialSlots': [
+                _slot(),
+                _slot(id: 'authentication', kind: 'managed'),
+                _slot(id: 'state', kind: 'managed'),
+              ],
+            },
+          ]),
+          components: components,
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        expect(catalog.issues, isEmpty);
+        final installation = catalog.installations.single;
+        expect(installation.hasBackendCredentialAccess, isTrue);
+        expect(
+          installation.backendConsumedCredentialSlotsToJson(),
+          manual ? consumption : isEmpty,
+        );
+        final entries = installation.backendManagedCredentialSlots;
+        expect(entries.clear, throwsUnsupportedError);
+        expect(entries.single.slots.clear, throwsUnsupportedError);
+        PreparedPluginInstallation construct(
+          Iterable<PreparedBackendCredentialSlots> managed,
+        ) => PreparedPluginInstallation(
+          metadata: installation.metadata,
+          installationDirectory: directory,
+          backendArtifactUri: installation.backendArtifactUri,
+          recordsSchema: installation.recordsSchema,
+          backendConsumedRecordTypes: installation.backendConsumedRecordTypes,
+          backendManagedCredentialSlots: managed,
+        );
+        final input = entries.toList();
+        final copy = construct(input);
+        input.clear();
+        final json = copy.backendManagedCredentialSlotsToJson();
+        expect(json, management);
+        (json.single['slots']! as List<String>).clear();
+        json.single.clear();
+        json.clear();
+        expect(copy.backendManagedCredentialSlotsToJson(), management);
+        expect(
+          () => construct([...entries, ...entries]),
+          throwsFormatException,
+        );
+        expect(
+          () => construct([
+            PreparedBackendCredentialSlots(
+              recordType: entries.single.recordType,
+              slots: [RecordCredentialSlotId('api-key')],
+            ),
+          ]),
+          throwsFormatException,
+        );
+      },
+    );
+  }
+
+  test(
+    'empty manual and managed slot selections request no credential infrastructure',
+    () async {
+      final declarations = [_credentialDeclaration(slots: [])];
+      final components = _credentialConsumer(declarations);
+      (components['backend']!
+              as Map<String, Object?>)['managesCredentialSlots'] =
+          declarations;
+      await install(
+        'plugin',
+        schema: _schema([_type()]),
+        components: components,
+      );
+      final catalog = await PreparedPluginCatalog.discover(root.path);
+      expect(catalog.issues, isEmpty);
+      final installation = catalog.installations.single;
+      expect(installation.backendManagedCredentialSlotsToJson(), declarations);
+      expect(installation.backendConsumedCredentialSlotsToJson(), declarations);
+      expect(installation.hasBackendCredentialAccess, isFalse);
+    },
+  );
+
   final invalidCredentialConsumption = <String, Object?>{
     for (final value in <Object?>[null, false, '', 1, {}])
       'non-array ${jsonEncode(value)}': value,
@@ -1030,6 +1136,7 @@ void main() {
       'org.example..api',
       'org.example.plugin.api ',
       'org.example.plugin.api\n',
+      'org.example.plugin.*',
       'org.example.plugin.${'x' * 257}',
     ])
       'recordType ${jsonEncode(value)}': [
@@ -1051,6 +1158,7 @@ void main() {
       'api--key',
       'api-key ',
       'api-key\n',
+      '*',
       'x' * 65,
     ])
       'slot ${jsonEncode(value)}': [
@@ -1079,6 +1187,9 @@ void main() {
     'unknown type': [
       _credentialDeclaration(recordType: 'org.example.plugin.unknown'),
     ],
+    'foreign type': [
+      _credentialDeclaration(recordType: 'org.example.other.api'),
+    ],
     'unconsumed declared type': [
       _credentialDeclaration(recordType: 'org.example.plugin.other'),
     ],
@@ -1087,26 +1198,34 @@ void main() {
     ],
   };
   for (final entry in invalidCredentialConsumption.entries) {
-    test(
-      'invalid credential opt-in ${entry.key} disables only backend',
-      () async {
+    for (final (field, kind, wrongKind) in _slotGrants) {
+      test('invalid $field ${entry.key} disables only backend', () async {
+        final components = _credentialConsumer(entry.value, field: field);
+        final backend = components['backend']! as Map<String, Object?>;
+        // A valid request in the other family must not survive a bad backend.
+        final otherField = kind == 'managed'
+            ? 'consumesCredentialSlots'
+            : 'managesCredentialSlots';
+        backend[otherField] = [
+          _credentialDeclaration(slots: ['state']),
+        ];
         await install(
           'plugin',
           schema: _schema([
             {
               ..._type(),
               'credentialSlots': [
-                _slot(),
-                _slot(id: 'token'),
-                _slot(id: 'state', kind: 'managed'),
+                _slot(kind: kind),
+                _slot(id: 'token', kind: kind),
+                _slot(id: 'state', kind: wrongKind),
               ],
             },
             {
               ..._type(id: 'org.example.plugin.other'),
-              'credentialSlots': [_slot(id: 'foreign-slot')],
+              'credentialSlots': [_slot(id: 'foreign-slot', kind: kind)],
             },
           ]),
-          components: _credentialConsumer(entry.value),
+          components: components,
         );
         final catalog = await PreparedPluginCatalog.discover(root.path);
         final installation = catalog.installations.single;
@@ -1114,6 +1233,8 @@ void main() {
         expect(installation.backendConsumedCapabilities, isEmpty);
         expect(installation.backendConsumedRecordTypes, isEmpty);
         expect(installation.backendConsumedCredentialSlots, isEmpty);
+        expect(installation.backendManagedCredentialSlots, isEmpty);
+        expect(installation.hasBackendCredentialAccess, isFalse);
         expect(installation.frontend, isNotNull);
         expect(catalog.records.definitions, hasLength(2));
         expect(catalog.settings.definitions, hasLength(1));
@@ -1122,9 +1243,10 @@ void main() {
           PreparedPluginComponent.backend,
         );
         expect(catalog.issues.single.isRecordsSchemaIssue, isFalse);
+        expect(catalog.issues.single.message, contains(field));
         expect(catalog.issues.single.message.length, lessThan(256));
-      },
-    );
+      });
+    }
   }
 
   for (final omitted in [false, true]) {
@@ -1324,91 +1446,104 @@ void main() {
 
   for (final dimension in ['types', 'slots']) {
     final limit = dimension == 'types'
-        ? PreparedPluginInstallation.maxBackendConsumedCredentialSlotTypes
+        ? PreparedPluginInstallation.maxBackendCredentialSlotTypes
         : PreparedRecordsSchema.maxCredentialSlots;
     for (final count in [0, limit, limit + 1]) {
-      test(
-        'credential opt-in $dimension count $count at discovery and construction',
-        () async {
-          final ids = [
-            for (
-              var index = 0;
-              index < (dimension == 'types' ? count.clamp(0, limit) : 1);
-              index++
-            )
-              'org.example.plugin.t-$index',
-          ];
-          final slots = [
-            for (
-              var index = 0;
-              index < (dimension == 'slots' ? count.clamp(0, limit) : 1);
-              index++
-            )
-              'slot-$index',
-          ];
-          final declarations = [
-            for (
-              var index = 0;
-              index < (dimension == 'types' ? count : 1);
-              index++
-            )
-              _credentialDeclaration(
-                recordType: ids[index % ids.length],
-                slots: dimension == 'slots' && count > limit
-                    ? [...slots, 'overflow']
-                    : slots,
+      for (final (field, kind, _) in _slotGrants) {
+        test(
+          '$field $dimension count $count at discovery and construction',
+          () async {
+            final ids = [
+              for (
+                var index = 0;
+                index < (dimension == 'types' ? count.clamp(0, limit) : 1);
+                index++
+              )
+                'org.example.plugin.t-$index',
+            ];
+            final slots = [
+              for (
+                var index = 0;
+                index < (dimension == 'slots' ? count.clamp(0, limit) : 1);
+                index++
+              )
+                'slot-$index',
+            ];
+            final declarations = [
+              for (
+                var index = 0;
+                index < (dimension == 'types' ? count : 1);
+                index++
+              )
+                _credentialDeclaration(
+                  recordType: ids[index % ids.length],
+                  slots: dimension == 'slots' && count > limit
+                      ? [...slots, 'overflow']
+                      : slots,
+                ),
+            ];
+            final directory = await install(
+              'plugin',
+              schema: _schema([
+                for (final id in ids)
+                  {
+                    ..._type(id: id),
+                    'credentialSlots': [
+                      for (final slot in slots) _slot(id: slot, kind: kind),
+                    ],
+                  },
+              ]),
+              components: _credentialConsumer(
+                declarations,
+                types: ids,
+                field: field,
               ),
-          ];
-          final directory = await install(
-            'plugin',
-            schema: _schema([
-              for (final id in ids)
-                {
-                  ..._type(id: id),
-                  'credentialSlots': [
-                    for (final slot in slots) _slot(id: slot),
-                  ],
-                },
-            ]),
-            components: _credentialConsumer(declarations, types: ids),
-          );
-          final catalog = await PreparedPluginCatalog.discover(root.path);
-          final parsed = catalog.installations.single;
-          PreparedPluginInstallation construct() => PreparedPluginInstallation(
-            metadata: parsed.metadata,
-            installationDirectory: directory,
-            backendArtifactUri: directory.uri.resolve('backend.aot'),
-            recordsSchema: parsed.recordsSchema,
-            backendConsumedRecordTypes: ids.map(RecordTypeId.new),
-            backendConsumedCredentialSlots: declarations.map(
+            );
+            final catalog = await PreparedPluginCatalog.discover(root.path);
+            final parsed = catalog.installations.single;
+            final typed = declarations.map(
               (value) => PreparedBackendCredentialSlots(
                 recordType: RecordTypeId(value['recordType']! as String),
                 slots: (value['slots']! as List<String>).map(
                   RecordCredentialSlotId.new,
                 ),
               ),
-            ),
-          );
-          expect(parsed.recordsSchema, isNotNull);
-          expect(parsed.frontend, isNotNull);
-          if (count <= limit) {
-            expect(catalog.issues, isEmpty);
-            expect(parsed.backendConsumedCredentialSlotsToJson(), declarations);
-            expect(
-              construct().backendConsumedCredentialSlotsToJson(),
-              declarations,
             );
-          } else {
-            expect(
-              catalog.issues.single.component,
-              PreparedPluginComponent.backend,
-            );
-            expect(parsed.backendArtifactUri, isNull);
-            expect(parsed.backendConsumedCredentialSlots, isEmpty);
-            expect(construct, throwsFormatException);
-          }
-        },
-      );
+            final managed = kind == 'managed';
+            PreparedPluginInstallation construct() =>
+                PreparedPluginInstallation(
+                  metadata: parsed.metadata,
+                  installationDirectory: directory,
+                  backendArtifactUri: directory.uri.resolve('backend.aot'),
+                  recordsSchema: parsed.recordsSchema,
+                  backendConsumedRecordTypes: ids.map(RecordTypeId.new),
+                  backendConsumedCredentialSlots: managed ? [] : typed,
+                  backendManagedCredentialSlots: managed ? typed : [],
+                );
+            List<Map<String, Object?>> selected(
+              PreparedPluginInstallation installation,
+            ) => managed
+                ? installation.backendManagedCredentialSlotsToJson()
+                : installation.backendConsumedCredentialSlotsToJson();
+            expect(parsed.recordsSchema, isNotNull);
+            expect(parsed.frontend, isNotNull);
+            if (count <= limit) {
+              expect(catalog.issues, isEmpty);
+              expect(selected(parsed), declarations);
+              expect(selected(construct()), declarations);
+              expect(parsed.hasBackendCredentialAccess, count > 0);
+            } else {
+              expect(
+                catalog.issues.single.component,
+                PreparedPluginComponent.backend,
+              );
+              expect(parsed.backendArtifactUri, isNull);
+              expect(selected(parsed), isEmpty);
+              expect(construct, throwsFormatException);
+            }
+          },
+        );
+      }
     }
   }
 
@@ -3056,12 +3191,17 @@ Map<String, Object?> _credentialDeclaration({
 Map<String, Object?> _credentialConsumer(
   Object? declarations, {
   Object? types = const ['org.example.plugin.api'],
+  String field = 'consumesCredentialSlots',
 }) {
   final components = _recordConsumer(types);
-  (components['backend']! as Map<String, Object?>)['consumesCredentialSlots'] =
-      declarations;
+  (components['backend']! as Map<String, Object?>)[field] = declarations;
   return components;
 }
+
+const _slotGrants = [
+  ('consumesCredentialSlots', 'secret-text', 'managed'),
+  ('managesCredentialSlots', 'managed', 'secret-text'),
+];
 
 Map<String, Object?> _schema(List<Object?> types) => {
   'schemaVersion': 1,

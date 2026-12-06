@@ -81,7 +81,6 @@ final class InterruptedManagedCredential extends _AssociationObservation {
   InterruptedManagedCredential._(super.owner, super.workflow, this._pending);
 
   final _ManagedContents _pending;
-  CredentialSecret get retainedSecret => _pending.secret;
   ManagedCredentialRevision get revision => _pending.revision;
 
   @override
@@ -188,6 +187,7 @@ extension ManagedRecordCredentials on RecordCredentialService {
           workflow.binding(reference),
         ),
         checkAssociation: workflow.checkAssociation,
+        checkLive: workflow.checkLive,
       );
     }
     return contents;
@@ -247,6 +247,7 @@ extension ManagedRecordCredentials on RecordCredentialService {
       envelope,
       beforePreflight: workflow.checkAssociation,
       beforeMutation: workflow.beforeMutation,
+      checkLive: workflow.checkLive,
     );
     await workflow.validate();
     return ManagedCredentialObservation._(_identity, workflow, contents);
@@ -305,7 +306,7 @@ extension ManagedRecordCredentials on RecordCredentialService {
         workflow,
       ),
       beforeMutation: workflow.beforeMutation,
-      checkLive: workflow.checkLiveBeforeWrite,
+      checkLive: workflow.checkLive,
     );
     await workflow.validate();
     return contents;
@@ -339,6 +340,7 @@ extension ManagedRecordCredentials on RecordCredentialService {
           workflow,
         ),
         beforeMutation: workflow.beforeMutation,
+        checkLive: workflow.checkLive,
       );
     } else if ((await _observeManaged(workflow, reconcile: false)).secret !=
         null) {
@@ -362,7 +364,7 @@ extension ManagedRecordCredentials on RecordCredentialService {
   ) => _mutations.begin(record, slot, expected);
 
   Future<ManagedCredentialObservation> commitManagedMutation(
-    ManagedMutationReservation reservation,
+    ManagedCredentialReservation reservation,
     CredentialSecret replacement,
   ) => _mutations.settle(reservation, replacement);
 
@@ -372,8 +374,15 @@ extension ManagedRecordCredentials on RecordCredentialService {
     ManagedMutationReservation reservation,
   ) => _mutations.settle(reservation, null);
 
-  Future<void> abandonManagedMutation(ManagedMutationReservation reservation) =>
-      _mutations.abandon(reservation);
+  Future<void> abandonManagedMutation(
+    ManagedCredentialReservation reservation,
+  ) => _mutations.abandon(reservation);
+
+  Future<ManagedRecoveryReservation> beginManagedRecovery(
+    RecordView record,
+    RecordCredentialSlotId slot,
+    InterruptedManagedCredential expected,
+  ) => _mutations.beginRecovery(record, slot, expected);
 
   Future<InterruptedManagedCredential> observeInterruptedManaged(
     RecordView record,

@@ -1265,7 +1265,11 @@ void main() {
   });
 
   for (final location in ['manifest', 'metadata', 'components']) {
-    for (final field in ['consumesCredentialSlots', 'appliesRecordTypes']) {
+    for (final field in [
+      'consumesCredentialSlots',
+      'managesCredentialSlots',
+      'appliesRecordTypes',
+    ]) {
       test('$field is rejected at $location level', () async {
         final manifest = _manifest();
         final target = location == 'manifest'
@@ -1334,18 +1338,14 @@ void main() {
   );
 
   for (final backend in [false, true]) {
-    test(
-      'frontend cannot request credential slots with backend=$backend',
-      () async {
+    for (final field in ['consumesCredentialSlots', 'managesCredentialSlots']) {
+      test('frontend rejects $field with backend=$backend', () async {
         await install(
           'frontend',
           _manifest(
             components: {
               if (backend) 'backend': {'artifact': 'backend.aot'},
-              'frontend': {
-                ..._frontend(),
-                'consumesCredentialSlots': <Object?>[],
-              },
+              'frontend': {..._frontend(), field: <Object?>[]},
             },
           ),
         );
@@ -1353,13 +1353,14 @@ void main() {
         final installation = catalog.installations.single;
         expect(installation.backendArtifactUri, backend ? isNotNull : isNull);
         expect(installation.backendConsumedCredentialSlots, isEmpty);
+        expect(installation.backendManagedCredentialSlots, isEmpty);
         expect(installation.frontend, isNull);
         expect(
           catalog.issues.single.component,
           PreparedPluginComponent.frontend,
         );
-      },
-    );
+      });
+    }
   }
 
   test(
@@ -3037,6 +3038,7 @@ void main() {
       'consumesCapabilities',
       'consumesRecordTypes',
       'consumesCredentialSlots',
+      'managesCredentialSlots',
       'appliesRecordTypes',
       'unknown',
     ])
@@ -3650,6 +3652,7 @@ void main() {
       'consumesCapabilities',
       'consumesRecordTypes',
       'consumesCredentialSlots',
+      'managesCredentialSlots',
       'appliesRecordTypes',
       'canRequestSourceDisplay',
       'canInspectSessionContent',
@@ -3701,6 +3704,7 @@ void main() {
       'consumesCapabilities',
       'consumesRecordTypes',
       'consumesCredentialSlots',
+      'managesCredentialSlots',
       'appliesRecordTypes',
       'canRequestSourceDisplay',
       'canInspectSessionContent',

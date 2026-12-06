@@ -1311,21 +1311,15 @@ owns exact wire shape and safe failure kinds.
 
 ### Backend credential access
 
-The trusted host's [managed mutation reservation](profiles-and-configuration.md#managed-mutation-reservations)
-is not a backend grant. Future transport must bind the exact live generation to
-its reservation and retire it on disconnect; it cannot treat a cached read or a
-revision string as mutation authority. This read-only service does not expose it.
-
 `AdeleCredentialClient` in the Flutter-free backend-support package binds the
 existing infrastructure context to the fixed `adele.credentials` service. Its
 `readCredential` method retains the original startup scope and accepts exactly
 `collection`, `recordType`, `recordId` and `slot`. These select within a captured
 authorization scope; they cannot specify a credential reference, native key, owner
 override, path, service, generation or configuration context. Both startup and live
-reads are limited to explicitly requested manual (`secret-text`) slots. A `managed`
-slot cannot be read through this service, even on a record with an authorized
-manual slot. There is no credential enumeration, mutation, filesystem access or
-general plugin secret-storage API.
+`readCredential` methods are limited to explicitly requested manual (`secret-text`)
+slots. Managed operations are a separate grant on the same service; there is no
+credential enumeration, filesystem access or general plugin secret-storage API.
 
 The same client can explicitly call selector-free `captureCurrentConfiguration()`
 to obtain an `AdeleCredentialCapture` with immutable nonsecret `records`, an
@@ -1336,12 +1330,13 @@ cannot be transferred to a replacement generation. Nonsecret `currentRecords()`
 observations and copied record maps never confer this authority.
 
 Normal bootstrap registers `BackendCredentialHost` only for the exact prepared
-installation's validated nonempty `consumesRecordTypes` and effectively nonempty
-`consumesCredentialSlots`, alongside independently configured infrastructure services.
+installation's validated nonempty `consumesRecordTypes` and an effectively nonempty
+`consumesCredentialSlots` or `managesCredentialSlots`, alongside independently
+configured infrastructure services.
 The outer transport validates the actual connection generation, current grant and
 service allowlist. The dispatcher validates its captured installation and record/slot
 set. The worker verifies current configuration and checks the slot's declared kind
-before vault access. The coordinator accepts only a manual protected envelope bound
+before vault access. A manual read accepts only a manual protected envelope bound
 to the exact association. Matching selectors and a matching reference never make a
 managed envelope a manual secret.
 See [configuration authority](profiles-and-configuration.md#backend-credential-delivery)
@@ -1351,14 +1346,14 @@ All operations use the existing bounded unary reverse-host transport, not a new
 service or authority context. Captured reads add only the private capture handle to
 the four selectors; capture creation accepts `{}`, and release accepts only that
 handle. The [backend-support API](../../packages/plugin_backend_support/README.md#live-captures)
-owns exact wire shapes and structural bounds. Reads return exactly `{"secret":"..."}`;
+owns exact wire shapes and structural bounds. Manual reads return exactly `{"secret":"..."}`;
 any operation can instead return `{"failure":"<fixed-code>"}`. Failures throw
-`AdeleCredentialFailure` with the unchanged enum; failure objects retain no raw
+`AdeleCredentialFailure` for the manual and capture methods; failure objects retain no raw
 response, native exception or private reference. Secrets are nonempty, NUL-free
 strict UTF-8, at most 2560 bytes, with the existing protected envelope imposing its
 own whole-value bound. They are never truncated or transformed.
 
-| Fixed Code | Meaning |
+| Manual/capture code | Meaning |
 | --- | --- |
 | `notAuthorized` | Managed slot, undeclared or uncaptured record/slot, malformed request, foreign/unissued capture handle or absent service grant. |
 | `notConfigured` | Captured current record has no attached reference for that slot. |
@@ -1403,6 +1398,33 @@ discarded rather than published to a retired backend. This does not cancel an OS
 unlock prompt or reclaim a secret already delivered in backend memory. There is no
 zeroization guarantee or automatic provider restart. These host
 API restrictions are not an OS sandbox for native AOT code.
+
+**Managed lifecycle.** Only an explicit live capture can select a record and slot
+in `managesCredentialSlots`. The host binds each observation and reservation to
+that capture, its four selectors, and the actual installation and connection.
+The backend never receives a protected envelope, native reference or selectable
+revision. A ready observation can reveal the plugin-owned payload. An interrupted
+observation cannot: resolving it requires a recovery reservation or a conditional
+local Forget. Backend writes reuse the host's
+[managed association coordinator](profiles-and-configuration.md#managed-mutation-reservations).
+An observation is not permission to start external work; only an acknowledged
+reservation after verified pending publication grants that authority.
+
+Managed requests use the same unary frames, with exact fields, bounded selectors,
+opaque 32-hex-digit observation/reservation handles and a separate fixed failure
+vocabulary. Payloads must be nonempty strict UTF-8 without NUL; 65,536 bytes is
+the **complete envelope** limit, not guaranteed space for text. Per generation
+the host admits at most 16 outstanding managed operations, 32 observation
+handles and eight reservations. An outstanding operation may retain evidence
+from a released observation until its local work drains. Pending allocations count against the limits;
+no live reservation is evicted. Observations can be released independently.
+Capture release and connection retirement fence new admission and late delivery,
+discard observations and abandon unresolved reservations. Local I/O already
+invoked drains before exclusion is released, without waiting for an external
+caller or giving its replacement a live reservation. Neither losing a response
+nor releasing a scope proves a write or remote operation was cancelled. See the
+[managed wire contract](../../packages/plugin_backend_support/README.md#managed-wire-contract)
+for exact operation shapes.
 
 The configured OpenAI consumer binds `AdeleCredentialClient` through the existing
 `AdeleHostRequestMultiplexer`, separately from its configuration router. Untouched

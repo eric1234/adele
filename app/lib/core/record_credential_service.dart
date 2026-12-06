@@ -64,7 +64,8 @@ final class RecordCredentialFailure implements Exception {
 /// secret. They cannot select a plugin owner, native key or credential reference.
 /// No construction/startup I/O, automatic recovery, cross-store transaction or
 /// cross-process keyring CAS is implied. Close this owner before its dependencies.
-final class RecordCredentialService implements StartupCredentialReader {
+final class RecordCredentialService
+    implements StartupCredentialReader, CapturedManagedCredentialReader {
   RecordCredentialService({
     required GlobalSettingsService settings,
     required CredentialService credentials,
@@ -96,23 +97,27 @@ final class RecordCredentialService implements StartupCredentialReader {
     final result = () async {
       validate();
       if (installation.backendConsumedRecordTypes.isEmpty ||
-          !installation.backendConsumedCredentialSlots.any(
-            (declaration) => declaration.slots.isNotEmpty,
-          )) {
+          !installation.hasBackendCredentialAccess) {
         throw const AdeleCredentialFailure(
           AdeleCredentialFailureKind.notAuthorized,
         );
       }
       // The startup projection already captures ordinary values and private
       // bindings from the same validated worker snapshots, with no vault access.
-      final view = await _settings.loadStartupRecords(catalog, installation);
+      final view = await _settings._loadRecordProjection(
+        catalog,
+        installation,
+        _RecordProjection.liveCapture,
+      );
       try {
         validate();
-        if (_settings._startupAuthorities[view] == null) {
+        final authority = _settings._startupAuthorities[view];
+        if (authority == null) {
           throw const AdeleCredentialFailure(
             AdeleCredentialFailureKind.notAuthorized,
           );
         }
+        authority.liveAssociationOwner = _identity;
         return view;
       } on Object {
         final release = _settings.releaseStartupRecords(view);
@@ -135,6 +140,26 @@ final class RecordCredentialService implements StartupCredentialReader {
   @override
   Future<void> releaseStartupRecords(StartupRecordsView snapshot) =>
       _settings.releaseStartupRecords(snapshot);
+
+  @override
+  Future<CapturedManagedObservation> observeManagedCredential(
+    StartupRecordsView snapshot, {
+    required String collection,
+    required String recordType,
+    required String recordId,
+    required String slot,
+    required bool reconcile,
+    required void Function() validateGeneration,
+  }) => _CapturedManagedScope.observe(
+    this,
+    snapshot,
+    collection: collection,
+    recordType: recordType,
+    recordId: recordId,
+    slot: slot,
+    reconcile: reconcile,
+    validateGeneration: validateGeneration,
+  );
 
   /// Reads only an exact captured startup association. A keyring wait does not
   /// reserve the Settings writer; both sides are checked on that writer instead.
@@ -251,7 +276,7 @@ final class RecordCredentialService implements StartupCredentialReader {
           protected = await guarded(
             () => _credentials.read(
               reference,
-              beforeRead: validate,
+              checkLive: validate,
               reconcile: false,
             ),
           );
@@ -508,7 +533,9 @@ final class RecordCredentialService implements StartupCredentialReader {
         ),
       );
     }
-    if (!identical(record._owner, _settings._identity)) {
+    if (!_settings._ownsAssociation(record) ||
+        (record is _CapturedManagedRecord &&
+            (kind != RecordCredentialKind.managed || requireLive == null))) {
       return Future.error(
         const RecordCredentialFailure(RecordCredentialFailureKind.staleRecord),
       );
@@ -534,7 +561,8 @@ final class RecordCredentialService implements StartupCredentialReader {
               slot,
               kind,
               requireLive,
-              expectedEpoch,
+              expectedEpoch ??
+                  (record is _CapturedManagedRecord ? record.epoch : null),
             );
             try {
               await workflow.validate();
@@ -564,11 +592,21 @@ final class RecordCredentialService implements StartupCredentialReader {
               throw const RecordCredentialFailure(
                 RecordCredentialFailureKind.staleRecord,
               );
+            } on AdeleCredentialFailure catch (failure) {
+              throw RecordCredentialFailure(_capturedFailureKind(failure));
+            } on ConfigurationStartupIdentityUnavailable {
+              throw const RecordCredentialFailure(
+                RecordCredentialFailureKind.unavailable,
+              );
             } on Object {
               // Filesystem/native/transport diagnostics must not reach presentation.
               throw const RecordCredentialFailure(
                 RecordCredentialFailureKind.configurationFailure,
               );
+            } finally {
+              if (workflow.attachment != null) {
+                await workflow._request(_Operation.releaseAttachment);
+              }
             }
           }),
         )
@@ -654,14 +692,24 @@ final class _RecordCredentialWorkflow {
   CredentialReference? reference;
   RecordCredentialFailureKind? validationFailure;
   bool mutationStarted = false;
+  int? attachment;
 
   Future<void> beforeMutation() => _guard(mutating: true);
 
   Future<void> checkAssociation() => _guard(mutating: false);
 
-  void checkLiveBeforeWrite() {
+  void checkLive() {
     try {
       requireLive?.call();
+      final captured = epoch;
+      if (record is _CapturedManagedRecord && captured != null) {
+        if ((settings._worker._mutationEpochs[captured.$1] ?? 0) !=
+            captured.$2) {
+          throw const RecordCredentialFailure(
+            RecordCredentialFailureKind.staleRecord,
+          );
+        }
+      }
     } on RecordCredentialFailure catch (error) {
       validationFailure = error.kind;
       rethrow;
@@ -683,6 +731,7 @@ final class _RecordCredentialWorkflow {
         RecordCredentialFailure() => error.kind,
         ConfigurationConflictException() =>
           RecordCredentialFailureKind.staleRecord,
+        AdeleCredentialFailure() => _capturedFailureKind(error),
         _ => RecordCredentialFailureKind.configurationFailure,
       };
       rethrow;
@@ -692,6 +741,7 @@ final class _RecordCredentialWorkflow {
   Future<Object?> _request(
     _Operation operation, {
     CredentialReference? reference,
+    SendPort? writeGate,
   }) => settings._worker._request(
     _Request(
       owner: settings._owner,
@@ -707,6 +757,11 @@ final class _RecordCredentialWorkflow {
       credentialSlot: slot,
       credentialKind: kind,
       credentialReference: reference,
+      startupBatch: record is _CapturedManagedRecord
+          ? (record as _CapturedManagedRecord).authority.batch
+          : null,
+      attachment: attachment,
+      writeGate: writeGate,
     ),
   );
 
@@ -733,6 +788,45 @@ final class _RecordCredentialWorkflow {
   }
 
   Future<void> setReference(CredentialReference? value) async {
+    if (record is _CapturedManagedRecord) {
+      checkLive();
+      // The worker asks only after its asynchronous file/identity preflight.
+      // This root-side admission is the point of invocation: retirements before
+      // it veto both write and epoch change, later ones can only fence delivery.
+      final gate = ReceivePort();
+      gate.listen((event) {
+        final (marker, next, reply) = event as (int, int, SendPort);
+        try {
+          checkLive();
+          if (epoch != (marker, next - 1)) {
+            throw const RecordCredentialFailure(
+              RecordCredentialFailureKind.staleRecord,
+            );
+          }
+          mutationStarted = true;
+          settings._worker._mutationEpochs[marker] = next;
+          reply.send(null);
+        } on RecordCredentialFailure catch (error) {
+          reply.send(error.kind);
+        }
+      });
+      try {
+        final saved = await _request(
+          _Operation.setCredentialReference,
+          reference: value,
+          writeGate: gate.sendPort,
+        );
+        if (saved case (final int receipt, final (int, int) mutation)) {
+          attachment = receipt;
+          epoch = mutation;
+        }
+        reference = value;
+        requireLive?.call();
+      } finally {
+        gate.close();
+      }
+      return;
+    }
     mutationStarted = true;
     final saved =
         await _request(_Operation.setCredentialReference, reference: value)
@@ -768,6 +862,20 @@ final class _RecordCredentialWorkflow {
     CredentialSecret secret,
   ) => binding(reference).encode(secret);
 }
+
+RecordCredentialFailureKind _capturedFailureKind(
+  AdeleCredentialFailure failure,
+) => switch (failure.kind) {
+  AdeleCredentialFailureKind.generationUnavailable =>
+    RecordCredentialFailureKind.closed,
+  AdeleCredentialFailureKind.staleConfiguration =>
+    RecordCredentialFailureKind.staleRecord,
+  AdeleCredentialFailureKind.notAuthorized =>
+    RecordCredentialFailureKind.invalidSlot,
+  AdeleCredentialFailureKind.storageUnavailable =>
+    RecordCredentialFailureKind.unavailable,
+  _ => RecordCredentialFailureKind.configurationFailure,
+};
 
 /// The validated association, never a kind or selector taken from vault data.
 final class _CredentialBinding {

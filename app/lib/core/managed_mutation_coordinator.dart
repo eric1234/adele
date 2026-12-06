@@ -2,19 +2,32 @@ part of 'global_settings_service.dart';
 
 /// One-use authority. Neither a reference nor a revision can construct it.
 /// The owner, not the consumer, retains the lock and pending observation.
-final class ManagedMutationReservation {
-  ManagedMutationReservation._();
+sealed class ManagedCredentialReservation {
+  ManagedCredentialReservation._();
 
   @override
-  String toString() => 'ManagedMutationReservation([REDACTED])';
+  String toString() => '$runtimeType([REDACTED])';
+}
+
+final class ManagedMutationReservation extends ManagedCredentialReservation {
+  ManagedMutationReservation._() : super._();
+}
+
+/// Exclusive authority to resolve an interrupted operation, never to assert
+/// that the earlier external work had no effect.
+final class ManagedRecoveryReservation extends ManagedCredentialReservation {
+  ManagedRecoveryReservation._(this.retainedSecret) : super._();
+
+  final CredentialSecret retainedSecret;
 }
 
 final class _HeldMutation {
-  _HeldMutation(this.lock, this.interrupted, this.epoch);
+  _HeldMutation(this.lock, this.interrupted, this.epoch, this.requireLive);
 
   final _ManagedAssociationLock lock;
   final InterruptedManagedCredential interrupted;
   final (int, int) epoch;
+  final void Function()? requireLive;
   Completer<void>? settling;
 }
 
@@ -24,7 +37,7 @@ final class _ManagedMutationCoordinator {
   _ManagedMutationCoordinator(this.host);
 
   final RecordCredentialService host;
-  final _live = Map<ManagedMutationReservation, _HeldMutation>.identity();
+  final _live = Map<ManagedCredentialReservation, _HeldMutation>.identity();
   final _local = <Future<void>>{};
   Future<void>? _closing;
 
@@ -66,8 +79,10 @@ final class _ManagedMutationCoordinator {
   Future<T> run<T>(
     RecordView record,
     RecordCredentialSlotId slot,
-    Future<T> Function(_RecordCredentialWorkflow) workflow,
-  ) => _track(() async {
+    Future<T> Function(_RecordCredentialWorkflow) workflow, {
+    void Function()? requireLive,
+  }) => _track(() async {
+    requireLive?.call();
     final lock = await _ManagedAssociationLock.acquire(
       host._settings,
       record,
@@ -79,6 +94,7 @@ final class _ManagedMutationCoordinator {
         slot,
         workflow,
         kind: RecordCredentialKind.managed,
+        requireLive: requireLive,
       );
     } finally {
       await lock.release();
@@ -88,8 +104,61 @@ final class _ManagedMutationCoordinator {
   Future<ManagedMutationReservation> begin(
     RecordView record,
     RecordCredentialSlotId slot,
-    ManagedCredentialObservation expected,
+    ManagedCredentialObservation expected, {
+    void Function()? requireLive,
+  }) => _reserve(record, slot, requireLive, (workflow) async {
+    final previous = await host._expectedReady(workflow, expected);
+    final pending = await host._transitionManaged(
+      workflow,
+      previous,
+      previous.secret,
+      _ManagedState.pending,
+    );
+    return InterruptedManagedCredential._(host._identity, workflow, pending);
+  }, (_) => ManagedMutationReservation._());
+
+  Future<ManagedRecoveryReservation> beginRecovery(
+    RecordView record,
+    RecordCredentialSlotId slot,
+    InterruptedManagedCredential expected, {
+    void Function()? requireLive,
+  }) => _reserve(
+    record,
+    slot,
+    requireLive,
+    (workflow) async {
+      expected._requireCurrent(host._identity, workflow);
+      // Verify the actual bound value while holding exclusion. Recovery neither
+      // reconciles an uncertain local write nor changes the pending revision.
+      final actual = await host._readManagedContents(
+        workflow,
+        reconcile: false,
+      );
+      if (actual == null) {
+        throw const RecordCredentialFailure(
+          RecordCredentialFailureKind.missingLocal,
+        );
+      }
+      expected._pending.requireMatch(actual, workflow);
+      return expected;
+    },
+    (interrupted) => ManagedRecoveryReservation._(interrupted._pending.secret),
+  );
+
+  Future<T> _reserve<T extends ManagedCredentialReservation>(
+    RecordView record,
+    RecordCredentialSlotId slot,
+    void Function()? requireLive,
+    Future<InterruptedManagedCredential> Function(_RecordCredentialWorkflow)
+    admit,
+    T Function(InterruptedManagedCredential) issue,
   ) => _track(() async {
+    void checkLive() {
+      _requireOpen();
+      requireLive?.call();
+    }
+
+    checkLive();
     final lock = await _ManagedAssociationLock.acquire(
       host._settings,
       record,
@@ -99,25 +168,17 @@ final class _ManagedMutationCoordinator {
       final held = await host._admit(
         record,
         slot,
-        (workflow) async {
-          final previous = await host._expectedReady(workflow, expected);
-          final pending = await host._transitionManaged(
-            workflow,
-            previous,
-            previous.secret,
-            _ManagedState.pending,
-          );
-          return _HeldMutation(
-            lock,
-            InterruptedManagedCredential._(host._identity, workflow, pending),
-            workflow.epoch!,
-          );
-        },
+        (workflow) async => _HeldMutation(
+          lock,
+          await admit(workflow),
+          workflow.epoch!,
+          requireLive,
+        ),
         kind: RecordCredentialKind.managed,
-        requireLive: _requireOpen,
+        requireLive: checkLive,
       );
-      _requireOpen();
-      final authority = ManagedMutationReservation._();
+      checkLive();
+      final authority = issue(held.interrupted);
       _live[authority] = held;
       return authority;
     } on Object {
@@ -131,17 +192,22 @@ final class _ManagedMutationCoordinator {
   );
 
   Future<ManagedCredentialObservation> settle(
-    ManagedMutationReservation reservation,
+    ManagedCredentialReservation reservation,
     CredentialSecret? replacement,
   ) => _track(() async {
     final held = _live[reservation];
-    if (held == null || held.settling != null) throw _retired;
+    if (held == null ||
+        held.settling != null ||
+        (replacement == null && reservation is! ManagedMutationReservation)) {
+      throw _retired;
+    }
     // Consume settlement authority before any await. Only this call releases
     // the descriptor; consumer/owner retirement can fence and join it.
     final drain = held.settling = Completer<void>();
     void requireLive() {
       _requireOpen();
       if (!identical(_live[reservation], held)) throw _retired;
+      held.requireLive?.call();
     }
 
     final ManagedCredentialObservation result;
@@ -156,7 +222,7 @@ final class _ManagedMutationCoordinator {
           final contents = await host._transitionManaged(
             workflow,
             interrupted._pending,
-            replacement ?? interrupted.retainedSecret,
+            replacement ?? interrupted._pending.secret,
             _ManagedState.ready,
           );
           return ManagedCredentialObservation._(
@@ -180,10 +246,11 @@ final class _ManagedMutationCoordinator {
     _requireOpen();
     // Retirement cannot cancel an invoked write, but fences late delivery.
     if (!liveOnRelease) throw _retired;
+    held.requireLive?.call();
     return result;
   });
 
-  Future<void> abandon(ManagedMutationReservation reservation) => _track(() {
+  Future<void> abandon(ManagedCredentialReservation reservation) => _track(() {
     final held = _live.remove(reservation) ?? (throw _retired);
     return held.settling?.future ?? held.lock.release();
   });

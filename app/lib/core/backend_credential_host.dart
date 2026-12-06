@@ -8,7 +8,11 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 import 'credential_service.dart';
 import 'prepared_records.dart';
 
-/// Read-only credential access for one captured installation and live connection.
+part 'backend_managed_credential_host.dart';
+
+typedef _Selection = (String, String, String, String);
+
+/// Declared credential access for one prepared installation and live connection.
 /// The infrastructure grant is checked by transport before this dispatcher runs.
 final class BackendCredentialHost implements AdeleBackendDispatcher {
   BackendCredentialHost({
@@ -25,9 +29,11 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
     if (connection.pluginId != installation.metadata.id.value ||
         _claimedSnapshots[records] != null ||
         installation.backendConsumedRecordTypes.isEmpty ||
-        !installation.backendConsumedCredentialSlots.any(
-          (declaration) => declaration.slots.isNotEmpty,
-        )) {
+        !installation.hasBackendCredentialAccess ||
+        (installation.backendManagedCredentialSlots.any(
+              (d) => d.slots.isNotEmpty,
+            ) &&
+            associations is! CapturedManagedCredentialReader)) {
       throw const AdeleCredentialFailure(
         AdeleCredentialFailureKind.notAuthorized,
       );
@@ -41,10 +47,13 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
     });
   }
 
-  Set<(String, String, String, String)> _allowedFor(StartupRecordsView view) {
+  Set<_Selection> _allowedFor(StartupRecordsView view, {bool managed = false}) {
     final captured = view.recordsForInstallation(_catalog, _installation);
+    final declarations = managed
+        ? _installation.backendManagedCredentialSlots
+        : _installation.backendConsumedCredentialSlots;
     return {
-      for (final declaration in _installation.backendConsumedCredentialSlots)
+      for (final declaration in declarations)
         for (final record in captured)
           if (record['type'] == declaration.recordType.value)
             for (final slot in declaration.slots)
@@ -64,13 +73,16 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
   /// Allows refresh overlap without retaining unbounded record batches. Pending
   /// captures and released captures still draining reads also consume capacity.
   static const maxCaptures = 8;
+  static const maxManagedObservations = 32;
+  static const maxManagedReservations = 8;
+  static const maxManagedOperations = 16;
 
   final PluginBackendConnection connection;
   final PreparedPluginCatalog _catalog;
   final PreparedPluginInstallation _installation;
   final StartupRecordsView _records;
   final StartupCredentialReader _associations;
-  final _allowed = <(String, String, String, String)>{};
+  final _allowed = <_Selection>{};
   final _scope = List.generate(
     16,
     (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -80,6 +92,9 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
   final _releases = <Future<void>>{};
   int _captureCount = 0;
   int _nextCapture = 0;
+  int _observationCount = 0;
+  int _reservationCount = 0;
+  int _managedOperations = 0;
   bool _closed = false;
   void Function()? _detachRevocation;
   Future<void>? _closing;
@@ -123,8 +138,11 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
       if (method == 'releaseCapture' && payload.length == 1) {
         final handle = _validateHandle(payload['capture']);
         final capture = _captures.remove(handle);
-        if (capture != null) _release(capture.records, live: true);
+        if (capture != null) _releaseCapture(capture);
         return _response(safeRequestId, {'released': true});
+      }
+      if (method is String && method.startsWith('managed')) {
+        return await _dispatchManaged(safeRequestId, method, payload);
       }
       final live = method == 'readCapturedCredential';
       if ((!live && method != 'readCredential') ||
@@ -177,6 +195,13 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
       });
     } on AdeleCredentialFailure catch (failure) {
       return _failure(safeRequestId, failure.kind);
+    } on AdeleManagedCredentialFailure catch (failure) {
+      try {
+        _validateGeneration();
+      } on AdeleCredentialFailure catch (retired) {
+        return _failure(safeRequestId, retired.kind);
+      }
+      return _response(safeRequestId, {'failure': failure.kind.name});
     } on Object {
       return _failure(
         safeRequestId,
@@ -246,7 +271,11 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
         final handle =
             '$_scope-${(++_nextCapture).toRadixString(16).padLeft(16, '0')}';
         _claimedSnapshots[view] = Object();
-        _captures[handle] = _CredentialCapture(view, allowed);
+        _captures[handle] = _CredentialCapture(
+          view,
+          allowed,
+          _allowedFor(view, managed: true),
+        );
         installed = true;
         payload['capture'] = handle;
         return payload;
@@ -269,11 +298,20 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
     return result;
   }
 
-  void _release(StartupRecordsView records, {required bool live}) {
+  void _release(
+    StartupRecordsView records, {
+    required bool live,
+    Iterable<Future<void>> drains = const [],
+  }) {
     // The coordinator synchronously revokes authority, then drains its OS reads.
     // A release reply need not wait for an unlock prompt, but capacity is retained.
     final settled =
-        Future<void>.sync(() => _associations.releaseStartupRecords(records))
+        Future.wait([
+              Future<void>.sync(
+                () => _associations.releaseStartupRecords(records),
+              ),
+              ...drains,
+            ])
             .then((_) {
               if (live) _captureCount--;
             })
@@ -323,7 +361,7 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
     _closed = true;
     _allowed.clear();
     for (final capture in _captures.values) {
-      _release(capture.records, live: true);
+      _releaseCapture(capture);
     }
     _captures.clear();
     _release(_records, live: false);
@@ -337,8 +375,12 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
 }
 
 final class _CredentialCapture {
-  _CredentialCapture(this.records, this.allowed);
+  _CredentialCapture(this.records, this.allowed, this.managed);
 
   final StartupRecordsView records;
-  final Set<(String, String, String, String)> allowed;
+  final Set<_Selection> allowed;
+  final Set<_Selection> managed;
+  final observations = <String, (_Selection, CapturedManagedObservation)>{};
+  final reservations = <String, (_Selection, CapturedManagedReservation)>{};
+  final operations = <Future<void>>{};
 }

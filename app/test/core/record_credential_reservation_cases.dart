@@ -37,6 +37,18 @@ void _managedReservationCases({
     ManagedCredentialObservation ready,
   ) => service.beginManagedMutation(ready.record, _managed, ready);
 
+  Future<ManagedRecoveryReservation> recover(
+    RecordCredentialService owner,
+    InterruptedManagedCredential interrupted,
+  ) => owner.beginManagedRecovery(interrupted.record, _managed, interrupted);
+
+  Future<InterruptedManagedCredential> interrupt(
+    ManagedCredentialObservation ready,
+  ) async {
+    await service.abandonManagedMutation(await begin(ready));
+    return service.observeInterruptedManaged(ready.record, _managed);
+  }
+
   Future<void> expectBlocked(
     RecordCredentialService owner,
     RecordView record,
@@ -335,10 +347,11 @@ void _managedReservationCases({
         RecordCredentialFailureKind.recoveryRequired,
       );
       final earlier = await service.observeInterruptedManaged(record, _managed);
-      expect(earlier.retainedSecret.reveal() == _firstSecret, isTrue);
       expect(earlier.revision == ready.revision, isFalse);
+      final recovery = await recover(service, earlier);
+      expect(recovery.retainedSecret.reveal() == _firstSecret, isTrue);
       final diagnostics =
-          '$earlier ${earlier.retainedSecret} ${earlier.revision}';
+          '$earlier $recovery ${recovery.retainedSecret} ${earlier.revision}';
       _expectRedacted(diagnostics);
       for (final value in [
         ref.value,
@@ -360,7 +373,17 @@ void _managedReservationCases({
         _managed,
       );
       expect(interrupted.revision == earlier.revision, isTrue);
-      expect(interrupted.retainedSecret.reveal() == _firstSecret, isTrue);
+      await _expectFailure(
+        () => fresh.beginManagedRecovery(current, _managed, earlier),
+        RecordCredentialFailureKind.staleRevision,
+      );
+      await _expectFailure(
+        () => fresh.commitManagedMutation(
+          recovery,
+          CredentialSecret(_replacement),
+        ),
+        RecordCredentialFailureKind.staleRevision,
+      );
       await _expectFailure(
         () => fresh.recoverManaged(
           current,
@@ -376,11 +399,17 @@ void _managedReservationCases({
       );
       expect(mutations(), isEmpty);
       expect(storage.values[ref] == pending, isTrue);
-      final recovered = await fresh.recoverManaged(
-        current,
-        _managed,
-        interrupted,
+      final admitted = await recover(fresh, interrupted);
+      final recovered = await fresh.commitManagedMutation(
+        admitted,
         CredentialSecret(_replacement),
+      );
+      await _expectFailure(
+        () => fresh.commitManagedMutation(
+          admitted,
+          CredentialSecret(_secondSecret),
+        ),
+        RecordCredentialFailureKind.staleRevision,
       );
       _expectManaged(recovered, RecordCredentialStatus.stored, _replacement);
       expect(
@@ -411,6 +440,10 @@ void _managedReservationCases({
       final later = await fresh.observeInterruptedManaged(current, _managed);
       expect(interrupted.revision == later.revision, isFalse);
       await _expectFailure(
+        () => recover(fresh, interrupted),
+        RecordCredentialFailureKind.staleRevision,
+      );
+      await _expectFailure(
         () => fresh.recoverManaged(
           current,
           _managed,
@@ -432,6 +465,108 @@ void _managedReservationCases({
       expect(storage.values.containsKey(ref), isFalse);
       expect(file(record).readAsStringSync().contains(ref.value), isFalse);
       expect(mutations(), ['write', 'write', 'delete']);
+    },
+  );
+
+  for (final close in [false, true]) {
+    test(
+      'recovery admission holds exclusion through ${close ? 'owner shutdown' : 'abandonment'} without rewriting pending',
+      () async {
+        final ready = await attach('work');
+        final record = ready.record;
+        final interrupted = await interrupt(ready);
+        final ref = reference(record);
+        final pending = storage.values[ref]!;
+        final (peer, current) = await openPeer(record);
+        final peerExpected = await peer.observeInterruptedManaged(
+          current,
+          _managed,
+        );
+        final checked = _Gate();
+        storage.calls.clear();
+        storage.actions('read').add(_Action(gate: checked));
+        final admitting = recover(service, interrupted);
+        await checked.entered.future;
+        await _expectFailure(
+          () => recover(peer, peerExpected),
+          RecordCredentialFailureKind.busy,
+        );
+        if (close) {
+          final closed = _expectFailure(
+            () => admitting,
+            RecordCredentialFailureKind.closed,
+          );
+          final closing = service.close();
+          await _expectFailure(
+            () => peer.readManaged(current, _managed),
+            RecordCredentialFailureKind.busy,
+          );
+          checked.release();
+          await closed;
+          await closing;
+        } else {
+          checked.release();
+          final recovery = await admitting;
+          expect(recovery, isNot(isA<ManagedMutationReservation>()));
+          expect(recovery.retainedSecret.reveal() == _firstSecret, isTrue);
+          await _expectFailure(
+            () =>
+                peer.forgetInterruptedManaged(current, _managed, peerExpected),
+            RecordCredentialFailureKind.busy,
+          );
+          await service.abandonManagedMutation(recovery);
+          await _expectFailure(
+            () => service.commitManagedMutation(
+              recovery,
+              CredentialSecret(_secondSecret),
+            ),
+            RecordCredentialFailureKind.staleRevision,
+          );
+        }
+        final observed = await peer.observeInterruptedManaged(
+          current,
+          _managed,
+        );
+        expect(observed.revision == interrupted.revision, isTrue);
+        expect(storage.values[ref] == pending, isTrue);
+        expect(mutations(), isEmpty);
+        expect(credentials.requiresReconciliation(ref), isFalse);
+      },
+    );
+  }
+
+  test(
+    'recovery admission requires the exact actual pending envelope',
+    () async {
+      final ready = await attach('work');
+      final record = ready.record;
+      final ref = reference(record);
+      final original = storage.values[ref]!;
+      final interrupted = await interrupt(ready);
+      final pending = storage.values[ref]!;
+      storage.calls.clear();
+      for (final (field, value, expected) in [
+        ('state', 'R', RecordCredentialFailureKind.invalid),
+        ('secret', _secondSecret, RecordCredentialFailureKind.invalid),
+        ('reference', _transferred.value, RecordCredentialFailureKind.invalid),
+        (
+          'revision',
+          _managedBody(original)['revision'],
+          RecordCredentialFailureKind.staleRevision,
+        ),
+      ]) {
+        final substituted = jsonEncode(_managedBody(pending)..[field] = value);
+        storage.values[ref] = substituted;
+        await _expectFailure(() => recover(service, interrupted), expected);
+        expect(storage.values[ref] == substituted, isTrue);
+      }
+      storage.values.remove(ref);
+      await _expectFailure(
+        () => recover(service, interrupted),
+        RecordCredentialFailureKind.missingLocal,
+      );
+      expect(mutations(), isEmpty);
+      expect(credentials.requiresReconciliation(ref), isFalse);
     },
   );
 
@@ -489,7 +624,9 @@ void _managedReservationCases({
           current,
           _managed,
         );
-        expect(interrupted.retainedSecret.reveal() == _firstSecret, isTrue);
+        final recovery = await recover(peer, interrupted);
+        expect(recovery.retainedSecret.reveal() == _firstSecret, isTrue);
+        await peer.abandonManagedMutation(recovery);
       }
       expect(mutations(), isEmpty);
     });
@@ -570,7 +707,9 @@ void _managedReservationCases({
               record,
               _managed,
             );
-            expect(observed.retainedSecret.reveal() == _firstSecret, isTrue);
+            final recovery = await recover(service, observed);
+            expect(recovery.retainedSecret.reveal() == _firstSecret, isTrue);
+            await service.abandonManagedMutation(recovery);
             expectState(storage.values[ref]!, 'P', _firstSecret);
           } else {
             final observed = await service.reconcileManaged(record, _managed);
@@ -737,68 +876,72 @@ void _managedReservationCases({
     );
   }
 
-  for (final invoked in [false, true]) {
-    test(
-      'abandon during ${invoked ? 'native write' : 'preflight'} drains only the exact reservation',
-      () async {
-        final ready = await attach('work');
-        final otherReady = await attach('other');
-        final record = ready.record;
-        final ref = reference(record);
-        final (peer, current) = await openPeer(record);
-        final reservation = await begin(ready);
-        final other = await begin(otherReady);
-        final pending = storage.values[ref];
-        final gate = _Gate();
-        storage.calls.clear();
-        storage
-            .actions(invoked ? 'write' : 'contains')
-            .add(_Action(gate: gate));
-        final rejected = _expectFailure(
-          () => service.commitManagedMutation(
-            reservation,
-            CredentialSecret(_replacement),
-          ),
-          RecordCredentialFailureKind.staleRevision,
-        );
-        await gate.entered.future;
-        var retired = false;
-        final retiring = service
-            .abandonManagedMutation(reservation)
-            .then((_) => retired = true);
-        await _expectFailure(
-          () => service.abandonManagedMutation(reservation),
-          RecordCredentialFailureKind.staleRevision,
-        );
-        await _expectFailure(
-          () => peer.readManaged(current, _managed),
-          RecordCredentialFailureKind.busy,
-        );
-        expect(retired, isFalse);
-        gate.release();
-        await rejected;
-        await retiring;
-        expect(mutations(), [if (invoked) 'write']);
-        if (invoked) {
-          _expectManaged(
-            await peer.readManaged(current, _managed),
-            RecordCredentialStatus.stored,
-            _replacement,
+  for (final recovering in [false, true]) {
+    for (final invoked in [false, true]) {
+      test(
+        'abandon ${recovering ? 'recovery' : 'mutation'} during ${invoked ? 'native write' : 'preflight'} drains only the exact reservation',
+        () async {
+          final ready = await attach('work');
+          final otherReady = await attach('other');
+          final record = ready.record;
+          final ref = reference(record);
+          final (peer, current) = await openPeer(record);
+          final reservation = recovering
+              ? await recover(service, await interrupt(ready))
+              : await begin(ready);
+          final other = await begin(otherReady);
+          final pending = storage.values[ref];
+          final gate = _Gate();
+          storage.calls.clear();
+          storage
+              .actions(invoked ? 'write' : 'contains')
+              .add(_Action(gate: gate));
+          final rejected = _expectFailure(
+            () => service.commitManagedMutation(
+              reservation,
+              CredentialSecret(_replacement),
+            ),
+            RecordCredentialFailureKind.staleRevision,
           );
-        } else {
-          expect(storage.values[ref] == pending, isTrue);
+          await gate.entered.future;
+          var retired = false;
+          final retiring = service
+              .abandonManagedMutation(reservation)
+              .then((_) => retired = true);
+          await _expectFailure(
+            () => service.abandonManagedMutation(reservation),
+            RecordCredentialFailureKind.staleRevision,
+          );
           await _expectFailure(
             () => peer.readManaged(current, _managed),
-            RecordCredentialFailureKind.recoveryRequired,
+            RecordCredentialFailureKind.busy,
           );
-        }
-        _expectManaged(
-          await service.confirmManagedNoEffect(other),
-          RecordCredentialStatus.stored,
-          _firstSecret,
-        );
-      },
-    );
+          expect(retired, isFalse);
+          gate.release();
+          await rejected;
+          await retiring;
+          expect(mutations(), [if (invoked) 'write']);
+          if (invoked) {
+            _expectManaged(
+              await peer.readManaged(current, _managed),
+              RecordCredentialStatus.stored,
+              _replacement,
+            );
+          } else {
+            expect(storage.values[ref] == pending, isTrue);
+            await _expectFailure(
+              () => peer.readManaged(current, _managed),
+              RecordCredentialFailureKind.recoveryRequired,
+            );
+          }
+          _expectManaged(
+            await service.confirmManagedNoEffect(other),
+            RecordCredentialStatus.stored,
+            _firstSecret,
+          );
+        },
+      );
+    }
   }
 
   test(
@@ -891,7 +1034,9 @@ void _managedReservationCases({
             current,
             _managed,
           );
-          expect(interrupted.retainedSecret.reveal() == _firstSecret, isTrue);
+          final recovery = await recover(peer, interrupted);
+          expect(recovery.retainedSecret.reveal() == _firstSecret, isTrue);
+          await peer.abandonManagedMutation(recovery);
         } else {
           _expectManaged(
             await peer.readManaged(current, _managed),

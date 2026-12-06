@@ -444,12 +444,17 @@ Future<void> _exerciseReservation(
   await rejects(associations.readManaged(record, slot), interrupted);
   await rejects(associations.reconcileManaged(record, slot), interrupted);
   final pending = await associations.observeInterruptedManaged(record, slot);
-  expect(pending.retainedSecret.reveal() == replacement.reveal(), isTrue);
+  final recovery = await associations.beginManagedRecovery(
+    record,
+    slot,
+    pending,
+  );
+  expect(recovery.retainedSecret.reveal() == replacement.reveal(), isTrue);
   final before = file.load();
   final ref = CredentialReference.parse(
     before.document.readScalar(['credentials', slot.value]) as String,
   );
-  await associations.recoverManaged(record, slot, pending, recovered);
+  await associations.commitManagedMutation(recovery, recovered);
   await rejects(
     associations.recoverManaged(record, slot, pending, original),
     RecordCredentialFailureKind.staleRevision,

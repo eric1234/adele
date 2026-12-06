@@ -109,7 +109,7 @@ The version-1 envelope contains `manifestVersion`, `metadata`, and `components`.
 and `recordsSchema` reference independent declarative assets. The required
 `components` object may be empty, retaining a metadata-only installation. A backend component supplies
 an `artifact` path and optional `consumesCapabilities`, `consumesRecordTypes`,
-`consumesCredentialSlots`, and `appliesRecordTypes`;
+`consumesCredentialSlots`, `managesCredentialSlots`, and `appliesRecordTypes`;
 a frontend supplies an
 `artifact` path and descriptors.
 The in-memory catalog captures parsed metadata, setting/record declarations, and
@@ -455,55 +455,63 @@ access. Metadata-only and frontend-only declarations remain independently availa
 The maintained stock publisher opts the OpenAI backend into
 `dev.adele.openai.api-key` without changing its authored record schema.
 
-`components.backend.consumesCredentialSlots` separately requests credential slots
-of already-consumed record types:
+Two independent backend declarations request access to credential slots of
+already-consumed record types. A backend may request either, both, or neither:
+
+| Field in `components.backend` | Required schema slot kind | Requested access |
+| --- | --- | --- |
+| `consumesCredentialSlots` | `secret-text` | Manual secret reads. Never permits managed reads or mutations. |
+| `managesCredentialSlots` | `managed` | Managed payload reads and lifecycle operations through a genuine live configuration capture. No manual read grant is required or implied. |
+
+For example, this synthetic backend requests only managed access:
 
 ```json
 {
   "artifact": "backend.aot",
   "consumesRecordTypes": ["org.example.plugin.api"],
-  "consumesCredentialSlots": [
-    {"recordType": "org.example.plugin.api", "slots": ["api-key"]}
+  "managesCredentialSlots": [
+    {"recordType": "org.example.plugin.api", "slots": ["authentication"]}
   ]
 }
 ```
 
-Omission means empty. Each entry accepts exactly `recordType` and `slots`. There
-may be at most 128 distinct types and 128 distinct slots per type. Types use the
-same bounded public record-type identity as record consumption; slots use public
+Each array defaults to empty and allows at most 128 distinct types, with up to
+128 distinct slots per type. Each entry accepts exactly `recordType` and `slots`.
+Types use the same bounded public record-type identity as record consumption; slots use public
 `RecordCredentialSlotId` identities, bounded to 64 ASCII characters. Duplicate
 type entries (even with disjoint slots), duplicate slots, nulls, malformed shapes,
 unknown fields, unknown slots, and foreign or unconsumed types reject only the
 backend. Every type must match an exact definition owned by this installation in
-its validated `recordsSchema` and already appear in `consumesRecordTypes`; each
-slot must be declared as `secret-text` on that exact definition. Requesting even
-one `managed` slot rejects the backend; it does not grant the other requested
-slots. A backend can still consume ordinary records of a mixed type and request
-only its manual slots. Neither nested owner namespaces, another installation's
-matching type/slot, nor collection membership supplies authority. Nonempty
-declarations fail closed without a valid schema. An empty
-top-level array needs no schema; an empty per-type slot array requests no slots
-but still requires that exact consumed definition.
+its validated `recordsSchema` and already appear in `consumesRecordTypes`. Each
+slot must have the requested kind on that exact definition. One wrong-kind slot
+rejects the backend, including any otherwise valid requests. The same mixed-kind
+type may occur in both arrays with separate eligible slots. Wildcards, nested
+owner namespaces, another installation's matching type/slot, and collection
+membership cannot select slots. Nonempty declarations fail closed without a valid
+schema. An empty top-level array needs no schema; an empty per-type slot array
+requests no slots but still requires that exact consumed definition.
 
-`PreparedPluginInstallation.backendConsumedCredentialSlots` is an immutable
-`List<PreparedBackendCredentialSlots>`. Each entry contains `RecordTypeId recordType`
-and an immutable `List<RecordCredentialSlotId> slots`, both lists preserving authored
-order. Programmatic construction uses the same bounds and exact validation and
-rejects nonempty declarations without a backend. The limit is
-`maxBackendConsumedCredentialSlotTypes`; the per-type limit reuses
-`PreparedRecordsSchema.maxCredentialSlots`. `backendConsumedCredentialSlotsToJson()`
-returns fresh nested maps/lists. Invalid backend metadata clears all its consumption
-lists while preserving healthy settings, records, and frontend components. Frontend
-failure likewise preserves a valid backend declaration. The field is rejected at
-installation, metadata, frontend, and frontend-descriptor scope.
+`PreparedPluginInstallation.backendConsumedCredentialSlots` and
+`backendManagedCredentialSlots` are immutable `List<PreparedBackendCredentialSlots>`
+values. Each entry contains `RecordTypeId recordType` and an immutable
+`List<RecordCredentialSlotId> slots`. Both lists preserve authored order.
+Programmatic construction uses the same bounds and exact validation and
+rejects nonempty declarations without a backend. `maxBackendCredentialSlotTypes`
+and `PreparedRecordsSchema.maxCredentialSlots` bound both declarations.
+`backendConsumedCredentialSlotsToJson()` and `backendManagedCredentialSlotsToJson()`
+return fresh nested maps/lists. `hasBackendCredentialAccess` is true only if
+at least one slot is selected in either family. Invalid backend metadata clears
+both lists while preserving healthy settings, records, and frontend components.
+Frontend failure likewise preserves valid backend declarations. Both fields are
+rejected at installation, metadata, frontend, and frontend-descriptor scope.
 
 Schema availability and ordinary record opt-in never imply credential consumption.
 Discovery neither reads credentials or references nor activates code or grants
-frontend access; actual generation-bound mediation belongs to the application.
-The stock publisher opts OpenAI into exactly `dev.adele.openai.api-key` / `api-key`,
-without changing its authored record schema or backend behavior. The
-[record declaration tests](test/prepared_records_schema_test.dart) exercise the
-separate opt-in, immutable snapshots, bounds, and exact-installation checks.
+frontend access; [generation-bound mediation](../../docs/architecture/contracts-and-capabilities.md#backend-credential-access)
+belongs to the application. The stock publisher requests manual reads for OpenAI's
+`dev.adele.openai.api-key` / `api-key`; no stock installation requests managed access.
+The [record declaration tests](test/prepared_records_schema_test.dart) exercise
+the separate opt-ins, immutable snapshots, bounds, and exact-installation checks.
 
 `components.backend.appliesRecordTypes` optionally declares a host-callable unary
 control for each record type the backend can apply. Example backend component:

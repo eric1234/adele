@@ -3,11 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_desktop/core/backend_credential_host.dart';
+import 'package:adele_desktop/core/credential_service.dart';
+import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/prepared_records.dart';
+import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+
+part 'backend_credential_host_managed_cases.dart';
+part 'backend_credential_host_managed_fixture.dart';
 
 const _secret = 'distinctive-host-credential-secret';
 const _nativeDiagnostic = '/private/native/credential-storage-diagnostic';
@@ -21,6 +27,11 @@ const _selection = {
 };
 
 void main() {
+  group('manual credentials', _manualCases);
+  group('managed credentials', _managedCases);
+}
+
+void _manualCases() {
   late Directory temporary;
   late PreparedPluginCatalog catalog;
   late PreparedPluginInstallation installation;
@@ -102,64 +113,9 @@ void main() {
 
   setUp(() async {
     temporary = await Directory.systemTemp.createTemp('credential-host-');
-    final installed = await Directory('${temporary.path}/owner').create();
-    await File('${installed.path}/backend.aot').writeAsString('scripted');
-    await File('${installed.path}/records.json').writeAsString(
-      jsonEncode({
-        'schemaVersion': 1,
-        'recordTypes': [
-          {
-            'id': _type,
-            'collection': 'accounts',
-            'collectionLabel': 'Accounts',
-            'label': 'Account',
-            'fields': [
-              {
-                'id': 'name',
-                'label': 'Name',
-                'type': 'string',
-                'required': true,
-              },
-            ],
-            'credentialSlots': [
-              for (final id in ['key', 'unconsumed'])
-                {'id': id, 'label': id, 'kind': 'secret-text'},
-            ],
-          },
-        ],
-      }),
-    );
-    await File(
-      '${installed.path}/adele_plugin.installation.json',
-    ).writeAsString(
-      jsonEncode({
-        'manifestVersion': 1,
-        'metadata': {'id': _plugin, 'version': '1', 'displayName': 'Fixture'},
-        'recordsSchema': 'records.json',
-        'components': {
-          'backend': {
-            'artifact': 'backend.aot',
-            'consumesRecordTypes': [_type],
-            'consumesCredentialSlots': [
-              {
-                'recordType': _type,
-                'slots': ['key'],
-              },
-            ],
-          },
-        },
-      }),
-    );
-    catalog = await PreparedPluginCatalog.discover(temporary.path);
-    expect(catalog.issues, isEmpty);
+    catalog = await _prepareHostCatalog(temporary);
     installation = catalog.installations.single;
-    transport = await PluginBackendHost.start(
-      dartaotruntimeExecutable:
-          '${Platform.environment['FLUTTER_ROOT']!}/bin/cache/dart-sdk/bin/dart',
-      hostArtifactPath: File(
-        'test/core/fixtures/backend_capability_scripted_host.dart',
-      ).absolute.path,
-    );
+    transport = await _startHostPeer();
     reader = _Reader(capture);
     startup = capture();
     connection = await transport.startPlugin(
@@ -1297,6 +1253,74 @@ void main() {
     }
   });
 }
+
+Future<PreparedPluginCatalog> _prepareHostCatalog(
+  Directory temporary, {
+  bool managed = false,
+}) async {
+  final installed = await Directory('${temporary.path}/owner').create();
+  await File('${installed.path}/backend.aot').writeAsString('scripted');
+  await File('${installed.path}/records.json').writeAsString(
+    jsonEncode({
+      'schemaVersion': 1,
+      'recordTypes': [
+        {
+          'id': _type,
+          'collection': 'accounts',
+          'collectionLabel': 'Accounts',
+          'label': 'Account',
+          'fields': [
+            {'id': 'name', 'label': 'Name', 'type': 'string', 'required': true},
+          ],
+          'credentialSlots': [
+            for (final id in ['key', 'unconsumed'])
+              {'id': id, 'label': id, 'kind': 'secret-text'},
+            if (managed)
+              for (final id in ['session', 'secondary', 'ungranted'])
+                {'id': id, 'label': id, 'kind': 'managed'},
+          ],
+        },
+      ],
+    }),
+  );
+  await File('${installed.path}/adele_plugin.installation.json').writeAsString(
+    jsonEncode({
+      'manifestVersion': 1,
+      'metadata': {'id': _plugin, 'version': '1', 'displayName': 'Fixture'},
+      'recordsSchema': 'records.json',
+      'components': {
+        'backend': {
+          'artifact': 'backend.aot',
+          'consumesRecordTypes': [_type],
+          'consumesCredentialSlots': [
+            {
+              'recordType': _type,
+              'slots': ['key'],
+            },
+          ],
+          if (managed)
+            'managesCredentialSlots': [
+              {
+                'recordType': _type,
+                'slots': ['session', 'secondary'],
+              },
+            ],
+        },
+      },
+    }),
+  );
+  final catalog = await PreparedPluginCatalog.discover(temporary.path);
+  expect(catalog.issues, isEmpty);
+  return catalog;
+}
+
+Future<PluginBackendHost> _startHostPeer() => PluginBackendHost.start(
+  dartaotruntimeExecutable:
+      '${Platform.environment['FLUTTER_ROOT']!}/bin/cache/dart-sdk/bin/dart',
+  hostArtifactPath: File(
+    'test/core/fixtures/backend_capability_scripted_host.dart',
+  ).absolute.path,
+);
 
 final class _Reader implements StartupCredentialReader {
   _Reader(this.project);
