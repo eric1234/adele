@@ -16,6 +16,7 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 import '../../../tools/backend_artifacts.dart';
 
 part 'record_credential_managed_cases.dart';
+part 'record_credential_reservation_cases.dart';
 
 const _firstSecret = 'test-only-record-first-secret';
 const _secondSecret = 'test-only-record-second-secret';
@@ -215,6 +216,7 @@ void main() {
       file: file,
       reference: (record) => reference(record, _managed),
       reload: reload,
+      localStateRoot: () => Directory(roots.localStateRoot),
       createOwner: createOwner,
       coordinate: coordinate,
     );
@@ -2096,6 +2098,8 @@ const _corruptions = [
   'managed kind',
   'manual revision',
   'manual null revision',
+  'manual ready state',
+  'manual pending state',
   'owner binding',
   'type binding',
   'collection binding',
@@ -2145,6 +2149,10 @@ String _corruptEnvelope(Map<String, dynamic> envelope, String corruption) {
       envelope['revision'] = 'rev_${'a' * 32}';
     case 'manual null revision':
       envelope['revision'] = null;
+    case 'manual ready state':
+      envelope['state'] = 'R';
+    case 'manual pending state':
+      envelope['state'] = 'P';
     case 'owner binding':
       envelope['owner'] = 'dev.example.foreign';
     case 'type binding':

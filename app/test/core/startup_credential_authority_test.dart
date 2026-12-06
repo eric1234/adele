@@ -429,9 +429,15 @@ void main() {
     skip: !Platform.isLinux,
   );
 
-  for (final missing in [false, true]) {
+  for (final transition in [
+    'establish',
+    'replace',
+    'commit',
+    'no-effect',
+    'recover',
+  ]) {
     test(
-      'managed ${missing ? 'local re-establishment' : 'replacement'} keeps the manual captures, TOML and edit revision',
+      'managed $transition keeps manual captures, TOML and edit revision',
       () async {
         final manual = await create('first');
         final manualRef = storage.values.keys.single;
@@ -451,32 +457,68 @@ void main() {
           catalog,
           installation,
         );
-        if (missing) storage.values.remove(managedRef);
+        if (transition == 'establish') storage.values.remove(managedRef);
         final prior = await service.readManaged(originalEdit, _managedSlot);
         expect(
           prior.status,
-          missing
+          transition == 'establish'
               ? RecordCredentialStatus.missingLocal
               : RecordCredentialStatus.stored,
         );
         final replacement = CredentialSecret('rotated');
-        final next = missing
-            ? await service.establishManagedLocal(
-                originalEdit,
-                _managedSlot,
-                replacement,
-              )
-            : await service.replaceManaged(
-                originalEdit,
-                _managedSlot,
-                prior,
+        final ManagedCredentialObservation next;
+        switch (transition) {
+          case 'establish':
+            next = await service.establishManagedLocal(
+              originalEdit,
+              _managedSlot,
+              replacement,
+            );
+          case 'replace':
+            next = await service.replaceManaged(
+              originalEdit,
+              _managedSlot,
+              prior,
+              replacement,
+            );
+          default:
+            final reservation = await service.beginManagedMutation(
+              originalEdit,
+              _managedSlot,
+              prior,
+            );
+            expect(await read(startup) == _secret, isTrue);
+            expect(await read(live) == _secret, isTrue);
+            if (transition == 'commit') {
+              next = await service.commitManagedMutation(
+                reservation,
                 replacement,
               );
+            } else if (transition == 'no-effect') {
+              next = await service.confirmManagedNoEffect(reservation);
+            } else {
+              await service.abandonManagedMutation(reservation);
+              final interrupted = await service.observeInterruptedManaged(
+                originalEdit,
+                _managedSlot,
+              );
+              next = await service.recoverManaged(
+                originalEdit,
+                _managedSlot,
+                interrupted,
+                replacement,
+              );
+            }
+        }
         expect(next.status, RecordCredentialStatus.stored);
         expect(next.revision, isNot(initial.revision));
         expect(storage.values.keys, unorderedEquals([manualRef, managedRef]));
         final persisted = await service.readManaged(originalEdit, _managedSlot);
-        expect(persisted.secret?.reveal(), 'rotated');
+        expect(
+          persisted.secret?.reveal() ==
+              (transition == 'no-effect' ? 'initial' : 'rotated'),
+          isTrue,
+        );
         expect(persisted.revision, next.revision);
         expect(file('first').readAsBytesSync(), bytes);
         expect(file('first').lastModifiedSync(), modified);

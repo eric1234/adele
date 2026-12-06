@@ -4,19 +4,20 @@ final _managed = RecordCredentialSlotId('managed-entry');
 final _otherManaged = RecordCredentialSlotId('alternate-entry');
 const _protectedLimit = 65536;
 
+typedef _ManagedOwners = (
+  GlobalSettingsService,
+  CredentialService,
+  RecordCredentialService,
+  _Storage,
+);
+
 void _managedCredentialCases({
-  required (
-    GlobalSettingsService,
-    CredentialService,
-    RecordCredentialService,
-    _Storage,
-  )
-  Function()
-  owners,
+  required _ManagedOwners Function() owners,
   required Future<RecordView> Function(String) create,
   required File Function(RecordView) file,
   required CredentialReference Function(RecordView) reference,
   required Future<RecordView> Function(RecordView) reload,
+  required Directory Function() localStateRoot,
   required GlobalSettingsService Function() createOwner,
   required RecordCredentialService Function(
     GlobalSettingsService,
@@ -65,11 +66,60 @@ void _managedCredentialCases({
       if (op == 'write' || op == 'delete') op,
   ];
 
+  group('reservations', () {
+    _managedReservationCases(
+      owners: owners,
+      attach: attach,
+      reference: reference,
+      file: file,
+      createOwner: createOwner,
+      coordinate: coordinate,
+      mutations: mutations,
+    );
+  });
+
+  test(
+    'unavailable association exclusion never falls back to a vault operation',
+    () async {
+      final ready = await attach();
+      final record = ready.record;
+      final ref = reference(record);
+      final protected = storage.values[ref];
+      final toml = file(record).readAsStringSync();
+      final root = localStateRoot();
+      final saved = root.renameSync('${root.path}.saved');
+      final obstruction = File(root.path)..writeAsStringSync(_nativeDiagnostic);
+      storage.calls.clear();
+      try {
+        for (final op in [
+          () => service.beginManagedMutation(record, _managed, ready),
+          () => service.readManaged(record, _managed),
+          () => service.forgetManaged(record, _managed, ready),
+        ]) {
+          await _expectFailure(op, RecordCredentialFailureKind.unavailable);
+        }
+        expect(storage.calls, isEmpty);
+        expect(storage.values[ref] == protected, isTrue);
+        expect(file(record).readAsStringSync() == toml, isTrue);
+      } finally {
+        obstruction.deleteSync();
+        saved.renameSync(root.path);
+      }
+      expect(
+        (await service.readManaged(record, _managed)).revision ==
+            ready.revision,
+        isTrue,
+      );
+    },
+  );
+
   test('attach, read, equal-payload rotation and conditional Forget', () async {
     final base = await create('work');
-    _expectManaged(
-      await service.readManaged(base, _managed),
-      RecordCredentialStatus.noReference,
+    final unattached = await service.readManaged(base, _managed);
+    _expectManaged(unattached, RecordCredentialStatus.noReference);
+    await _expectFailure(
+      () => service.beginManagedMutation(base, _managed, unattached),
+      RecordCredentialFailureKind.noReference,
     );
     _expectManaged(
       await service.reconcileManaged(base, _managed),
@@ -109,6 +159,7 @@ void _managedCredentialCases({
       'record': record.id.value,
       'slot': _managed.value,
       'reference': ref.value,
+      'state': 'R',
       'revision': revision,
       'secret': payload,
     };
@@ -143,6 +194,10 @@ void _managedCredentialCases({
     );
     final observed = await service.readManaged(record, _managed);
     _expectManaged(observed, RecordCredentialStatus.stored, payload);
+    await _expectFailure(
+      () => service.observeInterruptedManaged(record, _managed),
+      RecordCredentialFailureKind.staleRevision,
+    );
     expect(observed.revision == first.revision, isTrue);
 
     final rotated = await replace(observed, payload);
@@ -230,6 +285,10 @@ void _managedCredentialCases({
         () => replace(absent),
         RecordCredentialFailureKind.missingLocal,
       );
+      await _expectFailure(
+        () => service.beginManagedMutation(record, _managed, absent),
+        RecordCredentialFailureKind.missingLocal,
+      );
       final established = await service.establishManagedLocal(
         record,
         _managed,
@@ -315,6 +374,10 @@ void _managedCredentialCases({
           () => coordinator.forgetManaged(record, slot, current),
           RecordCredentialFailureKind.staleRevision,
         );
+        await _expectFailure(
+          () => coordinator.beginManagedMutation(record, slot, current),
+          RecordCredentialFailureKind.staleRevision,
+        );
         expect(mutations(), isEmpty);
       }
       final removed = await service.forgetManaged(
@@ -366,6 +429,8 @@ void _managedCredentialCases({
       for (final operation in [
         () => service.readManaged(manual.record, _apiKey),
         () => service.reconcileManaged(manual.record, _apiKey),
+        () => service.observeInterruptedManaged(manual.record, _apiKey),
+        () => service.beginManagedMutation(manual.record, _apiKey, current),
         () => service.attachManaged(
           manual.record,
           _apiKey,
@@ -466,6 +531,22 @@ void _managedCredentialCases({
           exact,
         );
         expect(mutations(), ['write']);
+        if (operation == 'attach') {
+          final reservation = await service.beginManagedMutation(
+            saved.record,
+            _managed,
+            saved,
+          );
+          final raw = storage.values[reference(saved.record)]!;
+          expect(utf8.encode(raw).length, _protectedLimit);
+          expect(_managedBody(raw)['state'] == 'P', isTrue);
+          final restored = await service.confirmManagedNoEffect(reservation);
+          _expectManaged(restored, RecordCredentialStatus.stored, exact);
+          expect(
+            utf8.encode(storage.values[reference(saved.record)]!).length,
+            _protectedLimit,
+          );
+        }
       },
     );
   }
@@ -477,6 +558,11 @@ void _managedCredentialCases({
     'BOM prefix',
     'padded bytes',
     'manual envelope',
+    'missing state',
+    'unknown state',
+    'null state',
+    'numeric state',
+    'duplicate state',
     'duplicate revision',
     'absent revision',
     'null revision',
@@ -523,8 +609,14 @@ void _managedCredentialCases({
           'manual envelope' => jsonEncode(
             body
               ..['kind'] = 'secret-text'
+              ..remove('state')
               ..remove('revision'),
           ),
+          'missing state' => jsonEncode(body..remove('state')),
+          'unknown state' => jsonEncode(body..['state'] = 'p'),
+          'null state' => jsonEncode(body..['state'] = null),
+          'numeric state' => jsonEncode(body..['state'] = 0),
+          'duplicate state' => '{"st\\u0061te":"P",${raw.substring(1)}',
           'duplicate revision' =>
             '{"revis\\u0069on":"rev_${'a' * 32}",${raw.substring(1)}',
           'absent revision' => jsonEncode(body..remove('revision')),
@@ -566,6 +658,8 @@ void _managedCredentialCases({
         for (final operation in [
           () => service.readManaged(record, _managed),
           () => service.reconcileManaged(record, _managed),
+          () => service.observeInterruptedManaged(record, _managed),
+          () => service.beginManagedMutation(record, _managed, stored),
           () => replace(stored),
           () => service.establishManagedLocal(
             record,
@@ -937,7 +1031,7 @@ void _managedCredentialCases({
   );
   for (final losingOp in ['replace', 'forget']) {
     test(
-      'queued $losingOp compares against the preceding confirmed rotation',
+      'overlapping $losingOp is busy, then stale after confirmed rotation',
       () async {
         final prior = await attach();
         final record = prior.record;
@@ -946,17 +1040,18 @@ void _managedCredentialCases({
         storage.actions('write').add(_Action(gate: gate));
         final winning = replace(prior, _secondSecret);
         await gate.entered.future;
-        final losing = _expectFailure(
-          () => losingOp == 'replace'
-              ? replace(prior)
-              : service.forgetManaged(record, _managed, prior),
-          RecordCredentialFailureKind.staleRevision,
+        Future<Object> lose() => losingOp == 'replace'
+            ? replace(prior)
+            : service.forgetManaged(record, _managed, prior);
+        await _expectFailure(lose, RecordCredentialFailureKind.busy);
+        await _expectFailure(
+          () => service.readManaged(record, _managed),
+          RecordCredentialFailureKind.busy,
         );
-        final reading = service.readManaged(record, _managed);
         gate.release();
         final winner = await winning;
-        await losing;
-        final observed = await reading;
+        await _expectFailure(lose, RecordCredentialFailureKind.staleRevision);
+        final observed = await service.readManaged(record, _managed);
         _expectManaged(observed, RecordCredentialStatus.stored, _secondSecret);
         expect(observed.revision == winner.revision, isTrue);
         expect(credentials.requiresReconciliation(reference(record)), isFalse);
@@ -1114,12 +1209,7 @@ void _managedCredentialCases({
       storage.actions('write').add(_Action(gate: writeGate));
       final replacing = replace(saved);
       await writeGate.entered.future;
-      final queued = service.readManaged(saved.record, _managed);
-      // The next read verifies the in-flight write. Gate the queued read after it.
-      storage.actions('read').addAll([
-        const _Action(),
-        _Action(gate: readGate),
-      ]);
+      storage.actions('read').add(_Action(gate: readGate));
       var closed = false;
       final closing = service.close().then((_) => closed = true);
       await _expectFailure(
@@ -1128,13 +1218,12 @@ void _managedCredentialCases({
       );
       expect(closed, isFalse);
       writeGate.release();
-      final winner = await replacing;
       await readGate.entered.future;
       expect(closed, isFalse);
       readGate.release();
-      final observed = await queued;
+      final observed = await replacing;
       await closing;
-      expect(observed.revision == winner.revision, isTrue);
+      expect(observed.revision == saved.revision, isFalse);
       _expectManaged(observed, RecordCredentialStatus.stored, _replacement);
     },
   );

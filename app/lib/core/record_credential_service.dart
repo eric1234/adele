@@ -26,6 +26,7 @@ enum RecordCredentialFailureKind {
   invalid,
   storageFailure,
   reconciliationRequired,
+  recoveryRequired,
 }
 
 /// Safe host result: no reference, protected envelope, or secret is projected.
@@ -72,6 +73,7 @@ final class RecordCredentialService implements StartupCredentialReader {
 
   final GlobalSettingsService _settings;
   final CredentialService _credentials;
+  late final _mutations = _ManagedMutationCoordinator(this);
   final Object _identity = Object();
   final Set<(RecordCollectionId, ConfigurationRecordId)> _activeManual = {};
   Future<void> _pending = Future<void>.value();
@@ -495,6 +497,8 @@ final class RecordCredentialService implements StartupCredentialReader {
     RecordCredentialSlotId slot,
     Future<T> Function(_RecordCredentialWorkflow) operation, {
     RecordCredentialKind kind = RecordCredentialKind.secretText,
+    void Function()? requireLive,
+    (int, int)? expectedEpoch,
   }) {
     if (_closing != null || _settings._closing != null) {
       return Future.error(
@@ -511,8 +515,7 @@ final class RecordCredentialService implements StartupCredentialReader {
     }
     final key = (record.collection, record.id);
     // Manual UI operations retain their existing duplicate-action guard.
-    // Conditional managed operations can queue: their comparison happens at
-    // execution, not at admission. Both use the same worker and storage owner.
+    // Managed callers already hold the association lock before entering here.
     final manual = kind == RecordCredentialKind.secretText;
     if (manual && !_activeManual.add(key)) {
       return Future.error(
@@ -530,6 +533,8 @@ final class RecordCredentialService implements StartupCredentialReader {
               record,
               slot,
               kind,
+              requireLive,
+              expectedEpoch,
             );
             try {
               await workflow.validate();
@@ -619,19 +624,32 @@ final class RecordCredentialService implements StartupCredentialReader {
 
   /// Fence immediately, then drain admitted workflows before closing dependencies.
   /// A blocked OS unlock prompt cannot be canceled or rolled back by a timeout.
-  Future<void> close() =>
-      _closing ??= Future.wait([_pending, ..._backendOperations]).then((_) {});
+  Future<void> close() => _closing ??= Future.wait([
+    _mutations.close(),
+    _pending,
+    ..._backendOperations,
+  ]).then((_) {});
 }
 
 /// No native documents cross this boundary. Each request retains the same owner
 /// and its private worker revision, even across a keyring wait.
 final class _RecordCredentialWorkflow {
-  _RecordCredentialWorkflow(this.settings, this.record, this.slot, this.kind);
+  _RecordCredentialWorkflow(
+    this.settings,
+    this.record,
+    this.slot,
+    this.kind,
+    this.requireLive,
+    this.epoch,
+  );
 
   final GlobalSettingsService settings;
   RecordView record;
   final RecordCredentialSlotId slot;
   final RecordCredentialKind kind;
+  // Only a live external-operation reservation pins the file incarnation/epoch.
+  final void Function()? requireLive;
+  (int, int)? epoch;
   late String owner;
   CredentialReference? reference;
   RecordCredentialFailureKind? validationFailure;
@@ -640,6 +658,15 @@ final class _RecordCredentialWorkflow {
   Future<void> beforeMutation() => _guard(mutating: true);
 
   Future<void> checkAssociation() => _guard(mutating: false);
+
+  void checkLiveBeforeWrite() {
+    try {
+      requireLive?.call();
+    } on RecordCredentialFailure catch (error) {
+      validationFailure = error.kind;
+      rethrow;
+    }
+  }
 
   Future<void> _guard({required bool mutating}) async {
     try {
@@ -652,9 +679,12 @@ final class _RecordCredentialWorkflow {
     } on Object catch (error) {
       // P1 sanitizes callback failures. Retain only the safe classification so
       // the association result still requests Reload, not keyring reconciliation.
-      validationFailure = error is ConfigurationConflictException
-          ? RecordCredentialFailureKind.staleRecord
-          : RecordCredentialFailureKind.configurationFailure;
+      validationFailure = switch (error) {
+        RecordCredentialFailure() => error.kind,
+        ConfigurationConflictException() =>
+          RecordCredentialFailureKind.staleRecord,
+        _ => RecordCredentialFailureKind.configurationFailure,
+      };
       rethrow;
     }
   }
@@ -681,13 +711,23 @@ final class _RecordCredentialWorkflow {
   );
 
   Future<void> validate({bool mutating = false}) async {
+    requireLive?.call();
     final value =
         await _request(
               mutating
                   ? _Operation.beginCredentialMutation
+                  : requireLive != null
+                  ? _Operation.inspectReservedCredential
                   : _Operation.inspectCredential,
             )
             as _CredentialValues;
+    requireLive?.call();
+    if (epoch != null && epoch != value.mutation) {
+      throw const RecordCredentialFailure(
+        RecordCredentialFailureKind.staleRecord,
+      );
+    }
+    epoch = value.mutation;
     owner = value.owner;
     reference = value.reference;
   }
@@ -763,22 +803,28 @@ final class _CredentialBinding {
   CredentialSecret encode(
     CredentialSecret secret, {
     ManagedCredentialRevision? revision,
+    _ManagedState? state,
   }) {
-    if ((kind == RecordCredentialKind.managed) != (revision != null)) {
-      throw StateError('Revision does not match the credential kind.');
+    if ((kind == RecordCredentialKind.managed) != (revision != null) ||
+        (revision == null) != (state == null)) {
+      throw StateError('Metadata does not match the credential kind.');
     }
     return _bounded(
       jsonEncode({
         ..._fields,
         if (revision != null) 'revision': revision._value,
+        if (state != null) 'state': state.wire,
         'secret': _bounded(secret.reveal()).reveal(),
       }),
     );
   }
 
-  ({CredentialSecret secret, ManagedCredentialRevision? revision}) decode(
-    CredentialSecret protected,
-  ) {
+  ({
+    CredentialSecret secret,
+    ManagedCredentialRevision? revision,
+    _ManagedState? state,
+  })
+  decode(CredentialSecret protected) {
     try {
       // Check the actual stored text, not a compact re-encoding of parsed JSON.
       final text = _bounded(protected.reveal()).reveal();
@@ -797,12 +843,17 @@ final class _CredentialBinding {
       );
       final managed = kind == RecordCredentialKind.managed;
       if (value is! Map<String, dynamic> ||
-          value.length != _fields.length + (managed ? 2 : 1) ||
+          value.length != _fields.length + (managed ? 3 : 1) ||
           _fields.entries.any((entry) => value[entry.key] != entry.value)) {
         throw const FormatException();
       }
       return (
         secret: _bounded(value['secret'] as String),
+        state: managed
+            ? _ManagedState.values.singleWhere(
+                (state) => state.wire == value['state'],
+              )
+            : null,
         revision: managed
             ? ManagedCredentialRevision._parse(value['revision'] as String)
             : null,

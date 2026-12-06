@@ -193,8 +193,8 @@ record without the required table.
 and are not materialized by reads. Keys for declared slots must contain valid
 `CredentialReference` strings, never secret values. Missing slots remain absent.
 Manual and managed slots use the same `cred_` reference format. The slot kind
-comes from the validated declaration, not the TOML. A managed payload and its
-revision stay in protected storage; replacing them under an unchanged reference
+comes from the validated declaration, not the TOML. A managed payload, operation
+state and revision stay in protected storage; changing them under an unchanged reference
 does not edit the record. A declaration change does not migrate protected contents.
 Malformed known references or a nonregular credentials table produce attributable
 `ConfigurationRecordFormatException` diagnostics without echoing the supplied
@@ -226,6 +226,9 @@ implementation batches GNU `stat` calls around enumeration and retains device/in
 nanosecond change/modification times, size and mode privately. Unavailable identity
 is a fixed `ConfigurationStartupIdentityUnavailable`, not permission to use a weaker
 baseline. Ordinary enumeration and editable `validateCurrent` semantics are unchanged.
+`validateReservationCurrent` pins the incarnation on first use of an edit
+snapshot for a managed mutation and checks it on subsequent calls. It never
+refreshes the edit handle or turns it into a startup capture.
 This adds no vault access, second configuration writer or cross-process CAS. Exact
 generation permissions, mutation fencing and protected-envelope decoding remain
 with the [application coordinator](../../docs/architecture/profiles-and-configuration.md#backend-credential-delivery).

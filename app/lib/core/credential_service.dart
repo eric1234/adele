@@ -159,6 +159,7 @@ final class CredentialService {
     Future<void> Function()? beforePreflight,
     void Function(CredentialSecret)? validateExisting,
     Future<void> Function()? beforeMutation,
+    void Function()? checkLive,
   }) => _admit(
     () => _write(
       reference,
@@ -167,6 +168,7 @@ final class CredentialService {
       beforePreflight: beforePreflight,
       validateExisting: validateExisting,
       beforeMutation: beforeMutation,
+      checkLive: checkLive,
     ),
   );
 
@@ -214,6 +216,7 @@ final class CredentialService {
     Future<void> Function()? beforePreflight,
     void Function(CredentialSecret)? validateExisting,
     Future<void> Function()? beforeMutation,
+    void Function()? checkLive,
   }) async {
     _requireVerified(reference);
     if (beforePreflight != null) await beforePreflight();
@@ -229,6 +232,9 @@ final class CredentialService {
     // A cross-service owner can revalidate after queue/preflight waits. A failed
     // guard has not invoked a mutation and must not create an uncertain fence.
     await beforeMutation?.call();
+    // A reservation may retire during the asynchronous association check.
+    // No await between this last authority check and invoking native storage.
+    checkLive?.call();
     await _mutation(reference, () async {
       await _storage.write(reference, secret);
       if ((await _read(reference))?.reveal() != secret.reveal()) {

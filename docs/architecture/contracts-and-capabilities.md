@@ -1311,6 +1311,11 @@ owns exact wire shape and safe failure kinds.
 
 ### Backend credential access
 
+The trusted host's [managed mutation reservation](profiles-and-configuration.md#managed-mutation-reservations)
+is not a backend grant. Future transport must bind the exact live generation to
+its reservation and retire it on disconnect; it cannot treat a cached read or a
+revision string as mutation authority. This read-only service does not expose it.
+
 `AdeleCredentialClient` in the Flutter-free backend-support package binds the
 existing infrastructure context to the fixed `adele.credentials` service. Its
 `readCredential` method retains the original startup scope and accepts exactly
