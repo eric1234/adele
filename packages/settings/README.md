@@ -153,9 +153,12 @@ Omitting the reference uses the record ID. Neither filename derivation nor filen
 uniqueness participates in `validate` on persisted records. See the
 [normalization rules](../../docs/architecture/profiles-and-configuration.md#record-metadata).
 
-`RecordCredentialSlotDefinition` requires `id`, `label`, and `kind`; the only
-`RecordCredentialKind` is `secretText`. Labels use the existing nonblank single-line
-presentation rules and are bounded to 128 UTF-16 code units. Optional
+`RecordCredentialSlotDefinition` requires `id`, `label`, and `kind`.
+`RecordCredentialKind.secretText` is for manually entered text;
+`RecordCredentialKind.managed` is for an opaque protected value maintained by
+trusted host operations. Neither declaration grants read or mutation authority.
+Labels use the existing nonblank single-line presentation rules and are bounded
+to 128 UTF-16 code units. Optional
 `RecordTypeDefinition.credentialSlots` defaults to an empty list, copies its input,
 retains declaration order, is immutable, and rejects duplicate slot IDs within the
 type. Slot identities are local to each type and independent of field identities.

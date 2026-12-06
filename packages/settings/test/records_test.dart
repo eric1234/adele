@@ -513,7 +513,7 @@ void main() {
     'credential slots are copied, ordered, immutable and duplicate-free',
     () {
       final z = _slot('z');
-      final a = _slot('a');
+      final a = _slot('a', kind: RecordCredentialKind.managed);
       final slots = [z, a];
       final type = _type(credentialSlots: slots);
       slots.clear();
@@ -535,7 +535,7 @@ void main() {
         ),
       );
       expect(z.kind, RecordCredentialKind.secretText);
-      expect(RecordCredentialKind.values, [RecordCredentialKind.secretText]);
+      expect(a.kind, RecordCredentialKind.managed);
     },
   );
 
@@ -1075,9 +1075,12 @@ RecordTypeDefinition _type({
   credentialSlots: credentialSlots,
 );
 
-RecordCredentialSlotDefinition _slot(String id, {String label = 'API key'}) =>
-    RecordCredentialSlotDefinition(
-      id: RecordCredentialSlotId(id),
-      label: label,
-      kind: RecordCredentialKind.secretText,
-    );
+RecordCredentialSlotDefinition _slot(
+  String id, {
+  String label = 'API key',
+  RecordCredentialKind kind = RecordCredentialKind.secretText,
+}) => RecordCredentialSlotDefinition(
+  id: RecordCredentialSlotId(id),
+  label: label,
+  kind: kind,
+);

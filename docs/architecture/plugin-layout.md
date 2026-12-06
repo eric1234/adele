@@ -232,7 +232,9 @@ owns the read-only projection of configured data, not prepared discovery.
 Credential consumption requires a separate default-empty
 `consumesCredentialSlots` declaration on the backend. Each entry names an exact
 record type already in that backend's `consumesRecordTypes` and explicit local
-slot IDs declared on the same installation's owned schema definition. Record
+`secret-text` slot IDs declared on the same installation's owned schema definition.
+A `managed` slot describes a trusted-host association, not a backend permission:
+requesting one here invalidates the backend, not the record schema. Record
 availability, ordinary record consumption, namespace prefixes (including nested
 owners), shared collections, and another installation's declarations cannot
 substitute for that opt-in. Malformed or unresolved declarations omit only the

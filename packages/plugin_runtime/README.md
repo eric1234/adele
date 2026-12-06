@@ -349,11 +349,12 @@ to the [Settings record contract](../settings/README.md#named-records). The
 schema version remains 1; strict readers reject types they do not recognize.
 
 `credentialSlots` defaults to an empty array and retains declaration order. Entries
-accept exactly the required `id`, `label`, and `kind` keys; `kind` must be
-`secret-text`. IDs and bounded presentation labels use the public Settings slot
-constructors. Duplicate slot IDs within one type reject the whole schema; different
-types may reuse them. Slots are separate from ordinary fields: `secret-text` is not
-a scalar field type, and no secret or reference is included in schema metadata.
+accept exactly the required `id`, `label`, and `kind` keys. The supported kinds are
+`secret-text` (manual entry) and `managed` (opaque, host-managed contents). A type
+may declare both. IDs and bounded presentation labels use the public Settings slot
+constructors. Duplicate slot IDs within one type reject the whole schema, even
+across kinds; different types may reuse them. Neither kind is a scalar field type
+or an access grant. The schema contains no credential contents or references.
 
 The installation's `PluginId` is the `RecordTypeDefinition.owner`; schemas cannot
 choose it. Type IDs must belong to that namespace at a dot boundary. Local IDs,
@@ -475,9 +476,12 @@ type entries (even with disjoint slots), duplicate slots, nulls, malformed shape
 unknown fields, unknown slots, and foreign or unconsumed types reject only the
 backend. Every type must match an exact definition owned by this installation in
 its validated `recordsSchema` and already appear in `consumesRecordTypes`; each
-slot must be declared on that exact definition. Neither nested owner namespaces,
-another installation's matching type/slot, nor collection membership supplies
-authority. Nonempty declarations fail closed without a valid schema. An empty
+slot must be declared as `secret-text` on that exact definition. Requesting even
+one `managed` slot rejects the backend; it does not grant the other requested
+slots. A backend can still consume ordinary records of a mixed type and request
+only its manual slots. Neither nested owner namespaces, another installation's
+matching type/slot, nor collection membership supplies authority. Nonempty
+declarations fail closed without a valid schema. An empty
 top-level array needs no schema; an empty per-type slot array requests no slots
 but still requires that exact consumed definition.
 

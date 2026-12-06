@@ -185,8 +185,8 @@ final class PreparedPluginInstallation {
   /// Host-only application controls for exact owned and consumed record types.
   final List<PreparedRecordApplyHandler> backendRecordApplyHandlers;
 
-  /// Separately requested slots of exact consumed record types. This carries no
-  /// secrets, references, namespace authority, or frontend access.
+  /// Separately requested secret-text slots of exact consumed record types.
+  /// Managed slots are ineligible for this backend read declaration.
   final List<PreparedBackendCredentialSlots> backendConsumedCredentialSlots;
   final PreparedFrontendComponent? frontend;
 
@@ -1980,7 +1980,8 @@ RecordCredentialSlotDefinition _recordCredentialSlotDefinition(
     ),
     kind: switch (kind) {
       'secret-text' => RecordCredentialKind.secretText,
-      _ => throw FormatException('$label.kind is unsupported: $kind.'),
+      'managed' => RecordCredentialKind.managed,
+      _ => throw FormatException('$label.kind is unsupported.'),
     },
   );
 }
@@ -3010,10 +3011,13 @@ void _validateBackendCredentialSlots(
         'definitions already in consumesRecordTypes.',
       );
     }
-    final declared = definition.credentialSlots.map((slot) => slot.id).toSet();
-    if (declaration.slots.any((slot) => !declared.contains(slot))) {
+    final manualSlots = {
+      for (final slot in definition.credentialSlots)
+        if (slot.kind == RecordCredentialKind.secretText) slot.id,
+    };
+    if (!manualSlots.containsAll(declaration.slots)) {
       throw const FormatException(
-        'backend.consumesCredentialSlots must name declared slots of that record type.',
+        'backend.consumesCredentialSlots must name declared secret-text slots of that record type.',
       );
     }
   }

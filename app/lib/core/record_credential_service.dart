@@ -17,6 +17,7 @@ enum RecordCredentialFailureKind {
   invalidSlot,
   invalidSecret,
   staleRecord,
+  staleRevision,
   configurationFailure,
   noReference,
   alreadyAttached,
@@ -71,7 +72,8 @@ final class RecordCredentialService implements StartupCredentialReader {
 
   final GlobalSettingsService _settings;
   final CredentialService _credentials;
-  final Set<(RecordCollectionId, ConfigurationRecordId)> _active = {};
+  final Object _identity = Object();
+  final Set<(RecordCollectionId, ConfigurationRecordId)> _activeManual = {};
   Future<void> _pending = Future<void>.value();
   Future<void>? _closing;
   final Set<Future<void>> _backendOperations = {};
@@ -490,12 +492,12 @@ final class RecordCredentialService implements StartupCredentialReader {
     _verifyEnvelope(protected, workflow.binding(workflow.requireReference()));
   }
 
-  Future<RecordCredentialResult> _admit(
+  Future<T> _admit<T>(
     RecordView record,
     RecordCredentialSlotId slot,
-    Future<RecordCredentialResult> Function(_RecordCredentialWorkflow)
-    operation,
-  ) {
+    Future<T> Function(_RecordCredentialWorkflow) operation, {
+    RecordCredentialKind kind = RecordCredentialKind.secretText,
+  }) {
     if (_closing != null || _settings._closing != null) {
       return Future.error(
         const RecordCredentialFailure(
@@ -510,7 +512,11 @@ final class RecordCredentialService implements StartupCredentialReader {
       );
     }
     final key = (record.collection, record.id);
-    if (!_active.add(key)) {
+    // Manual UI operations retain their existing duplicate-action guard.
+    // Conditional managed operations can queue: their comparison happens at
+    // execution, not at admission. Both use the same worker and storage owner.
+    final manual = kind == RecordCredentialKind.secretText;
+    if (manual && !_activeManual.add(key)) {
       return Future.error(
         const RecordCredentialFailure(
           RecordCredentialFailureKind.busy,
@@ -521,7 +527,12 @@ final class RecordCredentialService implements StartupCredentialReader {
     final result = _settings._pending
         .then(
           (_) => _settings._worker.exclusive(() async {
-            final workflow = _RecordCredentialWorkflow(_settings, record, slot);
+            final workflow = _RecordCredentialWorkflow(
+              _settings,
+              record,
+              slot,
+              kind,
+            );
             try {
               await workflow.validate();
               return await operation(workflow);
@@ -539,7 +550,7 @@ final class RecordCredentialService implements StartupCredentialReader {
                 throw RecordCredentialFailure(failure);
               }
               throw RecordCredentialFailure(
-                _failureKind(error),
+                _failureKind(error, kind),
                 record: workflow.record,
                 preservesApplyState:
                     !workflow.mutationStarted &&
@@ -558,7 +569,9 @@ final class RecordCredentialService implements StartupCredentialReader {
             }
           }),
         )
-        .whenComplete(() => _active.remove(key));
+        .whenComplete(() {
+          if (manual) _activeManual.remove(key);
+        });
     final settled = result.then<void>(
       (_) {},
       onError: (Object _, StackTrace _) {},
@@ -580,7 +593,10 @@ final class RecordCredentialService implements StartupCredentialReader {
     };
   }
 
-  static RecordCredentialFailureKind _failureKind(CredentialFailure failure) {
+  static RecordCredentialFailureKind _failureKind(
+    CredentialFailure failure,
+    RecordCredentialKind kind,
+  ) {
     if (failure.outcomeUncertain ||
         failure.kind == CredentialFailureKind.verificationRequired) {
       return RecordCredentialFailureKind.reconciliationRequired;
@@ -592,6 +608,13 @@ final class RecordCredentialService implements StartupCredentialReader {
         RecordCredentialFailureKind.unavailable,
       CredentialFailureKind.corruptData => RecordCredentialFailureKind.invalid,
       CredentialFailureKind.missing => RecordCredentialFailureKind.missingLocal,
+      CredentialFailureKind.preconditionFailed =>
+        RecordCredentialFailureKind.staleRevision,
+      CredentialFailureKind.alreadyExists
+          when kind == RecordCredentialKind.managed =>
+        RecordCredentialFailureKind.alreadyAttached,
+      CredentialFailureKind.closed when kind == RecordCredentialKind.managed =>
+        RecordCredentialFailureKind.closed,
       _ => RecordCredentialFailureKind.storageFailure,
     };
   }
@@ -605,22 +628,29 @@ final class RecordCredentialService implements StartupCredentialReader {
 /// No native documents cross this boundary. Each request retains the same owner
 /// and its private worker revision, even across a keyring wait.
 final class _RecordCredentialWorkflow {
-  _RecordCredentialWorkflow(this.settings, this.record, this.slot);
+  _RecordCredentialWorkflow(this.settings, this.record, this.slot, this.kind);
 
   final GlobalSettingsService settings;
   RecordView record;
   final RecordCredentialSlotId slot;
+  final RecordCredentialKind kind;
   late String owner;
   CredentialReference? reference;
   RecordCredentialFailureKind? validationFailure;
   bool mutationStarted = false;
 
-  Future<void> beforeMutation() async {
+  Future<void> beforeMutation() => _guard(mutating: true);
+
+  Future<void> checkAssociation() => _guard(mutating: false);
+
+  Future<void> _guard({required bool mutating}) async {
     try {
       // Fence captures before OS mutation, but not for input/preflight failures
       // that have not touched either store. The Settings gate is still held.
-      mutationStarted = true;
-      await validate(mutating: true);
+      await validate(
+        mutating: mutating && kind == RecordCredentialKind.secretText,
+      );
+      if (mutating) mutationStarted = true;
     } on Object catch (error) {
       // P1 sanitizes callback failures. Retain only the safe classification so
       // the association result still requests Reload, not keyring reconciliation.
@@ -647,6 +677,7 @@ final class _RecordCredentialWorkflow {
       recordId: record.id,
       observedFileName: record.fileName,
       credentialSlot: slot,
+      credentialKind: kind,
       credentialReference: reference,
     ),
   );
@@ -691,6 +722,7 @@ final class _RecordCredentialWorkflow {
         record: record.id.value,
         slot: slot.value,
         reference: reference,
+        kind: kind,
       );
 
   CredentialSecret payload(
@@ -711,8 +743,10 @@ Map<String, Object> _credentialBinding({
   required String record,
   required String slot,
   required CredentialReference reference,
+  RecordCredentialKind kind = RecordCredentialKind.secretText,
 }) => {
-  'version': 1,
+  'version': kind == RecordCredentialKind.managed ? 2 : 1,
+  if (kind == RecordCredentialKind.managed) 'kind': 'managed',
   'owner': owner,
   'type': type,
   'collection': collection,

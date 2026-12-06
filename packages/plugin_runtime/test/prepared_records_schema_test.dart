@@ -882,7 +882,7 @@ void main() {
               'credentialSlots': [
                 _slot(),
                 _slot(id: 'token'),
-                _slot(id: 'unused'),
+                _slot(id: 'unused', kind: 'managed'),
               ],
             },
         ]),
@@ -968,14 +968,15 @@ void main() {
         () => construct(credentials: [entry], schema: false),
         () => construct(credentials: [entry], owner: 'org.example'),
         () => construct(credentials: [entry], consumedTypes: []),
-        () => construct(
-          credentials: [
-            PreparedBackendCredentialSlots(
-              recordType: entry.recordType,
-              slots: [RecordCredentialSlotId('unknown')],
-            ),
-          ],
-        ),
+        for (final ineligible in ['unknown', 'unused'])
+          () => construct(
+            credentials: [
+              PreparedBackendCredentialSlots(
+                recordType: entry.recordType,
+                slots: [RecordCredentialSlotId(ineligible)],
+              ),
+            ],
+          ),
         () => PreparedBackendCredentialSlots(
           recordType: entry.recordType,
           slots: [entry.slots.first, entry.slots.first],
@@ -1069,6 +1070,9 @@ void main() {
     'unknown slot': [
       _credentialDeclaration(slots: ['unknown']),
     ],
+    'manual and managed slots': [
+      _credentialDeclaration(slots: ['api-key', 'state']),
+    ],
     'ordinary field is not a slot': [
       _credentialDeclaration(slots: ['display-name']),
     ],
@@ -1091,7 +1095,11 @@ void main() {
           schema: _schema([
             {
               ..._type(),
-              'credentialSlots': [_slot(), _slot(id: 'token')],
+              'credentialSlots': [
+                _slot(),
+                _slot(id: 'token'),
+                _slot(id: 'state', kind: 'managed'),
+              ],
             },
             {
               ..._type(id: 'org.example.plugin.other'),
@@ -1801,7 +1809,7 @@ void main() {
           {
             ..._type(),
             'credentialSlots': [
-              _slot(id: 'token', label: '  Token  '),
+              _slot(id: 'state', label: '  State  ', kind: 'managed'),
               _slot(),
             ],
           },
@@ -1817,19 +1825,17 @@ void main() {
       final records = catalog.records;
       final type = records.definition(RecordTypeId('org.example.plugin.api'));
       expect(type.credentialSlots.map((slot) => slot.id.value), [
-        'token',
+        'state',
         'api-key',
       ]);
       expect(type.credentialSlots.map((slot) => slot.label), [
-        '  Token  ',
+        '  State  ',
         'API key',
       ]);
-      expect(
-        type.credentialSlots.every(
-          (slot) => slot.kind == RecordCredentialKind.secretText,
-        ),
-        isTrue,
-      );
+      expect(type.credentialSlots.map((slot) => slot.kind), [
+        RecordCredentialKind.managed,
+        RecordCredentialKind.secretText,
+      ]);
       expect(() => type.credentialSlots.clear(), throwsUnsupportedError);
       expect(type.fields.single.id, RecordFieldId('display-name'));
       expect(type.validate(ConfigurationRecordId('work'), {}), isEmpty);
@@ -2279,7 +2285,14 @@ void main() {
       'credentialSlots $slots': {..._type(), 'credentialSlots': slots},
     'duplicate credential slots': {
       ..._type(),
-      'credentialSlots': [_slot(), _slot(label: 'Different label')],
+      'credentialSlots': [
+        _slot(),
+        _slot(label: 'Different label', kind: 'managed'),
+      ],
+    },
+    'managed slot on foreign type': {
+      ..._type(id: 'org.other.api'),
+      'credentialSlots': [_slot(kind: 'managed')],
     },
   };
   for (final entry in badTypes.entries) {
@@ -2595,6 +2608,8 @@ void main() {
       'secretText',
       'Secret-text',
       ' secret-text',
+      'Managed',
+      'managed ',
       'string',
       'oauth',
     ])
@@ -3082,8 +3097,11 @@ Map<String, Object?> _structField() => {
   ],
 };
 
-Map<String, Object?> _slot({String id = 'api-key', String label = 'API key'}) =>
-    {'id': id, 'label': label, 'kind': 'secret-text'};
+Map<String, Object?> _slot({
+  String id = 'api-key',
+  String label = 'API key',
+  String kind = 'secret-text',
+}) => {'id': id, 'label': label, 'kind': kind};
 
 final class _UnreadableSchema extends IOOverrides {
   _UnreadableSchema(this.path);

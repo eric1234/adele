@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show IsolateNameServer;
 
+import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
@@ -17,6 +18,7 @@ const _type = '$_owner.account';
 const _secret = 'startup-authority-secret-marker';
 final _collection = RecordCollectionId('accounts');
 final _slot = RecordCredentialSlotId('token');
+final _managedSlot = RecordCredentialSlotId('session');
 
 void main() {
   late Directory temporary;
@@ -28,21 +30,23 @@ void main() {
   late RecordCredentialService service;
   late _Storage storage;
 
-  GlobalSettingsService owner({PlatformStorageRoots? storageRoots}) {
+  GlobalSettingsService owner({
+    PlatformStorageRoots? storageRoots,
+    RecordCatalog? records,
+  }) {
     final result = GlobalSettingsService(
       catalog: SettingsCatalog([]),
-      records: catalog.records,
+      records: records ?? catalog.records,
       roots: storageRoots ?? roots,
     );
     addTearDown(result.close);
     return result;
   }
 
-  setUp(() async {
-    temporary = Directory.systemTemp.createTempSync('adele-startup-authority-');
-    addTearDown(() => temporary.deleteSync(recursive: true));
-    final installed = Directory('${temporary.path}/installed/probe')
-      ..createSync(recursive: true);
+  Future<PreparedPluginCatalog> prepare({bool legacy = false}) async {
+    final installed = Directory(
+      '${temporary.path}/${legacy ? 'legacy' : 'installed'}/probe',
+    )..createSync(recursive: true);
     File('${installed.path}/backend.aot').writeAsStringSync('not executed');
     File('${installed.path}/records.json').writeAsStringSync(
       jsonEncode({
@@ -58,6 +62,12 @@ void main() {
               'credentialSlots': [
                 for (final slot in ['token', 'other'])
                   {'id': slot, 'label': slot, 'kind': 'secret-text'},
+                if (type == _type)
+                  {
+                    'id': _managedSlot.value,
+                    'label': 'Session',
+                    'kind': legacy ? 'secret-text' : 'managed',
+                  },
               ],
               'fields': [
                 {
@@ -83,15 +93,24 @@ void main() {
             'consumesCredentialSlots': [
               {
                 'recordType': _type,
-                'slots': ['token'],
+                'slots': ['token', if (legacy) _managedSlot.value],
               },
             ],
           },
         },
       }),
     );
-    catalog = await PreparedPluginCatalog.discover(installed.parent.path);
-    expect(catalog.issues, isEmpty);
+    final prepared = await PreparedPluginCatalog.discover(
+      installed.parent.path,
+    );
+    expect(prepared.issues, isEmpty);
+    return prepared;
+  }
+
+  setUp(() async {
+    temporary = Directory.systemTemp.createTempSync('adele-startup-authority-');
+    addTearDown(() => temporary.deleteSync(recursive: true));
+    catalog = await prepare();
     installation = catalog.installations.single;
     roots = PlatformStorageRoots(
       operatingSystem: Platform.operatingSystem,
@@ -313,6 +332,213 @@ void main() {
         _failure(AdeleCredentialFailureKind.staleConfiguration),
       );
       expect(await read(after), _secret);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'a legacy grant cannot authorize a worker-managed slot, even with a valid manual envelope',
+    () async {
+      await create('first');
+      final legacy = await prepare(legacy: true);
+      final legacyInstallation = legacy.installations.single;
+      final legacySettings = owner(records: legacy.records);
+      final legacyService = coordinate(legacySettings);
+      final record = (await legacySettings.loadRecords(
+        _collection,
+      )).records.single;
+      await legacyService.attach(
+        record,
+        _managedSlot,
+        CredentialSecret('legacy-$_secret'),
+      );
+      final valid = await legacySettings.loadStartupRecords(
+        legacy,
+        legacyInstallation,
+      );
+      expect(
+        await read(valid, slot: _managedSlot.value, reader: legacyService),
+        'legacy-$_secret',
+      );
+
+      final probe = _LegacyGrantProbe(roots: roots, records: catalog.records);
+      addTearDown(probe.close);
+      final reader = coordinate(probe);
+      await probe.loadRecords(_collection); // Pin the worker's real slot kinds.
+      probe.legacyDeclarations = legacy.records;
+      final calls = storage.calls;
+      for (final captureLegacy in [
+        () => probe.loadStartupRecords(legacy, legacyInstallation),
+        () => reader.captureCurrentConfiguration(legacy, legacyInstallation),
+      ]) {
+        await expectLater(
+          captureLegacy().then(
+            (view) => read(view, slot: _managedSlot.value, reader: reader),
+          ),
+          _failure(AdeleCredentialFailureKind.notAuthorized),
+        );
+      }
+      expect(storage.calls, calls);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  test(
+    'matching manual selectors cannot deliver a managed envelope after a slot kind change',
+    () async {
+      final managed = await service.attachManaged(
+        await create('first'),
+        _managedSlot,
+        CredentialSecret('managed-$_secret'),
+      );
+      expect(managed.status, RecordCredentialStatus.stored);
+      final current = await capture();
+      final copy = StartupRecordsView.fromProjection(
+        catalog,
+        installation,
+        records: current.records,
+      );
+      final calls = storage.calls;
+      for (final view in [current, copy]) {
+        await expectLater(
+          read(view, slot: _managedSlot.value),
+          _failure(AdeleCredentialFailureKind.notAuthorized),
+        );
+      }
+      expect(storage.calls, calls);
+
+      // Same keyring and TOML, and the same owner/type/record/slot/reference.
+      // Only the expected kind has changed; the payload fits the manual bound.
+      final legacy = await prepare(legacy: true);
+      final legacySettings = owner(records: legacy.records);
+      final reader = coordinate(legacySettings);
+      final view = await legacySettings.loadStartupRecords(
+        legacy,
+        legacy.installations.single,
+      );
+      expect(await read(view, reader: reader), _secret);
+      final mutations = (storage.writes, storage.deletes);
+      final beforeRead = storage.calls;
+      await expectLater(
+        read(view, slot: _managedSlot.value, reader: reader),
+        _failure(AdeleCredentialFailureKind.invalidCredentialBinding),
+      );
+      expect(storage.calls, greaterThan(beforeRead));
+      expect((storage.writes, storage.deletes), mutations);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  for (final missing in [false, true]) {
+    test(
+      'managed ${missing ? 'local re-establishment' : 'replacement'} keeps the manual captures, TOML and edit revision',
+      () async {
+        final manual = await create('first');
+        final manualRef = storage.values.keys.single;
+        final initial = await service.attachManaged(
+          manual,
+          _managedSlot,
+          CredentialSecret('initial'),
+        );
+        final originalEdit = initial.record;
+        final managedRef = storage.values.keys.singleWhere(
+          (ref) => ref != manualRef,
+        );
+        final bytes = file('first').readAsBytesSync();
+        final modified = file('first').lastModifiedSync();
+        final startup = await capture();
+        final live = await service.captureCurrentConfiguration(
+          catalog,
+          installation,
+        );
+        if (missing) storage.values.remove(managedRef);
+        final prior = await service.readManaged(originalEdit, _managedSlot);
+        expect(
+          prior.status,
+          missing
+              ? RecordCredentialStatus.missingLocal
+              : RecordCredentialStatus.stored,
+        );
+        final replacement = CredentialSecret('rotated');
+        final next = missing
+            ? await service.establishManagedLocal(
+                originalEdit,
+                _managedSlot,
+                replacement,
+              )
+            : await service.replaceManaged(
+                originalEdit,
+                _managedSlot,
+                prior,
+                replacement,
+              );
+        expect(next.status, RecordCredentialStatus.stored);
+        expect(next.revision, isNot(initial.revision));
+        expect(storage.values.keys, unorderedEquals([manualRef, managedRef]));
+        final persisted = await service.readManaged(originalEdit, _managedSlot);
+        expect(persisted.secret?.reveal(), 'rotated');
+        expect(persisted.revision, next.revision);
+        expect(file('first').readAsBytesSync(), bytes);
+        expect(file('first').lastModifiedSync(), modified);
+        expect(await read(startup), _secret);
+        expect(await read(live), _secret);
+        final edited = await settings.updateRecord(originalEdit, {
+          'name': 'After rotation',
+        });
+        expect(edited.values['name'], 'After rotation');
+      },
+      skip: !Platform.isLinux,
+    );
+  }
+
+  test(
+    'managed attach and forget retire the manual capture and edit revision only for the changed record',
+    () async {
+      final original = await create('first');
+      await create('second');
+      Future<void> expectRetired(
+        StartupRecordsView view,
+        RecordView edit,
+      ) async {
+        final calls = storage.calls;
+        await expectLater(
+          read(view),
+          _failure(AdeleCredentialFailureKind.staleConfiguration),
+        );
+        expect(storage.calls, calls);
+        await expectLater(
+          settings.updateRecord(edit, edit.values),
+          throwsA(isA<ConfigurationConflictException>()),
+        );
+        expect(await read(view, id: 'second'), _secret);
+      }
+
+      final beforeAttach = await capture();
+      expect(await read(beforeAttach), _secret);
+      final attached = await service.attachManaged(
+        original,
+        _managedSlot,
+        CredentialSecret('managed'),
+      );
+      await expectRetired(beforeAttach, original);
+      final beforeForget = await service.captureCurrentConfiguration(
+        catalog,
+        installation,
+      );
+      expect(await read(beforeForget), _secret);
+      final forgotten = await service.forgetManaged(
+        attached.record,
+        _managedSlot,
+        attached,
+      );
+      expect(forgotten.status, RecordCredentialStatus.noReference);
+      await expectRetired(beforeForget, attached.record);
+      // Returning to the initial set of references does not revive its grant.
+      await expectLater(
+        read(beforeAttach),
+        _failure(AdeleCredentialFailureKind.staleConfiguration),
+      );
+      expect(await read(await capture()), _secret);
     },
     skip: !Platform.isLinux,
   );
@@ -1025,6 +1251,18 @@ Matcher _failure(AdeleCredentialFailureKind kind) => throwsA(
         false,
       ),
 );
+
+/// Presents a synthetic legacy grant at the root without changing the schema
+/// retained by its existing worker owner. Both prepared catalogs are valid.
+final class _LegacyGrantProbe extends GlobalSettingsService {
+  _LegacyGrantProbe({required super.roots, required super.records})
+    : super(catalog: SettingsCatalog([]));
+
+  RecordCatalog? legacyDeclarations;
+
+  @override
+  RecordCatalog get records => legacyDeclarations ?? super.records;
+}
 
 final class _Storage implements CredentialStorageAdapter {
   final values = <CredentialReference, String>{};
