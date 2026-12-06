@@ -27,7 +27,7 @@ final _fixtureType = RecordTypeId('dev.example.credentials.account');
 final _apiKey = RecordCredentialSlotId('api-key');
 final _secondary = RecordCredentialSlotId('secondary');
 final _transferred = CredentialReference.parse(
-  'cred1_0123456789abcdef0123456789abcdef',
+  'cred_0123456789abcdef0123456789abcdef',
 );
 
 void main() {
@@ -775,7 +775,7 @@ void main() {
           final protected = storage.values[ref];
           final before = file(record).readAsBytesSync();
           storage.calls.clear();
-          const prefix = ' \t"\\\n\u0001\u{1f642} ';
+          const prefix = '\ufeff{"a":1,"a":2} \t"\\\n\u0001\u{1f642} ';
           final base = jsonEncode(
             _envelope(record, _apiKey, ref, prefix, catalog),
           );
@@ -1991,7 +1991,7 @@ Map<String, Object> _envelope(
   String secret,
   RecordCatalog catalog,
 ) => {
-  'version': 1,
+  'kind': 'secret-text',
   'owner': catalog.definition(record.type).owner.value,
   'type': record.type.value,
   'collection': record.collection.value,
@@ -2090,8 +2090,12 @@ const _corruptions = [
   'empty storage value',
   'NUL storage value',
   'JSON list',
-  'unknown version',
-  'string version',
+  'BOM prefix',
+  'duplicate kind',
+  'duplicate escaped secret',
+  'managed kind',
+  'manual revision',
+  'manual null revision',
   'owner binding',
   'type binding',
   'collection binding',
@@ -2099,7 +2103,7 @@ const _corruptions = [
   'slot binding',
   'reference binding',
   'extra key',
-  'missing version',
+  'missing kind',
   'missing owner',
   'missing type',
   'missing collection',
@@ -2128,10 +2132,19 @@ String _corruptEnvelope(Map<String, dynamic> envelope, String corruption) {
       return '$_firstSecret\x00';
     case 'JSON list':
       return jsonEncode([envelope]);
-    case 'unknown version':
-      envelope['version'] = 2;
-    case 'string version':
-      envelope['version'] = '1';
+    case 'BOM prefix':
+      return '\ufeff${jsonEncode(envelope)}';
+    case 'duplicate kind':
+      return '{"kind":"managed",${jsonEncode(envelope).substring(1)}';
+    case 'duplicate escaped secret':
+      return '{"secr\\u0065t":${jsonEncode(envelope['secret'])},'
+          '${jsonEncode(envelope).substring(1)}';
+    case 'managed kind':
+      envelope['kind'] = 'managed';
+    case 'manual revision':
+      envelope['revision'] = 'rev_${'a' * 32}';
+    case 'manual null revision':
+      envelope['revision'] = null;
     case 'owner binding':
       envelope['owner'] = 'dev.example.foreign';
     case 'type binding':

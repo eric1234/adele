@@ -934,7 +934,7 @@ void expectProviderRedacted(Object? value) {
     'test-rotation-',
     'test-chatgpt-token',
     'test-chatgpt-refresh',
-    'cred1_',
+    'cred_',
     'native diagnostic',
     'AdeleCredentialFailure',
     'hostResponse',

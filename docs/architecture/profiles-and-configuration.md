@@ -644,9 +644,10 @@ capture.
 An explicit backend read first verifies the captured association and current
 configuration in the worker, then uses the existing `CredentialService` with
 `reconcile: false`. Protected-envelope decoding is shared with the association
-coordinator: version, owner, type, collection, record, slot, exact reference and
-bounded inner secret must all match. After the OS wait the worker validates the
-same original capture again, and generation/owner liveness is checked before
+coordinator: the kind must be manual, the owner, type, collection, record, slot
+and reference must match, and the secret must satisfy the delivery bound. After
+the OS wait the worker validates the same original capture again, and
+generation/owner liveness is checked before
 release. This read never replaces its baseline, repairs configuration, mutates
 the vault, or clears an uncertain-mutation fence. The explicit Settings Reconcile
 workflow remains authoritative.
@@ -1025,7 +1026,7 @@ keyring, and normal application startup does not probe or load credentials.
 An explicit trusted host owner must drain the service before releasing it.
 
 A credential reference is a nonsecret, persistable association identity of the form
-`cred1_` followed by 32 lowercase hexadecimal digits. Its authoritative internal
+`cred_` followed by 32 lowercase hexadecimal digits. Its authoritative internal
 `CredentialReference` value lives in the SDK-only
 [`credential_reference.dart`](../../packages/credential_store/lib/credential_reference.dart)
 entrypoint, without importing native operations. It is independent of record,
@@ -1103,16 +1104,19 @@ Immediately before OS mutation, the coordinator revalidates the same configurati
 baseline after queued operations and native preflight/unlock waits; a failed guard
 does not perform a mutation or create an uncertain-outcome fence.
 
-For a manual `secretText` association, the OS-protected value is a JSON envelope
-with exactly `version`, `owner`, `type`, `collection`, `record`, `slot`, `reference`
-and `secret`. Version is integer `1`; every binding value must match the validated
-record and reference. The whole
-encoded envelope, including metadata and JSON escaping, must fit the manual
-2,560-byte bound before either store is mutated. An oversized stored envelope is
-invalid even when the underlying store can read it. Copying a TOML reference to
-another owner/type/record/slot does not authorize using or deleting the protected value.
-Malformed, foreign or unsupported envelopes remain invalid and are never repaired
-or deleted automatically.
+Both kinds use one flat, protected JSON envelope. It binds `kind` (`secret-text`
+or `managed`), `owner`, `type`, `collection`, `record`, `slot` and `reference`
+to the exact declared association. `secret` is nonempty, NUL-free, strict UTF-8
+text; the host does not interpret its contents. A managed envelope requires a
+`revision`; a manual envelope must not have one. All fields are strings. Missing,
+extra or duplicate fields and mismatched bindings are invalid, even if the
+reference matches. Invalid values are not repaired, overwritten or deleted.
+
+The complete encoded envelope, including metadata and JSON escaping, must fit
+before either store is mutated. Reads check the actual stored byte length, not
+a re-encoding. The manual envelope is limited to 2,560 bytes; the managed
+envelope uses the full 65,536-byte logical protected-value capacity. The manual
+backend delivery limit is independent of storage capacity.
 
 The manual operations are:
 
@@ -1154,18 +1158,7 @@ or protected payloads. Linux x64 remains the only enabled native credential back
 
 #### Managed contents and revisions
 
-A `managed` slot uses the same reference-only association table. Its single
-protected logical value is a flat JSON object with integer `version: 2`,
-`kind: "managed"`, the same six exact binding fields as v1 (`owner`, `type`,
-`collection`, `record`, `slot`, `reference`), a `revision` and an opaque `secret`
-string. The host checks the actual stored UTF-8 byte length, including JSON
-escaping and metadata, and bounds the complete prospective encoding to 65,536
-bytes before any mutation. The payload must be nonempty, strict Unicode and
-NUL-free. The host never interprets its contents. Neither a changed declaration
-nor an edited reference migrates an envelope: the wrong kind, version or binding
-is invalid for use, overwrite and deletion.
-
-The credential revision (`rev1_` and 32 securely generated lowercase hexadecimal
+The credential revision (`rev_` and 32 securely generated lowercase hexadecimal
 digits) is stored **only inside the envelope**. A trusted read distinguishes no
 association, confirmed local absence and a validated payload with its revision;
 unavailability, invalid data, stale configuration and uncertainty are failures,

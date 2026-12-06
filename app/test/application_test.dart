@@ -171,7 +171,7 @@ void main() {
         String secret,
       ) {
         expect(jsonDecode(storage.values[reference]!), {
-          'version': 1,
+          'kind': 'secret-text',
           'owner': openai,
           'type': '$openai.api-key',
           'collection': 'providers',
@@ -246,7 +246,7 @@ void main() {
         for (final file in [work, personal]) {
           final contents = await file.readAsString();
           expect(contents, contains('[credentials]'));
-          expect(contents, contains('api-key = "cred1_'));
+          expect(contents, contains('api-key = "cred_'));
           expect(contents, isNot(contains(workSecret)));
           expect(contents, isNot(contains(personalSecret)));
         }

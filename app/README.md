@@ -374,11 +374,10 @@ OAuth, or Session execution.
 handles. Its `inspect`, `reconcile`, `attach`, `replace`, `establishLocal`, and
 `forget` operations accept owner-bound views and declared slot IDs; writes also
 accept `CredentialSecret`. These operations require a manual slot. Manual input
-and its complete v1 binding envelope remain limited to 2,560 UTF-8 bytes;
-storage capacity does not widen backend
-credential reads. Results expose only a record view and local-storage
-status, not references or protected payloads. Failures have fixed categories and,
-when available, the latest acknowledged record handle. The existing Settings worker
+and its complete binding envelope are limited to 2,560 UTF-8 bytes; backend
+credential reads have their own 2,560-byte limit. Results expose only a record
+view and local-storage status, not references or protected payloads. Failures have
+fixed categories and, when available, the latest acknowledged record handle. The existing Settings worker
 owns validation and reference persistence; a shared admission gate spans OS waits.
 [`ManagedRecordCredentials`](lib/core/managed_record_credentials.dart) extends
 the same coordinator with trusted `readManaged`, `attachManaged`,

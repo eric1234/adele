@@ -156,7 +156,7 @@ display-name = "OpenAI Work"
 endpoint = "https://api.openai.com/v1"
 
 [credentials]
-api-key = "cred1_00000000000000000000000000000000"
+api-key = "cred_00000000000000000000000000000000"
 ```
 
 The collection directory scopes the embedded `recordId`, which must satisfy
@@ -192,7 +192,7 @@ record without the required table.
 `[credentials]` is an optional regular table; absence and an empty table are valid
 and are not materialized by reads. Keys for declared slots must contain valid
 `CredentialReference` strings, never secret values. Missing slots remain absent.
-Manual and managed slots use the same `cred1_` reference format. The slot kind
+Manual and managed slots use the same `cred_` reference format. The slot kind
 comes from the validated declaration, not the TOML. A managed payload and its
 revision stay in protected storage; replacing them under an unchanged reference
 does not edit the record. A declaration change does not migrate protected contents.

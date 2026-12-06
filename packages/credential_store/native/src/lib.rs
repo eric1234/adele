@@ -1,10 +1,12 @@
-//! Synchronous ABI v2. The bridge retains no caller pointers or store/entry handles.
+//! Synchronous credential requests. The bridge retains no caller pointers or store/entry handles.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use zeroize::Zeroizing;
 
 pub const MAXIMUM_BYTES: usize = 65_536;
+const REFERENCE_PREFIX: &[u8] = b"cred_";
+const REFERENCE_LEN: usize = REFERENCE_PREFIX.len() + 32;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) const SERVICE: &str = "dev.adele.credentials.v1";
+pub(crate) const SERVICE: &str = "dev.adele.credentials";
 const OK: u32 = 0;
 const MISSING: u32 = 1;
 const UNAVAILABLE: u32 = 2;
@@ -14,9 +16,9 @@ const INVALID_SECRET: u32 = 5;
 const CORRUPT_DATA: u32 = 6;
 
 pub(crate) fn reference(bytes: &[u8]) -> Result<&str, u32> {
-    if bytes.len() != 38
-        || !bytes.starts_with(b"cred1_")
-        || !bytes[6..]
+    if bytes.len() != REFERENCE_LEN
+        || !bytes.starts_with(REFERENCE_PREFIX)
+        || !bytes[REFERENCE_PREFIX.len()..]
             .iter()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
     {
@@ -128,12 +130,6 @@ pub(crate) fn guarded<T>(operation: impl FnOnce() -> Result<T, u32>) -> Result<T
     }
 }
 
-/// This query does not initialize or contact a credential backend.
-#[unsafe(no_mangle)]
-pub extern "C" fn adele_credentials_abi_version() -> u32 {
-    2
-}
-
 /// Operations: 1=read, 2=write, 3=delete, 4=contains.
 /// Statuses: 0=ok, 1=missing, 2=unavailable, 3=failed, 4=invalid reference,
 /// 5=invalid secret, 6=corrupt stored data. Unknown requests return 3.
@@ -142,11 +138,13 @@ pub extern "C" fn adele_credentials_abi_version() -> u32 {
 /// output length is reset on entry and remains zero on any failure.
 ///
 /// # Safety
-/// All non-null pointers must be valid for their declared lengths. `output_len`
-/// must be aligned and writable for one usize. Buffers must not overlap each
-/// other or `output_len`. No pointer is retained; callers clear and free buffers.
+/// Non-null `key` and `value` must be readable, initialized byte buffers for their
+/// declared lengths. Non-null `output` must be writable for `capacity` bytes,
+/// and non-null `output_len` must be aligned and writable for one `usize`.
+/// Buffers must not overlap each other or `output_len` and must remain valid
+/// throughout the call. The caller owns, clears, and frees its buffers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn adele_credentials_request_v2(
+pub unsafe extern "C" fn adele_credentials_request(
     operation: u32,
     key: *const u8,
     key_len: usize,
@@ -182,7 +180,7 @@ unsafe fn request_with(
     }
     unsafe { *output_len = 0 };
     let result = guarded(|| {
-        if key.is_null() || key_len != 38 {
+        if key.is_null() || key_len != REFERENCE_LEN {
             return Err(INVALID_REFERENCE);
         }
         let key = reference(unsafe { std::slice::from_raw_parts(key, key_len) })?;

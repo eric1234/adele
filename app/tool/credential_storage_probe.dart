@@ -109,7 +109,8 @@ Future<void> main(List<String> args) async {
       await _verifyValue(service, reference, expected);
       return;
     }
-    final small = disposableCredentialValue();
+    // A leading BOM is data in opaque storage, not a text signature.
+    final small = '\ufeff${disposableCredentialValue()}';
 
     // These synchronous calls run in this dedicated CLI process, never Flutter's
     // UI isolate. Retrying below in this same isolate catches global init caches.

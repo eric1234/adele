@@ -16,7 +16,7 @@ const _firstType = '$_owner.first';
 const _lastType = '$_owner.last';
 const _archiveType = '$_owner.archive';
 const _nestedOwner = '$_owner.nested';
-const _reference = 'cred1_0123456789abcdef0123456789abcdef';
+const _reference = 'cred_0123456789abcdef0123456789abcdef';
 final _jobs = RecordCollectionId('jobs');
 
 void main() {

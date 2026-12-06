@@ -47,7 +47,7 @@ fn main() {
     let mut output = Zeroizing::new(vec![0u8; bridge::MAXIMUM_BYTES]);
     let mut length = 0;
     let status = unsafe {
-        bridge::adele_credentials_request_v2(
+        bridge::adele_credentials_request(
             operation,
             arguments[2].as_ptr(),
             arguments[2].len(),
@@ -87,7 +87,7 @@ fn corrupt(reference: &str) -> Result<(), u32> {
     for operation in [1, 4] {
         let mut length = 99;
         let code = unsafe {
-            bridge::adele_credentials_request_v2(
+            bridge::adele_credentials_request(
                 operation,
                 reference.as_ptr(),
                 reference.len(),

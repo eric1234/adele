@@ -1114,16 +1114,18 @@ HOME/XDG/control directories, never the developer's login keyring. Simply unsett
 user's runtime bus. Do not manually enable the gated app test against the normal
 desktop session. The fixture owns daemon/process cleanup and invokes the app probe
 and `app/test/credential_storage_responsiveness_test.dart` inside its isolated
-environment. It checks small values, a representative synthetic bundle larger
-than 2,560 bytes, and distinct creation and replacement at 65,536 UTF-8 bytes.
+environment. It checks small values (including opaque text with a leading BOM),
+a representative synthetic bundle larger than 2,560 bytes, and distinct creation
+and replacement at 65,536 UTF-8 bytes.
 It verifies exact contents from another process and after daemon restart, rejects
 over-limit writes without mutation, and confirms absence after deletion. The same
 runner invokes `app/test/credential_association_smoke_test.dart` in separate
 attach and reopen processes across a disposable daemon restart. It uses the stock
 OpenAI manual slot and a synthetic managed slot with temporary configuration roots.
-For the managed slot, the attach phase verifies that adding the reference is the
-only TOML edit and compares the exact payload and protected revision through
-fresh host owners. The reopen phase reads the exact synthetic payload (larger than
+The attach phase verifies that adding the reference is the only TOML edit for
+either kind and compares the managed payload and protected revision through
+fresh host owners. After restart, the fixture checks the stored kind and exact
+payload of each association. It reads the managed synthetic payload (larger than
 the manual limit), replaces it under the same reference, and checks that its
 revision changes. A replace and a Forget using the pre-replacement observation
 from **that same reopened coordinator** must both fail without changing TOML or

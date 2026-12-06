@@ -7,15 +7,9 @@ import 'package:adele_credential_store/src/native.dart';
 import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 
-const _reference = 'cred1_0123456789abcdef0123456789abcdef';
+const _reference = 'cred_0123456789abcdef0123456789abcdef';
 const _asset = 'package:adele_credential_store/src/native.dart';
 const _capacity = NativeCredentialStore.maximumBytes;
-
-@Native<Uint32 Function()>(
-  symbol: 'adele_credentials_abi_version',
-  assetId: _asset,
-)
-external int _version();
 
 @Native<
   Uint32 Function(
@@ -28,7 +22,7 @@ external int _version();
     UintPtr,
     Pointer<UintPtr>,
   )
->(symbol: 'adele_credentials_request_v2', assetId: _asset)
+>(symbol: 'adele_credentials_request', assetId: _asset)
 external int _request(
   int operation,
   Pointer<Uint8> reference,
@@ -50,7 +44,7 @@ void main() {
   });
 
   test('references are exact lowercase ASCII with no diagnostic payload', () {
-    expect(encodeReference(_reference).length, 38);
+    expect(encodeReference(_reference), _reference.codeUnits);
     for (final reference in [
       '',
       '../private',
@@ -58,8 +52,8 @@ void main() {
       _reference.substring(1),
       _reference.toUpperCase(),
       '$_reference\n',
-      'cred1_${'0' * 31}\u0000',
-      'cred1_${'0' * 31}\u00e9',
+      'cred_${'0' * 31}\u0000',
+      'cred_${'0' * 31}\u00e9',
     ]) {
       for (final call in <void Function()>[
         () => NativeCredentialStore.read(reference),
@@ -134,6 +128,14 @@ void main() {
   });
 
   test('fixed error statuses and unknown/ambiguous codes fail closed', () {
+    for (final operation in [0, 5]) {
+      for (final status in [0, 1]) {
+        expect(
+          () => decodeResponse(operation, status, 0, null),
+          throwsA(_failure(NativeCredentialFailureKind.failed)),
+        );
+      }
+    }
     for (final entry in {
       2: NativeCredentialFailureKind.unavailable,
       3: NativeCredentialFailureKind.failed,
@@ -229,40 +231,43 @@ void main() {
     },
   );
 
-  test('only ABI v2 is compatible with the caller buffer contract', () {
-    expect(_version(), 2);
-    checkCredentialAbiVersion(_version());
-    for (final version in [0, 1, 3]) {
-      expect(
-        () => checkCredentialAbiVersion(version),
-        throwsA(_failure(NativeCredentialFailureKind.unavailable)),
-      );
-    }
-  });
-
   test('native ABI validation leaves caller-owned output untouched', () {
-    final key = calloc<Uint8>(38);
+    final keyLength = _reference.length; // Valid references are ASCII.
+    final key = calloc<Uint8>(keyLength);
     final secret = calloc<Uint8>(2);
     final output = calloc<Uint8>(_capacity);
     final length = calloc<UintPtr>();
     try {
-      key.asTypedList(38).setAll(0, encodeReference(_reference));
+      final keyBytes = key.asTypedList(keyLength)
+        ..setAll(0, _reference.codeUnits);
       secret.asTypedList(2).setAll(0, [0xff, 0]);
       final outputBytes = output.asTypedList(_capacity);
       outputBytes.fillRange(0, _capacity, 0xa5);
       for (var i = 0; i < 3; i++) {
         length.value = 99;
-        expect(_request(2, key, 38, secret, 1, nullptr, 0, length), 5);
+        expect(_request(2, key, keyLength, secret, 1, nullptr, 0, length), 5);
         expect(length.value, 0);
         length.value = 99;
-        expect(_request(1, key, 37, nullptr, 0, output, _capacity, length), 4);
+        expect(
+          _request(
+            1,
+            key,
+            keyLength - 1,
+            nullptr,
+            0,
+            output,
+            _capacity,
+            length,
+          ),
+          4,
+        );
         expect(length.value, 0);
         expect(outputBytes.every((byte) => byte == 0xa5), isTrue);
-        expect(key.asTypedList(38).length, 38);
+        expect(keyBytes, _reference.codeUnits);
         expect(secret.asTypedList(2), [0xff, 0]);
       }
     } finally {
-      key.asTypedList(38).fillRange(0, 38, 0);
+      key.asTypedList(keyLength).fillRange(0, keyLength, 0);
       secret.asTypedList(2).fillRange(0, 2, 0);
       output.asTypedList(_capacity).fillRange(0, _capacity, 0);
       length.value = 0;

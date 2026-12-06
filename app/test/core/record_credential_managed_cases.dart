@@ -85,7 +85,7 @@ void _managedCredentialCases({
     );
     expect(storage.calls.isEmpty, isTrue);
 
-    final payload = '$_firstSecret\n "\\ not a document ${'x' * 3072} \t';
+    final payload = '\ufeff$_firstSecret\n "\\ not a document ${'x' * 3072} \t';
     final first = await service.attachManaged(
       base,
       _managed,
@@ -98,11 +98,10 @@ void _managedCredentialCases({
     final body = _managedBody(raw);
     final revision = body['revision'];
     expect(
-      revision is String && RegExp(r'^rev1_[0-9a-f]{32}$').hasMatch(revision),
+      revision is String && RegExp(r'^rev_[0-9a-f]{32}$').hasMatch(revision),
       isTrue,
     );
     final expected = {
-      'version': 2,
       'kind': 'managed',
       'owner': 'dev.example.credentials',
       'type': _fixtureType.value,
@@ -114,7 +113,6 @@ void _managedCredentialCases({
       'secret': payload,
     };
     expect(body.length, expected.length);
-    expect(body['version'] is int, isTrue);
     for (final field in expected.entries) {
       expect(
         body[field.key] == field.value,
@@ -476,20 +474,23 @@ void _managedCredentialCases({
     'raw text',
     'array',
     'invalid outer Unicode',
+    'BOM prefix',
     'padded bytes',
     'manual envelope',
     'duplicate revision',
     'absent revision',
+    'null revision',
     'empty revision',
     'numeric revision',
     'wrong revision prefix',
     'short revision',
     'non-hex revision',
+    'uppercase revision',
+    'padded revision',
     'extra key',
     'missing kind',
     'wrong kind',
-    'integer-like version',
-    'unknown version',
+    'unexpected version field',
     'non-text secret',
     'missing secret',
     'empty secret',
@@ -517,27 +518,34 @@ void _managedCredentialCases({
           'raw text' => _firstSecret,
           'array' => jsonEncode([body]),
           'invalid outer Unicode' => '$raw${String.fromCharCode(0xd800)}',
+          'BOM prefix' => '\ufeff$raw',
           'padded bytes' => raw.padRight(_protectedLimit + 1),
           'manual envelope' => jsonEncode(
-            {...body}
-              ..['version'] = 1
-              ..remove('revision')
-              ..remove('kind'),
+            body
+              ..['kind'] = 'secret-text'
+              ..remove('revision'),
           ),
-          'duplicate revision' => '{"revision":0,${raw.substring(1)}',
+          'duplicate revision' =>
+            '{"revis\\u0069on":"rev_${'a' * 32}",${raw.substring(1)}',
           'absent revision' => jsonEncode(body..remove('revision')),
+          'null revision' => jsonEncode(body..['revision'] = null),
           'empty revision' => jsonEncode(body..['revision'] = ''),
           'numeric revision' => jsonEncode(body..['revision'] = 1),
           'wrong revision prefix' => jsonEncode(body..['revision'] = ref.value),
-          'short revision' => jsonEncode(body..['revision'] = 'rev1_12'),
+          'short revision' => jsonEncode(body..['revision'] = 'rev_12'),
           'non-hex revision' => jsonEncode(
-            body..['revision'] = 'rev1_${'g' * 32}',
+            body..['revision'] = 'rev_${'g' * 32}',
+          ),
+          'uppercase revision' => jsonEncode(
+            body..['revision'] = 'rev_${'F' * 32}',
+          ),
+          'padded revision' => jsonEncode(
+            body..['revision'] = '${body['revision']}\n',
           ),
           'extra key' => jsonEncode(body..['extension'] = 'unexpected'),
           'missing kind' => jsonEncode(body..remove('kind')),
           'wrong kind' => jsonEncode(body..['kind'] = 'secret-text'),
-          'integer-like version' => jsonEncode(body..['version'] = 2.0),
-          'unknown version' => jsonEncode(body..['version'] = 3),
+          'unexpected version field' => jsonEncode(body..['version'] = 2),
           'non-text secret' => jsonEncode(body..['secret'] = [_firstSecret]),
           'missing secret' => jsonEncode(body..remove('secret')),
           'empty secret' => jsonEncode(body..['secret'] = ''),

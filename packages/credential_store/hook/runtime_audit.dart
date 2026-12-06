@@ -17,11 +17,7 @@ void verifyPrivateRuntime({
       throw StateError('Credential runtime symbols are not proven private.');
     }
   }
-  const exports = {
-    'adele_credentials_abi_version',
-    'adele_credentials_request_v2',
-  };
-  final found = <String>{};
+  var foundRequest = false;
   for (final line in dynamicSymbols.split('\n')) {
     if (line.trim().isEmpty) continue;
     // Rust names must not be imported OR exported. This also rejects mangled
@@ -40,12 +36,12 @@ void verifyPrivateRuntime({
         (fields.length == 2 && (fields[1] == 'w' || fields[1] == 'v'))) {
       continue;
     }
-    if (fields[1] != 'T' || !exports.contains(fields[0])) {
+    if (fields[1] != 'T' || fields[0] != 'adele_credentials_request') {
       throw StateError('Credential runtime has an unexpected native export.');
     }
-    found.add(fields[0]);
+    foundRequest = true;
   }
-  if (found.length != exports.length) {
+  if (!foundRequest) {
     throw StateError('Credential runtime is missing its native ABI.');
   }
   const systemLibraries = {
