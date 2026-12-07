@@ -28,7 +28,7 @@ only**. Neither cancellation nor transport loss proves rollback. Do not replay
 a mutation because a response is missing. Read status; if the observation
 requires reconciliation or recovery, use that explicit operation.
 
-Status is a closed vocabulary, not account data. `recordUnavailable` means no
+Status uses a closed vocabulary. `recordUnavailable` means no
 matching ChatGPT record was selected; `notConfigured` means the selected record
 has no managed association; `missingLocally` means its associated credential
 is absent on this machine. A stale or incomplete observation is not evidence
@@ -47,7 +47,9 @@ publication of the inference/catalog pair. `applied` confirms publication of
 that pair, not that it can perform inference. A committed authorization or sign-out
 can have unavailable or unconfirmed publication; do not undo or repeat it to
 repair the routes. `status` is the resulting local state when known (the key is
-present with `null` otherwise). No free text, account hint, URL, credential,
+present with `null` otherwise). Only connected status can carry `accountHint`, a
+bounded display-only email hint from a validated, protected registration. It is
+not a selector or proof of verified email ownership. No other free text, URL, credential,
 capture handle, or provider route appears in a status or result. Unknown keys
 and enum names, wrong method kinds, and malformed selectors are invalid wire
 input, not alternative selectors or new intents.

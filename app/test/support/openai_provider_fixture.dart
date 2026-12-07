@@ -118,7 +118,7 @@ final class PreparedOpenaiProvider {
           tester,
           app,
           (ui, gates) => exercise(ui, fixture, gates),
-          heldCaptures: heldCaptures,
+          gates: List.generate(heldCaptures, (_) => ProviderReadGate()),
           holdBeforeScan: holdBeforeScan,
         );
       }),
@@ -698,11 +698,10 @@ final class OpenaiProviderFixture {
     WidgetTester tester,
     NativeAdeleRuntime app,
     Future<void> Function(ProviderSettings, List<ProviderReadGate>) exercise, {
-    int heldCaptures = 0,
+    List<ProviderReadGate> gates = const [],
     bool holdBeforeScan = false,
   }) async {
     _bootstrap = app.plugins;
-    final gates = List.generate(heldCaptures, (_) => ProviderReadGate());
     late StartupCredentialReader reader;
     late Future<void> starting;
     try {

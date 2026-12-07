@@ -321,7 +321,10 @@ is distinct from a draft field editor. Its owner-scoped factory receives a
 entrypoint takes that single positional `String` and returns a widget. Use an
 owning contract client over [`OwningBackendRequestChannel`](lib/owning_backend_bridge.dart);
 the runtime checks the declared method/kind and exact saved record even for
-direct bridge calls. No edit, Capability, credential or dialog bridge accompanies
+direct bridge calls. Use the read-only admission query to disable new actions on
+an obsolete row, not to validate a mutation or infer its outcome. An admitted
+declared mutation may report its result while that row is mounted; retain and
+cancel the exact authorization subscription. No edit, Capability, credential or dialog bridge accompanies
 this role. See [saved record hosting](../../docs/architecture/profiles-and-configuration.md#record-credential-management).
 
 ## Interpreted Bridges

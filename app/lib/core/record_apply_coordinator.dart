@@ -20,6 +20,7 @@ enum RecordApplyStatus {
   unavailable,
   restartRequired,
   notApplied,
+  credentialControl,
 }
 
 final class RecordApplyOutcome {
@@ -71,6 +72,7 @@ abstract interface class RecordApplication implements Listenable {
   void saved(RecordApplyKey key, {bool deleted = false});
   void unconfirmed(RecordApplyKey key);
   void reconciled(RecordApplyKey key);
+  void credentialControlAdmitted(RecordApplyKey key);
   void retry(RecordApplyKey key);
 }
 
@@ -163,11 +165,23 @@ final class RecordApplyCoordinator extends ChangeNotifier
 
   @override
   void saved(RecordApplyKey key, {bool deleted = false}) =>
-      _request(key, apply: true, deleted: deleted);
+      _request(key, deleted: deleted);
 
   @override
   void reconciled(RecordApplyKey key) =>
-      _request(key, apply: false, deleted: false);
+      _request(key, withoutApply: _notApplied, deleted: false);
+
+  // The owning service handles publication. An admission supersedes older
+  // acknowledgements but says nothing about the outcome of the new operation.
+  @override
+  void credentialControlAdmitted(RecordApplyKey key) => _request(
+    key,
+    withoutApply: const RecordApplyOutcome(
+      RecordApplyStatus.credentialControl,
+      'credential_control',
+    ),
+    deleted: false,
+  );
 
   /// An ambiguous write is not an apply request. Don't attribute a previous
   /// outcome (even one still in flight) to the unconfirmed persisted state.
@@ -186,14 +200,19 @@ final class RecordApplyCoordinator extends ChangeNotifier
     switch (outcome(key)?.status) {
       case RecordApplyStatus.failed ||
           RecordApplyStatus.unavailable ||
-          RecordApplyStatus.notApplied:
-        _request(key, apply: true);
+          RecordApplyStatus.notApplied ||
+          RecordApplyStatus.credentialControl:
+        _request(key);
       default:
         break;
     }
   }
 
-  void _request(RecordApplyKey key, {required bool apply, bool? deleted}) {
+  void _request(
+    RecordApplyKey key, {
+    RecordApplyOutcome? withoutApply,
+    bool? deleted,
+  }) {
     final handler = _handlers[(key.collection, key.type)];
     if (_closed || handler == null) return;
     final entry = _entries.remove(key) ?? _ApplyEntry();
@@ -221,8 +240,8 @@ final class RecordApplyCoordinator extends ChangeNotifier
       entry.outcome = _unavailable;
     } else if (_uncertain[owner] case final fence?) {
       entry.outcome = fence;
-    } else if (!apply) {
-      entry.outcome = _notApplied;
+    } else if (withoutApply != null) {
+      entry.outcome = withoutApply;
     } else if (!entry.running && _active >= _maxActive) {
       entry.outcome = const RecordApplyOutcome(
         RecordApplyStatus.unavailable,

@@ -420,6 +420,7 @@ void main() {
             recordId: id,
             validateOwner: owner.validateInfrastructureContext,
             validatePresentation: () {},
+            validateSavedRecord: () {},
             observeOwnerRetirement: owner.onInfrastructureRevoked,
           ),
           throwsStateError,

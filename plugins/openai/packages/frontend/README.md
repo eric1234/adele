@@ -1,18 +1,64 @@
 # OpenAI Frontend
 
-`openai_frontend` owns the read-only Settings presentation for a saved ChatGPT
+`openai_frontend` owns the authentication controls for a saved ChatGPT
 provider and the compact and rich Inspection views for provider-supplied OpenAI
 reasoning summaries. All three use the same prepared EVC. The plugin depends on
 Flutter, public `adele_ui`, and its own `openai_contract`, not the backend, app,
 kernel, or Chat implementation. The app hosts the EVC rather than linking a
 native OpenAI widget.
 
-## Saved ChatGPT Status
+## Configured ChatGPT Authentication
 
-In **Global Settings > Providers**, save a **ChatGPT** provider, expand its
-details, and choose **Check status** under **ChatGPT authentication**. Opening
-Settings or expanding a record does not check credentials. The presentation is
-not an ordinary field editor; an unsaved provider has no status action.
+1. In **Global Settings > Providers**, choose **ChatGPT** instead of **OpenAI
+   API**, name the provider and create the record. An unsaved draft cannot
+   authenticate. Use a separate record for a different independently registered account.
+2. Expand the saved record and read **Your account and privacy** under **ChatGPT
+   authentication**. Opening Settings or expanding the row does not read protected
+   credentials. **Check status** deliberately reads this one local association.
+   A protected registration may supply a bounded email hint from a validated ID
+   token. It is informational, not proof of separately verified email ownership,
+   a selector, a provider label or a configuration field.
+3. Choose **Connect account**, review the explanation and choose **Continue with
+   ChatGPT**. The owning backend opens OpenAI's authorization page in the system
+   browser. Enter credentials only at OpenAI, never in ADELE. Returning authorization
+   reuses this provider's registration. ADELE does not use an API key, experimental
+   credential file or another account as fallback.
+4. Check the outcome in the same panel. Identity-only sign-in is a valid connection
+   without inference permission. Use **Enable plan access** and the branded button
+   to ask explicitly; ordinary reconnect does not force plan consent. A local grant
+   is not proof of quota, remote availability or successful renewal. With permission
+   and confirmed publication, use the provider in the normal Model Preset workflow
+   immediately: no second apply, sign-in or restart.
+
+The backend may attach a protected association **before** the browser completes.
+Keep the row open to receive the result. Its old edit handle becomes obsolete;
+Reload before making further changes, **not** midway through sign-in. Drafts and
+siblings stay intact until you confirm discarding drafts. A same-association
+reconnect, sign-out or ordinary renewal does not itself require Reload.
+
+**Cancel authorization** withdraws the selected attempt; collapse, navigation,
+Reload and closing Settings also withdraw it. That cannot undo an earlier local
+write or remote exchange. If no final result arrived, check status again (Reload
+first if needed). The backend may still be busy. Nothing retries automatically.
+
+- **Reconcile local state** checks what was saved after an uncertain local write;
+  it does not launch another exchange. **Recover authentication** starts a *new*
+  explicit authorization after interruption. Recovery sign-out instead attempts
+  cleanup of retained access.
+- **Sign out** clears the local session and attempts remote revocation, retaining
+  the registration for reconnect. Confirmed revocation, no renewable token,
+  unconfirmed remote cleanup, and unconfirmed local clearing are different
+  outcomes. If cleanup is unconfirmed, disconnect ADELE in ChatGPT Settings.
+  Do not assume local sign-out disconnected the app remotely.
+- **Forget association** confirms removal of the local association and registration,
+  not deletion of the provider or its presets. Exceptional **Forget locally** does
+  not establish remote disconnection; it is not a shortcut to discard an active
+  renewable session. Invalid host bindings cannot be bypassed. A later sign-in can
+  require a new registration. Reload after removal to delete the record separately.
+- Authentication and publication are reported independently. A verified local
+  change survives a failed runtime update. Use **Retry application** only for a
+  retryable update; if publication is uncertain, restart ADELE. Never repeat
+  OAuth to repair publication.
 
 The managed `session` slot in [`records.schema.json`](../../records.schema.json)
 selects `dev.adele.openai.authentication`. Its stock descriptor invokes
@@ -20,8 +66,8 @@ selects `dev.adele.openai.authentication`. Its stock descriptor invokes
 The compiler generates `ChatGptAuthenticationServiceClient` from the
 [shared contract](../contract/README.md#configured-chatgpt-authentication).
 The mount receives only the saved record ID. Its owning-backend bridge permits
-only unary `readStatus` on that record, with no streaming methods. Other methods
-on the generated client are not grants. This view does not receive any
+only unary `readStatus` and `change`, and streaming `authorize`, on that record.
+It uses inline confirmations, not a host dialog or browser bridge. It does not receive
 Inspection data, Settings handles, credential references or protected values.
 
 Each check makes one local observation. While it is pending, this view does not
@@ -33,19 +79,26 @@ grant does not establish remote eligibility, limits or successful inference.
 Failed checks show fixed text rather than exception details. Checking cannot
 sign in, renew, reconcile, sign out, or publish an inference route.
 
-Graphical authentication and live account validation are not provided. Before
-adding authorization, follow the [SIWC Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
-on privacy notice before processing personal data, consent and user control.
-The [registration guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
-and [account guidance](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
-distinguish adding a registration, returning to a verified account, and granting
-plan use. Email alone does not identify a registration. The
-[UI guidelines](https://developers.openai.com/siwc/ui-ux-guidelines) call for an
-approved **Continue with ChatGPT** button, a dismissible welcome only on first
-plan-enabled sign-in, and plan-use disclosure with a **Manage usage** link when
-requests use that plan. This status compiler supplies neither branded assets nor
-a link-opening API; preparation for a future interactive view must not grant
-arbitrary URL, browser, or filesystem access.
+**Branding and release prerequisites.** The **Continue with ChatGPT** control uses
+OpenAI's published black button format and [white mark](https://developers.openai.com/assets/siwc/sign-in-buttons/chatgpt-logo-white.svg), embedded in the prepared
+frontend; there is no runtime URL or file access. ADELE remains the application
+identity. See the [UI guidelines](https://developers.openai.com/siwc/ui-ux-guidelines),
+[registration](https://developers.openai.com/siwc/token-sharing-open-source/sign-in),
+[account](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
+and [recovery](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) guidance.
+
+The inline explanation precedes account-data processing; it is **not** a legal
+determination. Before release or live use, maintainers must establish eligibility
+and licensing, provide a legally adequate project privacy notice (including who
+processes what data, why, retention and contact), and satisfy the [SIWC Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
+and current brand requirements. Connection is not blanket consent for background
+inference, shared plan use or unrelated requests. Local or unreleased status does not establish
+eligibility. The initial dismissible plan-use welcome, ongoing plan/credit
+disclosure near execution, Manage usage and limit-specific guidance remain
+outstanding for the Usage workstream. Protected storage currently requires Linux
+x64 Secret Service; authorization needs a system browser and IPv4 loopback. Synthetic
+tests do not validate a live account, certify external interoperability, or retire
+the separate experimental route.
 
 ## Safe Presentation Boundary
 
@@ -184,13 +237,14 @@ root. Focused coverage includes:
 - The [activity presentation suite](test/openai_activity_frontend_eval_test.dart)
   compiles the OpenAI EVC and mounts the compact and rich views. It checks safe
   data and escaping, fallbacks, and retirement of one role without losing the other.
-- The [status widget suite](test/authentication_status_eval_test.dart) mounts the
-  compiled Settings widget with deterministic replies to the generated request.
-  It covers pending and late results, local plan/expiry distinctions, and safe
-  failures, without a keyring or live account.
+- The [authentication widget suite](test/authentication_status_eval_test.dart) mounts
+  the compiled Settings widget with deterministic replies to its generated client.
+  It covers notice, local status, account hints, intent-specific confirmations,
+  cancellation, recovery, plan/expiry distinctions and fixed failure messages.
 - The [prepared Settings integration](test/desktop/prepared_chatgpt_settings_test.dart)
-  exercises the saved slot using the actual stock EVC and AOT backend with
-  synthetic local authentication.
+  drives the stock EVC and AOT backend through Global Settings, including the
+  browser and protected-store boundaries. The OAuth peer and store are synthetic;
+  configured route publication, application invocation and transport are real.
 - The [host-backed provider suite](test/desktop/openai_record_provider_integration_test.dart)
   tests the stock **backend**, not the activity widgets. It uses the existing
   development-only desktop host to check account-specific inference, catalogs,

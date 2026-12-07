@@ -55,6 +55,7 @@ void main() {
       final identity = await tokens.session(
         now: f.now,
         hostId: storeTestHost,
+        email: 'identity@example.invalid',
         scope: 'openid profile',
         accessToken: null,
         refreshToken: null,
@@ -71,19 +72,23 @@ void main() {
       expect(eligible.state, ChatGptAuthState.planAuthorized);
       expect(eligible.planAccess, ChatGptPlanAccess.eligibleRenewable);
       expect(eligible.remoteCleanup, ChatGptRemoteCleanup.noneKnown);
+      expect(eligible.accountHint, 'example@example.invalid');
       f.now = session.expiresAt!;
       expect((await f.status()).planAccess, ChatGptPlanAccess.expiredRenewable);
       f.peer.payload = active(identity);
       final withheld = await f.status();
       expect(withheld.state, ChatGptAuthState.identityOnly);
       expect(withheld.planAccess, ChatGptPlanAccess.notApplicable);
+      expect(withheld.accountHint, 'identity@example.invalid');
       for (final (raw, safe) in [
         ('notConfigured', ChatGptAuthState.notConfigured),
         ('missingLocally', ChatGptAuthState.missingLocally),
         ('interrupted', ChatGptAuthState.interrupted),
       ]) {
         f.peer.state = raw;
-        expect((await f.status()).state, safe);
+        final observed = await f.status();
+        expect(observed.state, safe);
+        expect(observed.accountHint, isNull);
       }
       expect(f.payloads('captureCurrentConfiguration'), hasLength(6));
       for (final read in f.payloads('managedRead')) {
@@ -102,6 +107,33 @@ void main() {
       expect(f.payloads('managedReleaseObservation'), hasLength(6));
       expect(f.payloads('releaseCapture'), hasLength(6));
       expect(f.captures, {f.startup});
+      f.expectReadOnly();
+    },
+  );
+
+  test(
+    'a missing or unsafe email never falls back to an account identifier',
+    () async {
+      final f = await _Fixture.open();
+      final tokens = SiwcTestTokens();
+      for (final email in [null, 'unsafe\u202e@example.invalid']) {
+        final session = await tokens.session(
+          now: f.now,
+          hostId: storeTestHost,
+          email: email,
+          subject: 'private-subject@example.invalid',
+        );
+        f.peer.payload = SiwcProtectedState(
+          hostId: storeTestHost,
+          status: SiwcStatus.active,
+          registration: session.registration,
+          lifecycle: 'ab' * 16,
+          session: session,
+        ).encode();
+        final status = await f.status();
+        expect(status.state, ChatGptAuthState.planAuthorized);
+        expect(status.accountHint, isNull);
+      }
       f.expectReadOnly();
     },
   );
@@ -166,6 +198,24 @@ void main() {
         isEmpty,
       );
       expect(f.browser.calls, 0);
+    },
+  );
+
+  test(
+    'storage access failure is neither missing nor denied authority',
+    () async {
+      final f = await _Fixture.open();
+      for (final (error, expected) in [
+        ('storageUnavailable', ChatGptAuthState.storageUnavailable),
+        ('notAuthorized', ChatGptAuthState.unavailable),
+      ]) {
+        f.peer.overrides['managedRead'] = () => {'failure': error};
+        final status = await f.status();
+        expect(status.state, expected);
+        expect(status.remoteCleanup, ChatGptRemoteCleanup.notObserved);
+        expect(status.accountHint, isNull);
+      }
+      f.expectReadOnly();
     },
   );
 

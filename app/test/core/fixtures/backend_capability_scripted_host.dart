@@ -112,6 +112,20 @@ void main() {
                 respond(original, {'settled': payload['gate']});
               }
               respond(message, null);
+            case 'fixture.finishStream':
+              final id = payload['id'];
+              send({
+                'kind': 'streamItem',
+                'requestId': id,
+                'pluginId': pluginId,
+                'payload': {'phase': 'terminal'},
+              });
+              send({
+                'kind': 'streamDone',
+                'requestId': id,
+                'pluginId': pluginId,
+              });
+              respond(message, null);
             case 'fixture.terminate':
               send({
                 'kind': 'pluginFailed',
@@ -141,7 +155,7 @@ void main() {
             default:
               calls.add(message);
               switch (message['method']) {
-                case 'test.provider.hold':
+                case 'test.provider.hold' || 'test.provider.mutate':
                   final gate = payload['gate'] as String;
                   held[gate] = message;
                   for (final waiter

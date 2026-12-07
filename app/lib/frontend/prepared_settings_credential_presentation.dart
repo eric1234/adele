@@ -7,6 +7,8 @@ final class _SavedCredentialContext
     this.registration,
     this.isActive,
     this.retirement,
+    this.saved,
+    this.onMutationAdmitted,
   );
 
   @override
@@ -15,6 +17,8 @@ final class _SavedCredentialContext
   registration;
   final bool Function() isActive;
   final Listenable retirement;
+  final ValueListenable<bool> saved;
+  final VoidCallback? onMutationAdmitted;
 }
 
 extension on InstalledFrontendActivation {
@@ -55,6 +59,12 @@ extension on InstalledFrontendActivation {
             descriptor: descriptor,
             recordId: context.recordId,
             validatePresentation: validate,
+            validateSavedRecord: () {
+              if (!context.saved.value) {
+                throw StateError('Saved record is stale.');
+              }
+            },
+            onMutationAdmitted: context.onMutationAdmitted,
           );
           return PreparedFrontendFallback(
             fallback: const Text('Credential presentation unavailable.'),
@@ -96,6 +106,14 @@ final class _CredentialPresentationBridge extends OwningBackendDeclarations
       _detach.add(context.registration.onRetire(_retire));
       context.retirement.addListener(_retire);
       _detach.add(() => context.retirement.removeListener(_retire));
+      void baselineRetired() {
+        // Stop ordinary observations even if there is a separate, already
+        // admitted mutation. That one may still deliver its terminal outcome.
+        if (!_owning.retireSavedBaseline()) _retire();
+      }
+
+      context.saved.addListener(baselineRetired);
+      _detach.add(() => context.saved.removeListener(baselineRetired));
     } on Object {
       invalidate();
       rethrow;

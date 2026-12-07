@@ -144,6 +144,11 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
   bool _current(RecordView record) =>
       _records.any((candidate) => identical(candidate, record));
 
+  bool _editable(RecordView record) =>
+      _current(record) &&
+      !_fencedRecords.contains(record.id) &&
+      record.savedBaseline?.value != false;
+
   void _invalidateCredentials(RecordView record) {
     _credentialStatuses.removeWhere((key, _) => key.$1 == record.id);
     _credentialErrors.removeWhere((key, _) => key.$1 == record.id);
@@ -377,10 +382,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
   }
 
   void _edit(RecordView record) {
-    if (!_enabled ||
-        !_current(record) ||
-        _fencedRecords.contains(record.id) ||
-        _drafts.containsKey(record.id)) {
+    if (!_enabled || !_editable(record) || _drafts.containsKey(record.id)) {
       return;
     }
     setState(() {
@@ -412,8 +414,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
     Map<String, Object>? values,
   }) async {
     if (!_enabled ||
-        !_current(record) ||
-        _fencedRecords.contains(record.id) ||
+        !_editable(record) ||
         (draft != null && !identical(_drafts[record.id], draft))) {
       return;
     }
@@ -441,7 +442,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
           confirmKey: 'record-delete-confirm-${record.collection}-${record.id}',
           cancelKey: 'record-delete-cancel-${record.collection}-${record.id}',
         );
-        if (!mounted || !confirmed) return;
+        if (!mounted || !confirmed || !_editable(record)) return;
       }
       setState(() {
         _confirming = false;
@@ -464,8 +465,13 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
           'Record not deleted: credential associations must be removed first.',
           if (slots.any((slot) => slot.kind == RecordCredentialKind.secretText))
             'For manual slots, use Check credential status and Forget credential.',
-          if (slots.any((slot) => slot.kind == RecordCredentialKind.managed))
-            'Managed credentials cannot be removed in Settings.',
+          for (final slot in slots.where(
+            (s) => s.kind == RecordCredentialKind.managed,
+          ))
+            if (slot.presentation != null)
+              'Use the provider controls under ${slot.label} to remove its association.'
+            else
+              '${slot.label} is managed outside Settings.',
           'If unknown credential entries remain, manual TOML correction may be necessary.',
           'No deletion was attempted; the record and drafts are kept.',
         ].join(' ');
@@ -533,8 +539,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
     final key = (record.id, slot.id);
     if (service == null ||
         !_enabled ||
-        !_current(record) ||
-        _fencedRecords.contains(record.id) ||
+        !_editable(record) ||
         !action.allowed(_credentialStatuses[key])) {
       return;
     }
@@ -563,7 +568,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
           cancelKey:
               'credential-forget-cancel-${record.collection}-${record.id}-${slot.id}',
         );
-        if (!mounted || !confirmed) return;
+        if (!mounted || !confirmed || !_editable(record)) return;
       }
       setState(() {
         _confirming = false;
@@ -900,11 +905,12 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
         (record == null
             ? application.recentDeletion(key.collection) == key &&
                   !_records.any((current) => _applyKey(current) == key)
-            : _current(record) && !_fencedRecords.contains(record.id)) &&
+            : _editable(record)) &&
         switch (application.outcome(key, deleted: deleted)?.status) {
           RecordApplyStatus.failed ||
           RecordApplyStatus.unavailable ||
-          RecordApplyStatus.notApplied => true,
+          RecordApplyStatus.notApplied ||
+          RecordApplyStatus.credentialControl => true,
           _ => false,
         };
 
@@ -940,6 +946,8 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
                     'Runtime application: Unavailable',
                   RecordApplyStatus.restartRequired =>
                     'Runtime application: Restart required',
+                  RecordApplyStatus.credentialControl =>
+                    'The credential controls handle this runtime update. Retry only if they report an update failure.',
                 }),
                 if (outcome?.cleanupPending ?? false)
                   const Text(
@@ -959,7 +967,8 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
           ),
           if (status == RecordApplyStatus.failed ||
               status == RecordApplyStatus.unavailable ||
-              status == RecordApplyStatus.notApplied)
+              status == RecordApplyStatus.notApplied ||
+              status == RecordApplyStatus.credentialControl)
             TextButton(
               key: ValueKey('record-apply-retry-$suffix'),
               onPressed: canRetry()
@@ -1029,8 +1038,24 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
     String title,
     Set<String> duplicateTitles,
   ) {
+    final baseline = record.savedBaseline;
+    if (baseline != null) {
+      return ListenableBuilder(
+        key: ValueKey(record.id),
+        listenable: baseline,
+        builder: (context, _) => _recordDetails(record, title, duplicateTitles),
+      );
+    }
+    return _recordDetails(record, title, duplicateTitles);
+  }
+
+  Widget _recordDetails(
+    RecordView record,
+    String title,
+    Set<String> duplicateTitles,
+  ) {
     final draft = _drafts[record.id];
-    final enabled = _enabled && !_fencedRecords.contains(record.id);
+    final enabled = _enabled && _editable(record);
     return _RecordDetails(
       key: ValueKey('record-${record.collection}-${record.id}'),
       record: record,
@@ -1038,7 +1063,11 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
       showFileInSubtitle:
           duplicateTitles.contains(title) && title != record.fileName,
       definition: widget.service.records.definition(record.type),
-      error: _recordErrors[record.id],
+      error:
+          record.savedBaseline?.value == false &&
+              !_fencedRecords.contains(record.id)
+          ? 'This saved record is no longer current. Reload before making further changes to this record. Unsaved edits are kept until you confirm Reload.'
+          : _recordErrors[record.id],
       onExpansionChanged: (expanded) => setState(() {
         _formRevision++;
         if (!expanded) _retirePresentation(record);
@@ -1132,6 +1161,8 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
             record: record,
             type: widget.service.records.definition(record.type),
             slot: slot,
+            onMutationAdmitted: () => widget.recordApplication
+                ?.credentialControlAdmitted(_applyKey(record)),
             isActive: () =>
                 isMounted() &&
                 mounted &&
@@ -1383,6 +1414,7 @@ final class _RecordForm extends StatelessWidget {
     bool current() =>
         active &&
         !draft.disposed &&
+        record?.savedBaseline?.value != false &&
         (route?.isActive ?? true) &&
         formScope() == scope;
 

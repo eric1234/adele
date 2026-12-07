@@ -697,12 +697,13 @@ For saved managed slots, `frontend.presentations` accepts this distinct role:
   "library": "package:example_frontend/authentication.dart",
   "entrypoint": "buildStatus",
   "service": "example.authentication",
-  "unary": ["readStatus"],
-  "stream": []
+  "unary": ["readStatus", "change"],
+  "stream": ["authorize"],
+  "mutating": ["authorize", "change"]
 }
 ```
 
-All seven fields are required; no other keys are accepted. Exactly one managed slot
+Only `mutating` is optional; no other keys are accepted. Exactly one managed slot
 in this installation's validated record schema must reference the descriptor ID.
 The canonical `package:` library URI is bounded to 1024 UTF-16 code units and the
 top-level entrypoint to 128. The owning backend `service` is a single service ID
@@ -712,6 +713,10 @@ the record ID in each request does not specify the record type or slot. `unary`
 and `stream` are explicit arrays of up to 16 local method names each, unique
 within and across both. Names match `[A-Za-z][A-Za-z0-9_]*`, at most 128
 characters; `shutdown` is reserved. The wire method is qualified by `service`.
+`mutating` names at most 16 distinct members of those two lists. It grants no
+additional method. Only one such operation at a time, already admitted on a
+current baseline, can finish on the original mounted presentation after the
+saved record changes. Cancellation and generation retirement still fence it.
 Malformed descriptors reject only the frontend. A backend need not be present
 to discover a valid descriptor. Neither component declaration grants frontend
 access to credentials, storage, or arbitrary backend services.

@@ -1,6 +1,7 @@
 @Timeout(Duration(minutes: 2))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -81,8 +82,10 @@ void main() {
   late RecordCredentialSlotDefinition slot;
   late RecordView left, right;
   late ValueNotifier<bool> visible;
+  late List<String> admissions;
 
   setUp(() async {
+    admissions = [];
     final temp = await Directory.systemTemp.createTemp('saved-presentation-');
     addTearDown(() => temp.delete(recursive: true));
     installed = Directory('${temp.path}/installed');
@@ -139,8 +142,9 @@ void main() {
                 'library': _library,
                 'entrypoint': 'details',
                 'service': _owner,
-                'unary': ['read', 'hold', 'unexpectedFailure'],
-                'stream': ['watch'],
+                'unary': ['read', 'hold', 'unexpectedFailure', 'mutate'],
+                'stream': ['watch', 'authorize'],
+                'mutating': ['mutate', 'authorize'],
               },
             ],
           },
@@ -210,6 +214,7 @@ void main() {
         slot: slot,
         isActive: () => visible.value,
         retirement: visible,
+        onMutationAdmitted: () => admissions.add(record.id.value),
       );
 
   test(
@@ -294,10 +299,14 @@ void main() {
         'undeclared',
         'stream as unary',
         'direct credentials',
+        'mutate sibling',
+        'mutate other service',
+        'authorize as unary',
       ]) {
         expect(await _query(runtime, kind), [false, null], reason: kind);
       }
       expect(await connection.request('fixture.calls', {}), hasLength(1));
+      expect(admissions, isEmpty);
       for (final operation in ['draft', 'capability']) {
         expect(
           () => runtime.executeLib(_library, operation),
@@ -320,6 +329,166 @@ void main() {
       expect(tester.takeException(), isNull);
     }),
   );
+
+  for (final withdraw in [false, true]) {
+    testWidgets(
+      'admitted unary settlement after conflicting edit, withdraw=$withdraw',
+      (tester) => tester.runAsync(() async {
+        await tester.pumpWidget(MaterialApp(home: Scaffold(body: view(left)!)));
+        final runtime = _runtime(tester, 'left');
+        final connection = backends.backends.single.connection!;
+        expect((await _query(runtime, 'cache read') as List).first, true);
+        final gate = Completer<$null>();
+        final delayedRead =
+            runtime.executeLib(_library, 'delayedReadSettlement', [
+                  $Future.wrap(gate.future),
+                ])
+                as $Future;
+        final hold = _query(runtime, 'hold');
+        final change = _query(runtime, 'mutate');
+        await connection.request('fixture.waitHeld', {'gate': 'change'});
+        expect(admissions, ['left']);
+        expect(await _query(runtime, 'mutate'), [false, null]);
+        await service.updateRecord(left, {'name': 'Concurrent edit'});
+        expect(
+          copyStructuredBridgeData(runtime.executeLib(_library, 'eligible')),
+          false,
+        );
+        for (final kind in ['read', 'mutate']) {
+          expect(await _query(runtime, kind), [false, null]);
+        }
+        expect(await _query(runtime, 'settle cached read'), [false, null]);
+        gate.complete(const $null());
+        expect(copyStructuredBridgeData(await delayedRead.$value), [
+          false,
+          null,
+        ]);
+        tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, 'Authorize left'),
+            )
+            .onPressed!();
+        expect(await connection.request('fixture.calls', {}), hasLength(3));
+        if (withdraw) await tester.pumpWidget(const SizedBox.shrink());
+        await connection.request('fixture.finishHeld', {'gate': 'left'});
+        await connection.request('fixture.finishHeld', {'gate': 'change'});
+        expect(await hold, [false, null]);
+        expect(
+          await change,
+          withdraw
+              ? [false, null]
+              : [
+                  true,
+                  {'settled': 'change'},
+                ],
+        );
+        expect(await _query(runtime, 'mutate'), [false, null]);
+        expect(admissions, ['left']);
+        expect(tester.takeException(), isNull);
+      }),
+    );
+  }
+
+  for (final reason in [
+    'complete',
+    'cancel fresh',
+    'cancel stale',
+    'row withdrawal',
+    'frontend retirement',
+    'backend retirement',
+  ]) {
+    testWidgets(
+      'admitted stream: $reason',
+      (tester) => tester.runAsync(() async {
+        await tester.pumpWidget(MaterialApp(home: Scaffold(body: view(left)!)));
+        final runtime = _runtime(tester, 'left');
+        final connection = backends.backends.single.connection!;
+        final start = tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, 'Authorize left'),
+            )
+            .onPressed!;
+        final lazy = tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, 'Lazy auth left'),
+            )
+            .onPressed!;
+        final read = tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Listen left'))
+            .onPressed!;
+        Future<List<Map<String, Object?>>> calls() async =>
+            ((await connection.request('fixture.calls', {}))! as List)
+                .cast<Map<String, Object?>>();
+        Object? phase() =>
+            copyStructuredBridgeData(runtime.executeLib(_library, 'authPhase'));
+        start();
+        read();
+        final opened = await calls();
+        expect(opened.map((e) => e['method']), [
+          '$_owner.authorize',
+          '$_owner.watch',
+        ]);
+        expect(phase(), 'left');
+        expect(await _query(runtime, 'mutate'), [false, null]);
+        expect(admissions, ['left']);
+        if (reason != 'cancel fresh') {
+          // Only the read-only stream is withdrawn; this cannot authorize a
+          // retained callback, even while the first authorization is still open.
+          await service.updateRecord(left, {'name': 'Changed baseline'});
+          lazy();
+          final after = await calls();
+          expect(after.skip(2).map((e) => (e['kind'], e['requestId'])), [
+            ('streamCancel', opened.last['requestId']),
+          ]);
+          expect(await _query(runtime, 'read'), [false, null]);
+          expect(await _query(runtime, 'mutate'), [false, null]);
+        }
+        switch (reason) {
+          case 'complete':
+            await connection.request('fixture.finishStream', {
+              'id': opened.first['requestId'],
+            });
+            expect(phase(), 'terminal');
+            expect(await _query(runtime, 'mutate'), [false, null]);
+          case 'cancel fresh' || 'cancel stale':
+            await (runtime.executeLib(_library, 'cancelAuth') as $Future)
+                .$value;
+            final after = await calls();
+            expect(after.last['kind'], 'streamCancel');
+            expect(after.last['requestId'], opened.first['requestId']);
+            if (reason == 'cancel fresh') {
+              lazy();
+              expect((await calls()).last['kind'], 'streamOpen');
+              expect(admissions, ['left', 'left']);
+            } else {
+              expect(await _query(runtime, 'mutate'), [false, null]);
+            }
+          case 'row withdrawal' ||
+              'frontend retirement' ||
+              'backend retirement':
+            if (reason == 'row withdrawal') {
+              visible.value = false;
+            } else if (reason == 'frontend retirement') {
+              await frontends.generations.single.retire(
+                settingsCredentialPresentationContributions,
+                ExtensionId(_presentation),
+              );
+            } else {
+              await connection.close();
+            }
+            if (!connection.isClosed) {
+              final after = await calls();
+              expect(after.last['kind'], 'streamCancel');
+              expect(after.last['requestId'], opened.first['requestId']);
+            }
+            expect(await _query(runtime, 'mutate'), [false, null]);
+            expect(phase(), 'left');
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }),
+    );
+  }
 
   for (final reason in [
     'unmount',
@@ -458,6 +627,12 @@ import 'package:adele_ui/capability_bridge.dart';
 String id = '';
 String last = 'none';
 String lastEvent() => last;
+final saved = <String,dynamic>{};
+Future<List<dynamic>> delayedReadSettlement(Future<dynamic> gate) => settleOwningBackendOperation(gate.then((dynamic _) => saved['cached']));
+String phase = 'idle';
+String authPhase() => phase;
+bool eligible() => canAdmitCredentialPresentationOperation();
+Future<void> cancelAuth() async { await saved['subscription'].cancel(); }
 Widget details(String recordId) { id = recordId; return Probe(); }
 class Probe extends StatelessWidget {
   Widget watch(String label) {
@@ -466,13 +641,23 @@ class Probe extends StatelessWidget {
       observation.listen((dynamic value) {last = value['record']['recordId'];}, onError:(Object _) {last = 'denied';});
     });
   }
+  Widget auth(String label, bool retain) {
+    final observation = streamOwningBackend('test.provider','test.provider.authorize', <String,dynamic>{'record':<String,dynamic>{'recordId':id}});
+    return TextButton(child: Text(label + id), onPressed: () {
+      final sub = observation.listen((dynamic value) {
+        if (value['phase'] == 'terminal') {phase = 'terminal';} else {phase = value['record']['recordId'];}
+      }, onError: (Object _) {});
+      if (retain) saved['subscription'] = sub;
+    });
+  }
   @override
-  Widget build(BuildContext context) => Column(children:[watch('Listen '),watch('Lazy ')]);
+  Widget build(BuildContext context) => Column(children:[watch('Listen '),watch('Lazy '),auth('Authorize ',true),auth('Lazy auth ',false)]);
 }
 Object? draft() => readSettingsFieldValue();
 Object? capability() => discoverCapabilityProviders('test.capability', 1);
 Future<Object?> rawFailure() => requestOwningBackend('test.provider','test.provider.unexpectedFailure', <String,dynamic>{'record':<String,dynamic>{'recordId':id}});
 Future<List<dynamic>> query(String kind) {
+  if (kind == 'settle cached read') return settleOwningBackendOperation(saved['cached']);
   var service = 'test.provider';
   var method = 'test.provider.read';
   var payload = <String,dynamic>{'record':<String,dynamic>{'recordId':id}};
@@ -486,6 +671,13 @@ Future<List<dynamic>> query(String kind) {
   if (kind == 'direct credentials') service = 'adele.credentials';
   if (kind == 'failure') method = 'test.provider.unexpectedFailure';
   if (kind == 'hold') { method = 'test.provider.hold'; payload['gate'] = id; }
-  return settleOwningBackendOperation(requestOwningBackend(service,method,payload));
+  if (kind == 'mutate') { method = 'test.provider.mutate'; payload['gate'] = 'change'; }
+  if (kind == 'mutate sibling') { method = 'test.provider.mutate'; payload['record'] = <String,dynamic>{'recordId':'right'}; }
+  if (kind == 'mutate other service') { service = 'test.other'; method = 'test.provider.mutate'; }
+  if (kind == 'authorize as unary') method = 'test.provider.authorize';
+  final wire = requestOwningBackend(service,method,payload);
+  if (kind == 'cache read') saved['cached'] = wire;
+  if (kind == 'mutate') return settleOwningBackendOperation(wire.then((dynamic value) => value));
+  return settleOwningBackendOperation(wire);
 }
 ''';

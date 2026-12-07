@@ -4,6 +4,8 @@ library;
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_settings/adele_settings.dart' as settings;
 
+import 'chatgpt_account_hint.dart' as hints;
+
 part 'chatgpt_authentication.g.dart';
 
 @AdeleService('dev.adele.openai.authentication')
@@ -71,6 +73,7 @@ enum ChatGptAuthState {
   busy,
   captureCapacity,
   staleConfiguration,
+  storageUnavailable,
   unavailable,
 }
 
@@ -94,16 +97,26 @@ final class ChatGptStatus {
     required this.state,
     required this.remoteCleanup,
     required this.planAccess,
+    required this.accountHint,
   }) {
     final planGranted = state == ChatGptAuthState.planAuthorized;
     if (planGranted != (planAccess != ChatGptPlanAccess.notApplicable)) {
       throw const FormatException('Inconsistent ChatGPT plan observation.');
+    }
+    final hint = accountHint;
+    if (hint != null &&
+        ((!planGranted && state != ChatGptAuthState.identityOnly) ||
+            !hints.isChatGptAccountHint(hint))) {
+      throw const FormatException('Invalid ChatGPT account hint.');
     }
   }
 
   final ChatGptAuthState state;
   final ChatGptRemoteCleanup remoteCleanup;
   final ChatGptPlanAccess planAccess;
+
+  /// Settings display only. Never an account selector or diagnostic value.
+  final String? accountHint;
 }
 
 enum ChatGptOutcome {

@@ -483,6 +483,10 @@ final class RecordView {
   final int? _revision;
   final _SavedRecordAuthority? _presentation;
 
+  /// A read-only staleness signal for records with a presented managed slot.
+  /// Observing it grants neither a credential presentation nor an edit handle.
+  ValueListenable<bool>? get savedBaseline => _presentation;
+
   /// Observed basename, not a write target or a derived name.
   final String fileName;
 }
@@ -850,7 +854,7 @@ final class _SettingsOwner {
   final recordBaselines =
       <
         (RecordCollectionId, ConfigurationRecordId),
-        (int, ConfigurationRecordSnapshot)
+        (int, ConfigurationRecordSnapshot, (int, int)?)
       >{};
   int recordRevision = 0;
   final Map<String, (int, int)> mutationEpochs;
@@ -1049,9 +1053,18 @@ final class _SettingsOwner {
         if (request.startupBatch != null) return _capturedManaged(request);
         final key = (request.collection!, request.recordId!);
         final current = recordBaselines[key];
+        final ordinaryEdit =
+            request.operation == _Operation.updateRecord ||
+            request.operation == _Operation.deleteRecord;
+        // A different owner can change the association and return to identical
+        // bytes without advancing this Settings owner's ordinary revision.
         if (current == null ||
             current.$1 != request.revision ||
-            current.$2.type.id != request.recordType) {
+            current.$2.type.id != request.recordType ||
+            ordinaryEdit &&
+                current.$3 != null &&
+                mutationEpochs[_recordPath(key.$1, current.$2.fileName)] !=
+                    current.$3) {
           // Reject an old request without retiring a newer successful revision.
           throw ConfigurationConflictException(
             store.store
@@ -1153,7 +1166,6 @@ final class _SettingsOwner {
     final revision = ++recordRevision;
     final key = (record.collection, record.id);
     _retireRecord(key);
-    recordBaselines[key] = (revision, record);
     (int, int)? mutation;
     if (record.type.credentialSlots.any((slot) => slot.presentation != null)) {
       try {
@@ -1164,6 +1176,7 @@ final class _SettingsOwner {
         // Ordinary CRUD does not depend on establishing a presentation fence.
       }
     }
+    recordBaselines[key] = (revision, record, mutation);
     return _RecordValues(revision, record, mutation);
   }
 

@@ -405,8 +405,9 @@ In **Providers**, the OpenAI API type declares a required `display-name`, option
 nonsecret `endpoint`, and manual `api-key` slot. The ChatGPT type declares only
 the required `display-name` and managed `session` slot (**ChatGPT authentication**).
 Type, not an editable field, determines which authentication protocol applies.
-Creating a ChatGPT record does not sign in. Settings shows the managed slot as
-informational; it cannot inspect, edit, or establish its protected state.
+Creating a ChatGPT record does not sign in. Its [saved credential presentation](#record-credential-management)
+can ask the owning backend to connect that record; Settings does not read or edit
+the protected state directly.
 The backend separately requests the two record types and their exact slots;
 the [configured-provider lifecycle](#configured-openai-providers) consumes these
 distinct grants without exposing credential associations to plugins. Applying an edit
@@ -974,7 +975,7 @@ The fresh associated pair binds the selected lifecycle; ordinary rotation does n
 change the pair. Protected settlement and route publication fail independently:
 publication cannot roll credentials back or authorize repeating OAuth. See the
 [backend controls](../../plugins/openai/packages/backend/README.md#configured-authentication-controls)
-for exact operations, failure handling and the boundary of future presentation.
+for exact operations and failure handling, and the [OpenAI frontend](../../plugins/openai/packages/frontend/README.md#configured-chatgpt-authentication) for the Settings workflow.
 
 A trusted explicit refresh names one record ID. The declared control method fixes
 the expected type: `refreshConfiguredProvider` for OpenAI API or
@@ -1323,7 +1324,8 @@ does not probe the vault. An unselected managed slot is informational; one with
 an explicit `presentation` can mount the named owning plugin's widget in expanded
 saved record details. If the frontend, backend or record authority is unavailable
 the slot stays unavailable; it never becomes a manual editor. Deletion still
-requires all credential entries to be absent. Manual controls use the application's
+requires all credential entries to be absent; for a declared managed presentation,
+Settings directs the user to the owning slot controls. Manual controls use the application's
 retained association coordinator, not direct native access. Each manual slot
 starts unchecked, which asserts neither presence nor absence. Explicit Check uses
 `inspect`; setting a new association uses `attach`; replacement, missing-local
@@ -1334,21 +1336,27 @@ Unlike a [field editor](#record-field-editors), a managed presentation receives 
 the immutable saved record ID, not draft values or an edit handle. The desktop
 checks the application's Settings owner, the exact installed type and managed
 slot objects, and the registration owned by that frontend generation. The mount
-captures the backend at selection. Collapse, section/route exit, worker baseline
-replacement or fencing, and owner retirement withdraw its authority. A later
-mount resolves afresh; a retained callback cannot follow a new handle or
-connection. These are host-local fences, not an atomic lock against an external
-filesystem edit. The backend still needs its own current configuration and
-conditional managed operations. See [record-scoped owning access](contracts-and-capabilities.md#saved-credential-presentation-access).
+captures the backend at selection. The host records the worker mutation epoch when
+publishing an eligible saved view. Before a same-record mutation, including another
+owner's write, the old baseline loses *new* admission. A retained callback,
+unopened stream or confirmation cannot start an operation. Only an exact, already
+admitted operation declared as mutating may finish on its original mount; read-only
+delivery remains fenced. This lets a service attach an association and explicitly
+recapture it within one authorization attempt. It proves nothing about protected
+writes or remote exchanges. These are host-local fences, not an atomic lock against
+an external filesystem edit. The service still validates current configuration and
+conditional managed authority. See [record-scoped owning access](contracts-and-capabilities.md#saved-credential-presentation-access).
 
-For a saved OpenAI ChatGPT provider, **Check status** asks only for local status.
-It does not open a browser, refresh a token, attach credentials or check plan
-quota. Graphical sign-in, account identity, consent and sign-out are not available.
-If a subsequent backend control changes an association, its result is not an
-ordinary Settings baseline. Fence the affected record and preserve its draft
-until deliberate Reload (including the existing dirty-draft confirmation);
-do not schedule Settings record apply for a replacement already published by
-the backend.
+Collapse, navigation, dismissal, confirmed Reload and frontend/backend retirement
+withdraw the mount, cancel its subscriptions and suppress late delivery. Invoked
+protected or unary work can still settle. There is no rollback, background job,
+implicit remount or retargeting. Ordinary Save and Delete cannot use the obsolete
+record even if its bytes later match. Drafts and siblings are left alone. Reload
+with the normal dirty-draft confirmation before changing that record. Same-reference
+session changes do not invalidate ordinary fields. When the control manages its own
+publication, admission invalidates the record's previous apply acknowledgement
+without enqueueing another apply. The interpreted control reports its own outcome;
+the host never treats it as an apply receipt.
 
 Status describes local storage only. A reference with confirmed missing-local data
 is recoverable through deliberate `establishLocal`, using the same reference, or
@@ -1369,8 +1377,8 @@ handle, including the latest acknowledged view carried by a partial failure. Thi
 must preserve unsaved scalar field drafts and sibling record baselines; it is not a
 collection refresh or field merge. Stale-record and configuration failures fence the
 affected record until explicit Reload. Keyring reconciliation cannot repair a stale
-configuration baseline. Closing presentation does not cancel an admitted workflow;
-the application retains and drains its owners as described above.
+configuration baseline. Closing the UI does not roll back an admitted manual
+credential workflow; the application retains and drains its owners as described above.
 
 ## Configuration persistence
 

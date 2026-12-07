@@ -346,9 +346,7 @@ void main() {
       await _tap(tester, _key('record-delete-confirm-jobs-mixed'));
       await _loaded(tester);
       expect(
-        find.textContaining(
-          'Managed credentials cannot be removed in Settings',
-        ),
+        find.textContaining('Account credential is managed outside Settings.'),
         findsOneWidget,
       );
       expect(file('mixed').readAsBytesSync(), before);
@@ -491,6 +489,64 @@ void main() {
         isFalse,
         reason: 'withdraw before the dialog exit animation',
       );
+    },
+  );
+
+  scenario(
+    'managed attachment fences ordinary controls but keeps drafts and sibling authority',
+    (tester) async {
+      await seed('left', type: _presented);
+      await seed('right', type: _presented);
+      await mount(tester);
+      await _expand(tester, 'left');
+      await _expand(tester, 'right');
+      await _tap(tester, _key('record-edit-jobs-left'));
+      await _enter(tester, _editInput('left'), 'Unsaved local edit');
+      final save = _callback(tester, _key('record-save-jobs-left'));
+      final left = tester
+          .widget<RecordCredentialControls>(_slot('left'))
+          .record;
+      await coordinator.attachManaged(
+        left,
+        RecordCredentialSlotId('bundle'),
+        CredentialSecret(_firstSecret),
+      );
+      // Try the retained ordinary callback before the next frame.
+      save();
+      await tester.pumpAndSettle();
+      expect(
+        file('left').readAsStringSync(),
+        isNot(contains('Unsaved local edit')),
+      );
+      expect(_enabled(tester, _key('record-save-jobs-left')), isFalse);
+      expect(_enabled(tester, _key('record-delete-jobs-left')), isFalse);
+      expect(_enabled(tester, _key('record-edit-jobs-right')), isTrue);
+      expect(
+        find.textContaining('Reload before making further changes'),
+        findsOneWidget,
+      );
+      await _tap(tester, _key('records-reload-jobs'));
+      await _tap(tester, _key('records-reload-cancel-jobs'));
+      expect(
+        tester.widget<TextField>(_editInput('left')).controller!.text,
+        'Unsaved local edit',
+      );
+      expect(_enabled(tester, _key('record-save-jobs-left')), isFalse);
+      await _tap(tester, _key('records-reload-jobs'));
+      await _tap(tester, _key('records-reload-confirm-jobs'));
+      await _loaded(tester);
+      await _ensureExpanded(tester, 'left');
+      expect(_enabled(tester, _key('record-edit-jobs-left')), isTrue);
+      await _tap(tester, _key('record-delete-jobs-left'));
+      await _tap(tester, _key('record-delete-confirm-jobs-left'));
+      await _loaded(tester);
+      expect(
+        find.textContaining(
+          'Use the provider controls under Account credential',
+        ),
+        findsOneWidget,
+      );
+      expect(file('left').existsSync(), isTrue);
     },
   );
 

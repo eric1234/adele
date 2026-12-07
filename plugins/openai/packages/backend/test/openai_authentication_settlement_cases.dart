@@ -17,6 +17,53 @@ void _settlementCases() {
       );
     });
 
+    test(
+      'only the active registration email crosses the status wire',
+      () async {
+        final f = await _Fixture.open();
+        final dispatcher = ChatGptAuthenticationServiceDispatcher(f.controls);
+        addTearDown(dispatcher.close);
+        final hint = active.registration!.email!;
+        for (final (stored, state) in [
+          (SiwcStatus.active, ChatGptAuthState.planAuthorized),
+          (SiwcStatus.signedOut, ChatGptAuthState.signedOut),
+          (
+            SiwcStatus.reauthorizationRequired,
+            ChatGptAuthState.reauthorizationRequired,
+          ),
+          (SiwcStatus.invalidClient, ChatGptAuthState.invalidClient),
+        ]) {
+          final connected = stored == SiwcStatus.active;
+          final contents = connected
+              ? active
+              : SiwcProtectedState(
+                  hostId: storeTestHost,
+                  status: stored,
+                  registration: active.registration,
+                );
+          f.peer.payload = contents.encode();
+          final replies = <Map<String, Object?>>[];
+          await dispatcher.handle({
+            'kind': 'request',
+            'requestId': 1,
+            'method': chatGptAuthenticationServiceReadStatusId,
+            'payload': {
+              'record': {'recordId': 'work'},
+            },
+          }, replies.add);
+          expect(replies.single['payload'], {
+            'state': state.name,
+            'planAccess': connected ? 'eligibleRenewable' : 'notApplicable',
+            'remoteCleanup': 'noneKnown',
+            'accountHint': connected ? hint : null,
+          });
+        }
+        expect(f.peer.calls.toString(), isNot(contains(hint)));
+        expect(f.peer.records.toString(), isNot(contains(hint)));
+        f.expectReadOnly();
+      },
+    );
+
     for (final interrupted in [false, true]) {
       test('local-only Forget: ${interrupted ? 'interrupted' : 'invalid'} '
           'contents are not opened for recovery', () async {
@@ -26,7 +73,9 @@ void _settlementCases() {
         final observed = interrupted
             ? ChatGptAuthState.interrupted
             : ChatGptAuthState.invalidStoredState;
-        expect((await f.status()).state, observed);
+        final status = await f.status();
+        expect(status.state, observed);
+        expect(status.accountHint, isNull);
         final refused = await f.change(ChatGptChangeIntent.forget);
         expect(
           refused.outcome,
@@ -129,6 +178,7 @@ void _settlementCases() {
       final cleared = await f.change(ChatGptChangeIntent.recoverSignOut);
       expect(cleared.outcome, ChatGptOutcome.signedOutUnconfirmed);
       expect(cleared.status?.state, ChatGptAuthState.signedOut);
+      expect(cleared.status!.accountHint, isNull);
       expect(cleared.status?.remoteCleanup, ChatGptRemoteCleanup.unconfirmed);
       expect(cleared.publication, ChatGptPublication.applied);
       expect(f.payloads('managedBegin'), isEmpty);

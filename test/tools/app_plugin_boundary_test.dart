@@ -299,6 +299,13 @@ Future<void> main() async {
               'async',
               'collection',
               'math',
+              // The prepared sign-in button decodes an embedded image only.
+              if (manifest['name'] == 'openai_frontend' &&
+                  file.absolute.uri ==
+                      lib.uri.resolve('chatgpt_button.dart')) ...[
+                'convert',
+                'typed_data',
+              ],
             }.contains(uri.path),
             '' =>
               file.uri

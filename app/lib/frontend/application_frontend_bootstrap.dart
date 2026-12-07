@@ -9,6 +9,7 @@ import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_ui/adele_ui.dart';
 import 'package:dart_eval/dart_eval_bridge.dart' show Runtime;
 import 'package:dart_eval/stdlib/core.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
@@ -165,6 +166,7 @@ final class ApplicationFrontendBootstrap {
     required RecordCredentialSlotDefinition slot,
     required bool Function() isActive,
     required Listenable retirement,
+    VoidCallback? onMutationAdmitted,
   }) {
     if (!isActive() ||
         !identical(service, _credentialPresentationSettings?.call())) {
@@ -178,12 +180,13 @@ final class ApplicationFrontendBootstrap {
       record.id.value,
       binding,
       () =>
-          saved.value &&
           isActive() &&
           _state != ApplicationFrontendState.closing &&
           _state != ApplicationFrontendState.closed &&
           identical(service, _credentialPresentationSettings?.call()),
-      Listenable.merge([saved, retirement]),
+      retirement,
+      saved,
+      onMutationAdmitted,
     );
     try {
       return binding.value.createPresentation(context);

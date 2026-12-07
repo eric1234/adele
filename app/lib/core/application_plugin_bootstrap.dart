@@ -189,6 +189,8 @@ final class InstalledBackendActivation {
     required PreparedSettingsCredentialPresentation descriptor,
     required String recordId,
     required void Function() validatePresentation,
+    required void Function() validateSavedRecord,
+    void Function()? onMutationAdmitted,
   }) {
     validate();
     if (installation.frontend?.presentations.any(
@@ -205,6 +207,8 @@ final class InstalledBackendActivation {
       recordId: ConfigurationRecordId(recordId),
       validateOwner: validate,
       validatePresentation: validatePresentation,
+      validateSavedRecord: validateSavedRecord,
+      onMutationAdmitted: onMutationAdmitted,
       observeOwnerRetirement: _activation!.onRetire,
     );
   }

@@ -1108,6 +1108,7 @@ void main() {
       ) => backend.openCredentialPresentationChannel(
         descriptor: descriptor,
         recordId: 'work',
+        validateSavedRecord: () {},
         validatePresentation: () {
           if (!live) throw StateError('View retired.');
         },

@@ -3254,6 +3254,14 @@ final class RecordApplicationProbe extends ChangeNotifier
   @override
   bool supports(RecordApplyKey key) => key.type == type;
   @override
+  void credentialControlAdmitted(RecordApplyKey key) => report(
+    key,
+    const RecordApplyOutcome(
+      RecordApplyStatus.credentialControl,
+      'credential_control',
+    ),
+  );
+  @override
   void unconfirmed(RecordApplyKey key) {
     _outcomes.remove(key);
     if (_deletion == key) _deletion = null;
