@@ -1,10 +1,14 @@
 import 'dart:async';
 
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
+import 'package:adele_plugin_backend_support/adele_backend_records.dart';
 
+import 'openai_siwc_configuration.dart' show OpenAiSiwcConfiguration;
 import 'siwc_host_id.dart';
 import 'siwc_http.dart';
 import 'siwc_session.dart';
+
+part 'siwc_capture_scope.dart';
 
 /// One explicitly selected account record. An observation is evidence, not
 /// authority to start a credential-changing operation.
@@ -133,28 +137,20 @@ final class _MemoryLease implements SiwcLease {
   Future<void> abandon() async => _consume();
 }
 
-/// Owns one fresh host capture, never a startup/manual credential grant. No
-/// method can recapture or follow an edited record: composition must explicitly
-/// close the old store and select again after Attach or Forget.
+/// One exact captured record. Each store owns its own host observations and
+/// reservations, not the other selections in its capture.
 final class SiwcManagedStore implements SiwcStore {
-  SiwcManagedStore._(this._capture, this.recordId, this.hostId);
+  SiwcManagedStore._(this._scope, this.recordId, this.hostId);
 
-  static const collection = 'providers';
-  static const recordType = 'dev.adele.openai.siwc';
-  static const slot = 'session';
   final String recordId;
   @override
   final String hostId;
-  final AdeleCredentialCapture _capture;
-  SiwcFailure? _retired;
+  final OpenAiSiwcCapture _scope;
   Future<void>? _closing;
   final _settlements = <Future<void>>{};
-
-  // A ticket is held from allocation through release/settlement. Each ticket
-  // can use at most one client call concurrently. Even a burst of concurrent
-  // cleanup therefore fits the client's bound, without evicting evidence or
-  // queueing unbounded work. Observation and reservation have separate tickets.
-  int _tickets = 0;
+  final _allocations = <Future<void>>{};
+  final _observations = <_ManagedObservation>{};
+  final _reservations = <_ManagedLease>{};
 
   static Future<SiwcManagedStore> capture(
     AdeleCredentialClient client, {
@@ -162,49 +158,30 @@ final class SiwcManagedStore implements SiwcStore {
     required String hostId,
   }) async {
     if (!validSiwcHostId(hostId)) throw SiwcFailure.invalidStoredState;
-    final capture = await _mapped(client.captureCurrentConfiguration);
+    final capture = OpenAiSiwcCapture(
+      await _mapped(client.captureCurrentConfiguration),
+    );
     try {
-      if (!capture.isComplete) throw SiwcFailure.staleConfiguration;
-      if (!capture.records.any(
-        (r) =>
-            r['collection'] == collection &&
-            r['type'] == recordType &&
-            r['id'] == recordId,
-      )) {
-        throw SiwcFailure.notConfigured;
+      final selection = capture.retain(capture.select(recordId));
+      try {
+        return selection.openStore(hostId: hostId);
+      } finally {
+        await selection.release();
       }
-      return SiwcManagedStore._(capture, recordId, hostId);
-    } catch (_) {
-      await _mapped(capture.release);
-      rethrow;
+    } finally {
+      await capture.release();
     }
   }
 
   // Selection itself is synchronous, validates capture liveness and does no
   // I/O. This also sees a capture fenced internally by the managed client.
   AdeleManagedCredential _select() {
-    if (_retired case final reason?) throw reason;
-    try {
-      return _capture.managedCredential(
-        collection: collection,
-        recordType: recordType,
-        recordId: recordId,
-        slot: slot,
-      );
-    } on AdeleManagedCredentialFailure catch (error) {
-      throw _failure(error.kind.name);
-    }
+    if (_closing != null) throw SiwcFailure.generationRetired;
+    return _scope._credential(recordId);
   }
 
   @override
   void checkLive() => _select();
-
-  void _take() {
-    if (_tickets >= AdeleManagedCredential.maxConcurrentRequestsPerCapture) {
-      throw SiwcFailure.busy;
-    }
-    _tickets++;
-  }
 
   Future<T> _call<T>(
     Future<T> Function() invoke, {
@@ -213,21 +190,31 @@ final class SiwcManagedStore implements SiwcStore {
     try {
       return await _mapped(invoke, settling: settling);
     } on SiwcFailure catch (failure) {
-      if (failure == SiwcFailure.staleConfiguration ||
-          failure == SiwcFailure.generationRetired) {
-        _retired ??= failure;
+      if (failure == SiwcFailure.staleConfiguration) {
+        _scope._staleRecords.add(recordId);
+      } else if (failure == SiwcFailure.generationRetired) {
+        _scope._generationFailure ??= failure;
       }
       rethrow;
     }
   }
 
-  Future<AdeleManagedObservation> _read(bool reconcile) async {
+  // Each allocation reserves its own cleanup capacity through settlement. The
+  // bound spans the whole capture; rejected calls never enter the drain set.
+  Future<T> _allocate<T>(Future<T> Function(AdeleManagedCredential) run) async {
     final selection = _select();
-    _take();
+    _scope._take();
+    return _track(_allocations, () => run(selection));
+  }
+
+  Future<AdeleManagedObservation> _read(
+    AdeleManagedCredential selection,
+    bool reconcile,
+  ) async {
     try {
       return await _call(reconcile ? selection.reconcile : selection.read);
     } catch (_) {
-      _tickets--;
+      _scope._tickets--;
       rethrow;
     }
   }
@@ -236,16 +223,22 @@ final class SiwcManagedStore implements SiwcStore {
     try {
       await _call(raw.release);
     } finally {
-      _tickets--;
+      _scope._tickets--;
     }
   }
 
   @override
-  Future<SiwcObservation> observe({bool reconcile = false}) async {
-    final raw = await _read(reconcile);
+  Future<SiwcObservation> observe({bool reconcile = false}) =>
+      _allocate((selection) => _observe(selection, reconcile));
+
+  Future<SiwcObservation> _observe(
+    AdeleManagedCredential selection,
+    bool reconcile,
+  ) async {
+    final raw = await _read(selection, reconcile);
     try {
       checkLive();
-      return switch (raw) {
+      final observation = switch (raw) {
         AdeleManagedReady(:final payload) => _ManagedObservation(
           this,
           raw,
@@ -255,6 +248,8 @@ final class SiwcManagedStore implements SiwcStore {
         AdeleManagedNotConfigured() => throw SiwcFailure.notConfigured,
         AdeleManagedMissingLocally() => throw SiwcFailure.missingLocally,
       };
+      _observations.add(observation);
+      return observation;
     } catch (_) {
       await _release(raw);
       rethrow;
@@ -275,12 +270,18 @@ final class SiwcManagedStore implements SiwcStore {
     throw SiwcFailure.invalidStoredState;
   }
 
-  Future<void> attach() => _configure(_Configuration.attach);
-  Future<void> establish() => _configure(_Configuration.establish);
-  Future<void> forget() => _configure(_Configuration.forget);
+  Future<void> attach() =>
+      _allocate((s) => _configure(s, _Configuration.attach));
+  Future<void> establish() =>
+      _allocate((s) => _configure(s, _Configuration.establish));
+  Future<void> forget() =>
+      _allocate((s) => _configure(s, _Configuration.forget));
 
-  Future<void> _configure(_Configuration operation) async {
-    final raw = await _read(false);
+  Future<void> _configure(
+    AdeleManagedCredential selection,
+    _Configuration operation,
+  ) async {
+    final raw = await _read(selection, false);
     try {
       checkLive();
       String initial() => _encode(
@@ -308,12 +309,12 @@ final class SiwcManagedStore implements SiwcStore {
         },
       );
       if (operation != _Configuration.establish) {
-        _retired ??= SiwcFailure.staleConfiguration;
+        _scope._staleRecords.add(recordId);
       }
     } on SiwcFailure catch (error) {
       if (error == SiwcFailure.settlementUnconfirmed) {
         // Never retry a possibly completed configuration change on old evidence.
-        _retired ??= SiwcFailure.staleConfiguration;
+        _scope._staleRecords.add(recordId);
       }
       rethrow;
     } finally {
@@ -325,8 +326,6 @@ final class SiwcManagedStore implements SiwcStore {
     _ManagedObservation observation,
     bool recovery,
   ) async {
-    checkLive();
-    _take();
     try {
       final raw = observation.raw;
       final AdeleManagedReservation reservation = switch ((raw, recovery)) {
@@ -345,42 +344,67 @@ final class SiwcManagedStore implements SiwcStore {
         final state = reservation is AdeleManagedRecoveryReservation
             ? _decode(reservation.payload)
             : observation.state!;
-        return _ManagedLease(this, reservation, state);
+        final lease = _ManagedLease(this, reservation, state);
+        _reservations.add(lease);
+        return lease;
       } catch (_) {
         // Admission succeeded. Even malformed retained state must relinquish
         // exclusion, never confirm no-effect or leave the lease unaccounted for.
-        if (_closing == null) await _settle(reservation.abandon);
+        await _settle(reservation.abandon);
         rethrow;
       }
     } catch (_) {
-      _tickets--;
+      _scope._tickets--;
       rethrow;
     }
   }
 
-  Future<void> _settle(Future<void> Function() invoke) {
-    final result = _call(invoke, settling: true);
-    final drain = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    _settlements.add(drain);
-    unawaited(drain.then((_) => _settlements.remove(drain)));
-    return result;
+  Future<T> _track<T>(
+    Set<Future<void>> pending,
+    Future<T> Function() invoke,
+  ) async {
+    final drain = Completer<void>();
+    pending.add(drain.future);
+    try {
+      return await invoke();
+    } finally {
+      pending.remove(drain.future);
+      drain.complete();
+    }
   }
+
+  Future<void> _settle(Future<void> Function() invoke) =>
+      _track(_settlements, () => _call(invoke, settling: true));
 
   @override
   Future<void> close() {
-    _retired ??= SiwcFailure.generationRetired;
-    return _closing ??= _close();
+    if (_closing case final closing?) return closing;
+    final done = Completer<void>();
+    _closing = done.future; // Fence before any cleanup or host call.
+    done.complete(_close());
+    return done.future;
   }
 
   Future<void> _close() async {
-    // Do not cut off an already invoked local settlement, and never wait on
-    // external OAuth work. Capture release abandons every unconsumed lease,
-    // clears observations, and fences authority still in flight on the host.
-    if (_settlements.isNotEmpty) await Future.wait(_settlements.toList());
-    await _mapped(_capture.release, settling: true);
+    try {
+      // On final release the client/host fence late allocation themselves.
+      // Otherwise account for every local admission, even if it returns a new
+      // handle after close. Never wait for browser or external HTTP work.
+      final pending = [
+        ..._settlements,
+        if (_scope._owners > 1) ...[
+          ..._allocations,
+          for (final observation in _observations.toList())
+            observation.release(),
+          for (final lease in _reservations.toList()) lease._retire(),
+        ],
+      ];
+      if (pending.isNotEmpty) await Future.wait(pending);
+    } finally {
+      _observations.clear();
+      _reservations.clear();
+      await _scope._drop();
+    }
   }
 }
 
@@ -402,11 +426,19 @@ final class _ManagedObservation implements SiwcObservation {
   Future<SiwcLease> recover() => _begin(true);
   Future<SiwcLease> _begin(bool recovery) async {
     if (_releasing != null) throw SiwcFailure.staleObservation;
-    return store._begin(this, recovery);
+    return store._allocate((_) => store._begin(this, recovery));
   }
 
   @override
-  Future<void> release() => _releasing ??= store._release(raw);
+  Future<void> release() {
+    if (_releasing case final pending?) return pending;
+    final done = Completer<void>();
+    _releasing = done.future;
+    done.complete(
+      store._release(raw).whenComplete(() => store._observations.remove(this)),
+    );
+    return done.future;
+  }
 }
 
 final class _ManagedLease implements SiwcLease {
@@ -422,11 +454,15 @@ final class _ManagedLease implements SiwcLease {
   Future<void> _use(
     Future<void> Function() invoke, {
     bool abandoning = false,
+    bool retiring = false,
   }) async {
     if (_consumed) throw SiwcFailure.staleObservation;
+    if (!retiring && store._closing != null) {
+      throw SiwcFailure.generationRetired;
+    }
     _consumed = true;
+    store._reservations.remove(this);
     try {
-      if (store._closing != null) throw SiwcFailure.generationRetired;
       await store._settle(() async {
         if (!abandoning) {
           try {
@@ -440,7 +476,7 @@ final class _ManagedLease implements SiwcLease {
         await invoke();
       });
     } finally {
-      store._tickets--;
+      store._scope._tickets--;
     }
   }
 
@@ -467,6 +503,8 @@ final class _ManagedLease implements SiwcLease {
 
   @override
   Future<void> abandon() => _use(raw.abandon, abandoning: true);
+
+  Future<void> _retire() => _use(raw.abandon, abandoning: true, retiring: true);
 }
 
 Future<T> _mapped<T>(
@@ -483,6 +521,7 @@ Future<T> _mapped<T>(
 }
 
 SiwcFailure _failure(String kind, {bool settling = false}) => switch (kind) {
+  'notAuthorized' => SiwcFailure.notAuthorized,
   'notConfigured' => SiwcFailure.notConfigured,
   'missingLocally' => SiwcFailure.missingLocally,
   'invalidPayload' ||

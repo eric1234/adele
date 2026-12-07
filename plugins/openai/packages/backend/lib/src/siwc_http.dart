@@ -33,6 +33,7 @@ enum SiwcFailure implements Exception {
   rotationUncertain,
   sessionChanged,
   busy,
+  notAuthorized,
   notConfigured,
   missingLocally,
   authenticationRequired,

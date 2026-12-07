@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
+
+import 'package:adele_plugin_backend_support/backend_local_state.dart';
 
 import 'siwc_http.dart';
 
@@ -9,6 +12,38 @@ final _urn = RegExp(
 );
 bool validSiwcHostId(String value) =>
     value.length == 45 && _urn.hasMatch(value);
+
+/// An installation identity, not an account, record or backend-generation ID.
+Future<String> resolveSiwcHostId(
+  BackendLocalStateService localState, {
+  void Function()? checkLive,
+}) async {
+  const deadline = Duration(seconds: 10);
+  late final String root;
+  try {
+    root = await localState.getLocalStateRoot().timeout(deadline);
+    final directory = Directory(root);
+    if (!directory.isAbsolute || _isFileSystemRoot(directory)) {
+      throw SiwcFailure.hostIdentity;
+    }
+  } catch (_) {
+    throw SiwcFailure.hostIdentity;
+  }
+  checkLive?.call();
+  late final String id;
+  try {
+    // Neither filesystem operations nor waits for another publisher may block
+    // this backend isolate's reverse-call/retirement message handling.
+    id = await _loadOffIsolate('$root/plugins/openai/siwc').timeout(deadline);
+  } catch (_) {
+    throw SiwcFailure.hostIdentity;
+  }
+  checkLive?.call();
+  return id;
+}
+
+Future<String> _loadOffIsolate(String path) =>
+    Isolate.run(() => loadSiwcHostId(Directory(path)));
 
 /// Development CLI only. Follow ADELE's local-state layout without importing
 /// host infrastructure or requiring the application to be running.
@@ -50,57 +85,110 @@ String _newId() {
 
 String loadSiwcHostId(Directory directory) {
   try {
-    if (!directory.isAbsolute) throw SiwcFailure.hostIdentity;
-    // Even an unusual XDG/HOME setting must not create a per-checkout host.
-    var ancestor = directory;
-    while (!ancestor.existsSync() && ancestor.path != ancestor.parent.path) {
-      ancestor = ancestor.parent;
+    _prepareDirectory(directory);
+    final id = File('${directory.path}/host-id');
+    final claim = File('${directory.path}/host-id.lock');
+    final pending = File('${directory.path}/host-id.pending');
+    final claimType = _type(claim);
+    if (claimType != FileSystemEntityType.notFound &&
+        (claimType != FileSystemEntityType.file || claim.lengthSync() != 0)) {
+      throw SiwcFailure.hostIdentity;
     }
-    ancestor = Directory(ancestor.resolveSymbolicLinksSync());
-    while (true) {
-      if (FileSystemEntity.typeSync(
-            '${ancestor.path}/.git',
-            followLinks: false,
-          ) !=
-          FileSystemEntityType.notFound) {
+    final existing = _readId(id);
+    if (existing != null) {
+      if (_type(pending) != FileSystemEntityType.notFound) {
         throw SiwcFailure.hostIdentity;
       }
-      if (ancestor.path == ancestor.parent.path) break;
-      ancestor = ancestor.parent;
+      return existing;
     }
-    directory.createSync(recursive: true);
-    final lock = File(
-      '${directory.path}/host-id.lock',
-    ).openSync(mode: FileMode.append);
-    try {
-      // This CLI operation is synchronous within one invocation. A stable OS
-      // lock also serializes separate processes and is released on process exit.
-      lock.lockSync(FileLock.blockingExclusive);
-      final file = File('${directory.path}/host-id');
-      switch (FileSystemEntity.typeSync(file.path, followLinks: false)) {
-        case FileSystemEntityType.file:
-          final input = file.openSync();
-          try {
-            final value = ascii.decode(input.readSync(46));
-            if (!validSiwcHostId(value)) throw SiwcFailure.hostIdentity;
-            return value;
-          } finally {
-            input.closeSync();
-          }
-        case FileSystemEntityType.notFound:
-          final value = _newId();
-          // Exclusive create also refuses to replace an unreadable existing
-          // file. An interrupted first write fails closed on the next invocation.
-          file.createSync(exclusive: true);
-          file.writeAsStringSync(value, flush: true);
-          return value;
-        default:
-          throw SiwcFailure.hostIdentity;
+
+    // A permanent, empty, exclusive-create claim elects exactly one first
+    // writer, including between isolates in the *same* process. Never unlink
+    // or steal a claim, even after a crash. Readers see only the flushed ID.
+    if (claimType == FileSystemEntityType.notFound) {
+      try {
+        claim.createSync(exclusive: true);
+      } on PathExistsException {
+        return _awaitPublication(id);
       }
-    } finally {
-      lock.closeSync();
+      pending.createSync(exclusive: true);
+      final value = _newId();
+      pending.writeAsStringSync(value, flush: true);
+      pending.renameSync(id.path);
+      return value;
     }
+    return _awaitPublication(id);
   } catch (_) {
     throw SiwcFailure.hostIdentity;
+  }
+}
+
+FileSystemEntityType _type(FileSystemEntity entity) =>
+    FileSystemEntity.typeSync(entity.path, followLinks: false);
+
+bool _isFileSystemRoot(Directory dir) {
+  if (dir.parent.path == dir.path) return true;
+  final uri = dir.uri;
+  final components = uri.pathSegments.where((s) => s.isNotEmpty);
+  // The root of a Windows UNC path is its share, not the server name.
+  return components.isEmpty ||
+      (Platform.isWindows && uri.host.isNotEmpty && components.length == 1);
+}
+
+void _prepareDirectory(Directory directory) {
+  final path = directory.path;
+  final parts = path.split(Platform.isWindows ? RegExp(r'[/\\]') : '/');
+  if (!directory.isAbsolute ||
+      path.contains('\x00') ||
+      (Platform.isWindows && path.replaceAll(r'\', '/').startsWith('//?/')) ||
+      parts.any((s) => s == '.' || s == '..' || s.toLowerCase() == '.git')) {
+    throw SiwcFailure.hostIdentity;
+  }
+  // The host selects a private local-state root. Check each existing component
+  // before creating any children; neither dangling links nor worktrees qualify.
+  final ancestors = [directory];
+  while (!_isFileSystemRoot(ancestors.last)) {
+    ancestors.add(ancestors.last.parent);
+  }
+  for (final dir in ancestors.reversed) {
+    switch (_type(dir)) {
+      case FileSystemEntityType.directory:
+        if (_type(File('${dir.path}/.git')) != FileSystemEntityType.notFound) {
+          throw SiwcFailure.hostIdentity;
+        }
+      case FileSystemEntityType.notFound:
+        dir.createSync();
+      default:
+        throw SiwcFailure.hostIdentity;
+    }
+  }
+}
+
+String _awaitPublication(File file) {
+  final timer = Stopwatch()..start();
+  do {
+    final id = _readId(file);
+    if (id != null) return id;
+    sleep(const Duration(milliseconds: 20));
+  } while (timer.elapsed < const Duration(seconds: 2));
+  throw SiwcFailure.hostIdentity;
+}
+
+String? _readId(File file) {
+  switch (_type(file)) {
+    case FileSystemEntityType.notFound:
+      return null;
+    case FileSystemEntityType.file:
+      if (file.lengthSync() != 45) throw SiwcFailure.hostIdentity;
+      final input = file.openSync();
+      try {
+        final value = ascii.decode(input.readSync(46));
+        if (!validSiwcHostId(value)) throw SiwcFailure.hostIdentity;
+        return value;
+      } finally {
+        input.closeSync();
+      }
+    default:
+      throw SiwcFailure.hostIdentity;
   }
 }
