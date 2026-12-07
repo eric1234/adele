@@ -458,8 +458,8 @@ the bounded transport representation. Credential access requires the separate
 remains a distinct boundary.
 
 OpenAI implements that materialization inside its backend: each valid captured
-API-key record has stable, distinct inference/catalog Provider IDs and one fresh
-opaque live context per revision, including its startup revision. Its
+OpenAI API or ChatGPT record has stable, distinct inference/catalog Provider IDs
+and one fresh opaque live context per revision, including its startup revision. Its
 `modelProviderServiceId` and `modelCatalogServiceId` dispatchers share that route in
 the existing `AdeleConfigurationContextRouter`. Refresh preserves semantic IDs while
 publishing fresh exact registrations and association evidence on a new route. All
@@ -1366,7 +1366,8 @@ own whole-value bound. They are never truncated or transformed.
 | `credentialAccessFailed` | Capture capacity exhausted, whole-scan/projection failure, other storage/transport failure or malformed response. |
 
 `BackendCredentialHost.maxCaptures` bounds each connection's credential host to
-**8 live scopes**, separately from startup authority. Admission reserves capacity
+**8 live scopes**, including the detachable startup managed capture but not the
+generation's manual startup reader. Admission reserves capacity
 before worker work; pending captures and released scopes still draining admitted
 reads count toward the limit. Exhaustion fails explicitly without eviction.
 Release acknowledgements do not
@@ -1382,7 +1383,7 @@ remains live; malformed, foreign or never-issued handles are not authorized. A h
 read pending at release fails `staleConfiguration` rather than publishing a late
 secret, or `generationUnavailable` if the generation has retired. Local facade reads
 remain `staleConfiguration` once locally released. Release affects neither sibling
-captures nor startup authority, and does not erase already delivered secrets.
+captures nor manual startup authority, and does not erase already delivered secrets.
 
 Errors are fixed and bounded; malformed requests are not echoed. Frame parsing,
 reverse-response validation and transport exception `toString()` paths do not
@@ -1399,9 +1400,15 @@ unlock prompt or reclaim a secret already delivered in backend memory. There is 
 zeroization guarantee or automatic provider restart. These host
 API restrictions are not an OS sandbox for native AOT code.
 
-**Managed lifecycle.** Only an explicit live capture can select a record and slot
-in `managesCredentialSlots`. The host binds each observation and reservation to
-that capture, its four selectors, and the actual installation and connection.
+**Managed lifecycle.** Only a live capture can select a record and slot in
+`managesCredentialSlots`. The host can supply one such capture before readiness
+through the bounded startup frame; subsequent captures require explicit reverse
+requests. Both carry only a handle, the capture's own nonsecret records and its
+completeness flag. A well-formed handle does not bypass any host checks. Startup
+failure or activation rollback retires the exact connection's authority without
+depending on the plugin receiving or acknowledging release. The host binds each
+observation and reservation to that capture, its four selectors, and the actual
+installation and connection.
 The backend never receives a protected envelope, native reference or selectable
 revision. A ready observation can reveal the plugin-owned payload. An interrupted
 observation cannot: resolving it requires a recovery reservation or a conditional
@@ -1428,10 +1435,12 @@ for exact operation shapes.
 
 The configured OpenAI consumer binds `AdeleCredentialClient` through the existing
 `AdeleHostRequestMultiplexer`, separately from its configuration router. Untouched
-startup revisions use startup `readCredential`; explicitly refreshed revisions use
+API-key startup revisions use startup `readCredential`; explicitly refreshed API-key revisions use
 their own `AdeleCredentialCapture.readCredential`, shared by inference and catalog
 without startup fallback. Each operation reads only its captured record's exact
-declared slot before HTTP. Startup, refresh and uninvoked siblings perform no
+declared slot before HTTP. Configured ChatGPT instead retains a selection on a
+managed capture for the route lifetime; inference and catalog share one lazily
+initialized authentication owner. Startup, refresh and uninvoked siblings perform no
 credential reads or keyring unlock; refresh captures authority without fetching a
 secret. Reference-counted scope leases survive replacement until the old route and
 its admitted operations drain. The backend maps fixed credential failures to safe

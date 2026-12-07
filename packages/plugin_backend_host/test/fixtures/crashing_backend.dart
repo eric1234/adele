@@ -30,12 +30,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   }
   final ReceivePort commands = ReceivePort();
   if (arguments.first == 'reverse-streams') {
-    _serveHostStreams(
-      bootstrapPort,
-      responsePort,
-      commands,
-      bootstrap['hostInfrastructureContext'] as String,
-    );
+    _serveHostStreams(bootstrapPort, responsePort, commands, bootstrap);
     return;
   }
   final ReceivePort? keepAlive = arguments.first == 'acknowledge-hang'
@@ -378,15 +373,24 @@ void _serveHostStreams(
   SendPort bootstrap,
   SendPort responses,
   ReceivePort commands,
-  String infrastructureContext,
+  Map<Object?, Object?> metadata,
 ) {
+  final infrastructureContext = metadata['hostInfrastructureContext'] as String;
   final host = AdeleHostRequestMultiplexer(send: responses.send);
+  final client = AdeleCredentialClient(
+    hostRequests: host,
+    hostInfrastructureContext: infrastructureContext,
+  );
+  final capture = client.takeStartupManagedCapture(metadata);
   final iterators = <int, StreamIterator<Object?>>{};
   bootstrap.send({
     'kind': 'ready',
     'commandPort': commands.sendPort,
     'pluginBackendProtocolVersion': adelePluginBackendProtocolVersion,
   });
+  // The fixture retains no configured instance. Release only after ready and
+  // do not await the acknowledgement before listening on the command port.
+  final release = capture?.release();
   // A nested reverse stream must continue receiving replies during forward work.
   commands.listen((Object? raw) async {
     if (host.handleResponse(raw)) return;
@@ -442,11 +446,20 @@ void _serveHostStreams(
     } else if (message['kind'] == 'streamCancel') {
       await iterators.remove(id)?.cancel();
       responses.send({'kind': 'streamCancelled', 'requestId': id});
+    } else if (message['method'] == 'startup-capture') {
+      await release;
+      responses.send({
+        'kind': 'response',
+        'requestId': id,
+        'ok': true,
+        'payload': capture == null
+            ? null
+            : {
+                'records': jsonDecode(jsonEncode(capture.records)),
+                'isComplete': capture.isComplete,
+              },
+      });
     } else if (message['method'] == 'credential') {
-      final client = AdeleCredentialClient(
-        hostRequests: host,
-        hostInfrastructureContext: infrastructureContext,
-      );
       Object result;
       try {
         result = {

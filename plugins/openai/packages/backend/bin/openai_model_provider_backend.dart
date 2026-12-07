@@ -16,18 +16,16 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final Object? bootstrapPort = bootstrapMessage['bootstrapPort'];
   final Object? responsePort = bootstrapMessage['responsePort'];
   if (bootstrapPort is! SendPort || responsePort is! SendPort) {
-    throw ArgumentError.value(bootstrapMessage, 'bootstrapMessage');
+    throw const FormatException('Invalid backend bootstrap ports.');
   }
   final Object? defaultConfigurationContext =
       bootstrapMessage['defaultConfigurationContext'];
   if (defaultConfigurationContext is! String) {
-    throw ArgumentError.value(bootstrapMessage, 'bootstrapMessage');
+    throw const FormatException(
+      'Missing backend default configuration context.',
+    );
   }
-  final configurations = OpenAiApiKeyConfiguration.fromRecords(
-    AdeleBackendRecords.fromBootstrap(bootstrapMessage),
-    onRejected: (id, code) =>
-        stderr.writeln('OpenAI provider record "$id" rejected ($code).'),
-  );
+  final startupRecords = AdeleBackendRecords.fromBootstrap(bootstrapMessage);
   final bool startupArgumentsOnly =
       bootstrapMessage['startupArgumentsOnly'] == true;
   final Map<String, String> environment = _configurationEnvironment(
@@ -57,17 +55,6 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       arguments.length == 2 ||
       configured('ADELE_OPENAI_CHATGPT_CLIENT_ID') != null ||
       environment[openAiExperimentalCodexClientEnvironment] == '1';
-  if (!startupArgumentsOnly &&
-      arguments.isEmpty &&
-      apiKey == null &&
-      !chatGptConfigured &&
-      configurations.isEmpty) {
-    throw StateError(
-      'The OpenAI backend requires a nonblank OPENAI_API_KEY or an experimental '
-      'ChatGPT credential file with an OAuth client ID or explicit Codex client '
-      'opt-in.',
-    );
-  }
   OpenAiOAuthClient? oauth;
   OpenAiModelProvider? apiKeyProvider;
   OpenAiModelProvider? chatGptProvider;
@@ -135,8 +122,14 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       throw StateError('Conflicting OpenAI configuration contexts.');
     }
     final infrastructureContext = bootstrapMessage['hostInfrastructureContext'];
-    final credentials =
-        infrastructureContext is String && infrastructureContext.isNotEmpty
+    final hasGrant =
+        infrastructureContext is String && infrastructureContext.isNotEmpty;
+    if (!hasGrant && bootstrapMessage.containsKey('startupManagedCapture')) {
+      throw const FormatException(
+        'Missing managed capture infrastructure context.',
+      );
+    }
+    final credentials = hasGrant
         ? AdeleCredentialClient(
             hostRequests: hostRequests,
             hostInfrastructureContext: infrastructureContext,
@@ -162,15 +155,37 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       router: router,
       defaultConfigurationContext: defaultConfigurationContext,
       credentials: credentials,
-      publisher:
-          infrastructureContext is String && infrastructureContext.isNotEmpty
+      publisher: hasGrant
           ? AdeleCapabilityPublisher(
               hostRequests: hostRequests,
               hostInfrastructureContext: infrastructureContext,
             )
           : null,
-      configurations: configurations,
+      localState: hasGrant
+          ? BackendLocalStateServiceClient(
+              hostRequests.bindInfrastructure(
+                hostInfrastructureContext: infrastructureContext,
+                serviceId: backendLocalStateServiceId,
+              ),
+            )
+          : null,
+      startupRecords: startupRecords,
+      startupManagedCapture: credentials?.takeStartupManagedCapture(
+        bootstrapMessage,
+      ),
+      onRejected: (id, code) =>
+          stderr.writeln('OpenAI provider record "$id" rejected ($code).'),
     );
+    if (!startupArgumentsOnly &&
+        arguments.isEmpty &&
+        apiKey == null &&
+        !chatGptConfigured &&
+        configuredProviders.initialExposures.isEmpty) {
+      throw StateError(
+        'Without configured providers the OpenAI backend requires a nonblank OPENAI_API_KEY '
+        'or an experimental ChatGPT credential file and OAuth client.',
+      );
+    }
     bootstrapPort.send(<String, Object?>{
       'kind': 'ready',
       'commandPort': requests.sendPort,
@@ -198,10 +213,14 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
           exposure.toMap(),
       ],
     });
+    final manager = configuredProviders;
+    scheduleMicrotask(() => unawaited(manager.releaseStartupCreator()));
     await for (final Object? request in requests) {
       if (hostRequests.handleResponse(request)) continue;
       if (request is! Map) continue;
-      if (request['method'] == 'shutdown' && request['requestId'] is int) {
+      if (!request.containsKey('serviceId') &&
+          request['method'] == 'shutdown' &&
+          request['requestId'] is int) {
         hostRequests.close();
         await configuredProviders.close();
         responsePort.send(<String, Object?>{

@@ -9,8 +9,7 @@ dialog. Desktop Main Content frontends and AOT backends receive owner-scoped val
 from one shared startup snapshot; Source Editor folding and Chat's per-Run model
 invocation limit consume scalar settings. Declarative configuration records
 share scalar validation and conditional persistence and are browsable and manageable
-in Global Settings; the OpenAI plugin declares the first provider record and its
-credential slot. Record creation, editing, and guarded deletion are implemented.
+in Global Settings. Record creation, editing, and guarded deletion are implemented.
 Global Settings edits manual credential slots and identifies managed slots without
 accessing them. Both use nonsecret TOML references and an app-private association
 coordinator over protected storage (Linux x64 Secret Service today).
@@ -18,13 +17,13 @@ Opted-in backends receive immutable nonsecret record metadata at startup and may
 explicitly observe fresh nonsecret records or capture current records with a fresh
 credential scope through separate generation-scoped host services. Nonsecret
 observations do not renew credential authority; neither host operation applies provider
-changes. OpenAI materializes independently addressable API-key inference/catalog pairs
-and supports explicit targeted refresh within one backend generation, composing fresh
-captures with dynamic publication and route retirement. Untouched startup routes keep
-lazy startup-scope credential reads. Advertisement is not proof of successful
-authentication. [Record apply](#applying-confirmed-record-changes) connects confirmed
+changes. OpenAI materializes independently addressable API-key and ChatGPT
+inference/catalog pairs and supports explicit targeted refresh within one backend
+generation, composing fresh captures with dynamic publication and route retirement.
+Advertisement is not proof of successful authentication.
+[Record apply](#applying-confirmed-record-changes) connects confirmed
 Global Settings mutations to an opted-in backend. Sessions can select a Model Preset
-by stable record ID. Record-based OAuth and Profiles remain unimplemented.
+by stable record ID. Settings sign-in controls and Profiles remain unimplemented.
 The [Agent Configuration plugin](../../plugins/agent_configuration/README.md)
 projects its ordinary global Agent records through a read-only catalog using fresh
 nonsecret observations. Agent selection and execution are separate from that service.
@@ -401,9 +400,13 @@ the last displayed records and drafts with diagnostics, while fencing old handle
 read is presented as an empty collection. Closing the whole dialog discards drafts;
 canceled application exit preserves the original dialog and its drafts.
 
-The OpenAI schema contains required `display-name` and optional nonsecret `endpoint`
-strings, plus an `api-key` credential slot, never a secret under ordinary values.
-Its backend separately opts into startup record metadata and its `api-key` slot;
+In **Providers**, the OpenAI API type declares a required `display-name`, optional
+nonsecret `endpoint`, and manual `api-key` slot. The ChatGPT type declares only
+the required `display-name` and managed `session` slot (**ChatGPT authentication**).
+Type, not an editable field, determines which authentication protocol applies.
+Creating a ChatGPT record does not sign in. Settings shows the managed slot as
+informational; it cannot inspect, edit, or establish its protected state.
+The backend separately requests the two record types and their exact slots;
 the [configured-provider lifecycle](#configured-openai-providers) consumes these
 distinct grants without exposing credential associations to plugins. Applying an edit
 does not replace the backend generation or select an account for Chat. Future Profiles
@@ -571,7 +574,7 @@ capture fresh credential authority as described below.
 There is no subscription to this snapshot, file watcher or automatic restart.
 Record identity is neither configured-provider identity nor credential authority.
 The receiving plugin owns any interpretation into configured providers and live
-routing contexts. OpenAI uses that boundary for independent API-key routes; neither
+routing contexts. OpenAI uses that boundary for configured provider routes; neither
 the generic snapshot transport nor the separate credential permission registers a
 provider on its behalf.
 
@@ -703,6 +706,16 @@ or authenticated network request.
 
 ### Live credential captures
 
+A backend with a nonempty managed-slot grant receives one ordinary live capture
+at startup, bound to the starting connection before the shared host sends the
+bootstrap to its isolate. Its opaque handle, immutable ordinary records and
+completeness flag travel together. The protected binding stays with the worker.
+The plugin can therefore prepare ready advertisements without a reverse request
+or a publication attempt before activation. Neither independently delivered
+startup records nor the manual startup reader supplies managed authority. A
+manual-only backend receives no such capture. Once adopted, release, revocation,
+draining, and capacity accounting are the same as for other live captures.
+
 `AdeleCredentialClient.captureCurrentConfiguration()` explicitly obtains current
 nonsecret records and fresh credential authority within the same running backend
 generation. The host fixes the exact prepared catalog/installation, consumed types,
@@ -730,7 +743,7 @@ capture with `credentialAccessFailed`, never empty or truncated success. Detaile
 diagnostics stay host-side. Completeness does not assert configured slots, available
 storage or authentication; those outcomes belong to each explicit credential read.
 
-Each capture is independently releasable without changing startup authority or
+Each capture is independently releasable without changing manual startup authority or
 other captures. A later capture can authorize newly created records or current
 associations, but never refreshes a stale earlier record. The
 [credential access contract](contracts-and-capabilities.md#backend-credential-access)
@@ -903,8 +916,8 @@ The latter is live routing metadata, not the durable record; see
 
 ### Configured OpenAI providers
 
-The OpenAI backend interprets its captured API-key records into associated inference
-and model-catalog registrations within **one AOT backend generation**. Explicit
+The OpenAI backend interprets its captured OpenAI API and ChatGPT records into
+associated inference and model-catalog registrations within **one AOT backend generation**. Explicit
 targeted refresh applies current configuration without replacing that generation.
 The plugin owns this interpretation and identity mapping, not the application or a
 new generic provider registry. These identities remain distinct:
@@ -917,8 +930,10 @@ new generic provider registry. These identities remain distinct:
 | Exact registration/binding | One published occurrence in this generation. Replacement creates new occurrences and a new association even when both Provider IDs stay equal. |
 
 Each valid startup record gets a fresh retireable route and is advertised without
-reading credentials or taking a live capture. Plugin-specific invalid
-configuration is rejected without advertising that instance or disabling healthy
+reading credentials. API-key routes use their manual startup observation; ChatGPT
+routes share the managed capture and select from **its own** ordinary records.
+Conflicting types for one ID must not select an arbitrary authentication route.
+Plugin-specific invalid configuration is rejected without advertising that instance or disabling healthy
 siblings. The [OpenAI backend](../../plugins/openai/packages/backend/README.md#configured-api-key-instances)
 owns exact mapping, endpoint policy and safe diagnostics. The host retains credential
 references and protected associations; no key or reference enters startup records or
@@ -927,7 +942,7 @@ groups lazily, only when first targeted for replacement or retirement. Adoption
 preserves the original exact registrations; startup must not eagerly consume finite
 group handles for every configured record.
 
-Each subscribed configured-provider invocation or supported catalog call explicitly
+Each subscribed configured API-key invocation or supported catalog call explicitly
 reads only its record's `api-key` slot before HTTP. Untouched startup revisions retain
 the original generation-scoped `readCredential` path. A refreshed revision uses only
 its fresh captured scope, with no fallback to startup authority. The logical route
@@ -939,7 +954,18 @@ another configured account, the legacy environment key or ChatGPT; there is no
 automatic retry, repair or reconciliation. Waiting for a keyring prompt does not
 authorize later HTTP after invocation cancellation or generation retirement.
 
-A trusted explicit refresh names one record ID. The backend captures current ordinary
+A configured ChatGPT revision is an `OpenAiConfiguredSiwc`. Its first admitted
+catalog call or listened inference stream obtains the installation host identity
+and lazily opens one authentication owner shared by both services. A route can
+exist without a usable session. No startup, apply or data-plane code signs in,
+establishes a missing association, or falls back to another billing route. Once
+initialized, the binding accepts verified routine rotation in its own lifecycle,
+not a replacement sign-in. Retirement after drain closes the instance without
+signing out or deleting the durable session.
+
+A trusted explicit refresh names one record ID. The declared control method fixes
+the expected type: `refreshConfiguredProvider` for OpenAI API or
+`refreshConfiguredSiwcProvider` for ChatGPT. The backend captures current ordinary
 records and fresh credential authority together, validates the selected record, and
 prepares new inference/catalog dispatchers on a fresh route before publication.
 Neither capture nor preparation reads a secret, prompts for keyring unlock, performs
@@ -954,6 +980,7 @@ or retire untargeted siblings.
 | Forget while the record remains valid | Publish a fresh revision whose credential read reports `notConfigured`; absence of an attached key is not record deletion. |
 | Target absent from a complete observation | Retire the existing pair, or report no change if already absent. |
 | Target omitted from an incomplete observation | Fail without inferring deletion. Healthy present targets remain eligible despite malformed siblings. |
+| Observed or currently published target belongs to a different type | Reject the request, without replacing or retiring either kind. |
 | Invalid selected configuration or failed capture | Fail before replacing the old registrations; never substitute defaults or another account. |
 
 After host publication confirms replacement or retirement, the old backend route
@@ -972,8 +999,10 @@ remain subject to the host's configuration freshness and generation checks.
 Refresh admission is serialized and bounded, independently of the host's finite
 [capture scopes](contracts-and-capabilities.md#backend-credential-access) and
 [publication groups](contracts-and-capabilities.md#dynamic-capability-publication).
-The eight capture slots per connection include retained refreshed revisions, pending
-captures and released scopes still draining reads; startup authority is separate.
+The eight capture slots per connection include the single shared managed startup
+capture while retained, refreshed revisions' captures, pending captures and released
+scopes still draining. While any original ChatGPT selection retains the startup
+capture, at most seven other scopes fit. Manual startup reads do not use a slot.
 Exhaustion fails without evicting active revisions or releasing dependencies early
 to make room. A rejected preflight preserves the old registration, not the validity
 of its credential capture. A later read can still fail stale.
@@ -1008,7 +1037,7 @@ ChatGPT credential or a configuration record. The plugin owns the protocol and
 the association between an issued client, verified issuer/subject, grants and
 its renewable session. Neither a host identifier, an email nor a subject alone
 selects a workspace-bound client. Protected binding, storage and authorization
-remain host responsibilities; the [development command](../../plugins/openai/packages/backend/README.md#sign-in-with-chatgpt-local-development-only)
+remain host responsibilities; the [development command](../../plugins/openai/packages/backend/README.md#sign-in-with-chatgpt-development-command)
 does not grant the plugin storage access or publish a provider.
 
 ## Credentials and secrets
@@ -1558,8 +1587,8 @@ Implemented foundations and current limits:
   CRUD in the same global layer, with browsing, creation, editing, and confirmed
   deletion in Global Settings. Opted-in backends receive exact-installation
   nonsecret startup snapshots without changing UI baselines. OpenAI maps valid
-  API-key records to independent providers in one generation, without startup
-  credential reads; invocation retrieves the exact captured record's credential.
+  API-key and ChatGPT records to independent providers in one generation, without
+  startup credential reads. See [configured providers](#configured-openai-providers).
 - Capability endpoints have generation-bound configuration contexts.
 - Host credential storage has a Linux x64 Secret Service adapter and an app-private
   record association lifecycle with declaration-generated Global Settings controls,
@@ -1576,7 +1605,7 @@ Implemented foundations and current limits:
   [application documentation](../../app/README.md#chatgpt-source-checkout-configuration).
 
 Not implemented: Profile manager/persistence, profile-aware activation/routing,
-Session provider/model selection, record-based OAuth,
+general Session provider/model selection, graphical managed-authentication controls,
 or production workbench-state persistence.
 
 ## Deferred decisions

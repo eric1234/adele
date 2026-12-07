@@ -85,6 +85,18 @@ final class RecordCredentialService
   Future<StartupRecordsView> captureCurrentConfiguration(
     PreparedPluginCatalog catalog,
     PreparedPluginInstallation installation,
+  ) => _capture(catalog, installation, _RecordProjection.liveCapture);
+
+  @override
+  Future<StartupRecordsView> captureStartupManagedConfiguration(
+    PreparedPluginCatalog catalog,
+    PreparedPluginInstallation installation,
+  ) => _capture(catalog, installation, _RecordProjection.startupManaged);
+
+  Future<StartupRecordsView> _capture(
+    PreparedPluginCatalog catalog,
+    PreparedPluginInstallation installation,
+    _RecordProjection projection,
   ) {
     void validate() {
       if (_closing != null || _settings._closing != null) {
@@ -97,7 +109,9 @@ final class RecordCredentialService
     final result = () async {
       validate();
       if (installation.backendConsumedRecordTypes.isEmpty ||
-          !installation.hasBackendCredentialAccess) {
+          !installation.hasBackendCredentialAccess ||
+          (projection == _RecordProjection.startupManaged &&
+              !installation.hasBackendManagedCredentialAccess)) {
         throw const AdeleCredentialFailure(
           AdeleCredentialFailureKind.notAuthorized,
         );
@@ -107,7 +121,7 @@ final class RecordCredentialService
       final view = await _settings._loadRecordProjection(
         catalog,
         installation,
-        _RecordProjection.liveCapture,
+        projection,
       );
       try {
         validate();

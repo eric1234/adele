@@ -42,12 +42,46 @@ final class AdeleCredentialClient {
   AdeleCredentialClient({
     required AdeleHostRequestMultiplexer hostRequests,
     required String hostInfrastructureContext,
-  }) : _channel = hostRequests.bindInfrastructure(
+  }) : _hostRequests = hostRequests,
+       _context = hostInfrastructureContext,
+       _channel = hostRequests.bindInfrastructure(
          hostInfrastructureContext: hostInfrastructureContext,
          serviceId: backendCredentialServiceId,
        );
 
   final AdeleRequestChannel _channel;
+  final AdeleHostRequestMultiplexer _hostRequests;
+  final String _context;
+  static final _startupClaimed = Expando<bool>();
+
+  /// Takes this generation's optional, already-issued managed capture. No host
+  /// request is made. Share the returned capture, then release it once the
+  /// receive loop can process the acknowledgement. Ordinary records alone do
+  /// not supply a capture. Malformed or duplicate handoffs fail closed.
+  AdeleCredentialCapture? takeStartupManagedCapture(Object? bootstrap) {
+    if (bootstrap is! Map) {
+      throw const FormatException('Invalid backend bootstrap.');
+    }
+    if (!bootstrap.containsKey('startupManagedCapture')) return null;
+    if (bootstrap['hostInfrastructureContext'] != _context) {
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.notAuthorized,
+      );
+    }
+    final supplied = bootstrap['startupManagedCapture'];
+    if (supplied is! Map) {
+      throw const FormatException('Invalid credential capture.');
+    }
+    // A second client over this multiplexer or the same bootstrap payload must
+    // not create an independent release fence or managed-operation budget.
+    if (_startupClaimed[_hostRequests] == true ||
+        _startupClaimed[supplied] == true) {
+      throw StateError('Startup managed capture already taken.');
+    }
+    final capture = _decodeCapture(supplied);
+    _startupClaimed[_hostRequests] = _startupClaimed[supplied] = true;
+    return capture;
+  }
 
   /// Captures current nonsecret records and their host-owned credential scope.
   /// This does not change startup reads or any previously returned capture.
@@ -57,29 +91,21 @@ final class AdeleCredentialClient {
       'captureCurrentConfiguration',
       <String, Object?>{},
     );
-    if (response is Map<String, Object?> && response.length == 3) {
-      final capture = response['capture'];
-      final isComplete = response['isComplete'];
-      if (capture is String &&
-          capture.length == 49 &&
-          _captureHandle.firstMatch(capture)?.end == capture.length &&
-          capture.substring(33) != '0000000000000000' &&
-          isComplete is bool) {
-        try {
-          return AdeleCredentialCapture._(
-            _channel,
-            capture,
-            adeleCopyBackendRecords(response['records']),
-            isComplete,
-          );
-        } on Object {
-          throw const AdeleCredentialFailure(
-            AdeleCredentialFailureKind.credentialAccessFailed,
-          );
-        }
-      }
+    try {
+      return _decodeCapture(response);
+    } on FormatException {
+      throw _credentialFailure(response);
     }
-    throw _credentialFailure(response);
+  }
+
+  AdeleCredentialCapture _decodeCapture(Object? response) {
+    final data = adeleCopyCredentialCapture(response);
+    return AdeleCredentialCapture._(
+      _channel,
+      data['capture']! as String,
+      data['records']! as List<Map<String, Object>>,
+      data['isComplete']! as bool,
+    );
   }
 
   /// Returns a nonempty, NUL-free secret of at most 2560 strict UTF-8 bytes.
@@ -243,6 +269,27 @@ final class AdeleCredentialCapture {
 }
 
 final _captureHandle = RegExp(r'^[0-9a-f]{32}-[0-9a-f]{16}$');
+
+/// Validates and snapshots only the capture's bounded transport representation.
+/// Neither a structural copy nor an opaque handle grants authority.
+Map<String, Object> adeleCopyCredentialCapture(Object? value) {
+  if (value is Map && value.length == 3) {
+    final handle = value['capture'];
+    final complete = value['isComplete'];
+    if (handle is String &&
+        handle.length == 49 &&
+        _captureHandle.firstMatch(handle)?.end == handle.length &&
+        handle.substring(33) != '0000000000000000' &&
+        complete is bool) {
+      return Map.unmodifiable(<String, Object>{
+        'capture': handle,
+        'records': adeleCopyBackendRecords(value['records']),
+        'isComplete': complete,
+      });
+    }
+  }
+  throw const FormatException('Invalid credential capture.');
+}
 
 Future<Object?> _credentialRequest(
   AdeleRequestChannel channel,

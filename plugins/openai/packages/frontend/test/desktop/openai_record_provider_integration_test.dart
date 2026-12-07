@@ -215,6 +215,93 @@ void main() {
     },
   );
 
+  prepared.applicationScenario(
+    'Global Settings creates, renames and deletes the exact ChatGPT pair',
+    (ui, fixture, _) async {
+      final host = fixture.bootstrap.host;
+      final connection = fixture.connection;
+      final work = fixture.capture('work'),
+          personal = fixture.capture('personal');
+      final hostIdentity = File(
+        '${fixture.roots.localStateRoot}/plugins/openai/siwc/host-id',
+      );
+      await ui.press('records-add-providers');
+      await ui.press('record-type-providers');
+      await ui.tap(find.text('ChatGPT').last);
+      await ui.enter(
+        'record-input-providers-display-name',
+        'Subscription Chat',
+      );
+      expect(ui.key('record-input-providers-endpoint'), findsNothing);
+      await ui.press('record-create-providers');
+      await ui.until(
+        () => find
+            .widgetWithText(ListTile, 'Subscription Chat')
+            .evaluate()
+            .isNotEmpty,
+        'create ChatGPT record',
+      );
+      final record = ConfigurationStore(fixture.roots).recordFile(
+        collectionId: 'providers',
+        fileName: 'subscription-chat.toml',
+      );
+      final id = record.load().document.readScalar(['recordId']) as String;
+      await ui.status(id, 'Applied', type: openaiSiwcType);
+      final created = fixture.captureSiwc(id);
+      expect(created.inference.provider.displayName, 'Subscription Chat');
+      expect(created.catalog.provider.displayName, 'Subscription Chat');
+      await ui.expand(id);
+      expect(find.text('ChatGPT authentication'), findsOneWidget);
+      expect(
+        find.text('This credential is managed outside Settings.'),
+        findsOneWidget,
+      );
+      await ui.press('record-edit-providers-$id');
+      await ui.enter('record-input-providers-$id-display-name', 'Renamed Chat');
+      await ui.press('record-save-providers-$id');
+      await ui.until(
+        () => ui.enabled('record-edit-providers-$id'),
+        'rename acknowledgement',
+      );
+      await ui.status(id, 'Applied', type: openaiSiwcType);
+      final renamed = fixture.captureSiwc(id);
+      expect(renamed.inference.provider.displayName, 'Renamed Chat');
+      expect(renamed.catalog.provider.displayName, 'Renamed Chat');
+      created.expectReplacement(renamed);
+      await created.expectRetired(fixture);
+      expect(record.load().document.readScalar(['recordId']), id);
+      await ui.press('record-delete-providers-$id');
+      await ui.press('record-delete-confirm-providers-$id');
+      await ui.until(
+        () => ui.key('record-providers-$id').evaluate().isEmpty,
+        'delete acknowledgement',
+      );
+      await ui.status(id, 'Applied', type: openaiSiwcType);
+      expect(find.text('Deleted record: ChatGPT'), findsOneWidget);
+      expect(
+        fixture.providerFile('subscription-chat.toml').existsSync(),
+        false,
+      );
+      await renamed.expectRetired(fixture);
+      for (final binding in [renamed.inference, renamed.catalog]) {
+        expect(
+          () => fixture.registry.resolve(
+            binding.provider.capability,
+            providerId: binding.provider.id,
+          ),
+          throwsA(isA<ProviderUnavailable>()),
+        );
+      }
+      work.expectSame(fixture.capture('work'));
+      personal.expectSame(fixture.capture('personal'));
+      expect(fixture.connection, same(connection));
+      expect(fixture.bootstrap.host, same(host));
+      expect(fixture.storage.calls, isEmpty);
+      expect(fixture.requests, isEmpty);
+      expect(hostIdentity.existsSync(), false);
+    },
+  );
+
   for (final chatGpt in [false, true]) {
     test('real configured Work and Personal use only their own HTTP authority '
         '(ChatGPT: $chatGpt)', () async {
@@ -1586,6 +1673,8 @@ void main() {
 extension on ProviderSettings {
   Future<void> draftAccount(String name, String endpoint) async {
     await press('records-add-providers');
+    await press('record-type-providers');
+    await tap(find.text('OpenAI API').last);
     await enter('record-input-providers-display-name', name);
     await enter('record-input-providers-endpoint', endpoint);
   }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:test/test.dart';
@@ -449,6 +450,64 @@ void main() {
         expect(await owner.request('count', {}), 1);
       },
     );
+
+    test('startup managed handoff fences failed and retired issuers', () async {
+      final artifact = Uri.file('/unused');
+      const id = 'capture-start';
+      var entered = false;
+      await expectLater(
+        host.startPlugin(
+          pluginId: id,
+          artifactUri: artifact,
+          createStartupManagedCapture: (_) async {
+            entered = true;
+            return {};
+          },
+        ),
+        throwsStateError,
+      );
+      expect(entered, isFalse);
+      for (final failure in ['malformed', 'oversized-frame', 'revoked']) {
+        final issue = Completer<Map<String, Object?>>();
+        late PluginBackendConnection issuer;
+        var revoked = 0;
+        final start = host.startPlugin(
+          pluginId: id,
+          artifactUri: artifact,
+          arguments: [
+            if (failure == 'oversized-frame')
+              'x' * maximumBackendHostFrameLength,
+          ],
+          createInfrastructureServices: (owner) {
+            issuer = owner;
+            owner.onInfrastructureRevoked(() => revoked++);
+            return {backendCredentialServiceId: _PendingHostDispatcher()};
+          },
+          createStartupManagedCapture: (owner) {
+            expect(owner, same(issuer));
+            owner.validateInfrastructureContext();
+            return issue.future;
+          },
+        );
+        if (failure == 'revoked') issuer.revokeInfrastructureContext();
+        issue.complete({
+          'capture': '0123456789abcdef0123456789abcdef-0000000000000001',
+          'isComplete': true,
+          'records': [],
+          if (failure == 'malformed')
+            'unknown': 'rejected before frame delivery',
+        });
+        await expectLater(start, switch (failure) {
+          'revoked' => throwsA(isA<PluginConnectionClosed>()),
+          'oversized-frame' => throwsA(isA<BackendHostProtocolException>()),
+          _ => throwsFormatException,
+        });
+        expect(revoked, 1);
+        expect(issuer.isClosed, isTrue);
+      }
+      final retry = await host.startPlugin(pluginId: id, artifactUri: artifact);
+      await retry.close();
+    });
 
     test(
       'allows only one request including while its response is pending',

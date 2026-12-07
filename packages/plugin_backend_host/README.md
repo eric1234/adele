@@ -66,6 +66,15 @@ frames and proves rejection precedes spawn. The maintained AOT fixture in
 `test/plugin_termination_test.dart` covers roundtrips, explicit emptiness, caller
 and bootstrap mutation, settings coexistence, peers, and same-ID replacements.
 
+An optional `startupManagedCapture` in the same start frame carries exactly the
+successful credential capture shape: `capture`, `records`, `isComplete`. The
+host validates it before spawning, including the handle grammar and the bounds
+on its independent record observation. Explicit null is invalid; omission is no
+capture. Only plain maps/lists/scalars cross the isolate boundary. Issuance and
+revocation stay with the exact connection's credential service; the shared host
+does not inspect the keyring, authorize slots or initiate reverse calls during
+startup. See [backend capture adoption](../plugin_backend_support/README.md#live-captures).
+
 Both shared-host and plugin-backend protocols use version 1 with exact
 protocol-version matching. Before the first release, unstable wire changes may
 retain that version; rebuild coherent runtime/host/backend snapshots rather than

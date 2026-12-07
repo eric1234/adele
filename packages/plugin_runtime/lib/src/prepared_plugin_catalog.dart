@@ -204,6 +204,10 @@ final class PreparedPluginInstallation {
   /// Whether the backend requests any actual credential slot in either family.
   bool get hasBackendCredentialAccess =>
       backendConsumedCredentialSlots.any((entry) => entry.slots.isNotEmpty) ||
+      hasBackendManagedCredentialAccess;
+
+  /// An empty slot request grants no startup capture or managed operations.
+  bool get hasBackendManagedCredentialAccess =>
       backendManagedCredentialSlots.any((entry) => entry.slots.isNotEmpty);
 
   /// Installation-level declarations, independent of executable components.

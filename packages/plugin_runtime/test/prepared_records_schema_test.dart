@@ -2038,14 +2038,35 @@ void main() {
   });
 
   test(
-    'real OpenAI schema declares display-name and credential slot without code',
+    'real OpenAI schema separates API key and managed ChatGPT records without code',
     () async {
       await installStockRecords('openai', 'dev.adele.openai');
       final catalog = await PreparedPluginCatalog.discover(root.path);
       expect(catalog.issues, isEmpty);
-      final type = catalog.records.definitions.single;
-      expect(type.id, RecordTypeId('dev.adele.openai.api-key'));
-      expect(type.displayField, RecordFieldId('display-name'));
+      final type = catalog.records.definition(
+        RecordTypeId('dev.adele.openai.api-key'),
+      );
+      final chatgpt = catalog.records.definition(
+        RecordTypeId('dev.adele.openai.siwc'),
+      );
+      expect(catalog.records.definitions, [type, chatgpt]);
+      for (final provider in [type, chatgpt]) {
+        expect(provider.collection, RecordCollectionId('providers'));
+        expect(provider.displayField, RecordFieldId('display-name'));
+        expect(provider.filenameField, provider.displayField);
+        final name = provider.fields.singleWhere(
+          (field) => field.id == provider.displayField,
+        );
+        expect(name.required, isTrue);
+        expect(name.valueError('  '), isNotNull);
+        expect(name.valueError('A\u0000B'), isNotNull);
+        expect(
+          provider.validate(ConfigurationRecordId('work'), {
+            'display-name': 'Work',
+          }),
+          {'display-name': 'Work'},
+        );
+      }
       final slot = type.credentialSlots.single;
       expect(slot.id, RecordCredentialSlotId('api-key'));
       expect(slot.label, 'API key');
@@ -2058,15 +2079,16 @@ void main() {
         type.fields.every((field) => field.type is StringSettingType),
         isTrue,
       );
-      expect(type.fields.first.required, isTrue);
       expect(type.fields.last.required, isFalse);
       expect(type.fields.map((field) => field.editor), everyElement(isNull));
       expect(catalog.installations.single.backendArtifactUri, isNull);
       expect(catalog.installations.single.frontend, isNull);
-      expect(
-        type.validate(ConfigurationRecordId('work'), {'display-name': 'Work'}),
-        {'display-name': 'Work'},
-      );
+      expect(chatgpt.label, 'ChatGPT');
+      expect(chatgpt.fields.single.type, isA<StringSettingType>());
+      final session = chatgpt.credentialSlots.single;
+      expect(session.id, RecordCredentialSlotId('session'));
+      expect(session.label, 'ChatGPT authentication');
+      expect(session.kind, RecordCredentialKind.managed);
     },
   );
 

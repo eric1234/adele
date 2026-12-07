@@ -8,6 +8,7 @@ import 'dart:typed_data';
 /// unsupported even when their protocol version matches. Increment only when
 /// released artifacts establish a compatibility boundary.
 /// `startPlugin` requires explicit `settings` and `records`, even when empty.
+/// Its optional `startupManagedCapture` carries only a validated capture result.
 /// Record shape/bounds are owned by public backend support, not framing or ready
 /// advertisements; all participating artifacts must be rebuilt together.
 const int backendHostProtocolVersion = 1;

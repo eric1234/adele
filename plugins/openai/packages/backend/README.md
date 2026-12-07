@@ -5,23 +5,25 @@ of public `adele_model_provider`. It runs as a prepared AOT backend through the
 shared plugin host, not as linked Flutter application code. `OpenAiModelProvider`
 has three request profiles: public API-key Responses; the separately configured,
 experimental ChatGPT/Codex route; and official Sign in with ChatGPT (SIWC)
-Responses. Only the first two participate in application startup. The experimental
-route is interoperability support, not the documented third-party SIWC contract.
+Responses. The experimental route is interoperability support, not the documented
+third-party SIWC contract.
 
-Normal stock composition exposes configured API-key records alongside the separately
-configured ChatGPT context. Without a contributed Run model preference, the app
-selects ChatGPT explicitly. The backend owns OpenAI protocol/authentication behavior,
+Normal stock composition exposes associated inference/catalog pairs for configured
+**OpenAI API** and **ChatGPT** records alongside the separate experimental context.
+Without a contributed Run model preference, the app selects experimental ChatGPT
+explicitly. The backend owns OpenAI protocol/authentication behavior,
 while the host owns record credential authorization and OS storage.
 See [app configuration](../../../../app/README.md#chatgpt-source-checkout-configuration)
 and [ADR 0028](../../../../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
 for startup/auth ownership and limitations.
 
-## Sign in with ChatGPT: local development only
+## Sign in with ChatGPT development command
 
 The [official open-source SIWC flow](https://developers.openai.com/siwc/token-sharing-open-source)
-is independent of the experimental provider above. It does **not** register an
-ADELE model provider or appear in Settings. Do not use the experimental login
-command, its credential file, API keys, or Codex configuration for this flow.
+is independent of the experimental provider above. This development command uses
+its own in-memory authentication; it does **not** sign in a [configured ChatGPT
+record](#configured-siwc-instances). Do not use the experimental login command,
+its credential file, API keys, or Codex configuration for this flow.
 
 **Before live use:** A maintainer must establish that ADELE qualifies for this
 integration. Public source visibility alone is not an open-source license. No
@@ -98,8 +100,8 @@ as validation artifacts.
 Each `listModels()` acquires current plan authorization on demand. Concurrent
 inference and discovery can share one rotating exchange; neither consumer
 owns the renewal. Closing a catalog settles its calls without signing out,
-revoking, or cancelling an inference consumer. No catalog or inference capability
-is published for this route during application startup.
+revoking, or cancelling an inference consumer. Stock startup advertises this pair
+for each valid configured ChatGPT record, without opening its authentication owner.
 
 Each call makes a fresh `GET https://api.openai.com/v1/models`. The bearer is
 checked after the connection opens, immediately before submission. Only an
@@ -150,7 +152,7 @@ service codes refine the HTTP status; error prose and bodies are not diagnostics
 
 ### Validating live discovery
 
-After the [local-use prerequisites](#sign-in-with-chatgpt-local-development-only)
+After the [local-use prerequisites](#sign-in-with-chatgpt-development-command)
 and bootstrap, run this **instead of** `--returning`, `--tool-continuation`, or
 the long renewal proof:
 
@@ -476,13 +478,14 @@ signed assertions, clocks, concurrent demand and settlement faults. The
 uses the actual AOT backend, managed host transport and loopback OAuth, catalog and
 Responses services. It uses deterministic protected storage for write gates and a
 separate [disposable Secret Service run](../../../../docs/development/testing.md#credential-storage-checks)
-for actual restart persistence. The fixture installs the configured SIWC record
-and managed grant; stock startup and Settings do not. API-key and experimental
-routes keep their own lifecycles.
+for actual restart persistence. The fixture can explicitly establish synthetic
+authentication; the stock backend can consume established authentication, but does
+not expose sign-in or recovery controls. API-key and experimental routes keep
+their own lifecycles.
 
 ### Validating live renewal
 
-After the [local-use prerequisites](#sign-in-with-chatgpt-local-development-only)
+After the [local-use prerequisites](#sign-in-with-chatgpt-development-command)
 and bootstrap, use one interactive local terminal outside CI:
 
 ```sh
@@ -512,17 +515,19 @@ contained only the original host ID and the empty lock file.
 ## Declarative Configuration
 
 The plugin-root [`records.schema.json`](../../records.schema.json) is the
-authoritative data-only declaration for `dev.adele.openai.api-key` in the
-`providers` collection. It declares a required display name and optional API
-endpoint, plus an `api-key` credential slot separate from ordinary fields. No
+authoritative data-only declaration for `dev.adele.openai.api-key` and
+`dev.adele.openai.siwc` in the `providers` collection. Both require a display
+name. Only the API-key type supports an optional endpoint and a manual `api-key`
+slot. The SIWC type declares only a managed `session` slot. No
 secret or credential reference is embedded in the schema. Stock preparation copies
 the authored bytes into the installation and references them through the optional
 installation-level `recordsSchema`, independently of backend/frontend activation.
 The catalog can discover this metadata without starting the backend or loading
 credentials.
 
-Stock preparation separately opts this backend into `dev.adele.openai.api-key`
-startup metadata and only its `api-key` credential slot. The generic
+Stock preparation opts this backend into both record types, manual reads of only
+the API-key type's `api-key` slot, and managed access to only the SIWC type's
+`session` slot. The generic
 [host-authorized credential client](../../../../packages/plugin_backend_support/README.md#credential-reads)
 is available to an eligible generation; the backend uses it lazily for configured
 provider invocations, never to preload secrets at startup.
@@ -544,8 +549,11 @@ required `display-name`, supplies its label and initial filename and must be a
 nonblank string without ASCII controls. Its one managed slot is `session`
 (**ChatGPT authentication**). The plugin rejects extra fields, including endpoints.
 Neither parsing nor construction checks whether a user is signed in. This is an
-instance-level API: the stock schema, grants, startup advertisements, targeted
-refresh and Settings controls do **not** currently expose these instances.
+ordinary configured route: **Global Settings > Providers > Add > ChatGPT** creates
+it without signing in. An unassociated record can be renamed or deleted. The
+managed-slot information is not an account status or a sign-in control. There is
+no graphical sign-in, recovery or sign-out yet. The current native protected
+storage backend is Linux x64 Secret Service, with no plaintext fallback.
 
 | Service | Semantic `ProviderId` |
 | --- | --- |
@@ -553,15 +561,21 @@ refresh and Settings controls do **not** currently expose these instances.
 | Catalog, associated with that inference provider | `dev.adele.openai.siwc.model-catalog.<record-id>` |
 
 These identities survive renames, credential changes and backend restarts; neither
-is an executable context, an account ID or a capability registration. The two
-services and their configuration are ready for the existing route manager to
-associate in a fresh opaque context. Only that manager should publish the pair
-and decide when an old route has drained.
+is an executable context, an account ID or a capability registration. The
+configured-provider manager associates and advertises both services on one fresh
+opaque route. Only the exact inference registration selects its sibling catalog.
 
-**Authority and bounds.** Transfer a genuine `AdeleCredentialCapture` to
-`OpenAiSiwcCapture`, construct the instances for its selected records, then release
-the creator's reference. Each instance retains the original configuration and a
-lease on precisely that capture; an ordinary record map cannot supply authority.
+**Authority and bounds.** The stock entrypoint takes `startupManagedCapture` once
+on its generation's credential client. This is an ordinary host-issued capture,
+not the separate startup record list or a reverse request during startup. The
+manager transfers it to `OpenAiSiwcCapture`, constructs instances from its own
+records, then releases the creator's reference after sending ready, while the
+command loop can receive a release acknowledgement. Even an empty or wholly
+unusable capture is released. API-key startup uses only its separate manual
+observation and authority. If the observations disagree on the type of a record
+ID, neither kind is advertised for that ID. Each SIWC instance retains its
+original configuration and a lease on precisely that capture; an ordinary record
+map cannot supply authority.
 A valid present record remains selectable in an incomplete capture, but absence
 there is not deletion. Neither consumer can recapture or read a startup credential.
 The last lease releases the host capture. Sharing allows multiple records in one
@@ -690,13 +704,14 @@ selection and the registry's provisional default rank/ID ordering are unchanged.
 revisions, their association-closed inference/catalog publication groups, and their
 route/capture lifetimes. The [entrypoint](bin/openai_model_provider_backend.dart)
 handles its control requests asynchronously so reverse host replies and data-plane
-traffic continue. Startup does not request a live capture or eagerly adopt ready
-groups: each original pair is adopted only when first targeted for replacement or
+traffic continue. Startup adopts its supplied managed capture locally but does not
+request a reverse capture or eagerly adopt publication groups: each original pair
+is adopted only when first targeted for replacement or
 retirement, preserving its original exact registrations without consuming finite
 publication handles for every untouched startup record.
 
 Stock preparation declares this control in `backend.appliesRecordTypes` for
-`dev.adele.openai.api-key`. [Global Settings](../../../../docs/architecture/profiles-and-configuration.md#applying-confirmed-record-changes)
+both configured record types. [Global Settings](../../../../docs/architecture/profiles-and-configuration.md#applying-confirmed-record-changes)
 uses that declaration, not an OpenAI-specific app adapter. The service is **not
 advertised** as a Capability or granted to frontends or peer Capability consumers:
 
@@ -704,7 +719,8 @@ advertised** as a Capability or granted to frontends or peer Capability consumer
 | --- | --- |
 | Service | `dev.adele.openai.configuration` |
 | Configuration context | The backend connection's default context, not a configured record route |
-| Unary method | `refreshConfiguredProvider` |
+| Unary method for `dev.adele.openai.api-key` | `refreshConfiguredProvider` |
+| Unary method for `dev.adele.openai.siwc` | `refreshConfiguredSiwcProvider` |
 | Payload | Exactly `{"recordId":"work-openai"}`, with the selected portable record ID |
 
 The app validates the exact `InstalledBackendActivation` before dispatch and after
@@ -717,10 +733,15 @@ the [control boundary](../../../../docs/architecture/contracts-and-capabilities.
 Each eligible refresh captures current nonsecret records and fresh credential
 authority together, then prepares only the selected valid record's revision. It
 performs no credential read, keyring unlock, model-list request or inference HTTP.
-Inference and catalog share that revision's scoped reader and read lazily per operation.
-Record edits and credential-only replacement both require a fresh revision even when
-ordinary values compare equal. Forget leaves a valid record publishable but its next
-credential read fails `notConfigured`; confirmed record deletion retires its pair.
+The declared method fixes the expected type. `record_type_mismatch` leaves the
+existing pair untouched, including when a wrong-kind method names an absent record
+whose old route remains current. Both services use only that revision's captured
+authority. API-key changes require a fresh revision even when ordinary values
+compare equal; Forget leaves a valid record publishable without a usable key.
+Routine SIWC token rotation stays within its selected authentication lifecycle and
+does not republish the pair. Deliberate sign-in/recovery/sign-out and their
+republication are not implemented in stock controls. Confirmed record deletion
+retires its pair; it does not bypass the host's association deletion guard.
 Partial observations that omit the target fail, never treating omission as deletion.
 The canonical [lifecycle rules](../../../../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
 define publication ordering, preflight failure, uncertainty and admitted-work behavior.
@@ -743,17 +764,19 @@ requires restart, not a speculative retry.
 `cleanupPending` reports outstanding retired-route drain or unconfirmed cleanup,
 not whether configuration publication succeeded. It can be true on an `applied`
 result while old work finishes; a cleanup failure keeps it true for the generation.
-Reference-counted capture leases are released only after every owning revision's
-exact route drains, including admitted inference streams and catalog calls. Refresh
+An old revision retains the authority needed by its admitted inference streams and
+catalog calls until its exact route drains. Ordinary retirement closes the SIWC
+instance without signing out, revoking, or clearing durable authentication. Refresh
 does not wait in its queue for old HTTP or paused streams to finish.
 
 Refreshes are serialized with at most **32 outstanding requests**, including the active
-one. The host's **8-scope capture bound** counts retained refreshed revisions and
-pending/draining captures, not just requests in this queue; startup authority is
-separate. The existing [publication bounds](../../../../docs/architecture/contracts-and-capabilities.md#dynamic-capability-publication)
+one. The host's **8-scope capture bound** counts the one shared managed startup
+capture, retained refreshed revisions and pending/draining captures. Only manual
+startup authority is separate. The existing [publication bounds](../../../../docs/architecture/contracts-and-capabilities.md#dynamic-capability-publication)
 also apply. Exhaustion fails without eviction, startup fallback or forced retirement
 of healthy siblings. Each targeted refresh currently retains one batch for its paired
-services. If all eight scopes belong to active refreshed records, even a later
+services. With an active SIWC startup scope, only seven slots remain for live or
+draining refreshes. If all eight scopes belong to active records, even a later
 replacement or deletion cannot first capture fresh authority; restart is required.
 Transient exhaustion from draining work may clear when that work settles.
 An uncertain publication outcome blocks all further configured

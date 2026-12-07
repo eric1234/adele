@@ -560,7 +560,18 @@ final class ApplicationPluginBootstrap {
 
   /// Fences new backend starts without retiring generations needed by draining
   /// application work. Terminal cleanup still belongs to [close].
-  void stopStarting() => _startsStopped = true;
+  void stopStarting() {
+    _startsStopped = true;
+    for (final backend in _backends) {
+      if (backend.state == InstalledBackendState.starting &&
+          backend.connection == null &&
+          backend.installation.hasBackendManagedCredentialAccess) {
+        // A managed worker capture can still be pending before the start frame.
+        // Revoke this starting grant, not an active generation used by a Run.
+        backend._credentials?.connection.revokeInfrastructureContext();
+      }
+    }
+  }
 
   bool get _cannotStart =>
       _startsStopped || _state == ApplicationPluginState.closing;
@@ -753,6 +764,17 @@ final class ApplicationPluginBootstrap {
               }
               return services;
             },
+            createStartupManagedCapture:
+                backend.installation.hasBackendManagedCredentialAccess
+                ? (connection) {
+                    final credentials = backend._credentials!;
+                    if (_cannotStart ||
+                        !identical(connection, credentials.connection)) {
+                      throw StateError('Backend startup is unavailable.');
+                    }
+                    return credentials.createStartupManagedCapture();
+                  }
+                : null,
           );
           for (final exposure in connection.extensionExposures) {
             if (exposure.extensionPointId != toolAuthorizationPolicies.value) {

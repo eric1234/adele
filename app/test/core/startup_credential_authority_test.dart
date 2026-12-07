@@ -213,8 +213,37 @@ void main() {
     isA<AdeleManagedCredentialFailure>().having((e) => e.kind, 'kind', kind),
   );
 
+  test('startup managed capture requires the exact prepared grant', () async {
+    final rediscovered = await prepare();
+    for (final target in [installation, rediscovered.installations.single]) {
+      // First pair crosses catalog identity; the second has matching names but
+      // not the declaration objects owned by this Settings worker.
+      await expectLater(
+        service.captureStartupManagedConfiguration(rediscovered, target),
+        throwsArgumentError,
+      );
+    }
+    final manual = await prepare(legacy: true);
+    final manualOwner = coordinate(owner(records: manual.records));
+    await expectLater(
+      manualOwner.captureStartupManagedConfiguration(
+        manual,
+        manual.installations.single,
+      ),
+      throwsA(
+        isA<AdeleCredentialFailure>().having(
+          (failure) => failure.kind,
+          'kind',
+          AdeleCredentialFailureKind.notAuthorized,
+        ),
+      ),
+    );
+    expect(storage.calls, 0);
+    expect(Directory(roots.configurationRoot).existsSync(), isFalse);
+  });
+
   test(
-    'managed bridge requires a genuine live capture, not startup, display or foreign authority',
+    'managed bridge rejects ordinary startup, display or foreign authority',
     () async {
       final edit = await create('first');
       final live = await service.captureCurrentConfiguration(

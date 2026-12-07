@@ -131,7 +131,8 @@ base class GlobalSettingsService {
         }
       }
       final managedSlots = {
-        if (projection == _RecordProjection.liveCapture)
+        if (projection == _RecordProjection.liveCapture ||
+            projection == _RecordProjection.startupManaged)
           for (final entry in installation.backendManagedCredentialSlots)
             if (entry.slots.isNotEmpty) entry.recordType: entry.slots,
       };
@@ -141,7 +142,8 @@ base class GlobalSettingsService {
             startupRecordTypes: installation.backendConsumedRecordTypes,
             managedSlots: managedSlots,
             startupCredentialSlots: {
-              if (projection != _RecordProjection.current)
+              if (projection == _RecordProjection.startup ||
+                  projection == _RecordProjection.liveCapture)
                 for (final declaration
                     in installation.backendConsumedCredentialSlots)
                   if (declaration.slots.isNotEmpty)
@@ -350,7 +352,7 @@ base class GlobalSettingsService {
   }
 }
 
-enum _RecordProjection { startup, current, liveCapture }
+enum _RecordProjection { startup, current, startupManaged, liveCapture }
 
 typedef _ManagedTargetKey = (
   RecordCollectionId,

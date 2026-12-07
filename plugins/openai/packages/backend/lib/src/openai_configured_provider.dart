@@ -9,7 +9,7 @@ import 'openai_endpoint.dart';
 import 'openai_record_fields.dart';
 
 /// Nonsecret immutable configuration, separate from any executable route identity.
-final class OpenAiApiKeyConfiguration {
+final class OpenAiApiKeyConfiguration implements OpenAiRecordConfiguration {
   OpenAiApiKeyConfiguration._({
     required this.recordId,
     required this.displayName,
@@ -19,9 +19,13 @@ final class OpenAiApiKeyConfiguration {
          'dev.adele.openai.model-catalog.$recordId',
        );
 
+  @override
   final String recordId;
+  @override
   final ProviderId providerId;
+  @override
   final ProviderId catalogProviderId;
+  @override
   final String displayName;
   final Uri? endpoint;
 

@@ -25,10 +25,17 @@ abstract interface class StartupCredentialReader {
   Future<void> releaseStartupRecords(StartupRecordsView snapshot);
 }
 
-/// Only an explicit live capture may select a managed association. The
+/// Only a genuine handle-bound capture may select a managed association. The
 /// dispatcher owns its connection and handle table; the association owner
 /// retains the actual worker baseline, protected evidence and reservation.
 abstract interface class CapturedManagedCredentialReader {
+  /// An independent worker observation containing only managed slot authority,
+  /// not a copy or upgrade of the ordinary startup records/manual-read scope.
+  Future<StartupRecordsView> captureStartupManagedConfiguration(
+    PreparedPluginCatalog catalog,
+    PreparedPluginInstallation installation,
+  );
+
   Future<CapturedManagedObservation> observeManagedCredential(
     StartupRecordsView snapshot, {
     required String collection,

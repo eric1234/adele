@@ -111,8 +111,8 @@ request-only channel. Release the access when finished. Catalog access supplies
 neither inference execution nor credential/authentication authority.
 
 The stock [OpenAI backend](../../plugins/openai/packages/backend/README.md#configured-model-catalogs)
-implements this contract for record-backed API-key instances, associating each
-catalog with its own configured inference provider. Its endpoint derivation,
+implements this contract for record-backed API-key and ChatGPT instances, associating
+each catalog with its own configured inference provider. Its endpoint policy,
 credential/HTTP lifecycle, safe failures and metadata limitations are provider-owned;
 legacy environment-key and experimental ChatGPT routes remain inference-only.
 

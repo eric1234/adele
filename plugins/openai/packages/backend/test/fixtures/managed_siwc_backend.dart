@@ -37,11 +37,15 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   );
   final commands = ReceivePort();
   final fixture = _Fixture(client, localState);
+  final startup = client.takeStartupManagedCapture(bootstrap);
   (bootstrap['bootstrapPort'] as SendPort).send({
     'kind': 'ready',
     'commandPort': commands.sendPort,
     'pluginBackendProtocolVersion': adelePluginBackendProtocolVersion,
   });
+  // These explicit fixture controls select their own fresh captures. Release
+  // the unused bootstrap ownership once the receive loop can answer it.
+  if (startup != null) unawaited(startup.release());
   try {
     await for (final message in commands) {
       if (requests.handleResponse(message)) continue;

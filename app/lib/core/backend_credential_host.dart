@@ -30,9 +30,7 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
         _claimedSnapshots[records] != null ||
         installation.backendConsumedRecordTypes.isEmpty ||
         !installation.hasBackendCredentialAccess ||
-        (installation.backendManagedCredentialSlots.any(
-              (d) => d.slots.isNotEmpty,
-            ) &&
+        (installation.hasBackendManagedCredentialAccess &&
             associations is! CapturedManagedCredentialReader)) {
       throw const AdeleCredentialFailure(
         AdeleCredentialFailureKind.notAuthorized,
@@ -95,6 +93,7 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
   int _observationCount = 0;
   int _reservationCount = 0;
   int _managedOperations = 0;
+  bool _startupManagedAttempted = false;
   bool _closed = false;
   void Function()? _detachRevocation;
   Future<void>? _closing;
@@ -228,7 +227,33 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
     return value;
   }
 
-  Future<Map<String, Object?>> _capture() {
+  /// Called by the trusted startup factory, never by a reverse request. Reserve
+  /// the same capacity as a live capture, on this actual connection only.
+  Future<Map<String, Object?>> createStartupManagedCapture() async {
+    _validateGeneration();
+    if (_startupManagedAttempted ||
+        !_installation.hasBackendManagedCredentialAccess) {
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.notAuthorized,
+      );
+    }
+    _startupManagedAttempted = true;
+    try {
+      final result = await _capture(startupManaged: true);
+      _validateGeneration();
+      return result;
+    } on AdeleCredentialFailure {
+      rethrow;
+    } on Object {
+      // Never include a worker exception or host path in startup diagnostics.
+      _validateGeneration();
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.credentialAccessFailed,
+      );
+    }
+  }
+
+  Future<Map<String, Object?>> _capture({bool startupManaged = false}) {
     if (_captureCount >= maxCaptures || _nextCapture >= 0x1fffffffffffff) {
       throw const AdeleCredentialFailure(
         AdeleCredentialFailureKind.credentialAccessFailed,
@@ -240,10 +265,13 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
       StartupRecordsView? view;
       var installed = false;
       try {
-        view = await _associations.captureCurrentConfiguration(
-          _catalog,
-          _installation,
-        );
+        view = startupManaged
+            ? await (_associations as CapturedManagedCredentialReader)
+                  .captureStartupManagedConfiguration(_catalog, _installation)
+            : await _associations.captureCurrentConfiguration(
+                _catalog,
+                _installation,
+              );
         if (_claimedSnapshots[view] != null) {
           // A trusted loader must return a new, genuine capture, not another
           // generation's authority. Do not release somebody else's batch.
@@ -253,7 +281,10 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
           );
         }
         _validateGeneration();
-        final allowed = _allowedFor(view);
+        final manual = startupManaged
+            ? const <_Selection>{}
+            : _allowedFor(view);
+        final managed = _allowedFor(view, managed: true);
         final payload = <String, Object?>{
           'records': [
             for (final record in view.records)
@@ -271,11 +302,7 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
         final handle =
             '$_scope-${(++_nextCapture).toRadixString(16).padLeft(16, '0')}';
         _claimedSnapshots[view] = Object();
-        _captures[handle] = _CredentialCapture(
-          view,
-          allowed,
-          _allowedFor(view, managed: true),
-        );
+        _captures[handle] = _CredentialCapture(view, manual, managed);
         installed = true;
         payload['capture'] = handle;
         return payload;

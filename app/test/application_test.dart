@@ -457,7 +457,10 @@ void main() {
         final catalog = runtime.plugins.catalog!;
         expect(catalog.issues, isEmpty);
         expect(catalog.settings.definitions.single.id.value, folding);
-        expect(catalog.records.definitions.single.id.value, '$openai.api-key');
+        expect(catalog.records.definitions.map((type) => type.id.value), [
+          '$openai.api-key',
+          '$openai.siwc',
+        ]);
         for (final installation in catalog.installations) {
           expect(installation.backendArtifactUri, isNull);
           expect(installation.frontend, isNull);
@@ -1277,7 +1280,9 @@ void main() {
           }
           expect(
             catalog.records.definitions.map((value) => value.id.value),
-            recordFailure ? isEmpty : ['dev.adele.openai.api-key'],
+            recordFailure
+                ? isEmpty
+                : ['dev.adele.openai.api-key', 'dev.adele.openai.siwc'],
           );
           expect(runtime.plugins.state, ApplicationPluginState.ready);
           expect(runtime.plugins.host, isNull);
@@ -1442,10 +1447,16 @@ void main() {
                     ).readAsString(),
                   )
                   as Map<String, dynamic>;
-          final type =
-              (schema['recordTypes'] as List).single as Map<String, dynamic>;
-          type['id'] = '$sourceId.provider';
-          type['collectionLabel'] = 'Conflicting provider label';
+          final type = (schema['recordTypes'] as List)
+              .cast<Map<String, dynamic>>()
+              .singleWhere((type) => type['id'] == 'dev.adele.openai.api-key');
+          schema['recordTypes'] = [
+            {
+              ...type,
+              'id': '$sourceId.provider',
+              'collectionLabel': 'Conflicting provider label',
+            },
+          ];
           await File(
             '${source.path}/records.schema.json',
           ).writeAsString(jsonEncode(schema));
@@ -1497,10 +1508,10 @@ void main() {
             expect(catalog.settings.definitions.single.id.value, folding);
           } else {
             expect(() => catalog.settings, throwsA(isA<DuplicateSettingId>()));
-            expect(
-              catalog.records.definitions.single.id.value,
+            expect(catalog.records.definitions.map((type) => type.id.value), [
               'dev.adele.openai.api-key',
-            );
+              'dev.adele.openai.siwc',
+            ]);
           }
           expect(runtime.plugins.state, ApplicationPluginState.ready);
           expect(runtime.plugins.host, isNull);

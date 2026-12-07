@@ -8,6 +8,180 @@ void _managedCases() {
   });
 
   test(
+    'startup captures its own worker observation with only managed authority',
+    () async {
+      final edit = await f.create('work', manual: true);
+      await f.connection.close();
+      await f.host.close();
+      f.storage.calls.clear();
+      await f.startGeneration(
+        beforeManagedCapture: () async {
+          // This record was not a member of the ordinary startup snapshot.
+          await f.create('later', ready: false);
+          await File(
+            '${File(f.settings.filePath).parent.path}/accounts/invalid.toml',
+          ).writeAsString('invalid = [');
+        },
+      );
+      final startup = f.startupPayload;
+      expect(
+        startup.keys,
+        unorderedEquals(['capture', 'records', 'isComplete']),
+      );
+      final records = startup['records']! as List<Map<String, Object>>;
+      expect(records.map((r) => r['id']), ['later', 'work']);
+      expect(startup['isComplete'], isFalse);
+      expect(jsonEncode(startup), isNot(contains('invalid.toml')));
+      expect(jsonEncode(startup), isNot(contains(_secret)));
+      final managed = {
+        ..._selection,
+        'capture': startup['capture'],
+        'slot': 'session',
+      };
+      _expectDenied(
+        await f.request('readCapturedCredential', {...managed, 'slot': 'key'}),
+        'notAuthorized',
+      );
+      _expectDenied(
+        await f.request('managedRead', {...managed, 'slot': 'ungranted'}),
+        'notAuthorized',
+      );
+      _expectDenied(
+        await f.request('readCredential', {..._selection, 'recordId': 'later'}),
+        'notAuthorized',
+      );
+      await expectLater(
+        f.service.readStartupCredential(
+          f.reader.startupManaged!,
+          collection: 'accounts',
+          recordType: _type,
+          recordId: 'work',
+          slot: 'key',
+          validateGeneration: () {},
+        ),
+        throwsA(
+          isA<AdeleCredentialFailure>().having(
+            (e) => e.kind,
+            'kind',
+            AdeleCredentialFailureKind.notAuthorized,
+          ),
+        ),
+      );
+      await expectLater(
+        f.host.createStartupManagedCapture(),
+        throwsA(isA<AdeleCredentialFailure>()),
+      );
+      expect(f.storage.calls, isEmpty);
+      await f.observe({
+        ...managed,
+        'recordId': 'later',
+      }, state: 'notConfigured');
+      await f.observe(managed);
+      expect(await f.request('readCredential', _selection), {
+        'secret': 'manual-value',
+      });
+
+      // The actual worker never published an edit baseline for either scan.
+      await f.settings.updateRecord(edit, {'name': 'changed'});
+      _expectDenied(
+        await f.request('managedRead', managed),
+        'staleConfiguration',
+      );
+      await f.release(managed);
+      await f.connection.close();
+      await f.host.close();
+      await f.startGeneration(beforeManagedCapture: () async {});
+      _expectDenied(await f.request('managedRead', managed), 'notAuthorized');
+      await f.observe({...managed, 'capture': f.startupPayload['capture']});
+    },
+  );
+
+  test(
+    'pending, installed and draining startup share the live capture bound',
+    () async {
+      await f.create('work', manual: true);
+      await f.connection.close();
+      await f.host.close();
+      f.storage.calls.clear();
+      final gate = f.reader.startupDelivery = _Gate();
+      addTearDown(gate.release);
+      final starting = f.startGeneration(beforeManagedCapture: () async {});
+      await Future.any([
+        gate.entered.future,
+        starting.then((_) => fail('Missing capture')),
+      ]);
+      for (var n = 1; n < BackendCredentialHost.maxCaptures; n++) {
+        await f.select();
+      }
+      Future<void> full() async => _expectDenied(
+        await f.request('captureCurrentConfiguration', {}),
+        'credentialAccessFailed',
+      );
+      await full();
+      gate.release();
+      await starting;
+      await full();
+      expect(f.storage.calls, isEmpty);
+      final selected = {
+        ..._selection,
+        'capture': f.startupPayload['capture'],
+        'slot': 'session',
+      };
+      final reading = f.storage.block('read');
+      final pending = f.request('managedRead', selected);
+      await reading.expectEntered(pending);
+      await f.release(selected);
+      await full();
+      reading.release();
+      _expectDenied(await pending, 'staleConfiguration');
+      await f.reader.startupRelease!;
+      await f.select();
+      expect(await f.request('readCredential', _selection), {
+        'secret': 'manual-value',
+      });
+      await full();
+    },
+  );
+
+  test(
+    'startup worker enumeration failure rejects the actual start before ready',
+    () async {
+      await f.connection.close();
+      await f.host.close();
+      final obstruction = File(
+        '${File(f.settings.filePath).parent.path}/accounts',
+      );
+      await expectLater(
+        f.startGeneration(
+          beforeManagedCapture: () async {
+            await obstruction.parent.create(recursive: true);
+            await obstruction.writeAsString(_nativeDiagnostic);
+          },
+        ),
+        throwsA(
+          isA<AdeleCredentialFailure>().having(
+            (e) => e.kind,
+            'kind',
+            AdeleCredentialFailureKind.credentialAccessFailed,
+          ),
+        ),
+      );
+      _expectDenied(
+        await f.request('managedRead', {}),
+        'generationUnavailable',
+      );
+      expect(f.storage.calls, isEmpty);
+      await f.host.close();
+      // Failed start left neither a registered generation nor a consumed slot on
+      // the replacement connection; no restart of the worker or host process.
+      await obstruction.delete();
+      await f.startGeneration(beforeManagedCapture: () async {});
+      expect(f.startupPayload['isComplete'], isTrue);
+      expect(f.startupPayload['records'], isEmpty);
+    },
+  );
+
+  test(
     'only an exact live capture, grant, selector and handle authorize use',
     () async {
       await f.create('work');

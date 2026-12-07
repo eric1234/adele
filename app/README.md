@@ -530,7 +530,7 @@ collection. **Retry application** sends only the record ID to its declared live
 owner; it never repeats Save, Delete or a credential mutation. Restart ADELE if
 publication is unknown. See the [trigger and recovery rules](../docs/architecture/profiles-and-configuration.md#applying-confirmed-record-changes).
 
-All configuration still uses one global layer. OpenAI applies its own API-key
+All configuration still uses one global layer. OpenAI applies its own configured
 record changes without a vault read or network request during refresh. Applied
 does not mean authenticated or selected for Chat. If the backend's [eight capture
 slots](../plugins/openai/packages/backend/README.md#explicit-configured-refresh)
@@ -567,11 +567,13 @@ and defensively copy the bounded payload. It lasts for one backend generation,
 without retroactive updates, file watching or automatic restart. Explicit live
 observations are separate from this startup capture.
 
-The stock OpenAI backend materializes valid API-key records into independent
-provider/context routes in that single backend generation. The plugin owns the
-[record-to-provider mapping](../plugins/openai/packages/backend/README.md#configured-api-key-instances);
-the app neither derives OpenAI IDs nor inspects endpoints. Record IDs remain
-configuration identities, not credentials or host authorization. These advertisements
+The stock OpenAI backend materializes valid API-key and managed Sign in with ChatGPT
+records into independent provider/context routes in that single backend generation.
+The plugin owns both [API-key](../plugins/openai/packages/backend/README.md#configured-api-key-instances)
+and [managed](../plugins/openai/packages/backend/README.md#configured-siwc-instances)
+record-to-provider mappings; the app neither derives OpenAI IDs nor inspects
+endpoints. Record IDs remain configuration identities, not credentials or host
+authorization. These advertisements
 do not prove local key availability or successful authentication. The separately
 configured ChatGPT route remains the explicit source-checkout direct selection.
 See the [configuration lifecycle](../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
@@ -632,6 +634,15 @@ it never upgrades `loadCurrentRecords` observations. The backend chooses four re
 selectors, never a credential reference or native key; live handles remain private
 to the public capture facade.
 
+Before sending a backend's start command, bootstrap checks for a nonempty managed
+slot grant. Only then does its actual starting connection reserve one of the same
+eight capture slots and request an independent worker observation. The returned
+records and completeness flag describe that batch, not the ordinary startup scan.
+Its handle permits managed operations only; the ordinary startup manual-read
+scope survives its release. Pending captures and releases still draining count
+toward the bound. A failed start or revoked connection retires the batch through
+the same cleanup path as an explicit capture, including late worker completion.
+
 `readStartupCredential` reuses protected-envelope decoding and P1 nonreconciling
 reads, with worker checks before/after storage and generation checks after waits.
 Separate drain tracking allows ordinary Settings operations while a backend read
@@ -641,17 +652,16 @@ live scope; close revokes all scopes and pending publication synchronously, then
 drains captures and batch cleanup without pretending to cancel native operations.
 The application drains admitted operations before owner disposal.
 
-Managed reads and mutation admission require a genuine **live** capture. The
-host retains bounded mappings to trusted observations and one-use reservations;
+Managed reads and mutation admission require a genuine **handle-bound** capture.
+The host retains bounded mappings to trusted observations and one-use reservations;
 neither a revision nor a caller's copy of a record is an access grant. Capture
 release or disconnect retires these mappings without closing the shared owners.
 An invoked local write may still settle. Recovery retains association exclusion
 while an authorized backend uses the interrupted payload; abandoning it leaves
 the earlier external outcome unresolved.
 
-Only the explicit capture requests managed authority from the worker. A reference
-write uses the worker's original conditional baseline and checks the live scope
-before invocation. A successful Attach may finish its initial protected write
+A managed reference write uses the worker's original conditional baseline and
+checks the live scope before invocation. A successful Attach may finish its initial protected write
 using a private receipt for that write, discarded when the local workflow ends.
 The original capture never follows a changed reference.
 
@@ -1402,8 +1412,9 @@ menu. See the [workbench commands and prerequisites](../docs/development/testing
 
 The source-checkout direct configuration selects
 `dev.adele.openai.chatgpt-experimental`; it has no API-key provider selector.
-Configured API-key records are independently advertised and can be resolved explicitly
-through the ordinary capability registry, without changing the selected ChatGPT path.
+Configured API-key and managed ChatGPT records are independently advertised and
+can be resolved explicitly through the ordinary capability registry, without
+changing the selected ChatGPT path.
 `SessionExecutionOwners` passes that explicit provider ID to every
 `SessionExecutionController`. Without a contributed [Run model preference](../docs/architecture/execution-model.md#run-model-preferences),
 execution uses that ID, not the registry's first provider. Adding configured records therefore does not prefer
@@ -1426,7 +1437,7 @@ to test that boundary separately.
 
 | Environment variable | Current use |
 | --- | --- |
-| `ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE` | Credential-store reference; use an absolute path. No reference means no ChatGPT capability; configured API-key routes are independent. |
+| `ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE` | Credential-store reference for the source-checkout route; use an absolute path. No reference means no such direct route; configured provider records remain independent. |
 | `ADELE_OPENAI_CHATGPT_MODEL` | App model selection; missing/blank defaults to `gpt-6-astra`. |
 | `ADELE_OPENAI_CHATGPT_CLIENT_ID` | Optional public OAuth client ID; omission selects the experimental Codex-client opt-in. |
 | `ADELE_OPENAI_CHATGPT_INSTANCE_ID` | Optional configured credential instance; backend default `development-chatgpt`. |
@@ -1435,7 +1446,7 @@ to test that boundary separately.
 | `ADELE_OPENAI_CHATGPT_ENDPOINT` | Optional experimental Responses endpoint override. |
 
 The launcher supplies `--chatgpt-only` for the legacy startup-argument path; it does
-not suppress independently delivered configured API-key records. Normal bootstrap's
+not suppress independently delivered configured provider records. Normal bootstrap's
 argv-only mode also prevents OpenAI from exposing an inherited environment API-key
 provider when startup arguments are absent. The explicit direct/development
 `OPENAI_API_KEY` / `ADELE_OPENAI_ENDPOINT` route remains separate and never supplies

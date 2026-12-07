@@ -12,8 +12,332 @@ import 'package:test/test.dart';
 const _private = 'private-native-diagnostic-canary';
 const _secret = 'secret-key-canary';
 const _endpoint = 'https://private-endpoint.invalid/secret-path/responses';
+const _siwc = 'dev.adele.openai.siwc';
 
 void main() {
+  test(
+    'startup selects exact configuration from each authority and isolates conflicting identities',
+    () async {
+      final fixture = _Fixture(
+        [
+          _record('api', name: 'Manual name'),
+          _chat('work', name: 'Stale ordinary name'),
+          _chat('ordinary-only'),
+          _record('conflict'),
+          _record('bad-conflict', name: ''),
+        ],
+        managedStartup: [
+          _chat('work', name: 'Managed name'),
+          _chat('conflict'),
+          _chat('bad-conflict'),
+          _chat('bad', extraField: true),
+          _record('api', name: 'Ignored name'),
+          _record('managed-only-api'),
+          _chat('personal'),
+        ],
+      );
+      expect(fixture.manager.initialExposures.map((e) => e.displayName), [
+        'Manual name',
+        'Manual name',
+        'personal',
+        'personal',
+        'Managed name',
+        'Managed name',
+      ]);
+      _expectPair(fixture.pair('api'), 'api');
+      for (final id in ['work', 'personal']) {
+        _expectPair(fixture.pair(id), id, siwc: true);
+      }
+      expect(
+        fixture.manager.initialExposures
+            .map((e) => e.configurationContext)
+            .toSet(),
+        hasLength(3),
+      );
+      expect(
+        fixture.rejections,
+        containsAll([
+          ('conflict', 'openai_record_type_conflict'),
+          ('bad-conflict', 'openai_record_type_conflict'),
+          ('bad', 'openai_record_invalid_configuration'),
+        ]),
+      );
+      final startup = fixture.host.captures.single;
+      await fixture.manager.releaseStartupCreator();
+      expect(fixture.host.requests, isEmpty);
+      expect(fixture.host.captures, {startup});
+
+      fixture.host.records = [];
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'applied',
+        'retired',
+      );
+      await _pump();
+      expect(fixture.host.captures, {startup});
+      await fixture.expectRoute(fixture.context('work'), active: false);
+      await fixture.expectRoute(fixture.context('personal'));
+      _expectResult(
+        await fixture.refresh('personal', siwc: true),
+        'applied',
+        'retired',
+      );
+      await _pump();
+      expect(fixture.host.captures, isEmpty);
+      await fixture.expectRoute(fixture.context('api'));
+      expect(fixture.host.methods.toSet(), {
+        'captureCurrentConfiguration',
+        'adoptAdvertised',
+        'retire',
+        'releaseCapture',
+      });
+    },
+  );
+
+  test(
+    'unused startup creator releases only after readiness and cannot create SIWC from ordinary records',
+    () async {
+      final fixture = _Fixture(
+        [_chat('work')],
+        managedStartup: [_chat('invalid', extraField: true)],
+      );
+      expect(fixture.manager.initialExposures, isEmpty);
+      expect(fixture.host.methods, isEmpty);
+      expect(fixture.host.captures, hasLength(1));
+      await fixture.manager.releaseStartupCreator();
+      await fixture.manager.releaseStartupCreator();
+      expect(fixture.host.methods, ['releaseCapture']);
+      expect(fixture.host.captures, isEmpty);
+    },
+  );
+
+  test(
+    'type-bound methods cannot add, switch or delete a different authentication kind',
+    () async {
+      final fixture = _Fixture(
+        [_record('key')],
+        managedStartup: [_chat('work')],
+      );
+      await fixture.manager.releaseStartupCreator();
+      fixture.host.records = [
+        _record('work'),
+        _chat('key'),
+        _record('new-key'),
+        _chat('new-chat'),
+      ];
+      for (final (id, siwc) in [
+        ('key', true),
+        ('work', false),
+        ('new-chat', false),
+        ('new-key', true),
+        ('key', false),
+        ('work', true),
+      ]) {
+        _expectResult(
+          await fixture.refresh(id, siwc: siwc),
+          'failed',
+          'record_type_mismatch',
+        );
+      }
+      fixture.host.records = [];
+      _expectResult(
+        await fixture.refresh('key', siwc: true),
+        'failed',
+        'record_type_mismatch',
+      );
+      _expectResult(
+        await fixture.refresh('work'),
+        'failed',
+        'record_type_mismatch',
+      );
+      await fixture.expectRoute(fixture.context('work'));
+      await fixture.expectRoute(fixture.context('key'));
+      expect(fixture.host.methods.toSet(), {
+        'captureCurrentConfiguration',
+        'releaseCapture',
+      });
+      expect(fixture.host.captures, hasLength(1));
+    },
+  );
+
+  test(
+    'valid SIWC target survives partial observations; rename replaces only its exact pair',
+    () async {
+      final fixture = _Fixture([]);
+      fixture.host.isComplete = false;
+      fixture.host.records = [_chat('work'), _chat('sibling')];
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'applied',
+        'added',
+      );
+      final initial = fixture.host.lastExposures;
+      _expectPair(initial, 'work', siwc: true);
+      fixture.host.records = [];
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'failed',
+        'incomplete_observation',
+      );
+      fixture.host.records = [_chat('work', extraField: true)];
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'failed',
+        'invalid_configuration',
+      );
+      await fixture.expectRoute(initial.first.configurationContext);
+      fixture.host.records = [_chat('work', name: 'Renamed')];
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'applied',
+        'replaced',
+      );
+      _expectPair(fixture.host.lastExposures, 'work', siwc: true);
+      final fresh = fixture.host.lastExposures.first;
+      expect(fresh.displayName, 'Renamed');
+      expect(
+        fresh.configurationContext,
+        isNot(initial.first.configurationContext),
+      );
+      await fixture.expectRoute(
+        initial.first.configurationContext,
+        active: false,
+      );
+      await fixture.expectRoute(fresh.configurationContext);
+      expect(fixture.host.payloads('adoptAdvertised'), isEmpty);
+      expect(fixture.manager.activeRevisionCount, 1);
+      await fixture.manager.close();
+      expect(fixture.host.captures, isEmpty);
+      expect(fixture.host.methods.toSet(), {
+        'captureCurrentConfiguration',
+        'publish',
+        'replace',
+        'releaseCapture',
+      });
+    },
+  );
+
+  test(
+    'SIWC publication rejection preserves exact startup selection; uncertainty drains the admitted candidate',
+    () async {
+      final state = _HeldState();
+      final fixture = _Fixture(
+        [_record('sibling')],
+        managedStartup: [_chat('work')],
+        localState: state,
+      );
+      await fixture.manager.releaseStartupCreator();
+      final startup = fixture.host.captures.single;
+      fixture.host.records = [_chat('work', name: 'Replacement')];
+      fixture.host.replies['replace'] = {'failure': 'rejected'};
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'failed',
+        'publication_rejected',
+      );
+      await _pump();
+      expect(fixture.host.captures, {startup});
+      await fixture.expectRoute(fixture.context('work'));
+
+      fixture.host.replies['replace'] = {'failure': 'outcomeUnknown'};
+      final publication = fixture.host.hold('replace');
+      final refresh = fixture.refresh('work', siwc: true);
+      await publication.entered.future;
+      final candidate = fixture.host.lastExposures.first.configurationContext;
+      final admitted = fixture.catalog(candidate);
+      await state.entered.future;
+      publication.release.complete();
+      final result = await refresh.timeout(const Duration(seconds: 2));
+      _expectResult(result, 'unavailable', 'publication_outcome_unknown');
+      expect(result['cleanupPending'], true);
+      await _pump();
+      expect(fixture.host.captures.single, isNot(startup));
+      await fixture.expectRoute(candidate, active: false);
+      await fixture.expectRoute(fixture.context('work'), active: false);
+      await fixture.expectRoute(fixture.context('sibling'));
+      _expectResult(
+        await fixture.refresh('sibling'),
+        'unavailable',
+        'publication_outcome_unknown',
+      );
+      state.fail();
+      expect(_error(await admitted), isNotNull);
+      await _pump();
+      expect(fixture.host.captures, isEmpty);
+      expect(fixture.manager.drainingRevisionCount, 0);
+      expect(fixture.host.keyReads, isEmpty);
+    },
+  );
+
+  test(
+    'startup shares the eight-capture bound; a confirmed replacement does not wait for an admitted old SIWC catalog',
+    () async {
+      final state = _HeldState();
+      final fixture = _Fixture(
+        [],
+        managedStartup: [_chat('startup')],
+        localState: state,
+      );
+      await fixture.manager.releaseStartupCreator();
+      fixture.host.records = [for (var i = 0; i < 7; i++) _chat('chat-$i')];
+      for (var i = 0; i < 6; i++) {
+        _expectResult(
+          await fixture.refresh('chat-$i', siwc: true),
+          'applied',
+          'added',
+        );
+      }
+      final old = fixture.host.lastExposures.first.configurationContext;
+      final admitted = fixture.catalog(old);
+      await state.entered.future;
+      final result = await fixture
+          .refresh('chat-5', siwc: true)
+          .timeout(const Duration(seconds: 2));
+      _expectResult(result, 'applied', 'replaced');
+      expect(result['cleanupPending'], true);
+      expect(fixture.host.captures, hasLength(8));
+      _expectResult(
+        await fixture.refresh('chat-6', siwc: true),
+        'failed',
+        'credential_capture_credential_access_failed',
+      );
+      await fixture.expectRoute(old, active: false);
+      await fixture.expectRoute(fixture.context('startup'));
+      state.fail();
+      expect(_error(await admitted), isNotNull);
+      await _pump();
+      expect(fixture.host.captures, hasLength(7));
+      _expectResult(
+        await fixture.refresh('chat-6', siwc: true),
+        'applied',
+        'added',
+      );
+      expect(fixture.host.maximumCaptures, 8);
+      await fixture.manager.close();
+      expect(fixture.host.captures, isEmpty);
+    },
+  );
+
+  test(
+    'synchronous SIWC route preparation failure releases the actual candidate',
+    () async {
+      final fixture = _Fixture([]);
+      await fixture.router.close();
+      fixture.host.records = [_chat('work')];
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'failed',
+        'refresh_failed',
+      );
+      await _pump();
+      expect(fixture.host.methods, [
+        'captureCurrentConfiguration',
+        'releaseCapture',
+      ]);
+      expect(fixture.host.captures, isEmpty);
+    },
+  );
+
   test('empty startup can publish its first configured pair', () async {
     final fixture = _Fixture([]);
     expect(fixture.manager.initialExposures, isEmpty);
@@ -22,7 +346,7 @@ void main() {
     expect(fixture.host.methods, ['captureCurrentConfiguration', 'publish']);
     _expectPair(fixture.host.lastExposures, 'work');
     expect(fixture.manager.activeRevisionCount, 1);
-    expect(fixture.manager.retainedCaptureCount, 1);
+    expect(fixture.host.captures, hasLength(1));
     expect(fixture.host.keyReads, isEmpty);
   });
 
@@ -46,7 +370,7 @@ void main() {
       final initial = fixture.manager.initialExposures;
       expect(initial, hasLength(130));
       expect(fixture.host.requests, isEmpty);
-      expect(fixture.manager.retainedCaptureCount, 0);
+      expect(fixture.host.captures, isEmpty);
       final contexts = <String>{};
       for (var i = 0; i < 65; i++) {
         final pair = fixture.pair('account-$i');
@@ -212,7 +536,7 @@ void main() {
         'releaseCapture',
       ]);
       expect(fixture.manager.activeRevisionCount, 1);
-      expect(fixture.manager.retainedCaptureCount, 0);
+      expect(fixture.host.captures, isEmpty);
       await fixture.expectRoute(fixture.context('work'));
       expect(
         _error(await fixture.catalog(fixture.context('work'))),
@@ -245,7 +569,7 @@ void main() {
     await _pump();
     expect(fixture.manager.activeRevisionCount, 1);
     expect(fixture.manager.drainingRevisionCount, 0);
-    expect(fixture.manager.retainedCaptureCount, 1);
+    expect(fixture.host.captures, hasLength(1));
   });
 
   test(
@@ -363,7 +687,7 @@ void main() {
         'credential_capture_$code',
       );
       expect(fixture.host.methods, ['captureCurrentConfiguration']);
-      expect(fixture.manager.retainedCaptureCount, 0);
+      expect(fixture.host.captures, isEmpty);
       await fixture.expectRoute(fixture.context('work'));
     });
   }
@@ -388,7 +712,6 @@ void main() {
         _expectResult(result, 'applied', 'replaced');
         expect(result['cleanupPending'], isTrue);
       }
-      expect(fixture.manager.retainedCaptureCount, 8);
       expect(fixture.manager.drainingRevisionCount, 7);
       expect(fixture.host.captures, hasLength(8));
       final current = fixture.host.lastExposures.first.configurationContext;
@@ -405,7 +728,6 @@ void main() {
       }
       await Future.wait(pending);
       await _pump();
-      expect(fixture.manager.retainedCaptureCount, 1);
       expect(fixture.manager.drainingRevisionCount, 0);
       expect(fixture.host.captures, hasLength(1));
       _expectResult(await fixture.refresh('work'), 'applied', 'replaced');
@@ -432,7 +754,6 @@ void main() {
         await fixture.expectRoute(candidate, active: false);
         await fixture.expectRoute(fixture.context('work'));
         expect(fixture.manager.activeRevisionCount, 1);
-        expect(fixture.manager.retainedCaptureCount, 0);
         expect(fixture.host.captures, isEmpty);
         expect(fixture.host.payloads('replace'), hasLength(1));
         fixture.host.replies.remove('replace');
@@ -456,7 +777,7 @@ void main() {
       await _pump();
       expect(fixture.host.payloads('replace'), isEmpty);
       expect(fixture.host.payloads('adoptAdvertised'), hasLength(1));
-      expect(fixture.manager.retainedCaptureCount, 0);
+      expect(fixture.host.captures, isEmpty);
       await fixture.expectRoute(fixture.context('work'));
     },
   );
@@ -479,7 +800,7 @@ void main() {
       );
       await fixture.expectRoute(fixture.context('personal'));
       expect(fixture.manager.activeRevisionCount, 1);
-      expect(fixture.manager.retainedCaptureCount, 0);
+      expect(fixture.host.captures, isEmpty);
       fixture.host.replies.remove('replace');
       _expectResult(await fixture.refresh('work'), 'applied', 'added');
       expect(fixture.host.payloads('publish'), hasLength(1));
@@ -543,7 +864,6 @@ void main() {
       final result = await refreshing.timeout(const Duration(seconds: 2));
       _expectResult(result, 'unavailable', 'publication_outcome_unknown');
       expect(result['cleanupPending'], isTrue);
-      expect(fixture.manager.retainedCaptureCount, 1);
       expect(fixture.host.captures, hasLength(1));
       expect(read.release.isCompleted, isFalse);
       await fixture.expectRoute(candidate, active: false);
@@ -557,7 +877,6 @@ void main() {
       read.release.complete();
       expect(_error(await admitted), 'unavailable');
       await _pump();
-      expect(fixture.manager.retainedCaptureCount, 0);
       expect(fixture.manager.drainingRevisionCount, 0);
       expect(fixture.host.captures, isEmpty);
     },
@@ -625,7 +944,7 @@ void main() {
         await read.entered.future;
         _expectResult(await fixture.refresh('work'), 'applied', 'replaced');
         expect(fixture.manager.drainingRevisionCount, 1);
-        expect(fixture.manager.retainedCaptureCount, 2);
+        expect(fixture.host.captures, hasLength(2));
         expect(fixture.host.captures, contains(oldCapture));
         await fixture.expectRoute(old, active: false);
         await fixture.expectRoute(
@@ -635,7 +954,6 @@ void main() {
         expect(_error(await admitted), 'unavailable');
         await _pump();
         expect(fixture.manager.drainingRevisionCount, 0);
-        expect(fixture.manager.retainedCaptureCount, 1);
         expect(fixture.host.captures, hasLength(1));
         expect(fixture.host.captures, isNot(contains(oldCapture)));
         expect(
@@ -651,7 +969,6 @@ void main() {
       _expectResult(await fixture.refresh('work'), 'applied', 'retired');
       await _pump();
       expect(fixture.manager.activeRevisionCount, 0);
-      expect(fixture.manager.retainedCaptureCount, 0);
       expect(fixture.host.captures, isEmpty);
       for (final context in contexts) {
         await fixture.expectRoute(context, active: false);
@@ -675,7 +992,6 @@ void main() {
       expect(gate.release.isCompleted, isFalse);
       expect(fixture.manager.activeRevisionCount, 0);
       expect(fixture.manager.drainingRevisionCount, 0);
-      expect(fixture.manager.retainedCaptureCount, 0);
       expect(fixture.host.payloads('replace'), isEmpty);
       await fixture.expectRoute(fixture.context('work'), active: false);
       _expectResult(await fixture.refresh('work'), 'unavailable', 'shutdown');
@@ -693,6 +1009,17 @@ Map<String, Object?> _record(String id, {String? name, String? endpoint}) => {
   'values': {'display-name': name ?? id, 'endpoint': ?endpoint},
 };
 
+Map<String, Object?> _chat(
+  String id, {
+  String? name,
+  bool extraField = false,
+}) => {
+  'collection': 'providers',
+  'type': _siwc,
+  'id': id,
+  'values': {'display-name': name ?? id, if (extraField) 'endpoint': _endpoint},
+};
+
 Map<String, Object?> _selectors(String id) => {
   'collection': 'providers',
   'recordType': openAiApiKeyProviderId,
@@ -700,19 +1027,28 @@ Map<String, Object?> _selectors(String id) => {
   'slot': 'api-key',
 };
 
-void _expectPair(List<AdeleCapabilityExposure> pair, String id) {
+void _expectPair(
+  List<AdeleCapabilityExposure> pair,
+  String id, {
+  bool siwc = false,
+}) {
   expect(pair, hasLength(2));
   expect(pair.map((entry) => entry.serviceId), [
     modelProviderServiceId,
     modelCatalogServiceId,
   ]);
   expect(pair.map((entry) => entry.providerId), [
-    '$openAiApiKeyProviderId.$id',
-    'dev.adele.openai.model-catalog.$id',
+    siwc ? '$_siwc.$id' : '$openAiApiKeyProviderId.$id',
+    siwc ? '$_siwc.model-catalog.$id' : 'dev.adele.openai.model-catalog.$id',
   ]);
   expect(pair.first.configurationContext, matches(r'^dynamic:[0-9]+$'));
   expect(pair.last.configurationContext, pair.first.configurationContext);
   expect(pair.last.association?.providerId, pair.first.providerId);
+  expect(pair.last.association?.capabilityId, pair.first.capabilityId);
+  expect(
+    pair.last.association?.capabilityMajorVersion,
+    pair.first.capabilityMajorVersion,
+  );
 }
 
 void _expectResult(Object? value, String status, String code) {
@@ -743,37 +1079,54 @@ Future<void> _pump() => Future<void>.delayed(Duration.zero);
 final class _Fixture {
   _Fixture(
     List<Map<String, Object?>> startup, {
+    List<Map<String, Object?>>? managedStartup,
+    BackendLocalStateService? localState,
     bool credentials = true,
     bool publisher = true,
   }) {
+    final client = credentials
+        ? AdeleCredentialClient(
+            hostRequests: host.mux,
+            hostInfrastructureContext: 'generation-grant',
+          )
+        : null;
+    host.records = managedStartup ?? startup;
+    final managed = managedStartup == null
+        ? null
+        : client!.takeStartupManagedCapture({
+            'hostInfrastructureContext': 'generation-grant',
+            'startupManagedCapture': host._respond(
+              'captureCurrentConfiguration',
+              {},
+            ),
+          });
     host.records = startup;
     manager = OpenAiConfiguredProviders(
       router: router,
       defaultConfigurationContext: 'default',
-      credentials: credentials
-          ? AdeleCredentialClient(
-              hostRequests: host.mux,
-              hostInfrastructureContext: 'generation-grant',
-            )
-          : null,
+      credentials: client,
       publisher: publisher
           ? AdeleCapabilityPublisher(
               hostRequests: host.mux,
               hostInfrastructureContext: 'generation-grant',
             )
           : null,
-      configurations: OpenAiApiKeyConfiguration.fromRecords(
-        AdeleBackendRecords(startup),
-      ),
+      localState: localState ?? noDemand,
+      startupRecords: AdeleBackendRecords(startup),
+      startupManagedCapture: managed,
+      onRejected: (id, code) => rejections.add((id, code)),
     );
     addTearDown(() async {
       host.mux.close();
       await manager.close();
       host.releaseGates();
+      expect(noDemand.calls, 0);
     });
   }
 
   final host = _ScriptedHost();
+  final noDemand = _NoDemand();
+  final rejections = <(String, String)>[];
   final router = AdeleConfigurationContextRouter(
     contexts: {
       for (final context in ['default', openAiChatGptConfigurationContext])
@@ -791,8 +1144,14 @@ final class _Fixture {
       .where((entry) => entry.providerId.endsWith('.$id'))
       .toList();
   String context(String id) => pair(id).first.configurationContext;
-  Future<Map<String, Object?>> refresh(Object? id) =>
-      manager.refreshConfiguredProvider(id);
+  Future<Map<String, Object?>> refresh(Object? id, {bool siwc = false}) async =>
+      (await control({
+            'method': siwc
+                ? 'refreshConfiguredSiwcProvider'
+                : 'refreshConfiguredProvider',
+            'payload': {'recordId': id},
+          }))['payload']
+          as Map<String, Object?>;
 
   Future<Map<String, Object?>> control(Map<String, Object?> changes) async {
     final responses = <Map<String, Object?>>[];
@@ -838,6 +1197,29 @@ final class _IndependentCatalog implements ModelCatalogService {
   @override
   Future<ModelCatalogSnapshot> listModels() async =>
       ModelCatalogSnapshot(models: []);
+}
+
+final class _NoDemand implements BackendLocalStateService {
+  int calls = 0;
+  @override
+  Future<String> getLocalStateRoot() {
+    calls++;
+    throw StateError('Unexpected SIWC host identity lookup.');
+  }
+}
+
+final class _HeldState implements BackendLocalStateService {
+  final entered = Completer<void>();
+  final _result = Completer<String>();
+
+  @override
+  Future<String> getLocalStateRoot() {
+    entered.complete();
+    return _result.future;
+  }
+
+  void fail() =>
+      _result.completeError(StateError('Host location unavailable.'));
 }
 
 final class _Gate {

@@ -195,6 +195,68 @@ void main() {
   );
 
   test(
+    'AOT adopts and releases supplied scope without a startup round trip',
+    () async {
+      final host = await _startHost(dartaotruntime, hostArtifact);
+      addTearDown(host.close);
+      const handle = '0123456789abcdef0123456789abcdef-0000000000000001';
+      const records = [
+        {
+          'collection': 'providers',
+          'type': 'dev.adele.fixture.managed',
+          'id': 'personal',
+          'values': {
+            'target': {'label': 'captured', 'port': 73},
+          },
+        },
+      ];
+      final dispatcher = _HostDispatcher((request) async {
+        expect(request['method'], 'releaseCapture');
+        expect(request['payload'], {'capture': handle});
+        return {
+          'kind': 'response',
+          'requestId': request['requestId'],
+          'ok': true,
+          'payload': {'released': true},
+        };
+      });
+      final owner = await host.startPlugin(
+        pluginId: 'startup-capture',
+        artifactUri: pluginArtifact.uri,
+        arguments: ['reverse-streams'],
+        records: [],
+        createInfrastructureServices: (_) => {
+          backendCredentialServiceId: dispatcher,
+        },
+        createStartupManagedCapture: (_) async => {
+          'capture': handle,
+          'records': records,
+          'isComplete': false,
+        },
+      );
+      expect(
+        await owner
+            .request('startup-capture', {})
+            .timeout(const Duration(seconds: 5)),
+        {'records': records, 'isComplete': false},
+      );
+      expect(dispatcher.calls, 1);
+      // Having a credential service alone does not provide startup managed scope.
+      await owner.close();
+      final replacement = await host.startPlugin(
+        pluginId: 'startup-capture',
+        artifactUri: pluginArtifact.uri,
+        arguments: ['reverse-streams'],
+        createInfrastructureServices: (_) => {
+          backendCredentialServiceId: dispatcher,
+        },
+      );
+      expect(await replacement.request('startup-capture', {}), isNull);
+      expect(dispatcher.calls, 1);
+    },
+  );
+
+  test(
     'shared host copies records before asynchronous isolate startup',
     () async {
       final sent = <Map<String, Object?>>[];

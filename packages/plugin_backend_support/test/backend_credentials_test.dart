@@ -287,6 +287,104 @@ void main() {
           slot: 'api-key',
         );
 
+    test(
+      'takes the supplied capture exactly once without a reverse call',
+      () async {
+        final records = [_record(id: 'captured')];
+        final supplied = response(records: records, isComplete: false);
+        final bootstrap = {
+          'records': [_record(id: 'ordinary')],
+          'hostInfrastructureContext': 'captured-generation',
+          'startupManagedCapture': supplied,
+        };
+        expect(
+          client.takeStartupManagedCapture({'records': <Object>[]}),
+          isNull,
+        );
+        expect(
+          () => client.takeStartupManagedCapture({
+            ...bootstrap,
+            'hostInfrastructureContext': 'foreign',
+          }),
+          throwsA(_failure(AdeleCredentialFailureKind.notAuthorized)),
+        );
+        final scope = client.takeStartupManagedCapture(bootstrap)!;
+        records.single.clear();
+        records.clear();
+        expect(scope.records, [_record(id: 'captured')]);
+        expect(scope.isComplete, isFalse);
+        expect(scope.records.single.clear, throwsUnsupportedError);
+        final second = AdeleCredentialClient(
+          hostRequests: host,
+          hostInfrastructureContext: 'captured-generation',
+        );
+        expect(
+          () => second.takeStartupManagedCapture({
+            ...bootstrap,
+            'startupManagedCapture': {...supplied},
+          }),
+          throwsStateError,
+        );
+        final otherMux = AdeleHostRequestMultiplexer(send: sent.add);
+        addTearDown(otherMux.close);
+        final other = AdeleCredentialClient(
+          hostRequests: otherMux,
+          hostInfrastructureContext: 'captured-generation',
+        );
+        expect(
+          () => other.takeStartupManagedCapture(bootstrap),
+          throwsStateError,
+        );
+        expect(sent, isEmpty);
+        final releasing = scope.release();
+        expect(sent.single['hostContext'], 'captured-generation');
+        expect(sent.single['method'], 'releaseCapture');
+        expect(sent.single['payload'], {'capture': handle});
+        reply({'released': true});
+        await releasing;
+        expect(
+          () => client.takeStartupManagedCapture(bootstrap),
+          throwsStateError,
+        );
+        expect(scope.release(), same(releasing));
+      },
+    );
+
+    test('startup capture accepts only a successful bounded capture shape', () {
+      for (final payload in <Object?>[
+        null,
+        {'failure': 'notAuthorized'},
+        {...response(), 'revision': marker},
+        {...response(), 'capture': '$handle\n'},
+        {...response(), 'records': null},
+        {...response(), 'isComplete': 'false'},
+        response(records: [_record(), _record()]),
+        response(records: [_record(id: 'con')]),
+        response(
+          records: [
+            _record(
+              values: {'v': 'x' * (AdeleBackendRecords.maxStringLength + 1)},
+            ),
+          ],
+        ),
+      ]) {
+        expect(
+          () => client.takeStartupManagedCapture({
+            'hostInfrastructureContext': 'captured-generation',
+            'startupManagedCapture': payload,
+          }),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.toString(),
+              'safe error',
+              isNot(contains(marker)),
+            ),
+          ),
+        );
+      }
+      expect(sent, isEmpty);
+    });
+
     test('capture has an exact selector-free, fresh plain request', () async {
       final pending = client.captureCurrentConfiguration();
       expect(sent.single, {
