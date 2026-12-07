@@ -657,7 +657,8 @@ preparation/runtime metadata, not profile participation, model options,
 credentials, or a general configuration UI.
 
 OpenAI follows `plugins/openai/packages/{contract,backend,frontend}`:
-`openai_contract` is pure-Dart identities/schema with no algorithms; classification,
+`openai_contract` owns pure-Dart native activity identities and the generated
+[configured authentication contract](../../plugins/openai/packages/contract/README.md#configured-chatgpt-authentication); classification,
 projection, bounds, and native-preservation tests belong to
 `openai_model_provider_backend`. Its [stock activation suite](testing.md#stock-openai-activation-checks)
 uses plain Dart to compile two suite-local AOT snapshots from the repository root:

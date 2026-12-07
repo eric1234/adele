@@ -829,7 +829,7 @@ void _manualCases() {
         ];
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
         expect(
           reader.captureCalls,
@@ -844,7 +844,7 @@ void _manualCases() {
         expect((next['capture']! as String).substring(33), '0000000000000009');
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
       },
     );
@@ -866,7 +866,7 @@ void _manualCases() {
         expect(reader.captured, isEmpty);
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
         expect(
           reader.captureCalls,
@@ -891,7 +891,7 @@ void _manualCases() {
         );
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
       },
     );
@@ -913,7 +913,7 @@ void _manualCases() {
         await reader.captureEntered!.future;
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
         reader.captureGate!.complete();
         expectFailure(await pending, 'credentialAccessFailed');
@@ -932,7 +932,7 @@ void _manualCases() {
         expect(reader.releases, 0);
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
       },
     );
@@ -962,7 +962,7 @@ void _manualCases() {
         reader.captureResult = null;
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
         expect(
           (await request({
@@ -1013,7 +1013,7 @@ void _manualCases() {
           expect(reader.calls, hasLength(1));
           expectFailure(
             await request({}, method: 'captureCurrentConfiguration'),
-            'credentialAccessFailed',
+            'captureCapacity',
           );
           expect(
             (await request({
@@ -1026,7 +1026,7 @@ void _manualCases() {
           expectFailure(await pending, 'staleConfiguration');
           expectFailure(
             await request({}, method: 'captureCurrentConfiguration'),
-            'credentialAccessFailed',
+            'captureCapacity',
           );
           reader.cleanupGate!.complete();
           await pumpEventQueue();
@@ -1063,7 +1063,7 @@ void _manualCases() {
         await pumpEventQueue();
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
         expectFailure(
           await request({
@@ -1082,7 +1082,7 @@ void _manualCases() {
         expect(reader.releases, 1);
         expectFailure(
           await request({}, method: 'captureCurrentConfiguration'),
-          'credentialAccessFailed',
+          'captureCapacity',
         );
         expect(
           (await request({
@@ -1141,6 +1141,7 @@ void _manualCases() {
           'staleConfiguration',
           'generationUnavailable',
           'credentialAccessFailed',
+          'captureCapacity',
         ]);
         final captured = await liveCapture();
         final payload = {..._selection, 'capture': captured['capture']};

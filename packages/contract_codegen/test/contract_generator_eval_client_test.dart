@@ -371,9 +371,9 @@ Future<bool> run(bool absent) {
         expect((result as $Value).$reified, name);
       }
       for (final (value, message) in <($Value, String)>[
-        ($String('unknown'), 'Unknown Mood: unknown.'),
-        ($String('Calm'), 'Unknown Mood: Calm.'),
-        ($String('oldSide'), 'Unknown Mood: oldSide.'),
+        ($String('private-input'), 'Unknown Mood.'),
+        ($String('Calm'), 'Unknown Mood.'),
+        ($String('oldSide'), 'Unknown Mood.'),
         ($int(0), 'Expected Mood.'),
         ($bool(true), 'Expected Mood.'),
         (const $null(), 'Expected Mood.'),

@@ -730,6 +730,8 @@ After bootstrap, focused credential-delivery iteration from `app/` is:
 flutter test --no-pub --concurrency 1 test/core/backend_credential_host_test.dart test/core/startup_credential_authority_test.dart test/core/backend_credential_integration_test.dart test/core/openai_record_startup_integration_test.dart
 # Managed lifecycle only; compiles the real host and backend fixture.
 flutter test --no-pub --plain-name 'managed AOT' test/core/backend_credential_integration_test.dart
+# Actual stock OpenAI composition, generated authentication client and synthetic OAuth.
+flutter test --no-pub test/core/prepared_chatgpt_authentication_test.dart
 ```
 
 Retain the P1/P2, Settings, application lifecycle, Source/Review and bootstrap

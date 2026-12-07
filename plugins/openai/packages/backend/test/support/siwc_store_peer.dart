@@ -13,10 +13,7 @@ const storeTestRecord = {
   'collection': OpenAiSiwcConfiguration.collection,
   'values': {OpenAiSiwcConfiguration.displayNameField: 'Work'},
 };
-final storeTestInitial = SiwcProtectedState(
-  hostId: storeTestHost,
-  status: SiwcStatus.unregistered,
-);
+final storeTestInitial = SiwcProtectedState.unregistered(storeTestHost);
 
 // Script host replies at the public multiplexer boundary, not the client API.
 final class SiwcStorePeer {

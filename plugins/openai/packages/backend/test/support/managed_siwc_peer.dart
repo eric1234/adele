@@ -9,17 +9,24 @@ import 'siwc_tokens.dart';
 /// Loopback-only protocol peer, deliberately outside the backend generation.
 /// Test assertions use counts and ordinal token sets, never the request body.
 final class ManagedSiwcPeer {
-  ManagedSiwcPeer._(this._server, this.issued, this._newRegistrations) {
+  ManagedSiwcPeer._(
+    this._server,
+    this.issued,
+    this._newRegistrations,
+    this._now,
+  ) {
     if (issued > 0) _active.add(issued);
     _server.listen(_serve);
   }
   static Future<ManagedSiwcPeer> start({
     int issued = 0,
     int newRegistrations = 1,
+    DateTime Function()? now,
   }) async => ManagedSiwcPeer._(
     await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     issued,
     newRegistrations,
+    now,
   );
 
   final HttpServer _server;
@@ -27,6 +34,7 @@ final class ManagedSiwcPeer {
   final _codes = <String, Map<String, dynamic>>{};
   static const _client = 'oaiapp_synthetic_test';
   final int _newRegistrations;
+  final DateTime Function()? _now;
   String? _host;
   bool matchesHost(String value) => _host == value;
   final _active = <int>{};
@@ -40,6 +48,10 @@ final class ManagedSiwcPeer {
       requests = 0;
   final models = <int>[], responses = <int>[], revocations = <int>[];
   final refreshed = <int>[];
+  final requestedConsent = <bool>[];
+  bool grantPlan = true;
+  int expiresIn = 3600;
+  ManagedPeerGate? browserGate, exchangeGate;
   Completer<void>? refreshEntered, allowRefreshReply;
 
   void holdRefresh() {
@@ -55,6 +67,8 @@ final class ManagedSiwcPeer {
 
   Future<void> close() async {
     releaseRefresh();
+    browserGate?.release();
+    exchangeGate?.release();
     await _server.close(force: true);
   }
 
@@ -80,6 +94,10 @@ final class ManagedSiwcPeer {
           final host = fields['ext_agent_host_id'];
           _require(
             host is String &&
+                !fields.containsKey('id_token_hint') &&
+                !fields.containsKey('login_hint') &&
+                !fields.containsKey('force_reconsent') &&
+                (fields['prompt'] == null || fields['prompt'] == 'consent') &&
                 RegExp(
                   r'^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
                 ).hasMatch(host) &&
@@ -91,7 +109,9 @@ final class ManagedSiwcPeer {
           );
           _host ??= host as String;
           final code = 'fixture-code-${++browserCalls}';
+          requestedConsent.add(fields['prompt'] == 'consent');
           _codes[code] = fields;
+          await browserGate?.wait();
           json({'client_id': _client, 'code': code});
         case '/api/accounts/oauth/token':
           final fields = Uri.splitQueryString(raw);
@@ -107,14 +127,22 @@ final class ManagedSiwcPeer {
               browser['code_challenge'] == challenge &&
                   browser['redirect_uri'] == fields['redirect_uri'],
             );
-            _active.add(++issued);
+            final next = ++issued;
+            if (grantPlan) _active.add(next);
+            await exchangeGate?.wait();
             json(
               _tokens.response(
                 clientId: _client,
                 nonce: browser['nonce'] as String,
-                now: DateTime.utc(2026, 12).add(Duration(minutes: minute)),
-                refreshToken: _refresh(issued),
-                accessToken: _access(issued),
+                now:
+                    _now?.call() ??
+                    DateTime.utc(2026, 12).add(Duration(minutes: minute)),
+                scope: grantPlan
+                    ? browser['scope'] as String
+                    : 'openid profile email',
+                expiresIn: expiresIn,
+                refreshToken: grantPlan ? _refresh(next) : null,
+                accessToken: grantPlan ? _access(next) : null,
               ),
             );
           } else {
@@ -191,5 +219,20 @@ final class ManagedSiwcPeer {
         // The test deliberately retires a generation during an admitted POST.
       }
     }
+  }
+}
+
+/// Stop a real request after the peer has accepted it, before its response.
+final class ManagedPeerGate {
+  final entered = Completer<void>();
+  final _release = Completer<void>();
+
+  Future<void> wait() {
+    if (!entered.isCompleted) entered.complete();
+    return _release.future;
+  }
+
+  void release() {
+    if (!_release.isCompleted) _release.complete();
   }
 }

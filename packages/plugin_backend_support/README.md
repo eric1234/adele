@@ -365,12 +365,13 @@ Manual reads, capture creation and capture release throw `AdeleCredentialFailure
 with one `AdeleCredentialFailureKind`:
 `notAuthorized`, `notConfigured`, `missingLocally`, `storageUnavailable`,
 `invalidCredentialBinding`, `reconciliationRequired`, `staleConfiguration`,
-`generationUnavailable`, or `credentialAccessFailed`. The exception retains only
-the kind and formats a fixed bounded diagnostic. Missing-service transport denial
-maps to `notAuthorized`; transport grant revocation maps to `generationUnavailable`.
-Malformed responses, failed capture scans/projections, exhausted capture capacity
-and other transport failures use `credentialAccessFailed`, never a raw native error
-or payload-bearing decoder exception.
+`generationUnavailable`, `captureCapacity`, or `credentialAccessFailed`. The
+exception retains only the kind and formats a fixed bounded diagnostic. Missing-service
+transport denial maps to `notAuthorized`; transport grant revocation maps to
+`generationUnavailable`.
+Capture admission at the connection's limit reports `captureCapacity`. Malformed
+responses, failed capture scans/projections and other transport failures use
+`credentialAccessFailed`, never a raw native error or payload-bearing decoder exception.
 
 The manual facade supplies no credential enumeration, mutation, filesystem, keyring,
 Flutter, or host implementation access, and never renews a retired grant. See the

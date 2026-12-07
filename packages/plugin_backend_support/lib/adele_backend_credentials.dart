@@ -22,6 +22,7 @@ enum AdeleCredentialFailureKind {
   staleConfiguration,
   generationUnavailable,
   credentialAccessFailed,
+  captureCapacity,
 }
 
 final class AdeleCredentialFailure implements Exception {

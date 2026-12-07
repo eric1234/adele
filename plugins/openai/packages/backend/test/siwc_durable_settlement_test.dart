@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
@@ -59,6 +60,137 @@ void main() {
     addTearDown(owner.retire);
     return (owner, capture);
   }
+
+  Future<void> interrupt() async {
+    final evidence = await host.observe();
+    await (await evidence.reserve()).abandon();
+    await evidence.release();
+  }
+
+  for (final recovery in [false, true]) {
+    for (final signOut in [false, true]) {
+      test('exact ${recovery ? 'interrupted' : 'ready'} observation cannot '
+          '${signOut ? 'sign out' : 'authorize'} after ABA', () async {
+        if (recovery) await interrupt();
+        final capture = _Capture(host, events.add);
+        final selected = SiwcAuth.fromObservation(
+          await capture.observe(),
+          http: _OAuth(capture, initial, reply, SiwcTestJwksHttp(tokens.jwks)),
+        );
+        addTearDown(selected.retire);
+        final peer = await host.observe();
+        final lease = recovery ? await peer.recover() : await peer.reserve();
+        await peer.release();
+        await lease.commit(lease.state); // Same contents, different authority.
+        if (recovery) await interrupt();
+        events.clear();
+        for (var i = 0; i < 2; i++) {
+          await expectLater(
+            signOut
+                ? selected.signOut(recovery: recovery)
+                : selected.authorize(
+                    browser: _NeverBrowser(),
+                    recovery: recovery,
+                  ),
+            throwsA(SiwcFailure.staleObservation),
+          );
+        }
+        expect(events, [recovery ? 'recover' : 'reserve', 'release']);
+      });
+    }
+
+    test('cancellation after ${recovery ? 'recovery' : 'normal'} admission, '
+        'before handoff', () async {
+      if (recovery) await interrupt();
+      final capture = _Capture(host, events.add);
+      final selected = SiwcAuth.fromObservation(await capture.observe());
+      addTearDown(selected.retire);
+      final release = capture.releaseGate = _Gate();
+      final cancellation = SiwcAuthorizationCancellation();
+      final result = expectLater(
+        selected.authorize(
+          browser: _NeverBrowser(),
+          cancellation: cancellation,
+          recovery: recovery,
+        ),
+        throwsA(SiwcFailure.cancelled),
+      );
+      await release.entered.future;
+      cancellation.cancel();
+      release.resume.complete();
+      await result;
+      expect(events, [
+        'observe',
+        recovery ? 'recover' : 'reserve',
+        'release',
+        recovery ? 'abandon' : 'confirmNoEffect',
+      ]);
+      final finalState = await host.observe();
+      expect(finalState.interrupted, recovery);
+      expect(
+        finalState.state?.session?.sameCredentials(initial),
+        recovery ? null : true,
+      );
+      await finalState.release();
+    });
+  }
+
+  test(
+    'cancel before admission releases selected evidence without reserving',
+    () async {
+      final capture = _Capture(host, events.add);
+      final selected = SiwcAuth.fromObservation(await capture.observe());
+      addTearDown(selected.retire);
+      final cancellation = SiwcAuthorizationCancellation()..cancel();
+      await expectLater(
+        selected.authorize(
+          browser: _NeverBrowser(),
+          cancellation: cancellation,
+        ),
+        throwsA(SiwcFailure.cancelled),
+      );
+      expect(events, ['observe', 'release']);
+    },
+  );
+
+  test(
+    'data-plane fence drains admitted rotation without admitting its result',
+    () async {
+      final (owner, store) = await open('a');
+      final binding = owner.bind();
+      final snapshot = await binding.acquire();
+      now = owner.renewalAt!;
+      final gate = store.refreshGate = _Gate();
+      final late = expectLater(
+        binding.acquire(),
+        throwsA(SiwcFailure.sessionChanged),
+      );
+      await gate.entered.future;
+      var drained = false;
+      final fence = owner.fenceDataPlane().then((_) => drained = true);
+      expect(
+        () => binding.accessToken(snapshot),
+        throwsA(SiwcFailure.sessionChanged),
+      );
+      await expectLater(
+        binding.validate(snapshot),
+        throwsA(SiwcFailure.sessionChanged),
+      );
+      await expectLater(
+        owner.bind().acquire(),
+        throwsA(SiwcFailure.sessionChanged),
+      );
+      expect(drained, isFalse);
+      gate.resume.complete();
+      await Future.wait([late, fence]);
+      final actual = await host.observe();
+      expect(actual.state?.session?.refreshToken == _renewable, isTrue);
+      await actual.release();
+      expect(events.where((e) => e == 'a.commit.active'), hasLength(1));
+      expect(events, isNot(contains('a.abandon')));
+      expect(events, isNot(contains('a.close')));
+    },
+  );
 
   for (final signOut in [false, true]) {
     for (final fault in [_Fault.noWrite, _Fault.lostAck]) {
@@ -310,6 +442,11 @@ void main() {
   );
 }
 
+final class _NeverBrowser implements OpenAiBrowserLauncher {
+  @override
+  Future<void> open(Uri uri) => throw StateError('Unexpected browser handoff');
+}
+
 enum _Fault { noWrite, lostAck }
 
 final class _Gate {
@@ -367,6 +504,8 @@ final class _Observation implements SiwcObservation {
   _Observation(this.capture, this.inner);
   final _Capture capture;
   final SiwcObservation inner;
+  @override
+  SiwcStore get store => capture;
   @override
   SiwcProtectedState? get state => inner.state;
   @override

@@ -305,6 +305,11 @@ void main() {
             'generation_unavailable',
             'This OpenAI backend generation cannot access credentials.',
           ),
+          AdeleCredentialFailureKind.captureCapacity: (
+            ModelProviderFailureKind.unavailable,
+            'capture_capacity',
+            'The credential capture limit has been reached.',
+          ),
           AdeleCredentialFailureKind.credentialAccessFailed: (
             ModelProviderFailureKind.unavailable,
             'access_failed',

@@ -7,7 +7,15 @@ import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
+import 'package:openai_model_provider_backend/src/siwc_http.dart';
+import 'package:openai_model_provider_backend/src/siwc_session.dart';
+import 'package:openai_model_provider_backend/src/siwc_store.dart';
 import 'package:test/test.dart';
+
+import 'support/siwc_provider_http.dart' show SiwcProviderAuthHttp;
+import 'support/siwc_store_peer.dart' show storeTestHost, storeTestInitial;
+import 'support/siwc_tokens.dart';
 
 const _private = 'private-native-diagnostic-canary';
 const _secret = 'secret-key-canary';
@@ -15,6 +23,326 @@ const _endpoint = 'https://private-endpoint.invalid/secret-path/responses';
 const _siwc = 'dev.adele.openai.siwc';
 
 void main() {
+  test('claims exclude admitted and queued same-record applies only', () async {
+    final fixture = _Fixture([_record('key')], managedStartup: [_chat('work')]);
+    final manager = fixture.manager;
+    fixture.host.records = [_record('key'), _chat('work')];
+    final gate = fixture.host.hold('captureCurrentConfiguration');
+    final sibling = fixture.refresh('key');
+    await gate.entered.future;
+    final queued = fixture.refresh('work', siwc: true);
+    expect(manager.siwcBusy('work'), isTrue);
+    expect(() => manager.claimSiwc('work'), throwsA(SiwcFailure.busy));
+    gate.release.complete();
+    await Future.wait([sibling, queued]);
+    final claim = manager.claimSiwc('work');
+    expect(() => manager.claimSiwc('work'), throwsA(SiwcFailure.busy));
+    for (final siwc in [true, false]) {
+      _expectResult(
+        await fixture.refresh('work', siwc: siwc),
+        'unavailable',
+        'record_busy',
+      );
+    }
+    _expectResult(await fixture.refresh('key'), 'applied', 'replaced');
+    claim.release();
+    expect(manager.siwcBusy('work'), isFalse);
+    expect(claim.fence, throwsA(SiwcFailure.staleConfiguration));
+    _expectResult(
+      await fixture.refresh('work', siwc: true),
+      'applied',
+      'replaced',
+    );
+  });
+
+  test(
+    'select compares exact current configuration before any fence',
+    () async {
+      final fixture = _Fixture(
+        [_record('key')],
+        managedStartup: [_chat('work')],
+      );
+      final manager = fixture.manager;
+      final claim = manager.claimSiwc('work');
+      addTearDown(claim.release);
+      fixture.host.records = [
+        _chat('work', name: 'Renamed'),
+        _chat('key'),
+        _chat('new'),
+      ];
+      final scope = await fixture.capture();
+      expect(
+        () => claim.select(scope),
+        throwsA(SiwcFailure.staleConfiguration),
+      );
+      expect(claim.fence, throwsA(SiwcFailure.staleConfiguration));
+      expect(
+        () => manager.validateSiwcStatus(scope, 'key'),
+        throwsA(SiwcFailure.staleConfiguration),
+      );
+      expect(manager.validateSiwcStatus(scope, 'new').recordId, 'new');
+      expect(
+        () => manager.claimSiwc('new'),
+        throwsA(SiwcFailure.staleConfiguration),
+      );
+      expect(fixture.host.methods, ['captureCurrentConfiguration']);
+      await fixture.expectRoute(fixture.context('work'));
+    },
+  );
+
+  test(
+    'control fences both lazy current and draining selection before mutation',
+    () async {
+      final state = _HeldState();
+      final fixture = _Fixture(
+        [],
+        managedStartup: [_chat('work')],
+        localState: state,
+      );
+      await fixture.manager.releaseStartupCreator();
+      fixture.host.records = [_chat('work')];
+      final draining = fixture.catalog(fixture.context('work'));
+      await state.entered.future;
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'applied',
+        'replaced',
+      );
+      final old = fixture.host.lastExposures.first.configurationContext;
+      final claim = fixture.manager.claimSiwc('work');
+      final scope = await fixture.capture();
+      claim.select(scope);
+      await claim.fence().timeout(const Duration(seconds: 2));
+      expect(state._result.isCompleted, isFalse);
+      expect(_error(await fixture.catalog(old)), 'unavailable');
+      expect(
+        state.calls,
+        1,
+        reason: 'the still-current cold route is permanently fenced',
+      );
+      final capturesBeforePublication = fixture.host
+          .payloads('captureCurrentConfiguration')
+          .length;
+      _expectResult(
+        await claim.publishFailure(SiwcFailure.notConfigured),
+        'applied',
+        'replaced',
+      );
+      claim.release();
+      await scope.release();
+      final fresh = fixture.host.lastExposures.first.configurationContext;
+      await fixture.expectRoute(old, active: false);
+      await fixture.expectRoute(fresh);
+      expect(_error(await fixture.catalog(fresh)), 'unavailable');
+      expect(
+        state.calls,
+        1,
+        reason: 'published failure never reopens on demand',
+      );
+      expect(
+        fixture.host.payloads('captureCurrentConfiguration'),
+        hasLength(capturesBeforePublication),
+      );
+      final root = await Directory.systemTemp.createTemp('siwc-draining-');
+      addTearDown(() => root.delete(recursive: true));
+      state._result.complete(root.path);
+      expect(_error(await draining), 'unavailable');
+      expect(
+        root.listSync(),
+        isEmpty,
+        reason: 'draining lazy open cannot establish identity',
+      );
+      await _pump();
+      expect(fixture.manager.drainingRevisionCount, 0);
+      expect(
+        fixture.host.captures,
+        isEmpty,
+        reason:
+            'a pinned failure cannot borrow credentials or retain a capture',
+      );
+    },
+  );
+
+  test(
+    'publication takes only the owner of the selected capture and store',
+    () async {
+      final fixture = _Fixture([], managedStartup: [_chat('work')]);
+      await fixture.manager.releaseStartupCreator();
+      fixture.host.records = [_chat('work'), _chat('other')];
+      final claim = fixture.manager.claimSiwc('work');
+      final selected = await fixture.capture();
+      final foreign = await fixture.capture();
+      claim.select(selected);
+      await claim.fence();
+      fixture.host.replies.addAll({
+        'managedRead': {
+          'observation': 'a' * 32,
+          'state': 'ready',
+          'payload': storeTestInitial.encode(),
+        },
+        'managedReleaseObservation': {'done': true},
+      });
+      Future<SiwcAuth> open(OpenAiSiwcCapture scope, String id) async {
+        final selection = scope.retain(scope.select(id));
+        final store = selection.openStore(hostId: storeTestHost);
+        await selection.release();
+        return SiwcAuth.open(store);
+      }
+
+      for (final (scope, id) in [(foreign, 'work'), (selected, 'other')]) {
+        final owner = await open(scope, id);
+        await expectLater(
+          claim.publish(owner),
+          throwsA(SiwcFailure.staleConfiguration),
+        );
+        await expectLater(
+          owner.bind().acquire(),
+          throwsA(SiwcFailure.sessionChanged),
+        );
+      }
+      final owner = await open(selected, 'work');
+      _expectResult(await claim.publish(owner), 'applied', 'replaced');
+      claim.release();
+      await foreign.release();
+      await selected.release();
+      await _pump();
+      expect(fixture.host.captures, hasLength(1));
+      final fresh = fixture.host.lastExposures.first.configurationContext;
+      expect(_error(await fixture.catalog(fresh)), 'authentication');
+      expect(
+        fixture.host.payloads('managedRead').last['capture'],
+        fixture.host.captures.single,
+      );
+      expect(
+        fixture.host.payloads('managedRead'),
+        hasLength(4),
+        reason: 'No lazy owner open after publication',
+      );
+    },
+  );
+
+  test(
+    'queued control publication inherits a sibling publication fence',
+    () async {
+      final fixture = _Fixture(
+        [_record('key')],
+        managedStartup: [_chat('work')],
+      );
+      fixture.host.records = [_chat('work'), _record('key')];
+      final claim = fixture.manager.claimSiwc('work');
+      final capture = await fixture.capture();
+      claim.select(capture);
+      await claim.fence();
+      final gate = fixture.host.hold('replace');
+      fixture.host.replies['replace'] = {'failure': 'outcomeUnknown'};
+      final sibling = fixture.refresh('key');
+      await gate.entered.future;
+      final pending = claim.publishFailure(SiwcFailure.notConfigured);
+      gate.release.complete();
+      for (final result in await Future.wait([sibling, pending])) {
+        _expectResult(result, 'unavailable', 'publication_outcome_unknown');
+      }
+      expect(claim.checkLive, throwsA(SiwcFailure.staleConfiguration));
+      claim.release();
+      expect(
+        () => fixture.manager.claimSiwc('work'),
+        throwsA(SiwcFailure.staleConfiguration),
+      );
+      expect(
+        fixture.manager.validateSiwcStatus(capture, 'work').recordId,
+        'work',
+      );
+      expect(fixture.host.payloads('replace'), hasLength(1));
+      expect(
+        _error(await fixture.catalog(fixture.context('work'))),
+        'unavailable',
+      );
+    },
+  );
+
+  test(
+    'retired control-published route settles its reservation before disposal',
+    () async {
+      final fixture = _Fixture(
+        [_record('key')],
+        managedStartup: [_chat('work')],
+      );
+      await fixture.manager.releaseStartupCreator();
+      final issued = DateTime.utc(2030);
+      final session = await SiwcTestTokens().session(
+        now: issued,
+        hostId: storeTestHost,
+      );
+      final active = SiwcProtectedState(
+        hostId: storeTestHost,
+        status: SiwcStatus.active,
+        registration: session.registration,
+        session: session,
+        lifecycle: 'af' * 16,
+      );
+      fixture.host.replies.addAll({
+        'managedRead': {
+          'observation': 'a' * 32,
+          'state': 'ready',
+          'payload': active.encode(),
+        },
+        'managedReleaseObservation': {'done': true},
+        'managedBegin': {'reservation': 'c' * 32},
+        'managedCommit': {'done': true},
+      });
+      fixture.host.records = [_chat('work'), _record('key')];
+      final first = fixture.manager.claimSiwc('work');
+      final capture = await fixture.capture();
+      final selection = capture.retain(first.select(capture));
+      final exchanged = Completer<Map<String, dynamic>>();
+      final oauth = SiwcProviderAuthHttp(() => exchanged.future);
+      final owner = await SiwcAuth.open(
+        selection.openStore(hostId: storeTestHost),
+        now: () => issued.add(const Duration(minutes: 56)),
+        http: oauth,
+      );
+      await selection.release();
+      await first.fence();
+      _expectResult(await first.publish(owner), 'applied', 'replaced');
+      first.release();
+      await capture.release();
+      final old = fixture.host.lastExposures.first.configurationContext;
+      final listing = fixture.catalog(old);
+      await oauth.refreshing.future;
+      _expectResult(
+        await fixture.refresh('work', siwc: true),
+        'applied',
+        'replaced',
+      );
+      final second = fixture.manager.claimSiwc('work');
+      final current = await fixture.capture();
+      second.select(current);
+      var settled = false;
+      final draining = second.fence().then((_) => settled = true);
+      _expectResult(await fixture.refresh('key'), 'applied', 'replaced');
+      expect(
+        settled,
+        isFalse,
+        reason: 'the retired revision still owns the reservation',
+      );
+      expect(fixture.host.payloads('managedAbandon'), isEmpty);
+      exchanged.complete({
+        'access_token': 'fixture-rotated-access',
+        'refresh_token': 'fixture-rotated-renewable',
+        'token_type': 'Bearer',
+        'expires_in': 3600,
+      });
+      await draining.timeout(const Duration(seconds: 2));
+      expect(_error(await listing), 'unavailable');
+      expect(fixture.host.payloads('managedCommit'), hasLength(1));
+      expect(fixture.host.payloads('managedAbandon'), isEmpty);
+      expect(oauth.refreshes, 1);
+      second.release();
+      await _pump();
+      expect(fixture.manager.drainingRevisionCount, 0);
+    },
+  );
+
   test(
     'startup selects exact configuration from each authority and isolates conflicting identities',
     () async {
@@ -299,7 +627,7 @@ void main() {
       _expectResult(
         await fixture.refresh('chat-6', siwc: true),
         'failed',
-        'credential_capture_credential_access_failed',
+        'credential_capture_capture_capacity',
       );
       await fixture.expectRoute(old, active: false);
       await fixture.expectRoute(fixture.context('startup'));
@@ -672,6 +1000,7 @@ void main() {
     ('reconciliationRequired', 'reconciliation_required'),
     ('staleConfiguration', 'stale_configuration'),
     ('generationUnavailable', 'generation_unavailable'),
+    ('captureCapacity', 'capture_capacity'),
     ('credentialAccessFailed', 'credential_access_failed'),
   ]) {
     test('capture $failure preserves old route without publication', () async {
@@ -719,7 +1048,7 @@ void main() {
       _expectResult(
         await fixture.refresh('work'),
         'failed',
-        'credential_capture_credential_access_failed',
+        'credential_capture_capture_capacity',
       );
       expect(fixture.host.payloads('replace'), hasLength(publications));
       await fixture.expectRoute(current);
@@ -1140,6 +1469,14 @@ final class _Fixture {
   late final OpenAiConfiguredProviders manager;
   int _requestId = 0;
 
+  Future<OpenAiSiwcCapture> capture() async {
+    final scope = OpenAiSiwcCapture(
+      await manager.credentials!.captureCurrentConfiguration(),
+    );
+    addTearDown(scope.release);
+    return scope;
+  }
+
   List<AdeleCapabilityExposure> pair(String id) => manager.initialExposures
       .where((entry) => entry.providerId.endsWith('.$id'))
       .toList();
@@ -1209,12 +1546,14 @@ final class _NoDemand implements BackendLocalStateService {
 }
 
 final class _HeldState implements BackendLocalStateService {
+  int calls = 0;
   final entered = Completer<void>();
   final _result = Completer<String>();
 
   @override
   Future<String> getLocalStateRoot() {
-    entered.complete();
+    calls++;
+    if (!entered.isCompleted) entered.complete();
     return _result.future;
   }
 
@@ -1239,12 +1578,14 @@ final class _ScriptedHost {
         expect(request['hostContextKind'], 'infrastructure');
         expect(request['hostContext'], 'generation-grant');
         final method = request['method'] as String;
-        final credential = [
-          'captureCurrentConfiguration',
-          'releaseCapture',
-          'readCredential',
-          'readCapturedCredential',
-        ].contains(method);
+        final credential =
+            method.startsWith('managed') ||
+            [
+              'captureCurrentConfiguration',
+              'releaseCapture',
+              'readCredential',
+              'readCapturedCredential',
+            ].contains(method);
         expect(
           request['serviceId'],
           credential
@@ -1324,7 +1665,7 @@ final class _ScriptedHost {
     switch (method) {
       case 'captureCurrentConfiguration':
         expect(payload, isEmpty);
-        if (captures.length == 8) return {'failure': 'credentialAccessFailed'};
+        if (captures.length == 8) return {'failure': 'captureCapacity'};
         final handle =
             '${'a' * 32}-${(++_nextCapture).toRadixString(16).padLeft(16, '0')}';
         captures.add(handle);

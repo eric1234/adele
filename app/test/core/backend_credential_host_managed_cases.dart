@@ -115,7 +115,7 @@ void _managedCases() {
       }
       Future<void> full() async => _expectDenied(
         await f.request('captureCurrentConfiguration', {}),
-        'credentialAccessFailed',
+        'captureCapacity',
       );
       await full();
       gate.release();

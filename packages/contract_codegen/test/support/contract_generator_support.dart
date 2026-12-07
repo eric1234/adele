@@ -269,9 +269,16 @@ void main() {
         final continued = await dispatcher.dispatch(_request('fixture.service.json', {'value': const {'continued': true}}));
         expect(continued['ok'], isTrue);
       case 'enum':
-        final response = await FixtureServiceDispatcher(_Service()).dispatch(_request('fixture.service.mood', {'value': 'missing'}));
-        expect(response['ok'], isFalse);
-        expect((response['error'] as Map<Object?, Object?>)['code'], 'invalid_request');
+        final dispatcher = FixtureServiceDispatcher(_Service());
+        for (final malformed in [
+          {'value': 'private-input'},
+          {'value': 'calm', 'private-input': 'extra'},
+        ]) {
+          final response = await dispatcher.dispatch(_request('fixture.service.mood', malformed));
+          expect(response['ok'], isFalse);
+          expect((response['error'] as Map<Object?, Object?>)['code'], 'invalid_request');
+          expect(response.toString(), isNot(contains('private-input')));
+        }
       case 'voidClient':
         await FixtureServiceClient(_Channel(null)).notify('ok');
         expect(() => FixtureServiceClient(_Channel('not null')).notify('bad'), throwsA(isA<AdeleProtocolException>()));

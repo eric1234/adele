@@ -1363,7 +1363,8 @@ own whole-value bound. They are never truncated or transformed.
 | `reconciliationRequired` | A prior uncertain mutation requires explicit Settings reconciliation. |
 | `staleConfiguration` | Captured record or association no longer matches, or its issued capture was released. |
 | `generationUnavailable` | Connection or authorization owner has retired/closed. |
-| `credentialAccessFailed` | Capture capacity exhausted, whole-scan/projection failure, other storage/transport failure or malformed response. |
+| `captureCapacity` | The connection has reached its live capture limit. |
+| `credentialAccessFailed` | Whole-scan/projection failure, other storage/transport failure or malformed response. |
 
 `BackendCredentialHost.maxCaptures` bounds each connection's credential host to
 **8 live scopes**, including the detachable startup managed capture but not the

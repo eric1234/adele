@@ -1,5 +1,5 @@
 name: openai_contract
-description: Shared OpenAI native replay and safe presentation identities.
+description: OpenAI configured authentication contract and native activity identities.
 publish_to: none
 version: 0.1.0
 
@@ -7,6 +7,10 @@ environment:
   sdk: ">=3.10.9 <4.0.0"
 
 resolution: workspace
+
+dependencies:
+  adele_contract: ^0.1.0
+  adele_settings: ^0.1.0
 
 dev_dependencies:
   test: ^1.26.3

@@ -9,6 +9,7 @@ import '../openai_model_provider_backend.dart';
 import 'openai_configured_siwc.dart';
 import 'openai_record_fields.dart';
 import 'openai_siwc_configuration.dart';
+import 'siwc_auth.dart';
 import 'siwc_http.dart';
 import 'siwc_store.dart';
 
@@ -81,6 +82,8 @@ final class OpenAiConfiguredProviders {
   final _current = <String, _ConfiguredRevision>{};
   final _revisions = <_ConfiguredRevision>{};
   final _draining = <_ConfiguredRevision>{};
+  final _applies = <String, int>{};
+  final _claims = <String, OpenAiSiwcControlClaim>{};
   OpenAiSiwcCapture? _startupCreator;
   final _cleaning = <Future<void>>{};
   Future<void> _serial = Future.value();
@@ -93,6 +96,42 @@ final class OpenAiConfiguredProviders {
   // Local lifecycle evidence, never included in control responses.
   int get activeRevisionCount => _current.length;
   int get drainingRevisionCount => _draining.length;
+
+  bool siwcBusy(String recordId) =>
+      _applies.containsKey(recordId) || _claims.containsKey(recordId);
+
+  /// Read-only status can inspect a saved record without a current route,
+  /// including after uncertain publication; it does not confer mutation rights.
+  OpenAiSiwcConfiguration validateSiwcStatus(
+    OpenAiSiwcCapture capture,
+    String recordId,
+  ) {
+    if (_stopping) throw SiwcFailure.generationRetired;
+    final selected = capture.select(recordId);
+    final current = _current[recordId]?.configuration;
+    if (current != null &&
+        (current is! OpenAiSiwcConfiguration ||
+            current.displayName != selected.displayName)) {
+      throw SiwcFailure.staleConfiguration;
+    }
+    return selected;
+  }
+
+  /// The claim excludes same-record controls and applies from *admission*,
+  /// including applies already queued but not yet capturing. Browser, storage
+  /// and revocation work run outside the manager's publication queue.
+  OpenAiSiwcControlClaim claimSiwc(String recordId) {
+    if (_stopping) throw SiwcFailure.generationRetired;
+    if (_publicationUncertain) throw SiwcFailure.staleConfiguration;
+    if (siwcBusy(recordId) || _claims.length + _pending >= 32) {
+      throw SiwcFailure.busy;
+    }
+    if (_current[recordId]?.siwc == null) throw SiwcFailure.staleConfiguration;
+    if (credentials == null || publisher == null || localState == null) {
+      throw SiwcFailure.notAuthorized;
+    }
+    return _claims[recordId] = OpenAiSiwcControlClaim._(this, recordId);
+  }
 
   /// Drop the creator only after sending ready. If there are no instance leases
   /// this sends a reverse release; never await it on the receive loop.
@@ -156,21 +195,30 @@ final class OpenAiConfiguredProviders {
       return Future.value(_result('failed', 'invalid_record_id'));
     }
     if (_stopping) return Future.value(_result('unavailable', 'shutdown'));
-    if (_pending >= 32) {
+    if (_claims.containsKey(recordId)) {
+      return Future.value(_result('unavailable', 'record_busy'));
+    }
+    if (_pending + _claims.length >= 32) {
       return Future.value(_result('unavailable', 'refresh_capacity'));
     }
+    final id = recordId as String;
+    _applies.update(id, (count) => count + 1, ifAbsent: () => 1);
     _pending++;
-    final result = _serial.then(
-      (_) => _refresh(recordType, recordId as String),
+    final result = _serial.then((_) => _refresh(recordType, id)).whenComplete(
+      () {
+        _pending--;
+        if (_applies.update(id, (count) => count - 1) == 0) _applies.remove(id);
+      },
     );
-    _serial = result.then<void>((_) {}).whenComplete(() => _pending--);
+    _serial = result.then<void>((_) {});
     return result;
   }
 
   Future<Map<String, Object?>> _refresh(
     String recordType,
-    String recordId,
-  ) async {
+    String recordId, {
+    _ConfiguredRevision Function()? prepareSelected,
+  }) async {
     if (_stopping) return _result('unavailable', 'shutdown');
     if (_publicationUncertain) {
       return _result('unavailable', 'publication_outcome_unknown');
@@ -188,41 +236,46 @@ final class OpenAiConfiguredProviders {
     var status = 'failed';
     var code = 'refresh_failed';
     try {
-      final capture = await credentials!.captureCurrentConfiguration();
-      releaseCapture = capture.release;
-      if (_stopping) throw const _RefreshOutcome('unavailable', 'shutdown');
-      final records = capture.records
-          .where(
-            (record) =>
-                record['collection'] == 'providers' && record['id'] == recordId,
-          )
-          .toList();
-      if (records.isEmpty && !capture.isComplete) {
-        throw const _RefreshOutcome('failed', 'incomplete_observation');
-      }
-      if (records.isNotEmpty) {
-        if (records.single['type'] != recordType) {
-          throw const _RefreshOutcome('failed', 'record_type_mismatch');
+      if (prepareSelected != null) {
+        candidate = prepareSelected();
+      } else {
+        final capture = await credentials!.captureCurrentConfiguration();
+        releaseCapture = capture.release;
+        if (_stopping) throw const _RefreshOutcome('unavailable', 'shutdown');
+        final records = capture.records
+            .where(
+              (record) =>
+                  record['collection'] == 'providers' &&
+                  record['id'] == recordId,
+            )
+            .toList();
+        if (records.isEmpty && !capture.isComplete) {
+          throw const _RefreshOutcome('failed', 'incomplete_observation');
         }
-        // Equal ordinary values cannot establish unchanged credentials. Each
-        // capture has one ownership scheme: a single API revision, or SIWC's
-        // creator/selection/store leases (never a second counter over those).
-        if (recordType == OpenAiSiwcConfiguration.recordType) {
-          final scope = OpenAiSiwcCapture(capture);
-          releaseCapture = scope.release;
-          candidate = _createSiwc(scope, recordId);
-        } else {
-          final configurations = OpenAiApiKeyConfiguration.fromRecords(
-            AdeleBackendRecords(records),
-          );
-          if (configurations.length != 1) {
-            throw const _RefreshOutcome('failed', 'invalid_configuration');
+        if (records.isNotEmpty) {
+          if (records.single['type'] != recordType) {
+            throw const _RefreshOutcome('failed', 'record_type_mismatch');
           }
-          candidate = _createApiKey(configurations.single, capture: capture);
-          releaseCapture = null; // Transferred to the route's cleanup.
+          // Equal ordinary values cannot establish unchanged credentials. Each
+          // capture has one ownership scheme: a single API revision, or SIWC's
+          // creator/selection/store leases (never a second counter over those).
+          if (recordType == OpenAiSiwcConfiguration.recordType) {
+            final scope = OpenAiSiwcCapture(capture);
+            releaseCapture = scope.release;
+            candidate = _createSiwc(scope, recordId);
+          } else {
+            final configurations = OpenAiApiKeyConfiguration.fromRecords(
+              AdeleBackendRecords(records),
+            );
+            if (configurations.length != 1) {
+              throw const _RefreshOutcome('failed', 'invalid_configuration');
+            }
+            candidate = _createApiKey(configurations.single, capture: capture);
+            releaseCapture = null; // Transferred to the route's cleanup.
+          }
+        } else if (old == null) {
+          throw const _RefreshOutcome('noChange', 'already_absent');
         }
-      } else if (old == null) {
-        throw const _RefreshOutcome('noChange', 'already_absent');
       }
 
       // Adoption is lazy and preserves original exact registrations. A rejected
@@ -294,7 +347,12 @@ final class OpenAiConfiguredProviders {
     } finally {
       // An uncertain publication may already have admitted candidate work. Its
       // route must drain independently, just like the superseded revision.
-      if (candidate != null) unawaited(_retire(candidate));
+      if (candidate != null) {
+        if (prepareSelected != null) {
+          unawaited(candidate.siwc!.fenceDataPlane());
+        }
+        unawaited(_retire(candidate));
+      }
       if (releaseCapture != null) await _cleanup(releaseCapture);
     }
     return _result(
@@ -336,7 +394,12 @@ final class OpenAiConfiguredProviders {
     );
   }
 
-  _ConfiguredRevision _createSiwc(OpenAiSiwcCapture scope, String id) {
+  _ConfiguredRevision _createSiwc(
+    OpenAiSiwcCapture scope,
+    String id, {
+    OpenAiSiwcLifecycle? lifecycle,
+    SiwcFailure? pinnedFailure,
+  }) {
     final state = localState;
     if (state == null) {
       throw const _RefreshOutcome('unavailable', 'host_grants_unavailable');
@@ -347,6 +410,8 @@ final class OpenAiConfiguredProviders {
         capture: scope,
         recordId: id,
         localState: state,
+        lifecycle: lifecycle,
+        pinnedFailure: pinnedFailure,
       );
     } on SiwcFailure catch (failure) {
       if (failure == SiwcFailure.invalidStoredState) {
@@ -360,6 +425,7 @@ final class OpenAiConfiguredProviders {
         OpenAiSiwcConfiguration.recordType,
         instance.inference,
         instance.catalog,
+        siwc: instance,
         stopCatalog: instance.catalog.close,
         dispose: instance.close,
       );
@@ -375,6 +441,7 @@ final class OpenAiConfiguredProviders {
     String recordType,
     ModelProviderService inference,
     ModelCatalogService catalog, {
+    OpenAiConfiguredSiwc? siwc,
     required void Function() stopCatalog,
     required Future<void> Function() dispose,
   }) {
@@ -388,6 +455,7 @@ final class OpenAiConfiguredProviders {
       configuration,
       recordType,
       route,
+      siwc,
       stopCatalog,
       dispose,
     );
@@ -406,6 +474,10 @@ final class OpenAiConfiguredProviders {
           _cleanupFailed = true;
         })
         .then((_) async {
+          // The last caller can cancel while a shared rotation is still
+          // settling. Normal route drain must not abandon that reservation.
+          final instance = revision.siwc;
+          if (!_stopping && instance != null) await instance.fenceDataPlane();
           await _cleanup(revision.dispose);
           _draining.remove(revision);
           _revisions.remove(revision);
@@ -434,6 +506,9 @@ final class OpenAiConfiguredProviders {
     _stopping = true;
     for (final revision in _revisions) {
       revision.stopCatalog();
+      if (revision.siwc case final instance?) {
+        unawaited(_cleanup(instance.close));
+      }
     }
     return _closing = () async {
       await Future.wait([_cleanup(router.close), releaseStartupCreator()]);
@@ -445,6 +520,127 @@ final class OpenAiConfiguredProviders {
       await Future.wait([for (final revision in _draining) revision.drain!]);
       await Future.wait(_cleaning);
     }();
+  }
+}
+
+/// Backend-local, one-record control admission. Does not own the capture's
+/// creator reference. A released claim cannot validate, fence or publish.
+final class OpenAiSiwcControlClaim {
+  OpenAiSiwcControlClaim._(this._manager, this.recordId);
+
+  final OpenAiConfiguredProviders _manager;
+  final String recordId;
+  OpenAiSiwcCapture? _capture;
+  Future<void>? _fence;
+  bool _fenced = false, _released = false, _publishing = false, _used = false;
+
+  void checkLive() {
+    if (_manager._stopping) throw SiwcFailure.generationRetired;
+    if (_manager._publicationUncertain) throw SiwcFailure.staleConfiguration;
+    if (_released || !identical(_manager._claims[recordId], this)) {
+      throw SiwcFailure.staleConfiguration;
+    }
+  }
+
+  OpenAiSiwcConfiguration select(
+    OpenAiSiwcCapture capture, {
+    bool afterAssociationChange = false,
+  }) {
+    checkLive();
+    if (_used ||
+        (_capture != null &&
+            (!afterAssociationChange ||
+                !_fenced ||
+                identical(capture, _capture)))) {
+      throw SiwcFailure.staleConfiguration;
+    }
+    final configuration = _manager.validateSiwcStatus(capture, recordId);
+    _capture = capture;
+    return configuration;
+  }
+
+  /// Fence every admitted revision, including one an ordinary apply has
+  /// already retired but whose model stream/catalog request is still draining.
+  /// No await separates the individual local fences.
+  Future<void> fence() {
+    checkLive();
+    final capture = _capture;
+    if (capture == null) throw SiwcFailure.staleConfiguration;
+    _manager.validateSiwcStatus(capture, recordId);
+    return _fence ??=
+        Future.wait([
+          for (final revision in _manager._revisions)
+            if (revision.configuration.recordId == recordId &&
+                revision.siwc != null)
+              revision.siwc!.fenceDataPlane(),
+        ]).then((_) {
+          checkLive();
+          _fenced = true;
+        });
+  }
+
+  /// Takes ownership of the committed owner, including on failure. It must
+  /// come from a store on the selected capture; no re-open on first demand.
+  Future<Map<String, Object?>> publish(SiwcAuth owner) => _publish(owner, null);
+
+  Future<Map<String, Object?>> publishFailure(SiwcFailure reason) =>
+      _publish(null, reason);
+
+  Future<Map<String, Object?>> _publish(
+    SiwcAuth? owner,
+    SiwcFailure? reason,
+  ) async {
+    var handedOff = false, admitted = false;
+    try {
+      if (_manager._publicationUncertain) {
+        return _manager._result('unavailable', 'publication_outcome_unknown');
+      }
+      checkLive();
+      final capture = _capture;
+      if (capture == null ||
+          !_fenced ||
+          _used ||
+          (owner != null && !owner.isSelectedBy(capture, recordId))) {
+        throw SiwcFailure.staleConfiguration;
+      }
+      _manager.validateSiwcStatus(capture, recordId);
+      admitted = _used = _publishing = true;
+      final lifecycle = owner == null ? null : OpenAiSiwcLifecycle(owner);
+      // A reconciled observation may not have been consumed by a mutation.
+      // Release that evidence, never the exact store now owned by the route.
+      if (owner != null) await owner.releaseSelection();
+      final result = _manager._serial.then(
+        (_) => _manager._refresh(
+          OpenAiSiwcConfiguration.recordType,
+          recordId,
+          prepareSelected: () {
+            checkLive();
+            final candidate = _manager._createSiwc(
+              capture,
+              recordId,
+              lifecycle: lifecycle,
+              pinnedFailure: reason,
+            );
+            handedOff = true;
+            return candidate;
+          },
+        ),
+      );
+      _manager._serial = result.then<void>((_) {});
+      return await result;
+    } finally {
+      if (!handedOff && owner != null) await _manager._cleanup(owner.retire);
+      if (admitted) {
+        _publishing = false;
+        if (_released) _manager._claims.remove(recordId);
+      }
+    }
+  }
+
+  void release() {
+    if (_released) return;
+    _released = true;
+    if (!_publishing) _manager._claims.remove(recordId);
   }
 }
 
@@ -465,6 +661,7 @@ final class _ConfiguredRevision {
     this.configuration,
     this.recordType,
     this.route,
+    this.siwc,
     this.stopCatalog,
     this.dispose,
   );
@@ -472,6 +669,7 @@ final class _ConfiguredRevision {
   final OpenAiRecordConfiguration configuration;
   final String recordType;
   final AdeleConfigurationContextRegistration route;
+  final OpenAiConfiguredSiwc? siwc;
   final void Function() stopCatalog;
   final Future<void> Function() dispose;
   AdelePublishedCapabilityGroup? publication;

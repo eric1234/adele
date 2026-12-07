@@ -68,12 +68,20 @@ void main() {
       peer.state = 'notConfigured';
       await expectLater(first.establish(), throwsA(SiwcFailure.notConfigured));
       await expectLater(first.observe(), throwsA(SiwcFailure.notConfigured));
-      await first.attach();
+      final attachedId = await first.attach();
       final attached = peer.calls.singleWhere(
         (m) => m['method'] == 'managedAttach',
       );
       final fields = attached['payload']! as Map<String, Object?>;
-      expect(fields['payload'] == _initial.encode(), isTrue);
+      expect(
+        fields['payload'] ==
+            SiwcProtectedState(
+              hostId: _host,
+              status: SiwcStatus.unregistered,
+              lifecycle: attachedId,
+            ).encode(),
+        isTrue,
+      );
       await expectLater(
         first.observe(),
         throwsA(SiwcFailure.staleConfiguration),
@@ -87,13 +95,15 @@ void main() {
         second.observe(reconcile: true),
         throwsA(SiwcFailure.missingLocally),
       );
-      await second.establish();
+      expect(await second.establish() != attachedId, isTrue);
       peer.state = 'ready';
       await expectLater(
         second.establish(),
         throwsA(SiwcFailure.staleObservation),
       );
-      await second.forget();
+      final selected = await second.observeForForget();
+      await selected.forget();
+      await selected.release();
       await expectLater(
         second.observe(),
         throwsA(SiwcFailure.staleConfiguration),
@@ -148,6 +158,79 @@ void main() {
       expect(peer.methods, isNot(contains('managedConfirmNoEffect')));
       expect(peer.methods, isNot(contains('managedCommit')));
       await store.close();
+    },
+  );
+
+  for (final attach in [true, false]) {
+    test(
+      'cancel during ${attach ? 'attach' : 'establish'} read cannot write',
+      () async {
+        final store = await peer.open();
+        addTearDown(store.close);
+        final read = Completer<Object?>();
+        peer.overrides['managedRead'] = () => read.future;
+        var live = true;
+        void check() {
+          if (!live) throw SiwcFailure.cancelled;
+        }
+
+        final result = expectLater(
+          attach
+              ? store.attach(checkLive: check)
+              : store.establish(checkLive: check),
+          throwsA(SiwcFailure.cancelled),
+        );
+        expect(peer.methods.last, 'managedRead');
+        live = false;
+        read.complete({
+          'state': attach ? 'notConfigured' : 'missingLocally',
+          'observation': 'c' * 32,
+        });
+        await result;
+        expect(peer.methods, [
+          'captureCurrentConfiguration',
+          'managedRead',
+          'managedReleaseObservation',
+        ]);
+      },
+    );
+  }
+
+  test(
+    'exceptional Forget is one-use, conditional, and never bypasses host validation',
+    () async {
+      final store = await peer.open();
+      addTearDown(store.close);
+      peer.payload = _marker;
+      await expectLater(
+        store.observeForForget(),
+        throwsA(SiwcFailure.invalidStoredState),
+      );
+      final selected = await store.observeForForget(localOnly: true);
+      final reply = Completer<Object?>();
+      peer.overrides['managedForget'] = () => reply.future;
+      final pending = expectLater(
+        selected.forget(),
+        throwsA(SiwcFailure.staleObservation),
+      );
+      final release = selected.release();
+      await expectLater(
+        selected.forget(),
+        throwsA(SiwcFailure.staleObservation),
+      );
+      expect(peer.methods.last, 'managedForget');
+      reply.complete({'failure': 'staleObservation'});
+      await Future.wait([pending, release]);
+      expect(peer.methods.last, 'managedReleaseObservation');
+      peer.overrides['managedRead'] = () => {
+        'failure': 'invalidCredentialBinding',
+      };
+      await expectLater(
+        store.observeForForget(localOnly: true),
+        throwsA(SiwcFailure.invalidStoredState),
+      );
+      expect(peer.methods.where((m) => m == 'managedForget'), hasLength(1));
+      expect(peer.methods.where((m) => m == 'managedRead'), hasLength(3));
     },
   );
 
@@ -244,12 +327,7 @@ void main() {
       final lease = await ready.reserve();
       await ready.release();
       await expectLater(
-        lease.commit(
-          SiwcProtectedState(
-            hostId: _otherHost,
-            status: SiwcStatus.unregistered,
-          ),
-        ),
+        lease.commit(SiwcProtectedState.unregistered(_otherHost)),
         throwsA(SiwcFailure.invalidStoredState),
       );
       expect(peer.methods.last, 'managedAbandon');
