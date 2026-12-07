@@ -874,19 +874,25 @@ void registerSourceWorkbenchCases(
         final savedRecordBytes = await savedRecord.readAsBytes();
         await _providerRecordDraft(tester, 'Work OpenAI draft');
         await _providerRecordEditDraft(tester);
-        final recordInputs = [
-          for (final key in [
-            'record-input-providers-display-name',
-            'record-input-providers-saved-openai-display-name',
-          ])
-            find.descendant(
-              of: find.byKey(ValueKey(key), skipOffstage: false),
-              matching: find.byType(EditableText, skipOffstage: false),
-              skipOffstage: false,
-            ),
-        ];
+        // Select the visible drafts before opening the exit prompt. Other
+        // provider types have their own offstage display-name editors.
+        Finder retainedInput(String key) {
+          final controller = tester
+              .widget<TextField>(find.byKey(ValueKey(key)))
+              .controller!;
+          return find.byWidgetPredicate(
+            (widget) =>
+                widget is EditableText &&
+                identical(widget.controller, controller),
+            skipOffstage: false,
+          );
+        }
+
         final recordDrafts = [
-          for (final input in recordInputs)
+          for (final input in [
+            retainedInput('record-input-providers-display-name'),
+            retainedInput('record-input-providers-saved-openai-display-name'),
+          ])
             (
               input: input,
               element: tester.element(input),
