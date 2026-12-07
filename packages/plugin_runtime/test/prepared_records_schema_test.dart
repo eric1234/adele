@@ -1999,6 +1999,242 @@ void main() {
     },
   );
 
+  group('saved credential presentation', () {
+    const id = 'org.example.plugin.status';
+    const descriptor = <String, Object?>{
+      'role': 'settingsCredentialPresentation',
+      'extensionId': id,
+      'library': 'package:example_frontend/status.dart',
+      'entrypoint': 'buildStatus',
+      'service': 'example.authentication',
+      'unary': ['readStatus'],
+      'stream': ['observe'],
+    };
+    Map<String, Object?> recordType({
+      String type = 'org.example.plugin.api',
+      String presentation = id,
+    }) => {
+      ..._type(id: type),
+      'credentialSlots': [
+        {
+          ..._slot(id: 'session', kind: 'managed'),
+          'presentation': presentation,
+        },
+      ],
+    };
+    Map<String, Object?> frontend(List<Object?> descriptors) => {
+      'artifact': 'frontend.evc',
+      'presentations': descriptors,
+    };
+
+    test(
+      'exact schema/descriptor pair needs no backend or credential grants',
+      () async {
+        final methods = ['readStatus'];
+        final streams = ['observe'];
+        final constructed = PreparedSettingsCredentialPresentation(
+          extensionId: ExtensionId(id),
+          library: descriptor['library']! as String,
+          entrypoint: 'buildStatus',
+          service: 'example.authentication',
+          unary: methods,
+          stream: streams,
+        );
+        methods.clear();
+        streams.clear();
+        (constructed.toJson()['unary']! as List).clear();
+        (constructed.toJson()['stream']! as List).clear();
+        expect(constructed.toJson(), descriptor);
+        final records = _schema([
+          recordType(),
+          recordType(
+            type: 'org.example.plugin.other',
+            presentation: 'org.example.plugin.other-status',
+          ),
+        ]);
+        await install(
+          'plugin',
+          schema: records,
+          components: {
+            'frontend': frontend([constructed.toJson()]),
+          },
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        expect(catalog.issues, isEmpty);
+        final installation = catalog.installations.single;
+        expect(installation.backendArtifactUri, isNull);
+        expect(installation.hasBackendCredentialAccess, isFalse);
+        expect(
+          catalog.records.definitions.first.credentialSlots.single.presentation,
+          constructed.extensionId,
+        );
+        final parsed =
+            installation.frontend!.presentations.single
+                as PreparedSettingsCredentialPresentation;
+        expect(parsed.toJson(), descriptor);
+        expect(parsed.unary.clear, throwsUnsupportedError);
+        expect(parsed.stream.clear, throwsUnsupportedError);
+        expect(
+          () => PreparedPluginInstallation(
+            metadata: installation.metadata,
+            backendArtifactUri: null,
+            installationDirectory: root,
+            frontend: installation.frontend,
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'schema rejects the same reference on another type without a frontend',
+      () async {
+        await install(
+          'plugin',
+          schema: _schema([
+            recordType(),
+            recordType(type: 'org.example.plugin.other'),
+          ]),
+          components: {},
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        expect(catalog.issues.single.isRecordsSchemaIssue, isTrue);
+        expect(catalog.installations.single.recordsSchema, isNull);
+      },
+    );
+
+    for (final (scenario, presentations) in <(String, List<Object?>)>[
+      for (final field in descriptor.keys)
+        (
+          'missing $field',
+          [
+            {...descriptor}..remove(field),
+          ],
+        ),
+      for (final (field, value) in <(String, Object?)>[
+        ('extensionId', 'org.example.foreign'),
+        ('extensionId', 'org.example.plugin.sub.status'),
+        ('extensionId', 'org.example.plugin.unreferenced'),
+        ('extensionId', 'org.example.plugin.${'x' * 256}'),
+        ('library', 'package:frontend/../status.dart'),
+        ('library', 'package:frontend/${'a' * 1024}.dart'),
+        ('entrypoint', 'Status.build'),
+        ('entrypoint', 'a' * 129),
+        ('service', ''),
+        ('service', 'example.*'),
+        ('service', 'plugin'),
+        ('service', 's' * 257),
+        ('service', ['example.authentication']),
+        ('backendServices', ['example.authentication']),
+        ('recordType', 'org.example.plugin.api'),
+        ('slot', 'session'),
+        ('capabilities', []),
+        for (final field in ['unary', 'stream'])
+          for (final value in <Object?>[
+            null,
+            'read',
+            [1],
+            [''],
+            ['*'],
+            ['shutdown'],
+            ['example.authentication.readStatus'],
+            ['m' * 129],
+            ['read', 'read'],
+            List.generate(
+              PreparedSettingsCredentialPresentation.maxMethods + 1,
+              (i) => 'm$i',
+            ),
+          ])
+            (field, value),
+        ('stream', ['readStatus']),
+      ])
+        (
+          '$field = $value',
+          [
+            {...descriptor, field: value},
+          ],
+        ),
+      (
+        'duplicate extension ID',
+        [
+          descriptor,
+          {...descriptor, 'service': 'distinct'},
+        ],
+      ),
+      for (final unary in [
+        ['readStatus'],
+        ['other'],
+      ])
+        (
+          'service reused for second type, methods $unary',
+          [
+            descriptor,
+            {
+              ...descriptor,
+              'extensionId': 'org.example.plugin.other-status',
+              'unary': unary,
+              'stream': <String>[],
+            },
+          ],
+        ),
+    ]) {
+      test('rejects frontend only: $scenario', () async {
+        await install(
+          'plugin',
+          schema: _schema([
+            recordType(),
+            recordType(
+              type: 'org.example.plugin.other',
+              presentation: 'org.example.plugin.other-status',
+            ),
+          ]),
+          components: {..._components, 'frontend': frontend(presentations)},
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        final installation = catalog.installations.single;
+        expect(
+          catalog.issues.single.component,
+          PreparedPluginComponent.frontend,
+        );
+        expect(installation.frontend, isNull);
+        expect(installation.backendArtifactUri, isNotNull);
+        expect(installation.recordsSchema!.definitions, hasLength(2));
+      });
+    }
+
+    test(
+      'cannot request a service reserved by a record apply handler',
+      () async {
+        await install(
+          'plugin',
+          schema: _schema([recordType()]),
+          components: {
+            'backend': {
+              'artifact': 'backend.aot',
+              'consumesRecordTypes': ['org.example.plugin.api'],
+              'appliesRecordTypes': [
+                {
+                  'recordType': 'org.example.plugin.api',
+                  'serviceId': descriptor['service'],
+                  'method': 'apply',
+                },
+              ],
+            },
+            'frontend': frontend([descriptor]),
+          },
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        expect(
+          catalog.issues.single.component,
+          PreparedPluginComponent.frontend,
+        );
+        final installation = catalog.installations.single;
+        expect(installation.frontend, isNull);
+        expect(installation.backendRecordApplyHandlers.single.method, 'apply');
+      },
+    );
+  });
+
   Future<void> installStockRecords(String plugin, String id) async {
     var repository = Directory.current;
     while (!File.fromUri(
@@ -2071,6 +2307,7 @@ void main() {
       expect(slot.id, RecordCredentialSlotId('api-key'));
       expect(slot.label, 'API key');
       expect(slot.kind, RecordCredentialKind.secretText);
+      expect(slot.presentation, isNull);
       expect(type.fields.map((field) => field.id.value), [
         'display-name',
         'endpoint',
@@ -2089,6 +2326,10 @@ void main() {
       expect(session.id, RecordCredentialSlotId('session'));
       expect(session.label, 'ChatGPT authentication');
       expect(session.kind, RecordCredentialKind.managed);
+      expect(
+        session.presentation,
+        ExtensionId('dev.adele.openai.authentication'),
+      );
     },
   );
 
@@ -2771,6 +3012,24 @@ void main() {
       'oauth',
     ])
       'kind ${jsonEncode(kind)}': {..._slot(), 'kind': kind},
+    'presentation on manual slot': {
+      ..._slot(),
+      'presentation': 'org.example.plugin.status',
+    },
+    for (final id in <Object?>[
+      null,
+      '',
+      false,
+      {},
+      {'extensionId': 'org.example.plugin.status'},
+      'org.example.foreign',
+      'org.example.plugin.sub.status',
+      'org.example.plugin.${'x' * 256}',
+    ])
+      'presentation ${jsonEncode(id)}': {
+        ..._slot(kind: 'managed'),
+        'presentation': id,
+      },
   };
   for (final entry in badSlots.entries) {
     test('rejects whole schema for credential slot ${entry.key}', () async {

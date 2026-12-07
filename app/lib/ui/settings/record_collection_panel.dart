@@ -9,6 +9,7 @@ import 'package:adele_settings_host/adele_settings_host.dart'
         ConfigurationRecordCredentialsPresent,
         ConfigurationRecordFormatException;
 import 'package:adele_ui/settings_form_behavior.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -40,7 +41,7 @@ final class RecordCollectionPanel extends StatefulWidget {
   final GlobalSettingsService service;
   final RecordCollectionId collection;
   final ApplicationFrontendBootstrap? frontends;
-  final int Function()? sectionRevision;
+  final ValueListenable<int>? sectionRevision;
   final RecordCredentialService? credentialAssociations;
   final RecordApplication? recordApplication;
   final bool active;
@@ -64,6 +65,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
   final _drafts = <ConfigurationRecordId, _RecordDraft>{};
   final _recordErrors = <ConfigurationRecordId, String>{};
   final _fencedRecords = <ConfigurationRecordId>{};
+  final _expandedScopes = <RecordView, ValueNotifier<bool>>{};
   final _credentialStatuses =
       <
         (ConfigurationRecordId, RecordCredentialSlotId),
@@ -92,11 +94,36 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
   @override
   void initState() {
     super.initState();
+    widget.sectionRevision?.addListener(_retirePresentations);
     unawaited(_reload());
   }
 
   @override
+  void didUpdateWidget(RecordCollectionPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.sectionRevision, widget.sectionRevision)) {
+      oldWidget.sectionRevision?.removeListener(_retirePresentations);
+      widget.sectionRevision?.addListener(_retirePresentations);
+      _retirePresentations();
+    } else if (!widget.active) {
+      _retirePresentations();
+    }
+  }
+
+  void _retirePresentation(RecordView record) {
+    _expandedScopes.remove(record)?.value = false;
+  }
+
+  void _retirePresentations() {
+    for (final record in _expandedScopes.keys.toList()) {
+      _retirePresentation(record);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.sectionRevision?.removeListener(_retirePresentations);
+    _retirePresentations();
     for (final draft in [..._drafts.values, ..._creationDrafts.values]) {
       draft.dispose();
     }
@@ -107,7 +134,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
 
   // A hidden form may become visible again before Flutter rebuilds it. Fence
   // the old controls at navigation / operation admission, not at disposal.
-  (int?, int) _formScope() => (widget.sectionRevision?.call(), _formRevision);
+  (int?, int) _formScope() => (widget.sectionRevision?.value, _formRevision);
 
   void _beginOperation() {
     _formRevision++;
@@ -117,9 +144,10 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
   bool _current(RecordView record) =>
       _records.any((candidate) => identical(candidate, record));
 
-  void _invalidateCredentials(ConfigurationRecordId id) {
-    _credentialStatuses.removeWhere((key, _) => key.$1 == id);
-    _credentialErrors.removeWhere((key, _) => key.$1 == id);
+  void _invalidateCredentials(RecordView record) {
+    _credentialStatuses.removeWhere((key, _) => key.$1 == record.id);
+    _credentialErrors.removeWhere((key, _) => key.$1 == record.id);
+    _retirePresentation(record);
   }
 
   // Keep siblings' handles and nonsecret drafts. Only acknowledged results may
@@ -129,7 +157,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
       for (final current in _records)
         if (identical(current, previous)) ?saved else current,
     ];
-    if (!identical(previous, saved)) _invalidateCredentials(previous.id);
+    if (!identical(previous, saved)) _invalidateCredentials(previous);
   }
 
   Future<void> _reload() async {
@@ -158,6 +186,8 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
         _confirming = false;
         _error = null;
         _reloadRevision++;
+        _requiresReload = true;
+        _retirePresentations();
         _credentialStatuses.clear();
         _credentialErrors.clear();
       });
@@ -446,7 +476,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
       if (!mounted) return;
       setState(() {
         _fencedRecords.add(record.id);
-        _invalidateCredentials(record.id);
+        _invalidateCredentials(record);
         _recordErrors[record.id] =
             'Not ${deleting ? 'deleted' : 'saved'}: this record changed on disk. '
             'Your draft is retained. Reload before changing this record again.\n$error';
@@ -464,7 +494,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
       if (!mounted) return;
       setState(() {
         _fencedRecords.add(record.id);
-        _invalidateCredentials(record.id);
+        _invalidateCredentials(record);
         _recordErrors[record.id] =
             'Could not confirm ${deleting ? 'deletion' : 'save'}. '
             'The operation may have been published. Your draft is retained. '
@@ -574,7 +604,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
         if (kind == RecordCredentialFailureKind.staleRecord ||
             kind == RecordCredentialFailureKind.configurationFailure) {
           _fencedRecords.add(record.id);
-          _invalidateCredentials(record.id);
+          _invalidateCredentials(record);
         } else {
           _credentialStatuses[key] = switch (kind) {
             RecordCredentialFailureKind.noReference =>
@@ -604,7 +634,7 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
         // An unexpected acknowledgement failure cannot establish a new baseline.
         // Never render an exception that might contain native or secret data.
         _fencedRecords.add(record.id);
-        _invalidateCredentials(record.id);
+        _invalidateCredentials(record);
         _credentialErrors[key] = recordCredentialFailureMessage(
           RecordCredentialFailureKind.configurationFailure,
         );
@@ -1009,7 +1039,10 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
           duplicateTitles.contains(title) && title != record.fileName,
       definition: widget.service.records.definition(record.type),
       error: _recordErrors[record.id],
-      onExpansionChanged: () => setState(() => _formRevision++),
+      onExpansionChanged: (expanded) => setState(() {
+        _formRevision++;
+        if (!expanded) _retirePresentation(record);
+      }),
       applyFeedback: _applyFeedback(_applyKey(record), record: record),
       credentials: (expanded) => [
         for (final slot
@@ -1053,7 +1086,15 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(slot.label, style: Theme.of(context).textTheme.titleSmall),
-            const Text('This credential is managed outside Settings.'),
+            if (slot.presentation == null)
+              const Text('This credential is managed outside Settings.')
+            else if (expanded &&
+                widget.active &&
+                !_requiresReload &&
+                !_fencedRecords.contains(record.id))
+              _managedPresentation(record, slot)
+            else
+              const Text('Credential presentation unavailable.'),
           ],
         ),
       ),
@@ -1070,6 +1111,39 @@ final class _RecordCollectionPanelState extends State<RecordCollectionPanel> {
             _credentialOperation(record, slot, action, secret),
       ),
     };
+  }
+
+  Widget _managedPresentation(
+    RecordView record,
+    RecordCredentialSlotDefinition slot,
+  ) {
+    final scope = _expandedScopes.putIfAbsent(
+      record,
+      () => ValueNotifier(true),
+    );
+    final route = ModalRoute.of(context);
+    final section = widget.sectionRevision?.value;
+    return SavedCredentialPresentation(
+      key: ValueKey((scope, slot)),
+      lifetime: scope,
+      create: (isMounted, retirement) =>
+          widget.frontends?.createSettingsCredentialPresentation(
+            service: widget.service,
+            record: record,
+            type: widget.service.records.definition(record.type),
+            slot: slot,
+            isActive: () =>
+                isMounted() &&
+                mounted &&
+                widget.active &&
+                widget.sectionRevision?.value == section &&
+                (route?.isActive ?? true) &&
+                !_requiresReload &&
+                !_fencedRecords.contains(record.id) &&
+                _current(record),
+            retirement: retirement,
+          ),
+    );
   }
 }
 
@@ -1515,7 +1589,7 @@ final class _RecordDetails extends StatefulWidget {
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
   final List<Widget> Function(bool expanded) credentials;
-  final VoidCallback onExpansionChanged;
+  final ValueChanged<bool> onExpansionChanged;
   final Widget? applyFeedback;
   final Widget Function(bool expanded)? editor;
   final String? error;
@@ -1535,7 +1609,7 @@ final class _RecordDetailsState extends State<_RecordDetails> {
       maintainState: true,
       onExpansionChanged: (expanded) {
         setState(() => _expanded = expanded);
-        widget.onExpansionChanged();
+        widget.onExpansionChanged(expanded);
       },
       title: Text(widget.title),
       subtitle: Text(

@@ -10,8 +10,9 @@ from one shared startup snapshot; Source Editor folding and Chat's per-Run model
 invocation limit consume scalar settings. Declarative configuration records
 share scalar validation and conditional persistence and are browsable and manageable
 in Global Settings. Record creation, editing, and guarded deletion are implemented.
-Global Settings edits manual credential slots and identifies managed slots without
-accessing them. Both use nonsecret TOML references and an app-private association
+Global Settings edits manual credential slots. A saved managed slot can select an
+owning-plugin presentation without giving the frontend access to the credential.
+Both kinds use nonsecret TOML references and an app-private association
 coordinator over protected storage (Linux x64 Secret Service today).
 Opted-in backends receive immutable nonsecret record metadata at startup and may
 explicitly observe fresh nonsecret records or capture current records with a fresh
@@ -1317,16 +1318,37 @@ read lock spanning an inference invocation.
 ### Record credential management
 
 Global Settings generates controls from each type's declared credential slots only
-after the record exists. Presentation uses the application's retained association
-coordinator, not a second credential service or direct native access. Opening,
-reopening, navigating or reloading Settings does not probe the vault. A managed
-slot displays its label and kind only, without inspection, manual editing or
-Forget. Record deletion still requires all credential entries to be absent. No
-plugin lifecycle or presentation authority is granted by that label. Each manual slot
+after the record exists. Opening, reopening, navigating or reloading Settings
+does not probe the vault. An unselected managed slot is informational; one with
+an explicit `presentation` can mount the named owning plugin's widget in expanded
+saved record details. If the frontend, backend or record authority is unavailable
+the slot stays unavailable; it never becomes a manual editor. Deletion still
+requires all credential entries to be absent. Manual controls use the application's
+retained association coordinator, not direct native access. Each manual slot
 starts unchecked, which asserts neither presence nor absence. Explicit Check uses
 `inspect`; setting a new association uses `attach`; replacement, missing-local
 establishment, Forget and reconciliation use `replace`, `establishLocal`, `forget`
 and `reconcile` respectively. No operation authenticates or activates a provider.
+
+Unlike a [field editor](#record-field-editors), a managed presentation receives only
+the immutable saved record ID, not draft values or an edit handle. The desktop
+checks the application's Settings owner, the exact installed type and managed
+slot objects, and the registration owned by that frontend generation. The mount
+captures the backend at selection. Collapse, section/route exit, worker baseline
+replacement or fencing, and owner retirement withdraw its authority. A later
+mount resolves afresh; a retained callback cannot follow a new handle or
+connection. These are host-local fences, not an atomic lock against an external
+filesystem edit. The backend still needs its own current configuration and
+conditional managed operations. See [record-scoped owning access](contracts-and-capabilities.md#saved-credential-presentation-access).
+
+For a saved OpenAI ChatGPT provider, **Check status** asks only for local status.
+It does not open a browser, refresh a token, attach credentials or check plan
+quota. Graphical sign-in, account identity, consent and sign-out are not available.
+If a subsequent backend control changes an association, its result is not an
+ordinary Settings baseline. Fence the affected record and preserve its draft
+until deliberate Reload (including the existing dirty-draft confirmation);
+do not schedule Settings record apply for a replacement already published by
+the backend.
 
 Status describes local storage only. A reference with confirmed missing-local data
 is recoverable through deliberate `establishLocal`, using the same reference, or

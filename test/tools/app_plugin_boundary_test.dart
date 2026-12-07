@@ -186,7 +186,7 @@ Future<void> main() async {
         'model_configuration_contract',
       },
     ),
-    ('OpenAI', 'openai', {'adele_ui', 'flutter'}),
+    ('OpenAI', 'openai', {'adele_ui', 'flutter', 'openai_contract'}),
     (
       'Resource Inspector',
       'resource_inspector',

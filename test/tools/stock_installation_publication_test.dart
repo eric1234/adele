@@ -15,6 +15,7 @@ import 'support/desktop_launcher_inputs.dart';
 
 const _apiKeyType = 'dev.adele.openai.api-key';
 const _siwcType = 'dev.adele.openai.siwc';
+const _authentication = 'dev.adele.openai.authentication';
 const _openaiTypes = [_apiKeyType, _siwcType];
 const _openaiApplyHandlers = [
   {
@@ -140,6 +141,7 @@ void main() {
                 'id': 'session',
                 'label': 'ChatGPT authentication',
                 'kind': 'managed',
+                'presentation': _authentication,
               },
             ],
             'fields': [nameField],
@@ -171,6 +173,13 @@ void main() {
       expect(type.credentialSlots.single.id.value, 'api-key');
       expect(type.credentialSlots.single.label, 'API key');
       expect(type.credentialSlots.single.kind.name, 'secretText');
+      expect(type.credentialSlots.single.presentation, isNull);
+      final managed = catalog.records
+          .definition(RecordTypeId(_siwcType))
+          .credentialSlots
+          .single;
+      expect(managed.id.value, 'session');
+      expect(managed.presentation?.value, _authentication);
       expect(type.fields.map((field) => field.id.value), [
         'display-name',
         'endpoint',
@@ -679,6 +688,29 @@ void main() {
           final installation = catalog.installations.single;
           expect(installation.backendArtifactUri, backend ? isNotNull : isNull);
           expect(installation.frontend, frontend ? isNotNull : isNull);
+          if (frontend) {
+            final roles = installation.frontend!.presentations;
+            expect(roles, hasLength(2));
+            expect(
+              roles.whereType<PreparedModelNativeActivityPresentation>(),
+              hasLength(1),
+            );
+            expect(
+              roles
+                  .whereType<PreparedSettingsCredentialPresentation>()
+                  .single
+                  .toJson(),
+              {
+                'role': 'settingsCredentialPresentation',
+                'extensionId': _authentication,
+                'service': _authentication,
+                'unary': ['readStatus'],
+                'stream': <String>[],
+                'library': 'package:openai_frontend/authentication_status.dart',
+                'entrypoint': 'buildAuthenticationStatus',
+              },
+            );
+          }
           expect(installation.backendConsumedRecordTypesToJson(), [
             if (backend) ..._openaiTypes,
           ]);

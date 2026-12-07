@@ -979,6 +979,46 @@ void main() {
         '${installationDirectory.path}/backend.aot',
       ).writeAsString('fixture');
       const pluginId = 'dev.adele.test.exact-backend';
+      final authored = PreparedSettingsCredentialPresentation(
+        extensionId: ExtensionId('$pluginId.slot'),
+        library: 'package:fixture/view.dart',
+        entrypoint: 'buildSlot',
+        service: 'fixture.account',
+        unary: ['read'],
+        stream: [],
+      );
+      await File(
+        '${installationDirectory.path}/frontend.evc',
+      ).writeAsString('fixture');
+      await File('${installationDirectory.path}/records.json').writeAsString(
+        jsonEncode({
+          'schemaVersion': 1,
+          'recordTypes': [
+            {
+              'id': '$pluginId.account',
+              'collection': 'accounts',
+              'collectionLabel': 'Accounts',
+              'label': 'Account',
+              'fields': [
+                {
+                  'id': 'name',
+                  'label': 'Name',
+                  'type': 'string',
+                  'required': true,
+                },
+              ],
+              'credentialSlots': [
+                {
+                  'id': 'session',
+                  'label': 'Session',
+                  'kind': 'managed',
+                  'presentation': authored.extensionId.value,
+                },
+              ],
+            },
+          ],
+        }),
+      );
       await File(
         '${installationDirectory.path}/adele_plugin.installation.json',
       ).writeAsString(
@@ -989,8 +1029,13 @@ void main() {
             'version': 'test',
             'displayName': 'Exact Backend',
           },
+          'recordsSchema': 'records.json',
           'components': {
             'backend': {'artifact': 'backend.aot'},
+            'frontend': {
+              'artifact': 'frontend.evc',
+              'presentations': [authored.toJson()],
+            },
           },
         }),
       );
@@ -1055,6 +1100,35 @@ void main() {
         same(originA),
       );
       var live = true;
+      final captured =
+          installation.frontend!.presentations.single
+              as PreparedSettingsCredentialPresentation;
+      OwningBackendChannel openSaved(
+        PreparedSettingsCredentialPresentation descriptor,
+      ) => backend.openCredentialPresentationChannel(
+        descriptor: descriptor,
+        recordId: 'work',
+        validatePresentation: () {
+          if (!live) throw StateError('View retired.');
+        },
+      );
+      for (final impostor in [
+        authored,
+        before.frontend!.presentations.single
+            as PreparedSettingsCredentialPresentation,
+      ]) {
+        expect(impostor.toJson(), captured.toJson());
+        expect(() => openSaved(impostor), throwsStateError);
+      }
+      final saved = openSaved(captured);
+      Future<Object?> readSaved() =>
+          saved.request('fixture.account', 'fixture.account.read', {
+            'record': {'recordId': 'work'},
+          });
+      expect(await readSaved(), {
+        'configurationContext': 'default',
+        'serviceId': 'fixture.account',
+      });
       final inspection = backend.openPresentationChannel(
         backendServices: ['inspection.read'],
         validatePresentation: () {
@@ -1129,6 +1203,7 @@ void main() {
         'serviceId': 'history',
       });
       live = false;
+      await expectLater(readSaved(), throwsStateError);
       await expectLater(
         inspection.request('inspection.read', 'echo', {}),
         throwsStateError,
@@ -1173,6 +1248,8 @@ void main() {
         same(replacement),
       );
       expect(originA.validate, throwsA(isA<StaleExtensionBinding>()));
+      await expectLater(readSaved(), throwsStateError);
+      expect(() => openSaved(captured), throwsStateError);
       await expectLater(
         inspection.request('inspection.read', 'echo', {}),
         throwsStateError,

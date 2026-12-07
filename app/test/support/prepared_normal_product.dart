@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
@@ -203,8 +204,13 @@ class PreparedNormalProduct extends PreparedApplication {
         repositoryRoot: repositoryRoot,
       ),
     );
+    // Match independent launcher compilation: the evaluator caches generated
+    // owning-client type indices between Compiler instances in one isolate.
+    final repository = repositoryRoot;
     await File('${root.path}/$openAiPluginId/frontend.evc').writeAsBytes(
-      await compileOpenAiActivityFrontend(repositoryRoot: repositoryRoot),
+      await Isolate.run(
+        () => compileOpenAiActivityFrontend(repositoryRoot: repository),
+      ),
     );
     await publishStockPluginInstallation(
       repositoryRoot: repositoryRoot,

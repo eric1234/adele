@@ -7,11 +7,13 @@ import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_ui/adele_ui.dart';
+import 'package:dart_eval/dart_eval_bridge.dart' show Runtime;
 import 'package:dart_eval/stdlib/core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../core/application_plugin_bootstrap.dart';
+import '../core/global_settings_service.dart';
 import '../core/prepared_settings.dart';
 import '../core/resource_cleanup.dart';
 import 'capability_access_bridge.dart';
@@ -33,6 +35,8 @@ import 'settings_field_editor_bridge.dart';
 import 'terminal_projection_bridge.dart';
 import 'tool_activity_inspection_bridge.dart';
 
+part 'prepared_settings_credential_presentation.dart';
+
 enum ApplicationFrontendState { unconfigured, starting, ready, closing, closed }
 
 enum InstalledFrontendState {
@@ -49,6 +53,7 @@ final class ApplicationFrontendBootstrap {
   ApplicationFrontendBootstrap({
     required ExtensionRegistry extensions,
     ApplicationPluginBootstrap? backends,
+    GlobalSettingsService? Function()? credentialPresentationSettings,
     WindowSessionContext? sessionContext,
     void Function(String)? showCommandFeedback,
     PreparedSessionServices? sessionServices,
@@ -58,6 +63,7 @@ final class ApplicationFrontendBootstrap {
     this.loadSettings = PreparedSettingsSnapshot.load,
   }) : _extensions = extensions,
        _backends = backends,
+       _credentialPresentationSettings = credentialPresentationSettings,
        _sessionContext = sessionContext,
        _showCommandFeedback = showCommandFeedback,
        _sessionServices = sessionServices,
@@ -67,6 +73,7 @@ final class ApplicationFrontendBootstrap {
 
   final ExtensionRegistry _extensions;
   final ApplicationPluginBootstrap? _backends;
+  final GlobalSettingsService? Function()? _credentialPresentationSettings;
   final WindowSessionContext? _sessionContext;
   final void Function(String)? _showCommandFeedback;
   final PreparedSessionServices? _sessionServices;
@@ -132,6 +139,59 @@ final class ApplicationFrontendBootstrap {
         settingsFormBehaviorContributions,
         type.formBehavior,
       );
+
+  ExtensionBinding<SettingsCredentialPresentationContribution>?
+  resolveSettingsCredentialPresentation(
+    RecordTypeDefinition type,
+    RecordCredentialSlotDefinition slot,
+  ) {
+    if (slot.kind != RecordCredentialKind.managed ||
+        !type.credentialSlots.any((entry) => identical(entry, slot))) {
+      return null;
+    }
+    return _resolveRecordExtension(
+      type,
+      settingsCredentialPresentationContributions,
+      slot.presentation,
+    );
+  }
+
+  /// Only the application's saved Settings owner can mint this context. Keep
+  /// its handle here: neither the public contribution nor eval needs the view.
+  Widget? createSettingsCredentialPresentation({
+    required GlobalSettingsService service,
+    required RecordView record,
+    required RecordTypeDefinition type,
+    required RecordCredentialSlotDefinition slot,
+    required bool Function() isActive,
+    required Listenable retirement,
+  }) {
+    if (!isActive() ||
+        !identical(service, _credentialPresentationSettings?.call())) {
+      return null;
+    }
+    final binding = resolveSettingsCredentialPresentation(type, slot);
+    if (binding == null) return null;
+    final saved = service.savedRecordAuthority(record, type, slot);
+    if (saved == null || !saved.value) return null;
+    final context = _SavedCredentialContext(
+      record.id.value,
+      binding,
+      () =>
+          saved.value &&
+          isActive() &&
+          _state != ApplicationFrontendState.closing &&
+          _state != ApplicationFrontendState.closed &&
+          identical(service, _credentialPresentationSettings?.call()),
+      Listenable.merge([saved, retirement]),
+    );
+    try {
+      return binding.value.createPresentation(context);
+    } on Object {
+      // Missing or retired backend: record details and ordinary edits survive.
+      return null;
+    }
+  }
 
   ExtensionBinding<T>? _resolveRecordExtension<T extends Object>(
     RecordTypeDefinition type,
@@ -436,6 +496,8 @@ final class InstalledFrontendActivation {
       for (final descriptor in component.presentations) {
         if (_closed) return;
         switch (descriptor) {
+          case PreparedSettingsCredentialPresentation():
+            _registerCredentialPresentation(generation, descriptor);
           case PreparedSettingsFieldEditorPresentation():
             _registerSettingsFieldEditor(generation, descriptor);
           case PreparedSessionAccessoryPresentation():

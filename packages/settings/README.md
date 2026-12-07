@@ -162,6 +162,11 @@ to 128 UTF-16 code units. Optional
 `RecordTypeDefinition.credentialSlots` defaults to an empty list, copies its input,
 retains declaration order, is immutable, and rejects duplicate slot IDs within the
 type. Slot identities are local to each type and independent of field identities.
+Only a managed slot may name a saved-record frontend via `presentation: ExtensionId?`.
+The ID must be directly within the type owner's namespace, at most 256 UTF-16 code
+units, and unique to this record type and slot across the catalog. No frontend or
+backend needs to be installed for the declaration to be valid. Unlike an editor,
+the presentation does not edit a field or receive a draft.
 These declarations contain neither secrets nor credential references and do not
 participate in `validate(values)`. The app-private
 [association lifecycle](../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle)

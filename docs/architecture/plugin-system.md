@@ -294,6 +294,12 @@ missing or retired counterparts fail explicitly rather than retargeting. See
 [contracts and capabilities](contracts-and-capabilities.md) for own-backend requests,
 operation-scoped host calls, service allowlists, and transport mechanics.
 
+For [saved managed-slot presentations](profiles-and-configuration.md#record-credential-management),
+the frontend owner verifies the exact declaration and registration; the backend
+owner supplies a record- and method-scoped channel, not an unrestricted service
+channel. Neither owning the record type nor owning its backend grants the
+interpreted presentation access to protected storage.
+
 ### Project selector ownership
 
 Every prepared `PreparedProjectSelectorExtension` declares a required

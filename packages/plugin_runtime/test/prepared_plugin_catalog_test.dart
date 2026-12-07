@@ -2561,7 +2561,17 @@ void main() {
           entry.key,
           _manifest(
             id: entry.key,
-            components: {'frontend': _frontend(presentations: entry.value)},
+            components: {
+              'frontend': _frontend(
+                presentations: [
+                  for (final descriptor in entry.value)
+                    // Include out-of-role opt-ins so they cannot evade validation.
+                    if (descriptor['role'] == 'mainContent' ||
+                        descriptor.containsKey('sessionFeedback'))
+                      descriptor,
+                ],
+              ),
+            },
           ),
         );
       }

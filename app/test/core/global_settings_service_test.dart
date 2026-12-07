@@ -804,6 +804,195 @@ void main() {
       recordFile(id).writeAsStringSync(source);
     }
 
+    group('saved managed presentation authority', () {
+      RecordTypeDefinition declaration() => RecordTypeDefinition(
+        id: type,
+        owner: PluginId(owner.value),
+        collection: collection,
+        collectionLabel: 'Jobs',
+        label: 'Job',
+        fields: records.definitions.single.fields,
+        credentialSlots: [
+          RecordCredentialSlotDefinition(
+            id: RecordCredentialSlotId('session'),
+            label: 'Session',
+            kind: RecordCredentialKind.managed,
+            presentation: ExtensionId('${owner.value}.session'),
+          ),
+          RecordCredentialSlotDefinition(
+            id: RecordCredentialSlotId('manual'),
+            label: 'Manual',
+            kind: RecordCredentialKind.secretText,
+          ),
+        ],
+      );
+      final definition = declaration();
+      final slot = definition.credentialSlots.first;
+      final catalog = RecordCatalog([definition]);
+      const values = {'name': 'Identical'};
+      late GlobalSettingsService a;
+      setUp(() => a = createOwner(records: catalog));
+
+      test(
+        'another owner writing even identical bytes retires just that record',
+        () async {
+          final b = createOwner(records: catalog);
+          final saved = await a.createRecord(type, first, values);
+          final sibling = await a.createRecord(type, second, values);
+          final original = a.savedRecordAuthority(saved, definition, slot)!;
+          final independent = a.savedRecordAuthority(
+            sibling,
+            definition,
+            slot,
+          )!;
+          final foreign = (await b.loadRecords(collection)).records.first;
+          final foreignAuthority = b.savedRecordAuthority(
+            foreign,
+            definition,
+            slot,
+          )!;
+          final copy = declaration();
+          expect(a.savedRecordAuthority(foreign, definition, slot), isNull);
+          expect(b.savedRecordAuthority(saved, definition, slot), isNull);
+          expect(
+            a.savedRecordAuthority(saved, copy, copy.credentialSlots.first),
+            isNull,
+          );
+          expect(
+            a.savedRecordAuthority(
+              saved,
+              definition,
+              copy.credentialSlots.first,
+            ),
+            isNull,
+          );
+          expect(
+            a.savedRecordAuthority(
+              saved,
+              definition,
+              definition.credentialSlots.last,
+            ),
+            isNull,
+          );
+          expect(original.value, isTrue);
+          final notifications = <bool>[];
+          original.addListener(() => notifications.add(original.value));
+          await expectLater(
+            a.updateRecord(saved, {'name': false}),
+            throwsA(isA<InvalidRecordValue>()),
+          );
+          expect(
+            original.value,
+            isTrue,
+            reason: 'known prewrite validation retains the baseline',
+          );
+
+          final replacement = await b.updateRecord(foreign, values);
+          final fresh = b.savedRecordAuthority(replacement, definition, slot)!;
+          expect(notifications, [false]);
+          expect(foreignAuthority.value, isFalse);
+          expect(a.savedRecordAuthority(saved, definition, slot), isNull);
+          expect(independent.value, isTrue);
+          await expectLater(
+            b.deleteRecord(foreign),
+            throwsA(isA<ConfigurationConflictException>()),
+          );
+          expect(
+            fresh.value,
+            isTrue,
+            reason: 'stale request cannot retire the replacement',
+          );
+          await b.deleteRecord(replacement);
+          expect(fresh.value, isFalse);
+          final recreated = await b.createRecord(type, first, values);
+          expect(
+            b.savedRecordAuthority(recreated, definition, slot)!.value,
+            isTrue,
+          );
+          expect(notifications, [false]);
+          expect(a.savedRecordAuthority(saved, definition, slot), isNull);
+          expect(independent.value, isTrue);
+        },
+      );
+
+      test(
+        'admitted reload and close fence synchronously, including pending publications',
+        () async {
+          final firstLoad = a.loadRecords(collection);
+          final creating = a.createRecord(type, first, values);
+          final latestLoad = a.loadRecords(collection);
+          await firstLoad;
+          expect(
+            a.savedRecordAuthority(await creating, definition, slot),
+            isNull,
+            reason: 'queued older publication must not outlive a reload',
+          );
+          final current = (await latestLoad).records.single;
+          final currentAuthority = a.savedRecordAuthority(
+            current,
+            definition,
+            slot,
+          )!;
+          final superseded = a.loadRecords(collection);
+          expect(currentAuthority.value, isFalse);
+          final last = a.loadRecords(collection);
+          expect(
+            a.savedRecordAuthority(
+              (await superseded).records.single,
+              definition,
+              slot,
+            ),
+            isNull,
+          );
+          final reloaded = (await last).records.single;
+          final beforeClose = a.savedRecordAuthority(
+            reloaded,
+            definition,
+            slot,
+          )!;
+          final saving = a.updateRecord(reloaded, values);
+          final closing = a.close();
+          expect(beforeClose.value, isFalse);
+          expect(
+            a.savedRecordAuthority(await saving, definition, slot),
+            isNull,
+          );
+          await closing;
+        },
+      );
+
+      test(
+        'worker conflict and failed reload cannot revive by restoring bytes',
+        () async {
+          final saved = await a.createRecord(type, first, values);
+          final sibling = await a.createRecord(type, second, values);
+          final original = a.savedRecordAuthority(saved, definition, slot)!;
+          final independent = a.savedRecordAuthority(
+            sibling,
+            definition,
+            slot,
+          )!;
+          final file = recordFile(first);
+          final bytes = file.readAsBytesSync();
+          file.writeAsStringSync('# external\n', mode: FileMode.append);
+          await expectLater(
+            a.updateRecord(saved, values),
+            throwsA(isA<ConfigurationConflictException>()),
+          );
+          file.writeAsBytesSync(bytes);
+          expect(original.value, isFalse);
+          expect(a.savedRecordAuthority(saved, definition, slot), isNull);
+          expect(independent.value, isTrue);
+          file.parent.renameSync('${file.parent.path}-moved');
+          File(file.parent.path).writeAsStringSync('not a directory');
+          final failed = a.loadRecords(collection);
+          expect(independent.value, isFalse);
+          await expectLater(failed, throwsA(isA<FileSystemException>()));
+          expect(a.savedRecordAuthority(sibling, definition, slot), isNull);
+        },
+      );
+    }, skip: !Platform.isLinux);
+
     test(
       'empty declarations and absent collections create no artifacts',
       () async {

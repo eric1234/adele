@@ -8,6 +8,7 @@ import 'package:yaml/yaml.dart';
 // ignore: avoid_relative_lib_imports
 import '../../packages/plugin_runtime/lib/plugin_runtime.dart';
 import '../../tools/adele.dart';
+import '../../tools/backend_artifacts.dart' show publishStockPluginInstallation;
 import '../../tools/stock_frontend_descriptors.dart';
 import '../../tools/test_runner.dart';
 
@@ -1495,7 +1496,11 @@ exit "$CLIPPY_EXIT"
           'test/openai_contract_test.dart',
           'test/chatgpt_authentication_test.dart',
         ],
-        'openai_frontend': ['test/openai_activity_frontend_eval_test.dart'],
+        'openai_frontend': [
+          'test/authentication_status_eval_test.dart',
+          'test/desktop/prepared_chatgpt_settings_test.dart',
+          'test/openai_activity_frontend_eval_test.dart',
+        ],
         'resource_inspector_consumer': [
           'test/resource_inspector_consumer_test.dart',
         ],
@@ -3286,20 +3291,14 @@ exit "$CLIPPY_EXIT"
       }) {
         final installation = Directory('${fixture.path}/$owner')..createSync();
         File('${installation.path}/frontend.evc').createSync();
-        File(
-          '${installation.path}/adele_plugin.installation.json',
-        ).writeAsStringSync(
-          jsonEncode({
-            'manifestVersion': 1,
-            'metadata': {'id': owner, 'version': '0.1.0', 'displayName': owner},
-            'components': {
-              'frontend': {
-                'artifact': 'frontend.evc',
-                'presentations': stockFrontendDescriptors[owner] ?? [],
-                'extensions': stockFrontendExtensionDescriptors[owner] ?? [],
-              },
-            },
-          }),
+        File('${installation.path}/backend.aot').createSync();
+        await publishStockPluginInstallation(
+          repositoryRoot: Directory.current,
+          installationDirectory: installation,
+          pluginId: owner,
+          displayName: owner,
+          frontend: true,
+          backend: true,
         );
       }
       final catalog = await PreparedPluginCatalog.discover(fixture.path);
@@ -3339,6 +3338,8 @@ exit "$CLIPPY_EXIT"
               ('sessionAccessory', 'extensionId') => 'session-accessories',
               ('settingsFieldEditor', 'extensionId') =>
                 'settings-field-editors',
+              ('settingsCredentialPresentation', 'extensionId') =>
+                'settings-credential-presentations',
               ('settingsFormBehavior', 'extensionId') =>
                 'settings-form-behaviors',
               ('sessionContentInspection', 'extensionId') =>
@@ -3507,6 +3508,10 @@ exit "$CLIPPY_EXIT"
           (
             'settings-field-editors',
             'dev.adele.plugin.model-configuration.model-reference',
+          ),
+          (
+            'settings-credential-presentations',
+            'dev.adele.openai.authentication',
           ),
           (
             'settings-form-behaviors',

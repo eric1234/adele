@@ -565,6 +565,64 @@ void main() {
     }
   });
 
+  test('a presentation identifies one exact owned managed slot', () {
+    RecordCredentialSlotDefinition managed(String slot, String presentation) =>
+        _slot(
+          slot,
+          kind: RecordCredentialKind.managed,
+          presentation: ExtensionId(presentation),
+        );
+    const id = 'org.example.status';
+    final slot = managed('session', id);
+    final type = _type(credentialSlots: [slot]);
+    expect(type.credentialSlots.single.presentation, ExtensionId(id));
+    expect(type.validate(_record, {}), isEmpty);
+    expect(_slot('manual').presentation, isNull);
+    expect(
+      _slot('session', kind: RecordCredentialKind.managed).presentation,
+      isNull,
+    );
+    expect(
+      () => _slot('manual', presentation: ExtensionId(id)),
+      throwsArgumentError,
+    );
+    expect(
+      () => managed('session', 'org.example.${'a' * 256}'),
+      throwsArgumentError,
+    );
+    for (final foreign in [
+      'org.example',
+      'org.example.sub.status',
+      'org.example-other.status',
+    ]) {
+      expect(
+        () => _type(credentialSlots: [managed('session', foreign)]),
+        throwsArgumentError,
+      );
+    }
+    expect(
+      () => _type(credentialSlots: [slot, managed('other', id)]),
+      throwsArgumentError,
+    );
+    expect(
+      () => RecordCatalog([
+        type,
+        _type(id: 'org.example.other', credentialSlots: [slot]),
+      ]),
+      throwsArgumentError,
+    );
+    expect(
+      RecordCatalog([
+        type,
+        _type(
+          id: 'org.example.other',
+          credentialSlots: [managed('session', 'org.example.other-status')],
+        ),
+      ]).definitions,
+      hasLength(2),
+    );
+  });
+
   test('credential slots stay local to types and outside field values', () {
     final api = _type(
       fields: [_field('name', const StringSettingType(), required: true)],
@@ -1079,8 +1137,10 @@ RecordCredentialSlotDefinition _slot(
   String id, {
   String label = 'API key',
   RecordCredentialKind kind = RecordCredentialKind.secretText,
+  ExtensionId? presentation,
 }) => RecordCredentialSlotDefinition(
   id: RecordCredentialSlotId(id),
   label: label,
   kind: kind,
+  presentation: presentation,
 );

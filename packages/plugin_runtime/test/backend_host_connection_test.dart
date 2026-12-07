@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
@@ -405,6 +406,24 @@ void main() {
         );
         addTearDown(owner.close);
         final id = ConfigurationRecordId('account-a');
+        expect(
+          () => OwningBackendChannel.credentialPresentation(
+            connection: owner,
+            descriptor: PreparedSettingsCredentialPresentation(
+              extensionId: ExtensionId('dev.adele.owner.slot'),
+              library: 'package:fixture/view.dart',
+              entrypoint: 'buildView',
+              service: handler.serviceId,
+              unary: ['inspect'],
+              stream: [],
+            ),
+            recordId: id,
+            validateOwner: owner.validateInfrastructureContext,
+            validatePresentation: () {},
+            observeOwnerRetirement: owner.onInfrastructureRevoked,
+          ),
+          throwsStateError,
+        );
         for (final context in [
           owner.defaultConfigurationContext,
           owner.configurationContext('other'),

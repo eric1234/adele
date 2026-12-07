@@ -13,7 +13,7 @@ import 'backend_host_protocol.dart';
 
 /// One prepared installation, without activation, configured values, or source data.
 final class PreparedPluginInstallation {
-  PreparedPluginInstallation({
+  factory PreparedPluginInstallation({
     required PluginMetadata metadata,
     required Directory installationDirectory,
     required Uri? backendArtifactUri,
@@ -30,22 +30,30 @@ final class PreparedPluginInstallation {
     PreparedFrontendComponent? frontend,
     PreparedSettingsSchema? settingsSchema,
     PreparedRecordsSchema? recordsSchema,
-  }) : this._(
-         metadata: metadata,
-         installationDirectory: installationDirectory,
-         backendArtifactUri: backendArtifactUri,
-         backendConsumedCapabilities: backendConsumedCapabilities,
-         backendConsumedRecordTypes: backendConsumedRecordTypes,
-         backendRecordApplyHandlers: backendRecordApplyHandlers,
-         backendConsumedCredentialSlots: backendConsumedCredentialSlots,
-         backendManagedCredentialSlots: backendManagedCredentialSlots,
-         authorizationPolicies: authorizationPolicies,
-         authorizationPolicyEnabledSettings: authorizationPolicyEnabledSettings,
-         runModelPreferenceSource: runModelPreferenceSource,
-         frontend: frontend?.._validateSettingsExtensions(metadata.id),
-         settingsSchema: settingsSchema,
-         recordsSchema: recordsSchema,
-       );
+  }) {
+    final installation = PreparedPluginInstallation._(
+      metadata: metadata,
+      installationDirectory: installationDirectory,
+      backendArtifactUri: backendArtifactUri,
+      backendConsumedCapabilities: backendConsumedCapabilities,
+      backendConsumedRecordTypes: backendConsumedRecordTypes,
+      backendRecordApplyHandlers: backendRecordApplyHandlers,
+      backendConsumedCredentialSlots: backendConsumedCredentialSlots,
+      backendManagedCredentialSlots: backendManagedCredentialSlots,
+      authorizationPolicies: authorizationPolicies,
+      authorizationPolicyEnabledSettings: authorizationPolicyEnabledSettings,
+      runModelPreferenceSource: runModelPreferenceSource,
+      frontend: frontend,
+      settingsSchema: settingsSchema,
+      recordsSchema: recordsSchema,
+    );
+    frontend?._validateSettingsExtensions(
+      metadata.id,
+      recordsSchema,
+      installation.backendRecordApplyHandlers,
+    );
+    return installation;
+  }
 
   // Discovery retains unavailable expectations alongside explicit catalog issues.
   PreparedPluginInstallation._({
@@ -252,24 +260,14 @@ final class PreparedRecordApplyHandler {
       'apply recordType',
       PreparedRecordsSchema.maxIdLength,
     );
-    _schemaText(serviceId, 'apply serviceId', maxServiceIdLength);
-    adeleValidateServiceId(serviceId);
-    if (serviceId == backendHostRawServiceId) {
-      throw const FormatException('Record apply requires a dedicated service.');
-    }
-    // Existing backends handle the shared host's shutdown method before routing.
-    if (method.length > maxMethodLength ||
-        !_methodId.hasMatch(method) ||
-        method == 'shutdown') {
-      throw const FormatException('Invalid record apply method.');
-    }
+    _validateRecordService(serviceId);
+    _validateRecordMethod(method);
   }
 
   static const maxHandlers =
       PreparedPluginInstallation.maxBackendConsumedRecordTypes;
   static const maxServiceIdLength = 256;
   static const maxMethodLength = 128;
-  static final _methodId = RegExp(r'^[A-Za-z][A-Za-z0-9_]*$');
 
   final RecordTypeId recordType;
   final String serviceId;
@@ -294,6 +292,31 @@ final class PreparedRecordApplyHandler {
       }
     }
     return result;
+  }
+}
+
+void _validateRecordService(String service) {
+  _schemaText(
+    service,
+    'record service',
+    PreparedRecordApplyHandler.maxServiceIdLength,
+  );
+  adeleValidateServiceId(service);
+  if (service == backendHostRawServiceId) {
+    throw const FormatException(
+      'Record operations require a dedicated service.',
+    );
+  }
+}
+
+final _recordMethodId = RegExp(r'^[A-Za-z][A-Za-z0-9_]*$');
+
+void _validateRecordMethod(String method) {
+  // Backends handle the shared host's shutdown method before service routing.
+  if (method.length > PreparedRecordApplyHandler.maxMethodLength ||
+      !_recordMethodId.hasMatch(method) ||
+      method == 'shutdown') {
+    throw const FormatException('Invalid record service method.');
   }
 }
 
@@ -398,7 +421,11 @@ final class PreparedFrontendComponent {
   final List<PreparedPresentationDescriptor> presentations;
   final List<PreparedFrontendExtension> extensions;
 
-  void _validateSettingsExtensions(PluginId owner) {
+  void _validateSettingsExtensions(
+    PluginId owner,
+    PreparedRecordsSchema? recordsSchema,
+    List<PreparedRecordApplyHandler> applyHandlers,
+  ) {
     void validate(String role, Iterable<ExtensionId> ids) {
       final seen = <ExtensionId>{};
       for (final id in ids) {
@@ -423,6 +450,35 @@ final class PreparedFrontendComponent {
         (e) => e.extensionId,
       ),
     );
+    final credentials = presentations
+        .whereType<PreparedSettingsCredentialPresentation>();
+    if (credentials.isEmpty) return;
+    validate(
+      'settings credential presentation',
+      credentials.map((e) => e.extensionId),
+    );
+    // RecordCatalog has already rejected reuse of a reference by another slot.
+    final referenced = {
+      for (final type
+          in recordsSchema?.definitions ?? const <RecordTypeDefinition>[])
+        if (type.owner == owner)
+          for (final slot in type.credentialSlots) ?slot.presentation,
+    };
+    final services = {for (final handler in applyHandlers) handler.serviceId};
+    for (final descriptor in credentials) {
+      if (!referenced.contains(descriptor.extensionId)) {
+        throw const FormatException(
+          'Credential presentation requires an exact owned slot reference.',
+        );
+      }
+      // Calls carry only the record ID. The service must identify one type/slot,
+      // even when two presentations request disjoint methods on that service.
+      if (!services.add(descriptor.service)) {
+        throw const FormatException(
+          'Credential presentation requires a dedicated service.',
+        );
+      }
+    }
   }
 }
 
@@ -717,6 +773,58 @@ final class PreparedSettingsFieldEditorPresentation
       'associatedAccess': [
         for (final grant in associatedAccess) grant.toJson(),
       ],
+  };
+}
+
+/// Data-only access request for the exact saved-record slot that references it.
+final class PreparedSettingsCredentialPresentation
+    extends PreparedPresentationDescriptor {
+  PreparedSettingsCredentialPresentation({
+    required this.extensionId,
+    required super.library,
+    required this.entrypoint,
+    required this.service,
+    required Iterable<String> unary,
+    required Iterable<String> stream,
+  }) : unary = List.unmodifiable(unary.take(maxMethods + 1)),
+       stream = List.unmodifiable(stream.take(maxMethods + 1)) {
+    _schemaText(
+      extensionId.value,
+      'extensionId',
+      RecordCredentialSlotDefinition.maxPresentationIdLength,
+    );
+    _library(_schemaText(library, 'library', 1024), 'library');
+    _entrypoint(_schemaText(entrypoint, 'entrypoint', 128), 'entrypoint');
+    _validateRecordService(service);
+    if (this.unary.length > maxMethods || this.stream.length > maxMethods) {
+      throw const FormatException('Too many credential presentation methods.');
+    }
+    final seen = <String>{};
+    for (final method in this.unary.followedBy(this.stream)) {
+      _validateRecordMethod(method);
+      if (!seen.add(method)) {
+        throw const FormatException(
+          'Credential presentation methods must be unique across unary and stream.',
+        );
+      }
+    }
+  }
+
+  static const maxMethods = 16;
+  final ExtensionId extensionId;
+  final String entrypoint;
+  final String service;
+  final List<String> unary;
+  final List<String> stream;
+
+  Map<String, Object?> toJson() => {
+    'role': 'settingsCredentialPresentation',
+    'extensionId': extensionId.value,
+    'library': library,
+    'entrypoint': entrypoint,
+    'service': service,
+    'unary': [...unary],
+    'stream': [...stream],
   };
 }
 
@@ -1605,6 +1713,8 @@ final class PreparedPluginCatalog {
                   components['frontend'],
                   resolvedDirectory,
                   pluginMetadata.id,
+                  recordsSchema,
+                  backendRecordApplyHandlers,
                 );
             }
           } on FormatException catch (error) {
@@ -2023,7 +2133,12 @@ RecordCredentialSlotDefinition _recordCredentialSlotDefinition(
   Object? value,
   String label,
 ) {
-  final definition = _object(value, label, {'id', 'label', 'kind'});
+  final definition = _object(value, label, {
+    'id',
+    'label',
+    'kind',
+    'presentation',
+  });
   final kind = _text(definition['kind'], '$label.kind');
   return RecordCredentialSlotDefinition(
     id: RecordCredentialSlotId(_text(definition['id'], '$label.id')),
@@ -2037,6 +2152,15 @@ RecordCredentialSlotDefinition _recordCredentialSlotDefinition(
       'managed' => RecordCredentialKind.managed,
       _ => throw FormatException('$label.kind is unsupported.'),
     },
+    presentation: definition.containsKey('presentation')
+        ? ExtensionId(
+            _schemaText(
+              definition['presentation'],
+              '$label.presentation',
+              RecordCredentialSlotDefinition.maxPresentationIdLength,
+            ),
+          )
+        : null,
   );
 }
 
@@ -2313,6 +2437,8 @@ Future<PreparedFrontendComponent> _frontend(
   Object? value,
   Directory directory,
   PluginId owner,
+  PreparedRecordsSchema? recordsSchema,
+  List<PreparedRecordApplyHandler> applyHandlers,
 ) async {
   final frontend = _object(value, 'components.frontend', {
     'artifact',
@@ -2345,7 +2471,7 @@ Future<PreparedFrontendComponent> _frontend(
     ),
     presentations: descriptors,
     extensions: extensionDescriptors,
-  ).._validateSettingsExtensions(owner);
+  ).._validateSettingsExtensions(owner, recordsSchema, applyHandlers);
 }
 
 PreparedFrontendExtension _extension(Object? value, String label) {
@@ -2488,6 +2614,41 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
   }
   String text(String field) => _text(value[field], '$label.$field');
   switch (text('role')) {
+    case 'settingsCredentialPresentation':
+      _object(value, label, {
+        'role',
+        'extensionId',
+        'library',
+        'entrypoint',
+        'service',
+        'unary',
+        'stream',
+      });
+      List<String> methods(String field) {
+        final items = value[field];
+        if (items is! List<Object?> ||
+            items.length > PreparedSettingsCredentialPresentation.maxMethods ||
+            items.any((item) => item is! String)) {
+          throw FormatException(
+            '$label.$field must be a bounded array of method names.',
+          );
+        }
+        return items.cast<String>();
+      }
+      return PreparedSettingsCredentialPresentation(
+        extensionId: ExtensionId(
+          _schemaText(
+            value['extensionId'],
+            '$label.extensionId',
+            RecordCredentialSlotDefinition.maxPresentationIdLength,
+          ),
+        ),
+        library: text('library'),
+        entrypoint: text('entrypoint'),
+        service: text('service'),
+        unary: methods('unary'),
+        stream: methods('stream'),
+      );
     case 'settingsFieldEditor':
       _object(value, label, {
         'role',

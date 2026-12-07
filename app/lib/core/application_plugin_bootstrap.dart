@@ -10,6 +10,7 @@ import 'package:adele_plugin_backend_support/adele_backend_configuration.dart';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_plugin_backend_support/adele_capability_publisher.dart';
 import 'package:adele_plugin_backend_support/capability_consumer.dart';
+import 'package:adele_settings/adele_settings.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'backend_capability_host.dart';
@@ -179,6 +180,32 @@ final class InstalledBackendActivation {
         configurationOrigin?.validate();
       },
       validatePresentation: validatePresentation,
+    );
+  }
+
+  /// The host presentation owner validates the genuine saved record and slot.
+  /// Matching IDs or a descriptor copied from another catalog grant no route.
+  OwningBackendChannel openCredentialPresentationChannel({
+    required PreparedSettingsCredentialPresentation descriptor,
+    required String recordId,
+    required void Function() validatePresentation,
+  }) {
+    validate();
+    if (installation.frontend?.presentations.any(
+          (candidate) => identical(candidate, descriptor),
+        ) !=
+        true) {
+      throw StateError(
+        'Credential presentation belongs to another installation.',
+      );
+    }
+    return OwningBackendChannel.credentialPresentation(
+      connection: _connection!,
+      descriptor: descriptor,
+      recordId: ConfigurationRecordId(recordId),
+      validateOwner: validate,
+      validatePresentation: validatePresentation,
+      observeOwnerRetirement: _activation!.onRetire,
     );
   }
 }

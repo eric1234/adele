@@ -48,7 +48,8 @@
         {
           "id": "session",
           "label": "ChatGPT authentication",
-          "kind": "managed"
+          "kind": "managed",
+          "presentation": "dev.adele.openai.authentication"
         }
       ],
       "fields": [
