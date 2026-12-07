@@ -9,13 +9,22 @@ import 'siwc_store.dart';
 
 enum SiwcRevocation { confirmed, noRefreshToken, unconfirmed }
 
+/// Either an already selected lifecycle or a configured instance's first open.
+/// Only [SiwcAuth] can issue the binding that actually authorizes a request.
+abstract interface class SiwcBindingSource {
+  FutureOr<SiwcAuthBinding> selectBinding();
+}
+
 /// A binding follows rotations, never another sign-in. Consumers must validate
 /// the attempt snapshot after opening the connection, then synchronously check
 /// their own cancellation and borrow the bearer in the same submission turn.
-final class SiwcAuthBinding {
+final class SiwcAuthBinding implements SiwcBindingSource {
   SiwcAuthBinding._(this._owner, this._lifecycle);
   final SiwcAuth _owner;
   final String? _lifecycle;
+
+  @override
+  SiwcAuthBinding selectBinding() => this;
 
   Future<SiwcSession> acquire() => _owner._acquire(_lifecycle);
   Future<void> validate(SiwcSession snapshot) =>

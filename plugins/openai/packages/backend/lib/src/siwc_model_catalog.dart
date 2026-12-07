@@ -9,10 +9,9 @@ import 'siwc_http.dart';
 /// One finite observation per call. Neither disposal nor failed discovery has
 /// authority to change the shared registration, credentials or billing route.
 final class SiwcModelCatalog implements ModelCatalogService {
-  SiwcModelCatalog(this._binding, {SiwcHttp? http})
-    : _http = http ?? SiwcHttp();
+  SiwcModelCatalog(this._source, {SiwcHttp? http}) : _http = http ?? SiwcHttp();
 
-  final SiwcAuthBinding _binding;
+  final SiwcBindingSource _source;
   final SiwcHttp _http;
   final _operations = <Completer<void>>{};
   bool _closed = false;
@@ -36,21 +35,26 @@ final class SiwcModelCatalog implements ModelCatalogService {
       stop.future.then<T>((_) => throw SiwcFailure.cancelled),
     ]);
     try {
-      final session = await whileOpen(_binding.acquire());
+      final selected = _source.selectBinding();
+      final binding = selected is Future<SiwcAuthBinding>
+          ? await whileOpen(selected)
+          : selected;
+      if (_closed) throw SiwcFailure.cancelled;
+      final session = await whileOpen(binding.acquire());
       String authorize() {
         if (_closed) throw SiwcFailure.cancelled;
-        return _binding.accessToken(session);
+        return binding.accessToken(session);
       }
 
       authorize();
       final body = await _http.getModels(
         authorize,
-        validate: () => _binding.validate(session),
+        validate: () => binding.validate(session),
         cancelled: stop.future,
       );
       if (_closed) throw SiwcFailure.cancelled;
       final snapshot = projectSiwcCatalog(body, session);
-      await whileOpen(_binding.validate(session));
+      await whileOpen(binding.validate(session));
       // No await between this local fence and publication. Even same-lifecycle
       // rotation invalidates the observation of the old credential snapshot.
       authorize();
@@ -89,6 +93,11 @@ ModelCatalogFailure _catalogFailure(SiwcFailure failure) => switch (failure) {
     code: 'authentication',
     message: 'A valid SIWC session is required for model discovery.',
   ),
+  SiwcFailure.hostIdentity => const ModelCatalogFailure(
+    code: 'unavailable',
+    message: 'The SIWC installation identity is unavailable.',
+  ),
+  SiwcFailure.notAuthorized ||
   SiwcFailure.notConfigured ||
   SiwcFailure.missingLocally ||
   SiwcFailure.invalidStoredState ||

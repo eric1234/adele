@@ -6,6 +6,7 @@ import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 
 import '../openai_model_provider_backend.dart';
 import 'openai_endpoint.dart';
+import 'openai_record_fields.dart';
 
 /// Nonsecret immutable configuration, separate from any executable route identity.
 final class OpenAiApiKeyConfiguration {
@@ -32,7 +33,7 @@ final class OpenAiApiKeyConfiguration {
       );
     }
     return credentials.readCredential(
-      collection: 'providers',
+      collection: openAiProviderCollection,
       recordType: openAiApiKeyProviderId,
       recordId: recordId,
       slot: 'api-key',
@@ -47,18 +48,16 @@ final class OpenAiApiKeyConfiguration {
   }) {
     final configurations = <OpenAiApiKeyConfiguration>[];
     for (final record in records.records) {
-      if (record['collection'] != 'providers' ||
+      if (record['collection'] != openAiProviderCollection ||
           record['type'] != openAiApiKeyProviderId) {
         continue;
       }
       final values = record['values'] as Map<String, Object>;
-      final name = values['display-name'];
+      final name = openAiRecordDisplayName(values);
       final endpoint = values['endpoint'];
-      if (name is! String ||
-          name.trim().isEmpty ||
-          RegExp(r'[\x00-\x1f\x7f]').hasMatch(name) ||
+      if (name == null ||
           values.keys.any(
-            (key) => key != 'display-name' && key != 'endpoint',
+            (key) => key != openAiDisplayNameField && key != 'endpoint',
           ) ||
           (values.containsKey('endpoint') &&
               (endpoint is! String ||

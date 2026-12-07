@@ -6,86 +6,17 @@ import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:openai_model_provider_backend/src/siwc_store.dart';
 import 'package:test/test.dart';
 
-const _host = 'urn:uuid:01234567-89ab-4def-8123-456789abcdef';
+import 'support/siwc_store_peer.dart';
+
+const _host = storeTestHost;
 const _otherHost = 'urn:uuid:11234567-89ab-4def-8123-456789abcdef';
-const _record = {
-  'id': 'work',
-  'type': 'dev.adele.openai.siwc',
-  'collection': 'providers',
-  'values': {'display-name': 'Work'},
-};
-final _initial = SiwcProtectedState(
-  hostId: _host,
-  status: SiwcStatus.unregistered,
-);
+const _record = storeTestRecord;
+final _initial = storeTestInitial;
 const _marker = 'sensitive-private-marker';
 
-// Script host replies at the public multiplexer boundary. This tests the real
-// client's dispatch/admission/retirement semantics, not a mock of its classes.
-final class _Peer {
-  late final mux = AdeleHostRequestMultiplexer(send: _send);
-  late final client = AdeleCredentialClient(
-    hostRequests: mux,
-    hostInfrastructureContext: 'generation',
-  );
-  final calls = <Map<String, Object?>>[];
-  final overrides = <String, FutureOr<Object?> Function()>{};
-  var complete = true;
-  var records = <Map<String, Object>>[_record];
-  var state = 'ready';
-  var payload = _initial.encode();
-  var _id = 0;
-  Iterable<Object?> get methods => calls.map((c) => c['method']);
-  String _handle() => (++_id).toRadixString(16).padLeft(32, '0');
-  Future<SiwcManagedStore> open() =>
-      SiwcManagedStore.capture(client, recordId: 'work', hostId: _host);
-
-  void _send(Map<String, Object?> m) {
-    calls.add(m);
-    final method = m['method']! as String;
-    Object? standard() => switch (method) {
-      'captureCurrentConfiguration' => {
-        'capture': '${_handle()}-0000000000000001',
-        'records': records,
-        'isComplete': complete,
-      },
-      'releaseCapture' => {'released': true},
-      'managedRead' || 'managedReconcile' => {
-        'observation': _handle(),
-        'state': state,
-        if (state == 'ready') 'payload': payload,
-      },
-      'managedBegin' || 'managedBeginRecovery' => {
-        'reservation': _handle(),
-        if (method == 'managedBeginRecovery') 'payload': payload,
-      },
-      'managedEstablish' ||
-      'managedAttach' ||
-      'managedCommit' ||
-      'managedForget' ||
-      'managedReleaseObservation' ||
-      'managedAbandon' ||
-      'managedConfirmNoEffect' => {'done': true},
-      _ => fail('Unexpected credential request'),
-    };
-    final response = (overrides[method] ?? standard)();
-    void reply(Object? payload) => mux.handleResponse({
-      'kind': 'hostResponse',
-      'requestId': m['requestId'],
-      'ok': true,
-      'payload': payload,
-    });
-    if (response is Future<Object?>) {
-      unawaited(response.then(reply));
-    } else {
-      reply(response);
-    }
-  }
-}
-
 void main() {
-  late _Peer peer;
-  setUp(() => peer = _Peer());
+  late SiwcStorePeer peer;
+  setUp(() => peer = SiwcStorePeer());
   tearDown(() => peer.mux.close());
 
   test(
@@ -101,7 +32,7 @@ void main() {
         ];
         await expectLater(peer.open(), throwsA(SiwcFailure.notConfigured));
       }
-      peer.records = [_record];
+      peer.records = [];
       peer.complete = false;
       await expectLater(peer.open(), throwsA(SiwcFailure.staleConfiguration));
       expect(peer.methods, [
@@ -111,6 +42,7 @@ void main() {
         ],
       ]);
       peer.complete = true;
+      peer.records = [_record];
       final store = await peer.open();
       final observation = await store.observe();
       final request = peer.calls.last;
@@ -465,6 +397,7 @@ void main() {
     'failure classifications never initialize over locked, corrupt or interrupted storage',
     () async {
       const failures = {
+        'notAuthorized': SiwcFailure.notAuthorized,
         'invalidCredentialBinding': SiwcFailure.invalidStoredState,
         'storageUnavailable': SiwcFailure.storageUnavailable,
         'reconciliationRequired': SiwcFailure.reconciliationRequired,

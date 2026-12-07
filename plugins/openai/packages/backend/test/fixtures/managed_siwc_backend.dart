@@ -9,9 +9,11 @@ import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart'
     show AdeleHostRequestMultiplexer;
-import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:adele_plugin_backend_support/backend_local_state.dart';
 import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
+import 'package:openai_model_provider_backend/src/openai_configured_siwc.dart';
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
+import 'package:openai_model_provider_backend/src/siwc_host_id.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_store.dart';
 
@@ -22,12 +24,19 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final bootstrap = bootstrapMessage! as Map;
   final responses = bootstrap['responsePort'] as SendPort;
   final requests = AdeleHostRequestMultiplexer(send: responses.send);
+  final context = bootstrap['hostInfrastructureContext'] as String;
   final client = AdeleCredentialClient(
     hostRequests: requests,
-    hostInfrastructureContext: bootstrap['hostInfrastructureContext'] as String,
+    hostInfrastructureContext: context,
+  );
+  final localState = BackendLocalStateServiceClient(
+    requests.bindInfrastructure(
+      hostInfrastructureContext: context,
+      serviceId: backendLocalStateServiceId,
+    ),
   );
   final commands = ReceivePort();
-  final fixture = _Fixture(client);
+  final fixture = _Fixture(client, localState);
   (bootstrap['bootstrapPort'] as SendPort).send({
     'kind': 'ready',
     'commandPort': commands.sendPort,
@@ -69,49 +78,45 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   } finally {
     commands.close();
     requests.close();
-    fixture.closeClients();
+    // Normal retirement is exercised explicitly while the generation is live.
+    // Host shutdown can also intentionally cut off a pending remote exchange.
+    for (final instance in fixture.configured.values) {
+      try {
+        await instance.close();
+      } on Object {
+        // No reverse authority remains after generation shutdown.
+      }
+    }
   }
 }
 
 final class _Fixture {
-  _Fixture(this.client);
+  _Fixture(this.client, this.localState);
   final AdeleCredentialClient client;
-  static const host = 'urn:uuid:f8c46758-4774-4e39-a4e2-9085b95dd724';
+  final BackendLocalStateService localState;
   late int port;
   var now = DateTime.utc(2026, 12);
-  SiwcAuth? owner;
-  OpenAiModelProvider? provider;
-  SiwcModelCatalog? catalog;
-  late final network = _Network();
+  final configured = <String, OpenAiConfiguredSiwc>{};
+  final transports = <String, _Transports>{};
 
-  Future<SiwcManagedStore> capture() =>
-      SiwcManagedStore.capture(client, recordId: 'work', hostId: host);
+  // Explicit fixture controls get their own fresh exact capture. No control
+  // owner, binding or store is ever passed into a configured consumer.
+  Future<SiwcManagedStore> controlStore(String record) async =>
+      SiwcManagedStore.capture(
+        client,
+        recordId: record,
+        hostId: await resolveSiwcHostId(localState),
+      );
   Uri local(Uri uri) =>
       uri.replace(scheme: 'http', host: '127.0.0.1', port: port);
   SiwcHttp http() =>
       SiwcHttp.forTesting(local, timeout: const Duration(seconds: 30));
 
-  void closeClients() {
-    catalog?.close();
-    provider?.close();
-    network.close();
-  }
-
-  void bind() {
-    catalog?.close();
-    provider?.close();
-    final binding = owner!.bind();
-    catalog = SiwcModelCatalog(binding, http: http());
-    provider = OpenAiModelProvider.siwc(
-      authorization: binding,
-      httpClient: network,
-    );
-  }
-
   Future<Object> run(String method, Map<Object?, Object?> payload) async {
+    final record = (payload['record'] ?? 'work') as String;
     switch (method) {
       case 'attach':
-        final store = await capture();
+        final store = await controlStore(record);
         try {
           await store.attach();
         } finally {
@@ -119,40 +124,75 @@ final class _Fixture {
         }
       case 'open':
         port = payload['port'] as int;
-        network.port = port;
-        final store = await capture();
+        final capture = OpenAiSiwcCapture(
+          await client.captureCurrentConfiguration(),
+        );
         try {
-          owner = await SiwcAuth.open(store, http: http(), now: () => now);
-        } catch (_) {
-          await store.close();
-          rethrow;
+          for (final id in (payload['records'] as List).cast<String>()) {
+            await configured[id]?.close();
+            final observed = transports[id] = _Transports(port);
+            configured[id] = OpenAiConfiguredSiwc(
+              capture: capture,
+              recordId: id,
+              localState: localState,
+              createHttp: observed.http,
+              createInferenceClient: observed.inference,
+              now: () => now,
+            );
+          }
+        } finally {
+          await capture.release();
         }
-        bind();
+      case 'descriptor':
+        final configuration = configured[record]!.configuration;
+        return configuration.recordId == record &&
+            configuration.displayName == payload['name'] &&
+            configuration.providerId.value == payload['inference'] &&
+            configuration.catalogProviderId.value == payload['catalog'];
+      case 'coldInvocation':
+        configured[record]!.inference.invoke(_request());
+      case 'holdInferenceOpen':
+        transports[record]!.holdInferenceOpen();
+      case 'releaseInferenceOpen':
+        transports[record]!.releaseInferenceOpen();
       case 'clock':
         now = DateTime.utc(
           2026,
           12,
         ).add(Duration(minutes: payload['minute'] as int));
-      case 'authorize' || 'recover':
-        await owner!.authorize(
-          browser: _Browser(port),
-          createHttp: http,
-          recovery: method == 'recover',
+      case 'authorize' || 'recover' || 'acquire' || 'signOut':
+        final owner = await SiwcAuth.open(
+          await controlStore(record),
+          http: http(),
+          now: () => now,
         );
-        bind();
+        try {
+          if (method == 'acquire') {
+            await owner.bind().acquire();
+          } else if (method == 'signOut') {
+            return (await owner.signOut()).name;
+          } else {
+            await owner.authorize(
+              browser: _Browser(port),
+              createHttp: http,
+              recovery: method == 'recover',
+            );
+          }
+        } finally {
+          await owner.retire();
+        }
       case 'discover':
-        final snapshot = await catalog!.listModels();
+        final snapshot = await configured[record]!.catalog.listModels();
         return snapshot.models.single.modelId == 'fixture-model';
       case 'infer':
-        final events = await provider!.invoke(_request()).toList();
-        return events.last.terminal?.settlement ==
-            ModelProviderSettlement.completed;
-      case 'signOut':
-        return (await owner!.signOut()).name;
-      case 'acquire':
-        await owner!.bind().acquire();
+        final events = await configured[record]!.inference
+            .invoke(_request())
+            .toList();
+        return events.lastOrNull?.terminal?.settlement ==
+                ModelProviderSettlement.completed &&
+            events.any((e) => e.output?.text == 'Hello.');
       case 'cleared' || 'forget':
-        final store = await capture();
+        final store = await controlStore(record);
         try {
           if (method == 'forget') {
             await store.forget();
@@ -168,7 +208,7 @@ final class _Fixture {
                   state.registration?.clientId == 'oaiapp_synthetic_test' &&
                   state.registration?.subject == 'subject-example' &&
                   state.registration?.issuer == siwcIssuer &&
-                  state.hostId == host;
+                  state.hostId == store.hostId;
             } finally {
               await observed.release();
             }
@@ -177,12 +217,70 @@ final class _Fixture {
           await store.close();
         }
       case 'retire':
-        await owner!.retire();
-        closeClients();
+        await configured[record]!.close();
+      case 'retiredTransports':
+        return transports[record]!.allClosed;
+      case 'captureCapacity':
+        // Prove final release at the real host, before generation shutdown.
+        final held = <AdeleCredentialCapture>[];
+        try {
+          for (var i = 0; i < (payload['count'] as int); i++) {
+            held.add(await client.captureCurrentConfiguration());
+          }
+        } finally {
+          for (final capture in held) {
+            await capture.release();
+          }
+        }
       default:
         throw StateError('Unknown fixture control.');
     }
     return 'done';
+  }
+}
+
+final class _Transports {
+  _Transports(this.port);
+  final int port;
+  final _http = <_Http>[], _inference = <_Network>[];
+  Completer<void>? _opening;
+
+  void holdInferenceOpen() => _opening = Completer<void>();
+  void releaseInferenceOpen() {
+    _opening?.complete();
+    _opening = null;
+  }
+
+  SiwcHttp http() {
+    final client = _Http(port);
+    _http.add(client);
+    return client;
+  }
+
+  HttpClient inference() {
+    final client = _Network(port, () => _opening?.future);
+    _inference.add(client);
+    return client;
+  }
+
+  bool get allClosed =>
+      _http.isNotEmpty &&
+      _inference.isNotEmpty &&
+      _http.every((client) => client.closed) &&
+      _inference.every((client) => client.closed);
+}
+
+final class _Http extends SiwcHttp {
+  _Http(int port)
+    : super.forTesting(
+        (uri) => uri.replace(scheme: 'http', host: '127.0.0.1', port: port),
+        timeout: const Duration(seconds: 30),
+      );
+  bool closed = false;
+  @override
+  void close() {
+    closed = true;
+    super.close();
   }
 }
 
@@ -234,18 +332,26 @@ final class _Browser implements OpenAiBrowserLauncher {
 // The provider does not accept endpoint overrides on the SIWC route. Validate
 // its original destination, then deliver its actual request to loopback only.
 final class _Network implements HttpClient {
+  _Network(this.port, this.opening);
   final _client = HttpClient()..findProxy = (_) => 'DIRECT';
-  late int port;
+  final int port;
+  final Future<void>? Function() opening;
+  bool closed = false;
   @override
-  Future<HttpClientRequest> postUrl(Uri url) {
+  Future<HttpClientRequest> postUrl(Uri url) async {
     if (url.toString() != '$siwcResource/responses') {
       throw StateError('Unexpected inference endpoint.');
     }
+    if (opening() case final gate?) await gate;
     return _client.postUrl(Uri.http('127.0.0.1:$port', url.path));
   }
 
   @override
-  void close({bool force = false}) => _client.close(force: true);
+  void close({bool force = false}) {
+    closed = true;
+    _client.close(force: true);
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

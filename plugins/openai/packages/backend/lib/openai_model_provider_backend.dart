@@ -87,7 +87,7 @@ final class OpenAiModelProvider implements ModelProviderService {
   /// owns their lifetime; closing this consumer does not sign anyone out.
   /// Unlike API-key routes, the official plan route has no endpoint setting.
   OpenAiModelProvider.siwc({
-    required SiwcAuthBinding authorization,
+    required SiwcBindingSource authorization,
     HttpClient? httpClient,
     this.responseOpenTimeout = const Duration(seconds: 30),
     this.inactivityTimeout = const Duration(minutes: 5),
@@ -103,7 +103,7 @@ final class OpenAiModelProvider implements ModelProviderService {
 
   final String? _apiKey;
   final OpenAiChatGptAuth? _chatGptAuth;
-  final SiwcAuthBinding? _siwcAuth;
+  final SiwcBindingSource? _siwcAuth;
   final _OpenAiRequestProfile _profile;
   final Uri _endpoint;
   final HttpClient _httpClient;
@@ -274,6 +274,7 @@ final class OpenAiModelProvider implements ModelProviderService {
         );
         return;
       }
+      SiwcAuthBinding? binding;
       Future<void> send(
         _OpenAiHttpAttempt current,
         OpenAiChatGptAuthorization? authorization,
@@ -408,7 +409,7 @@ final class OpenAiModelProvider implements ModelProviderService {
           current.request = outgoing;
           current.stage = 'request_submission';
           if (siwc != null) {
-            await _siwcAuth!.validate(siwc);
+            await binding!.validate(siwc);
             // Validation may outlive this invocation or its connection deadline.
             // stop() owns the acquired request and aborts it on either path.
             if (!current.active || cancelled || _closed) return;
@@ -418,7 +419,7 @@ final class OpenAiModelProvider implements ModelProviderService {
           final bearer = switch (_profile) {
             _OpenAiRequestProfile.apiKey => _apiKey!,
             _OpenAiRequestProfile.chatGpt => chatGptCredential!.accessToken,
-            _OpenAiRequestProfile.siwc => _siwcAuth!.accessToken(siwc!),
+            _OpenAiRequestProfile.siwc => binding!.accessToken(siwc!),
           };
           outgoing.headers.contentType = ContentType.json;
           outgoing.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
@@ -664,15 +665,20 @@ final class OpenAiModelProvider implements ModelProviderService {
       try {
         OpenAiChatGptAuthorization? authorization = await _chatGptAuth
             ?.authorization();
+        if (cancelled || _closed) return;
+        final selected = _siwcAuth?.selectBinding();
+        binding = selected is Future<SiwcAuthBinding>
+            ? await selected
+            : selected;
         bool recoveredAuthorization = false;
         while (!cancelled && !settled && httpAttempts < 3) {
           // A retry may need renewal. Keep this attempt's snapshot for its
           // submission check and reflection guards even if a peer rotates it.
-          final siwc = _siwcAuth == null ? null : await _siwcAuth.acquire();
+          final siwc = binding == null ? null : await binding.acquire();
           if (cancelled || _closed) return;
           // A completed acquire may have queued this continuation just before
           // sign-out or another rotation. Do not open HTTP for a stale grant.
-          if (siwc != null) _siwcAuth!.accessToken(siwc);
+          if (siwc != null) binding!.accessToken(siwc);
           final current = _OpenAiHttpAttempt(cleanupTimeout);
           attempt = current;
           httpAttempts++;

@@ -5,8 +5,10 @@ part of '../openai_model_provider_backend.dart';
 _OpenAiRequestException _siwcAuthorizationFailure(SiwcFailure failure) =>
     _OpenAiRequestException(
       switch (failure) {
-        SiwcFailure.permission => ModelProviderFailureKind.permission,
+        SiwcFailure.permission ||
+        SiwcFailure.notAuthorized => ModelProviderFailureKind.permission,
         SiwcFailure.rateLimited => ModelProviderFailureKind.rateLimited,
+        SiwcFailure.hostIdentity ||
         SiwcFailure.notConfigured ||
         SiwcFailure.missingLocally ||
         SiwcFailure.invalidStoredState ||

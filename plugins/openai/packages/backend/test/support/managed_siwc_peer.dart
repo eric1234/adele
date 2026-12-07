@@ -9,23 +9,35 @@ import 'siwc_tokens.dart';
 /// Loopback-only protocol peer, deliberately outside the backend generation.
 /// Test assertions use counts and ordinal token sets, never the request body.
 final class ManagedSiwcPeer {
-  ManagedSiwcPeer._(this._server, this.issued) {
+  ManagedSiwcPeer._(this._server, this.issued, this._newRegistrations) {
+    if (issued > 0) _active.add(issued);
     _server.listen(_serve);
   }
-  static Future<ManagedSiwcPeer> start({int issued = 0}) async =>
-      ManagedSiwcPeer._(
-        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
-        issued,
-      );
+  static Future<ManagedSiwcPeer> start({
+    int issued = 0,
+    int newRegistrations = 1,
+  }) async => ManagedSiwcPeer._(
+    await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    issued,
+    newRegistrations,
+  );
 
   final HttpServer _server;
   final _tokens = SiwcTestTokens();
   final _codes = <String, Map<String, dynamic>>{};
   static const _client = 'oaiapp_synthetic_test';
-  static const _host = 'urn:uuid:f8c46758-4774-4e39-a4e2-9085b95dd724';
+  final int _newRegistrations;
+  String? _host;
+  bool matchesHost(String value) => _host == value;
+  final _active = <int>{};
   static const _issuer = 'https://auth.openai.com';
   int get port => _server.port;
-  int issued, minute = 0, browserCalls = 0, refreshCalls = 0, badRequests = 0;
+  int issued,
+      minute = 0,
+      browserCalls = 0,
+      refreshCalls = 0,
+      badRequests = 0,
+      requests = 0;
   final models = <int>[], responses = <int>[], revocations = <int>[];
   final refreshed = <int>[];
   Completer<void>? refreshEntered, allowRefreshReply;
@@ -53,6 +65,7 @@ final class ManagedSiwcPeer {
   }
 
   Future<void> _serve(HttpRequest request) async {
+    requests++;
     final reply = request.response;
     try {
       final raw = await utf8.decoder.bind(request).join();
@@ -64,11 +77,19 @@ final class ManagedSiwcPeer {
       switch (request.uri.path) {
         case '/browser':
           final fields = jsonDecode(raw) as Map<String, dynamic>;
+          final host = fields['ext_agent_host_id'];
           _require(
-            fields['ext_agent_host_id'] == _host &&
+            host is String &&
+                RegExp(
+                  r'^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+                ).hasMatch(host) &&
+                (_host == null || host == _host) &&
                 fields['client_id'] ==
-                    (issued == 0 ? 'dynamic_agent_client' : _client),
+                    (browserCalls < _newRegistrations
+                        ? 'dynamic_agent_client'
+                        : _client),
           );
+          _host ??= host as String;
           final code = 'fixture-code-${++browserCalls}';
           _codes[code] = fields;
           json({'client_id': _client, 'code': code});
@@ -86,7 +107,7 @@ final class ManagedSiwcPeer {
               browser['code_challenge'] == challenge &&
                   browser['redirect_uri'] == fields['redirect_uri'],
             );
-            issued++;
+            _active.add(++issued);
             json(
               _tokens.response(
                 clientId: _client,
@@ -98,18 +119,21 @@ final class ManagedSiwcPeer {
             );
           } else {
             refreshCalls++;
-            _require(
-              fields['grant_type'] == 'refresh_token' &&
-                  fields['refresh_token'] == _refresh(issued),
+            _require(fields['grant_type'] == 'refresh_token');
+            final previous = _active.singleWhere(
+              (i) => fields['refresh_token'] == _refresh(i),
             );
-            refreshed.add(issued++);
+            _active.remove(previous);
+            final next = ++issued;
+            _active.add(next);
+            refreshed.add(previous);
             if (refreshEntered case final started? when !started.isCompleted) {
               started.complete();
             }
             await allowRefreshReply?.future;
             json({
-              'access_token': _access(issued),
-              'refresh_token': _refresh(issued),
+              'access_token': _access(next),
+              'refresh_token': _refresh(next),
               'token_type': 'Bearer',
               'expires_in': 3600,
             });
@@ -125,25 +149,26 @@ final class ManagedSiwcPeer {
         case '/revoke':
           final fields = Uri.splitQueryString(raw);
           _require(fields['client_id'] == _client);
-          revocations.add(
-            [
-              for (var i = 1; i <= issued; i++) i,
-            ].singleWhere((i) => fields['token'] == _refresh(i)),
-          );
+          final revoked = [
+            for (var i = 1; i <= issued; i++) i,
+          ].singleWhere((i) => fields['token'] == _refresh(i));
+          _active.remove(revoked);
+          revocations.add(revoked);
         case '/v1/models' || '/v1/responses':
-          _require(
-            request.headers.value('authorization') ==
-                'Bearer ${_access(issued)}',
+          final used = _active.singleWhere(
+            (i) =>
+                request.headers.value('authorization') ==
+                'Bearer ${_access(i)}',
           );
           if (request.uri.path == '/v1/models') {
-            models.add(issued);
+            models.add(used);
             json({
               'models': [
                 {'visibility': 'list', 'slug': 'fixture-model'},
               ],
             });
           } else {
-            responses.add(issued);
+            responses.add(used);
             _require((jsonDecode(raw) as Map)['model'] == 'fixture-model');
             reply.headers.set('content-type', 'text/event-stream');
             reply.write(

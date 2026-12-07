@@ -336,8 +336,9 @@ are saved, independently of Task worktrees. The [host-ID guide](https://develope
 prefers a JWK thumbprint, but supports UUIDs without generating another key.
 On Linux the file is `${XDG_STATE_HOME:-$HOME/.local/state}/adele/state/development/openai-siwc/host-id`;
 on macOS and Windows it is `development/openai-siwc/host-id` under the ADELE
-local-state root. Use a private, user-controlled state directory. Cooperating
-commands lock before reading or first creating the ID. On malformed or
+local-state root. Use a private, user-controlled state directory. First creation
+uses the same exclusive publication protocol as the configured instance below,
+but never reads its identity. On malformed or
 inaccessible state, inspect the file and permissions rather than rotating it;
 deleting it changes the host identity.
 
@@ -411,9 +412,10 @@ authentication. The development command explicitly signs out its in-memory owner
 
 ### Protected association and restoration
 
-[`SiwcManagedStore`](lib/src/siwc_store.dart) owns a live `adele.credentials`
-configuration capture. Trusted composition supplies the record ID and stable host
-ID. The adapter selects one managed slot of the expected record type; an inference
+[`SiwcManagedStore`](lib/src/siwc_store.dart) retains a lease on a live
+`adele.credentials` configuration capture. Its explicit `capture()` helper takes
+a fresh capture; configured instances instead use their original selection. The
+adapter selects one managed slot of the expected record type; an inference
 request, model slug, startup record map or token cannot select credentials. The
 [host](../../../../docs/architecture/profiles-and-configuration.md#managed-mutation-reservations)
 owns physical storage, binding, revision checks, cross-process exclusion and the
@@ -474,9 +476,9 @@ signed assertions, clocks, concurrent demand and settlement faults. The
 uses the actual AOT backend, managed host transport and loopback OAuth, catalog and
 Responses services. It uses deterministic protected storage for write gates and a
 separate [disposable Secret Service run](../../../../docs/development/testing.md#credential-storage-checks)
-for actual restart persistence. No stock SIWC declaration, configured provider or
-Settings flow is installed. Production host identity and owner composition belong
-there, not in the adapter. API-key and experimental routes keep their own lifecycles.
+for actual restart persistence. The fixture installs the configured SIWC record
+and managed grant; stock startup and Settings do not. API-key and experimental
+routes keep their own lifecycles.
 
 ### Validating live renewal
 
@@ -532,6 +534,70 @@ Nonsecret reference persistence and protected local credential bindings belong t
 the [host association lifecycle](../../../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle),
 not this backend. No record files, credential references, protected envelopes, TOML
 API or native keyring access are exposed to the AOT plugin.
+
+## Configured SIWC Instances
+
+[`OpenAiConfiguredSiwc`](lib/src/openai_configured_siwc.dart) composes the official
+Responses and catalog services for **one** `providers` record of type
+`dev.adele.openai.siwc`. The record label is **ChatGPT**. Its only ordinary field,
+required `display-name`, supplies its label and initial filename and must be a
+nonblank string without ASCII controls. Its one managed slot is `session`
+(**ChatGPT authentication**). The plugin rejects extra fields, including endpoints.
+Neither parsing nor construction checks whether a user is signed in. This is an
+instance-level API: the stock schema, grants, startup advertisements, targeted
+refresh and Settings controls do **not** currently expose these instances.
+
+| Service | Semantic `ProviderId` |
+| --- | --- |
+| Inference | `dev.adele.openai.siwc.<record-id>` |
+| Catalog, associated with that inference provider | `dev.adele.openai.siwc.model-catalog.<record-id>` |
+
+These identities survive renames, credential changes and backend restarts; neither
+is an executable context, an account ID or a capability registration. The two
+services and their configuration are ready for the existing route manager to
+associate in a fresh opaque context. Only that manager should publish the pair
+and decide when an old route has drained.
+
+**Authority and bounds.** Transfer a genuine `AdeleCredentialCapture` to
+`OpenAiSiwcCapture`, construct the instances for its selected records, then release
+the creator's reference. Each instance retains the original configuration and a
+lease on precisely that capture; an ordinary record map cannot supply authority.
+A valid present record remains selectable in an incomplete capture, but absence
+there is not deletion. Neither consumer can recapture or read a startup credential.
+The last lease releases the host capture. Sharing allows multiple records in one
+of the connection's eight live/pending/draining capture slots, not unlimited
+captures across revisions. All stores in the batch share a 16-ticket admission
+budget for observations and reservations through release/settlement. Host-wide
+per-connection bounds (32 observations, 8 reservations, 16 managed operations)
+still apply. Closing a nonfinal store cleans up its own handles, not its siblings';
+the managed client's deliberate fencing of a whole capture on uncertain handle
+allocation or retirement still affects every owner of that batch.
+
+**Installation identity.** On first demand the backend asks its generation's
+`BackendLocalStateService.getLocalStateRoot()` for the local-state root. Under
+`<root>/plugins/openai/siwc/`, `host-id` contains only the installation's random
+UUIDv4 URN. On first establishment an exclusive create of the permanent empty
+`host-id.lock` elects one writer across processes **and** isolates. The writer
+flushes `host-id.pending` and renames it into place. Other callers wait a bounded
+time for publication; filesystem work runs off the backend message isolate.
+Use a private local filesystem with nonsymlinked path components. Invalid,
+inaccessible or interrupted state requires inspection, not automatic replacement.
+The ID is shared across configured records, is not proof of registration or
+account ownership, and does not select the separate development-command identity.
+All registration, account and token material stays in protected storage.
+
+**Operation lifetime.** The first admitted inference or catalog request opens one
+shared `SiwcAuth` on the exact managed slot. Concurrent callers join that opening.
+The resulting binding follows verified rotation, never another sign-in; even a
+signed-out selection cannot upgrade itself. Opening errors become fixed provider
+terminals or catalog failures. Later explicit demand can retry transient busy,
+storage or host-location failures on the *same* authority; there is no background
+retry, implicit attachment, browser prompt, account switch or billing fallback.
+Per-attempt authorization checks and pre-publication validation stay with the
+existing SIWC services. Cancelling an invocation or closing its catalog does not
+retire their shared owner. Closing the instance fences new and late work, closes
+both transports and retires the owner. It neither signs out nor claims to undo an
+already submitted request.
 
 ## Configured API-Key Instances
 

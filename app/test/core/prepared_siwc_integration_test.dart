@@ -7,12 +7,15 @@ import 'dart:io';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/backend_credential_host.dart';
+import 'package:adele_desktop/core/backend_local_state_host.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/native_credential_storage_adapter.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_plugin_backend_support/backend_local_state.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
@@ -47,10 +50,21 @@ void main() {
           'id': _type,
           'collection': 'providers',
           'collectionLabel': 'Providers',
-          'label': 'Fixture',
-          'fields': <Object?>[],
+          'label': 'ChatGPT',
+          'displayField': 'display-name',
+          'filenameField': 'display-name',
+          'fields': [
+            {
+              'id': 'display-name',
+              'label': 'Name',
+              'type': 'string',
+              'required': true,
+              'nonBlank': true,
+              'rejectAsciiControls': true,
+            },
+          ],
           'credentialSlots': [
-            {'id': _slot, 'label': 'Fixture credential', 'kind': 'managed'},
+            {'id': _slot, 'label': 'ChatGPT authentication', 'kind': 'managed'},
           ],
         },
       ],
@@ -78,6 +92,7 @@ void main() {
     Directory root, {
     required CredentialService credentials,
     bool create = false,
+    List<String> records = const ['work'],
   }) async {
     final roots = PlatformStorageRoots(
       operatingSystem: Platform.operatingSystem,
@@ -88,9 +103,21 @@ void main() {
     );
     late GlobalSettingsService settings;
     late RecordCredentialService coordinator;
+    var localStateLookups = 0;
     final app = ApplicationPluginBootstrap(
       CapabilityRegistry(),
       ExtensionRegistry(),
+      createInfrastructureServices: (connection) => {
+        backendLocalStateServiceId: BackendLocalStateServiceDispatcher(
+          BackendLocalStateHost(
+            validateAccess: connection.validateInfrastructureContext,
+            localStateRoot: () {
+              localStateLookups++;
+              return roots.localStateRoot;
+            },
+          ),
+        ),
+      },
       loadSettings: (catalog) async {
         expect(catalog.issues, isEmpty);
         settings = GlobalSettingsService(
@@ -103,11 +130,13 @@ void main() {
           credentials: credentials,
         );
         if (create) {
-          await settings.createRecord(
-            RecordTypeId(_type),
-            ConfigurationRecordId('work'),
-            {},
-          );
+          for (final id in records) {
+            await settings.createRecord(
+              RecordTypeId(_type),
+              ConfigurationRecordId(id),
+              {'display-name': _name(id)},
+            );
+          }
         }
         return PreparedSettingsSnapshot.resolve(catalog);
       },
@@ -125,14 +154,14 @@ void main() {
       settings,
       coordinator,
       credentials,
-      ConfigurationStore(
-        roots,
-      ).recordFile(collectionId: 'providers', fileName: 'work.toml'),
+      ConfigurationStore(roots),
+      () => localStateLookups,
     );
     addTearDown(host.close);
     expect(app.backends.single.state, InstalledBackendState.active);
     expect(host.connection.capabilityExposures, isEmpty);
     expect(host.connection.extensionExposures, isEmpty);
+    expect(localStateLookups, 0);
     return host;
   }
 
@@ -192,13 +221,26 @@ void main() {
           start(root, credentials: CredentialService(storage), create: create);
       var host = await fresh(create: true);
       await establish(host, peer, storage: storage);
+      final identity = File('${root.path}/state/plugins/openai/siwc/host-id');
+      expect(peer.matchesHost(await identity.readAsString()), isTrue);
       final config = host.file.load().document.source;
       await host.done('retire');
       await host.close();
       expect(peer.revocations, isEmpty);
+      storage.clearCalls();
+      final requestsBefore = peer.requests;
       host = await fresh();
       await host.open(peer);
+      await host.done('coldInvocation');
+      expect(storage.calls, isEmpty);
+      expect(peer.requests, requestsBefore);
+      expect(host.localStateLookups(), 0);
       await host.consumers();
+      expect(
+        host.localStateLookups(),
+        1,
+        reason: 'Both services share one opening',
+      );
       expect(peer.browserCalls, 1);
       expect(peer.models, [1]);
       expect(peer.responses, [1]);
@@ -207,9 +249,13 @@ void main() {
       // association. Neither of their local queues/coalescers covers the other.
       final other = await fresh();
       await other.open(peer);
+      expect(await other.request('discover'), true);
       await host.clock(peer, 60);
       await other.clock(peer, 60);
       peer.holdRefresh();
+      // Overlap acquisition but not the independent pre-submission validation
+      // reads: the host's physical record lock allows bounded busy on overlap.
+      await host.done('holdInferenceOpen');
       final admission = storage.verifyNextWrite = ProviderReadGate();
       addTearDown(admission.release);
       final first = host.request('infer');
@@ -218,6 +264,8 @@ void main() {
       expect(peer.refreshCalls, 0);
       admission.release();
       await _atGate(peer.refreshEntered!.future, first);
+      // This instance's catalog shares its inference owner's admitted renewal.
+      final shared = host.request('discover');
       expect(await other.request('acquire'), 'busy');
       expect(peer.refreshed, [1]);
       final publication = storage.verifyNextWrite = ProviderReadGate();
@@ -229,10 +277,12 @@ void main() {
         1,
       ], reason: 'No bearer before publication is verified');
       publication.release();
+      expect(await shared, true);
+      await host.done('releaseInferenceOpen');
       expect(await first, true);
       await other.consumers();
       expect(peer.refreshed, [1]);
-      expect(peer.models, [1, 2]);
+      expect(peer.models, [1, 1, 2, 2]);
       expect(peer.responses, [1, 2, 2]);
       await host.close();
       host = await fresh();
@@ -265,6 +315,9 @@ void main() {
       expect(peer.browserCalls, 1);
       await host.done('recover');
       expect(peer.browserCalls, 2);
+      // The old initialized consumers remain fenced. Select the record again
+      // explicitly to use the recovered lifecycle, never in a service call.
+      await host.open(peer);
       await host.consumers();
       expect(peer.responses.last, 4);
       expect(
@@ -272,6 +325,7 @@ void main() {
         false,
         reason: 'Old binding cannot adopt a reauthorization',
       );
+      expect(await other.request('discover'), 'unavailable');
       expect(
         await host.request('signOut'),
         'unconfirmed',
@@ -288,6 +342,106 @@ void main() {
       expect(peer.refreshCalls, 2);
       expect(peer.badRequests, 0);
       expect(host.file.load().document.source == config, isTrue);
+    },
+  );
+
+  test(
+    'prepared SIWC instances retain only their exact record and resources',
+    () async {
+      final root = await Directory.systemTemp.createTemp('siwc-records-');
+      addTearDown(() => root.delete(recursive: true));
+      final peer = await ManagedSiwcPeer.start(newRegistrations: 2);
+      addTearDown(peer.close);
+      final storage = ProviderStorage();
+      const ids = ['work', 'personal'];
+      final host = await start(
+        root,
+        credentials: CredentialService(storage),
+        create: true,
+        records: ids,
+      );
+      final identity = File('${root.path}/state/plugins/openai/siwc/host-id');
+      await host.open(peer, records: ids);
+      for (final id in ids) {
+        await host.done('coldInvocation', {'record': id});
+      }
+      expect(storage.calls, isEmpty);
+      expect(host.localStateLookups(), 0);
+      expect(await identity.exists(), false);
+      expect(peer.requests, 0);
+      for (final id in ids) {
+        await host.done('attach', {'record': id});
+        await host.done('authorize', {'record': id});
+      }
+      expect(peer.matchesHost(await identity.readAsString()), true);
+      final references = {
+        for (final id in ids)
+          id: CredentialReference.parse(
+            host.recordFile(id).load().document.readScalar([
+                  'credentials',
+                  _slot,
+                ])
+                as String,
+          ),
+      };
+      expect(references.values.toSet(), hasLength(2));
+
+      // The pre-Attach capture must not follow either newly attached slot.
+      final before = peer.requests;
+      for (final id in ids) {
+        expect(await host.request('infer', {'record': id}), false);
+        expect(await host.request('discover', {'record': id}), 'unavailable');
+      }
+      expect(peer.requests, before);
+      await host.open(peer, records: ids);
+      for (final id in ids) {
+        storage.clearCalls();
+        await host.consumers(id);
+        expect(storage.readReferences, isNotEmpty);
+        expect(storage.readReferences.every((r) => r == references[id]), true);
+      }
+      expect(peer.models, [1, 2]);
+      expect(peer.responses, [1, 2]);
+
+      // A fresh interactive sign-in changes work's lifecycle, not its record
+      // or semantic IDs. Neither old service may send even its previous bearer.
+      await host.done('authorize');
+      final afterSignIn = peer.requests;
+      expect(await host.request('discover'), 'unavailable');
+      expect(await host.request('infer'), false);
+      expect(peer.requests, afterSignIn);
+
+      // Retiring one sibling cannot release the other's shared capture or adopt
+      // another session. No durable logout, mutation, revocation, or new traffic.
+      final durable = Map.of(storage.values);
+      final requests = peer.requests;
+      storage.clearCalls();
+      await host.done('retire');
+      expect(await host.request('retiredTransports'), true);
+      expect(await host.request('infer'), false);
+      expect(await host.request('discover'), 'unavailable');
+      expect(storage.calls, isEmpty);
+      expect(peer.requests, requests);
+      expect(_sameValues(storage, durable), true);
+      await host.consumers('personal');
+      expect(peer.responses.last, 2);
+      expect(peer.models.last, 2);
+      await host.done('retire', {'record': 'personal'});
+      expect(
+        await host.request('retiredTransports', {'record': 'personal'}),
+        true,
+      );
+      await host.done('captureCapacity', {
+        'count': BackendCredentialHost.maxCaptures,
+      });
+      expect(_sameValues(storage, durable), true);
+      await host.open(peer);
+      await host.consumers();
+      expect(peer.responses.last, 3);
+      expect(peer.models.last, 3);
+      expect(peer.browserCalls, 3, reason: 'Reconstruction is not sign-in');
+      expect(peer.revocations, isEmpty);
+      expect(peer.badRequests, 0);
     },
   );
 
@@ -342,6 +496,16 @@ void main() {
   );
 }
 
+String _name(String id) => id == 'work' ? 'Office Chat' : 'Personal Chat';
+
+// Keep protected envelopes out of assertion diagnostics even on failure.
+bool _sameValues(
+  ProviderStorage storage,
+  Map<CredentialReference, String> durable,
+) =>
+    storage.values.length == durable.length &&
+    durable.entries.every((entry) => storage.values[entry.key] == entry.value);
+
 Future<void> _atGate(Future<void> gate, Future<Object?> operation) =>
     Future.any([
       gate,
@@ -354,13 +518,20 @@ final class _Host {
     this.settings,
     this.associations,
     this.credentials,
-    this.file,
+    this.configuration,
+    this.localStateLookups,
   );
   final ApplicationPluginBootstrap app;
   final GlobalSettingsService settings;
   final RecordCredentialService associations;
   final CredentialService credentials;
-  final ConfigurationStore file;
+  final ConfigurationStore configuration;
+  final int Function() localStateLookups;
+  ConfigurationStore recordFile(String id) => configuration.recordFile(
+    collectionId: 'providers',
+    fileName: '${_name(id).toLowerCase().replaceAll(' ', '-')}.toml',
+  );
+  ConfigurationStore get file => recordFile('work');
   bool _closed = false;
   PluginBackendConnection get connection => app.backends.single.connection!;
   Future<Object?> request(
@@ -371,10 +542,27 @@ final class _Host {
     String method, [
     Map<String, Object?> args = const {},
   ]) async => expect(await request(method, args), 'done', reason: method);
-  Future<void> open(ManagedSiwcPeer peer) => done('open', {'port': peer.port});
-  Future<void> consumers() async {
-    expect(await request('discover'), true);
-    expect(await request('infer'), true);
+  Future<void> open(
+    ManagedSiwcPeer peer, {
+    List<String> records = const ['work'],
+  }) async {
+    await done('open', {'port': peer.port, 'records': records});
+    for (final id in records) {
+      expect(
+        await request('descriptor', {
+          'record': id,
+          'name': _name(id),
+          'inference': '$_type.$id',
+          'catalog': '$_type.model-catalog.$id',
+        }),
+        true,
+      );
+    }
+  }
+
+  Future<void> consumers([String record = 'work']) async {
+    expect(await request('discover', {'record': record}), true);
+    expect(await request('infer', {'record': record}), true);
   }
 
   Future<void> clock(ManagedSiwcPeer peer, int minute) async {
