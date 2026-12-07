@@ -943,6 +943,37 @@ env -u FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR \
 test ! -e ../.adele/dependencies/code_forge-native
 ```
 
+### Configured ChatGPT execution
+
+The [configured ChatGPT interaction](../../app/plugin_interactions_test/execution/configured_chatgpt_execution_interaction_test.dart)
+belongs to `adele_plugin_interactions`. Unlike the [API-key Model Browser suite](#model-browser-interaction),
+it uses the stock Chat strategy and Agent Configuration. Model Configuration is
+the only compiled frontend and mounts in Settings; no Chat pane or CodeForge
+editor is needed.
+The shared host and the OpenAI, Model Configuration, Agent Configuration and Chat
+backends are AOT; the tool and its approval policy are in-process fixtures.
+Synthetic managed authentication and loopback HTTP exercise the
+[configured SIWC route](../../plugins/openai/packages/backend/README.md#configured-siwc-instances),
+not a user-facing sign-in flow or a live account.
+
+Check that a failed ChatGPT catalog leaves the API-key sibling browsable without
+changing the saved preset. Reopen the Project with the preset and Agent selected;
+check the exact model, effort and Agent instructions in both the Chat request
+and its approved tool continuation. Routine renewal keeps the binding. Reconnect
+replaces it without rewriting the preset or retargeting a waiting Run. A fresh
+Run resolves the current registration; after sign-out it must report authentication
+failure before Responses HTTP, even with a healthy API-key sibling.
+
+After bootstrap with the same pinned SDK and Rust prerequisites as the Browser,
+run the file alone from `app/` without a prepared native CodeForge library:
+
+```sh
+test ! -e ../.adele/dependencies/code_forge-native
+env -u FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR \
+  flutter test --no-pub --concurrency 1 plugin_interactions_test/execution/configured_chatgpt_execution_interaction_test.dart
+test ! -e ../.adele/dependencies/code_forge-native
+```
+
 ### Stock OpenAI activation checks
 
 Use `adele_desktop` for the app's [temporary provider/model selection](../../app/README.md#chatgpt-source-checkout-configuration).

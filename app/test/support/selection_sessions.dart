@@ -1,6 +1,8 @@
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
+import 'package:adele_desktop/core/product_lifecycle.dart'
+    show TaskCreationResult;
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
@@ -21,6 +23,37 @@ Future<SelectionGraph> createSelectionSessions(
   Project project,
   OrchestrationStrategyId strategyId,
 ) async {
+  final strategy = runtime.extensions.register(
+    point: orchestrationStrategyContributions,
+    id: ExtensionId(strategyId.value),
+    value: OrchestrationStrategyContribution(
+      strategyId: strategyId,
+      materialize: (_) =>
+          throw StateError('A selection must not start execution.'),
+    ),
+  );
+  try {
+    final task = await createSelectionTask(runtime, project);
+    Session create() => runtime.lifecycle.createSession(
+      taskId: task.task.id,
+      strategyId: strategyId,
+    );
+    return (
+      project: project,
+      environment: task.environment,
+      session: create(),
+      otherSession: create(),
+    );
+  } finally {
+    await strategy.close();
+  }
+}
+
+/// A canonical Task for tests that need Session storage, not Environment I/O.
+Future<TaskCreationResult> createSelectionTask(
+  AdeleRuntime runtime,
+  Project project,
+) async {
   final environmentId = ProviderId('test.selection.environment');
   final channel = _EstablishmentOnlyChannel();
   final environment = runtime.registry.register(
@@ -37,35 +70,16 @@ Future<SelectionGraph> createSelectionSessions(
       isAvailable: () => true,
     ),
   );
-  final strategy = runtime.extensions.register(
-    point: orchestrationStrategyContributions,
-    id: ExtensionId(strategyId.value),
-    value: OrchestrationStrategyContribution(
-      strategyId: strategyId,
-      materialize: (_) =>
-          throw StateError('A selection must not start execution.'),
-    ),
-  );
   try {
     final task = await runtime.lifecycle.createTask(
       projectId: project.id,
       title: 'Session selections',
       providerId: environmentId,
     );
-    Session create() => runtime.lifecycle.createSession(
-      taskId: task.task.id,
-      strategyId: strategyId,
-    );
     expect(channel.calls, 1);
-    return (
-      project: project,
-      environment: task.environment,
-      session: create(),
-      otherSession: create(),
-    );
+    return task;
   } finally {
     await environment.close();
-    await strategy.close();
   }
 }
 

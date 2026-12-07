@@ -576,6 +576,7 @@ const List<TestTarget> testTargets = <TestTarget>[
       'plugin_interactions_test/console/prepared_console_residency_interaction_test.dart',
       'plugin_interactions_test/evidence/session_evaluator_interaction_test.dart',
       'plugin_interactions_test/execution/command_output_capture_integration_test.dart',
+      'plugin_interactions_test/execution/configured_chatgpt_execution_interaction_test.dart',
       'plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart',
       'plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart',
       'plugin_interactions_test/execution/native_model_tool_composition_interaction_test.dart',
