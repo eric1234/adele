@@ -52,6 +52,11 @@ final class OpenAiSiwcCapture with _CaptureLease {
     return OpenAiSiwcSelection._(this, configuration);
   }
 
+  bool ownsStore(SiwcStore store, String recordId) =>
+      store is SiwcManagedStore &&
+      identical(store._scope, this) &&
+      store.recordId == recordId;
+
   AdeleManagedCredential _credential(String recordId) {
     if (_generationFailure case final reason?) throw reason;
     if (_staleRecords.contains(recordId)) throw SiwcFailure.staleConfiguration;
@@ -97,6 +102,28 @@ final class OpenAiSiwcSelection with _CaptureLease {
     if (!validSiwcHostId(hostId)) throw SiwcFailure.invalidStoredState;
     _scope._owners++;
     return SiwcManagedStore._(_scope, configuration.recordId, hostId);
+  }
+
+  /// Missing identity cannot validate ready contents, but is not needed to
+  /// observe absence or interruption. This path cannot reserve or establish.
+  Future<SiwcProtectedState?> observeLocal(String? existingHostId) async {
+    checkLive();
+    _scope._owners++;
+    final store = SiwcManagedStore._(
+      _scope,
+      configuration.recordId,
+      existingHostId,
+    );
+    try {
+      final observation = await store.observe();
+      try {
+        return observation.state;
+      } finally {
+        await observation.release();
+      }
+    } finally {
+      await store.close();
+    }
   }
 }
 

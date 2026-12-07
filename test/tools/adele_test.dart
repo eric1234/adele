@@ -1440,6 +1440,7 @@ exit "$CLIPPY_EXIT"
           'test/core/conservative_tool_policy_integration_test.dart',
           'test/core/model_tool_host_test.dart',
           'test/core/orchestration_host_test.dart',
+          'test/core/prepared_chatgpt_authentication_test.dart',
           'test/core/remote_inference_context_integration_test.dart',
           'test/core/remote_model_tool_integration_test.dart',
           'test/core/remote_model_tool_host_test.dart',
@@ -1479,12 +1480,16 @@ exit "$CLIPPY_EXIT"
           'test/local_directory_project_frontend_test.dart',
         ],
         'openai_model_provider_backend': [
+          'test/openai_authentication_controls_test.dart',
           'test/openai_configuration_context_integration_test.dart',
           'test/openai_model_provider_backend_test.dart',
           'test/openai_record_startup_test.dart',
           'test/stock_openai_activation_test.dart',
         ],
-        'openai_contract': ['test/openai_contract_test.dart'],
+        'openai_contract': [
+          'test/openai_contract_test.dart',
+          'test/chatgpt_authentication_test.dart',
+        ],
         'openai_frontend': ['test/openai_activity_frontend_eval_test.dart'],
         'resource_inspector_consumer': [
           'test/resource_inspector_consumer_test.dart',
@@ -3886,6 +3891,16 @@ exit "$CLIPPY_EXIT"
       'plugins/openai/packages/frontend/pubspec.yaml',
     ).readAsStringSync();
     expect(backend, contains('  openai_contract: ^0.1.0\n'));
+    const authentication =
+        'plugins/openai/packages/contract/lib/chatgpt_authentication';
+    expect(
+      File('contract_codegen.yaml').readAsStringSync(),
+      contains('  - $authentication.dart\n'),
+    );
+    expect(
+      File('.gitignore').readAsStringSync(),
+      contains('/$authentication.g.dart\n'),
+    );
     for (final manifest in [backend, shared]) {
       expect(manifest, isNot(contains('flutter:')));
       expect(manifest, isNot(contains('adele_ui:')));

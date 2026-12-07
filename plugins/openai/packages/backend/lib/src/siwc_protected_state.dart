@@ -8,6 +8,14 @@ enum SiwcStatus {
   invalidClient,
 }
 
+String newSiwcLifecycle() {
+  final random = Random.secure();
+  return List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
 /// Plugin-owned contents of one host-protected, bound managed slot. Never
 /// construct credentials by decoding record values or other configuration.
 final class SiwcProtectedState {
@@ -25,7 +33,7 @@ final class SiwcProtectedState {
     if (!validSiwcHostId(hostId) ||
         (r == null) != (status == SiwcStatus.unregistered) ||
         (s != null) != active ||
-        (id != null) != active ||
+        (id != null) != (active || status == SiwcStatus.unregistered) ||
         (id != null && (id.length != 32 || !_lifecycleId.hasMatch(id)))) {
       throw SiwcFailure.invalidStoredState;
     }
@@ -54,6 +62,18 @@ final class SiwcProtectedState {
       throw SiwcFailure.invalidStoredState;
     }
   }
+
+  /// A fresh identifier distinguishes this deliberate local establishment from
+  /// another attach/establish during the required configuration recapture.
+  factory SiwcProtectedState.unregistered(
+    String hostId, {
+    bool unknownRemote = false,
+  }) => SiwcProtectedState(
+    hostId: hostId,
+    status: SiwcStatus.unregistered,
+    lifecycle: newSiwcLifecycle(),
+    unknownRemote: unknownRemote,
+  );
 
   final String hostId;
   final SiwcStatus status;

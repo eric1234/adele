@@ -17,7 +17,19 @@ bool validSiwcHostId(String value) =>
 Future<String> resolveSiwcHostId(
   BackendLocalStateService localState, {
   void Function()? checkLive,
-}) async {
+}) async => (await _resolve(localState, true, checkLive))!;
+
+/// Status may validate an existing host identity, but never establishes one.
+Future<String?> readSiwcHostId(
+  BackendLocalStateService localState, {
+  void Function()? checkLive,
+}) => _resolve(localState, false, checkLive);
+
+Future<String?> _resolve(
+  BackendLocalStateService localState,
+  bool create,
+  void Function()? checkLive,
+) async {
   const deadline = Duration(seconds: 10);
   late final String root;
   try {
@@ -30,11 +42,14 @@ Future<String> resolveSiwcHostId(
     throw SiwcFailure.hostIdentity;
   }
   checkLive?.call();
-  late final String id;
+  late final String? id;
   try {
     // Neither filesystem operations nor waits for another publisher may block
     // this backend isolate's reverse-call/retirement message handling.
-    id = await _loadOffIsolate('$root/plugins/openai/siwc').timeout(deadline);
+    id = await _loadOffIsolate(
+      '$root/plugins/openai/siwc',
+      create,
+    ).timeout(deadline);
   } catch (_) {
     throw SiwcFailure.hostIdentity;
   }
@@ -42,8 +57,8 @@ Future<String> resolveSiwcHostId(
   return id;
 }
 
-Future<String> _loadOffIsolate(String path) =>
-    Isolate.run(() => loadSiwcHostId(Directory(path)));
+Future<String?> _loadOffIsolate(String path, bool create) =>
+    Isolate.run(() => _load(Directory(path), create));
 
 /// Development CLI only. Follow ADELE's local-state layout without importing
 /// host infrastructure or requiring the application to be running.
@@ -83,9 +98,11 @@ String _newId() {
   return 'urn:uuid:${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
-String loadSiwcHostId(Directory directory) {
+String loadSiwcHostId(Directory directory) => _load(directory, true)!;
+
+String? _load(Directory directory, bool create) {
   try {
-    _prepareDirectory(directory);
+    if (!_prepareDirectory(directory, create)) return null;
     final id = File('${directory.path}/host-id');
     final claim = File('${directory.path}/host-id.lock');
     final pending = File('${directory.path}/host-id.pending');
@@ -100,6 +117,13 @@ String loadSiwcHostId(Directory directory) {
         throw SiwcFailure.hostIdentity;
       }
       return existing;
+    }
+    if (!create) {
+      if (claimType != FileSystemEntityType.notFound ||
+          _type(pending) != FileSystemEntityType.notFound) {
+        throw SiwcFailure.hostIdentity;
+      }
+      return null;
     }
 
     // A permanent, empty, exclusive-create claim elects exactly one first
@@ -135,7 +159,7 @@ bool _isFileSystemRoot(Directory dir) {
       (Platform.isWindows && uri.host.isNotEmpty && components.length == 1);
 }
 
-void _prepareDirectory(Directory directory) {
+bool _prepareDirectory(Directory directory, bool create) {
   final path = directory.path;
   final parts = path.split(Platform.isWindows ? RegExp(r'[/\\]') : '/');
   if (!directory.isAbsolute ||
@@ -157,11 +181,13 @@ void _prepareDirectory(Directory directory) {
           throw SiwcFailure.hostIdentity;
         }
       case FileSystemEntityType.notFound:
+        if (!create) return false;
         dir.createSync();
       default:
         throw SiwcFailure.hostIdentity;
     }
   }
+  return true;
 }
 
 String _awaitPublication(File file) {

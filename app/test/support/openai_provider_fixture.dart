@@ -131,6 +131,7 @@ final class ProviderStorage implements CredentialStorageAdapter {
   final readReferences = <CredentialReference>[];
   ProviderReadGate? gate;
   ProviderReadGate? verifyNextWrite;
+  String? verifyManagedState;
   CredentialReference? failureReference;
   Object? failure;
   Object? writeFailure;
@@ -170,8 +171,13 @@ final class ProviderStorage implements CredentialStorageAdapter {
     calls.add('write');
     values[reference] = secret.reveal();
     if (verifyNextWrite case final next?) {
-      verifyNextWrite = null;
-      gate = next;
+      if (verifyManagedState == null ||
+          (jsonDecode(values[reference]!) as Map)['state'] ==
+              verifyManagedState) {
+        verifyNextWrite = null;
+        verifyManagedState = null;
+        gate = next;
+      }
     }
     if (writeFailure != null) throw writeFailure!;
   }

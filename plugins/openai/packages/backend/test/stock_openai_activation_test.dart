@@ -118,7 +118,7 @@ void main() {
               isA<PluginRemoteFailure>().having(
                 (error) => error.code,
                 'code',
-                'configuration_context_unavailable',
+                'service_unavailable',
               ),
             ),
           );

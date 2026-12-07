@@ -235,7 +235,9 @@ One single-quoted Dart literal escaper handles every emitted source- or
 schema-derived string, including quotes, backslashes, dollar signs, and control
 characters.
 
-Generated dispatch separates envelope/method decoding, argument decoding,
+Generated wire diagnostics identify unknown fields or enum types without
+reflecting the supplied field names or enum spellings. Generated dispatch
+separates envelope/method decoding, argument decoding,
 service invocation, and result encoding so backend exceptions cannot be mistaken
 for malformed requests. Field decoding occurs before an opaque constructor
 boundary that catches every constructor exception; declared-failure

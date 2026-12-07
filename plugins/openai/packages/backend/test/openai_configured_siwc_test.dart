@@ -5,6 +5,7 @@ import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_plugin_backend_support/backend_local_state.dart';
 import 'package:openai_model_provider_backend/src/openai_configured_siwc.dart';
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:openai_model_provider_backend/src/siwc_store.dart';
 import 'package:test/test.dart';
@@ -237,6 +238,85 @@ void main() {
       );
       expect(location.calls, 1);
       expect(network.urls, isEmpty);
+    },
+  );
+
+  test(
+    'a control-published signed-out owner cannot open a later sign-in on first demand',
+    () async {
+      await instance.close();
+      peer.payload = SiwcProtectedState(
+        hostId: storeTestHost,
+        status: SiwcStatus.signedOut,
+        registration: active.registration,
+      ).encode();
+      final scope = OpenAiSiwcCapture(
+        await peer.client.captureCurrentConfiguration(),
+      );
+      final selection = scope.retain(scope.select('work'));
+      final owner = await SiwcAuth.open(
+        selection.openStore(hostId: storeTestHost),
+        now: () => now,
+      );
+      await selection.release();
+      instance = OpenAiConfiguredSiwc(
+        capture: scope,
+        recordId: 'work',
+        localState: location,
+        lifecycle: OpenAiSiwcLifecycle(owner),
+        createInferenceClient: () => network,
+        createHttp: SiwcProviderAuthHttp.new,
+      );
+      await scope.release();
+      peer.payload = active.encode(); // Changed before either service ever ran.
+      expect(await failure(), 'siwc_sessionChanged');
+      await expectLater(
+        instance.catalog.listModels(),
+        catalogFailure('unavailable'),
+      );
+      expect(location.calls, 0);
+      expect(network.urls, isEmpty);
+      expect(count('managedBegin'), 0);
+    },
+  );
+
+  test(
+    'an admitted bearer cannot be submitted after the control fence',
+    () async {
+      await instance.close();
+      await seedIdentity();
+      final connection = Completer<void>();
+      network = SiwcProviderHttp([
+        SiwcProviderResponse(),
+      ], acquisition: connection.future);
+      peer.payload = active.encode();
+      final scope = OpenAiSiwcCapture(
+        await peer.client.captureCurrentConfiguration(),
+      );
+      instance = OpenAiConfiguredSiwc(
+        capture: scope,
+        recordId: 'work',
+        localState: location,
+        now: () => now,
+        createInferenceClient: () => network,
+        createHttp: SiwcProviderAuthHttp.new,
+      );
+      await scope.release();
+      final result = failure();
+      await network.acquiring.future;
+      await instance.fenceDataPlane().timeout(const Duration(seconds: 2));
+      expect(connection.isCompleted, isFalse);
+      connection.complete();
+      expect(await result, 'siwc_sessionChanged');
+      expect(network.requests.single.submitted, isFalse);
+      expect(network.requests.single.headers.value('authorization'), isNull);
+      final reads = count('managedRead');
+      expect(await failure(), 'siwc_sessionChanged');
+      await expectLater(
+        instance.catalog.listModels(),
+        catalogFailure('unavailable'),
+      );
+      expect(count('managedRead'), reads);
     },
   );
 

@@ -22,6 +22,8 @@ abstract interface class SiwcStore {
 }
 
 abstract interface class SiwcObservation {
+  /// The exact capture whose evidence this is. A control owner takes both.
+  SiwcStore get store;
   SiwcProtectedState? get state;
   bool get interrupted;
   Future<SiwcLease> reserve();
@@ -70,6 +72,7 @@ final class SiwcMemoryStore implements SiwcStore {
 
 final class _MemoryObservation implements SiwcObservation {
   _MemoryObservation(this.store, this.version, this.state);
+  @override
   final SiwcMemoryStore store;
   final int version;
   @override
@@ -140,16 +143,17 @@ final class _MemoryLease implements SiwcLease {
 /// One exact captured record. Each store owns its own host observations and
 /// reservations, not the other selections in its capture.
 final class SiwcManagedStore implements SiwcStore {
-  SiwcManagedStore._(this._scope, this.recordId, this.hostId);
+  SiwcManagedStore._(this._scope, this.recordId, this._hostId);
 
   final String recordId;
   @override
-  final String hostId;
+  String get hostId => _hostId ?? (throw SiwcFailure.hostIdentity);
+  final String? _hostId;
   final OpenAiSiwcCapture _scope;
   Future<void>? _closing;
   final _settlements = <Future<void>>{};
   final _allocations = <Future<void>>{};
-  final _observations = <_ManagedObservation>{};
+  final _observations = <_StoreObservation>{};
   final _reservations = <_ManagedLease>{};
 
   static Future<SiwcManagedStore> capture(
@@ -270,64 +274,111 @@ final class SiwcManagedStore implements SiwcStore {
     throw SiwcFailure.invalidStoredState;
   }
 
-  Future<void> attach() =>
-      _allocate((s) => _configure(s, _Configuration.attach));
-  Future<void> establish() =>
-      _allocate((s) => _configure(s, _Configuration.establish));
-  Future<void> forget() =>
-      _allocate((s) => _configure(s, _Configuration.forget));
+  /// The returned lifecycle identifies precisely the newly established local
+  /// state, including across a required post-attach configuration recapture.
+  Future<String> attach({void Function()? checkLive}) =>
+      _allocate((s) => _initialize(s, attach: true, checkAdmission: checkLive));
+  Future<String> establish({void Function()? checkLive}) => _allocate(
+    (s) => _initialize(s, attach: false, checkAdmission: checkLive),
+  );
 
-  Future<void> _configure(
-    AdeleManagedCredential selection,
-    _Configuration operation,
-  ) async {
+  Future<String> _initialize(
+    AdeleManagedCredential selection, {
+    required bool attach,
+    void Function()? checkAdmission,
+  }) async {
     final raw = await _read(selection, false);
     try {
       checkLive();
-      String initial() => _encode(
-        SiwcProtectedState(hostId: hostId, status: SiwcStatus.unregistered),
-      );
-      await _settle(
-        () => switch ((operation, raw)) {
-          (_Configuration.attach, final AdeleManagedNotConfigured evidence) =>
-            evidence.attach(initial()),
-          (
-            _Configuration.establish,
-            final AdeleManagedMissingLocally evidence,
-          ) =>
-            evidence.establish(initial()),
-          (_Configuration.forget, final AdeleManagedReady evidence) =>
-            evidence.forget(),
-          (_Configuration.forget, final AdeleManagedMissingLocally evidence) =>
-            evidence.forget(),
-          (_Configuration.forget, final AdeleManagedInterrupted evidence) =>
-            evidence.forget(),
+      checkAdmission?.call();
+      final initial = SiwcProtectedState.unregistered(hostId);
+      await _configure(
+        () => switch ((attach, raw)) {
+          (true, final AdeleManagedNotConfigured evidence) => evidence.attach(
+            _encode(initial),
+          ),
+          (false, final AdeleManagedMissingLocally evidence) =>
+            evidence.establish(_encode(initial)),
           (_, AdeleManagedInterrupted _) => throw SiwcFailure.recoveryRequired,
           (_, AdeleManagedNotConfigured _) => throw SiwcFailure.notConfigured,
           (_, AdeleManagedMissingLocally _) => throw SiwcFailure.missingLocally,
           _ => throw SiwcFailure.staleObservation,
         },
+        newReference: attach,
       );
-      if (operation != _Configuration.establish) {
-        _scope._staleRecords.add(recordId);
-      }
+      return initial.lifecycle!;
+    } finally {
+      await _release(raw);
+    }
+  }
+
+  Future<void> _configure(
+    Future<void> Function() invoke, {
+    required bool newReference,
+  }) async {
+    try {
+      await _settle(invoke);
+      if (newReference) _scope._staleRecords.add(recordId);
     } on SiwcFailure catch (error) {
       if (error == SiwcFailure.settlementUnconfirmed) {
         // Never retry a possibly completed configuration change on old evidence.
         _scope._staleRecords.add(recordId);
       }
       rethrow;
-    } finally {
-      await _release(raw);
     }
   }
+
+  /// Deliberately authorize local deletion, never remote cleanup. Inspect and
+  /// delete using the same host observation. The exceptional mode can discard
+  /// an unreadable *plugin payload*, never an invalid host envelope/binding.
+  Future<SiwcForgetObservation> observeForForget({
+    bool localOnly = false,
+  }) => _allocate((selection) async {
+    final raw = await _read(selection, false); // All host failures propagate.
+    try {
+      checkLive();
+      final Future<void> Function() forget;
+      switch (raw) {
+        case AdeleManagedNotConfigured():
+          throw SiwcFailure.notConfigured;
+        case AdeleManagedMissingLocally():
+          if (!localOnly) throw SiwcFailure.missingLocally;
+          forget = raw.forget;
+        case AdeleManagedInterrupted():
+          if (!localOnly) throw SiwcFailure.recoveryRequired;
+          forget = raw.forget;
+        case AdeleManagedReady(:final payload):
+          SiwcProtectedState? state;
+          try {
+            state = _decode(payload);
+          } on SiwcFailure catch (reason) {
+            if (!localOnly || reason != SiwcFailure.invalidStoredState) rethrow;
+          }
+          if (state != null) {
+            if (state.session != null || state.priorRenewables.isNotEmpty) {
+              throw SiwcFailure.signOutRequired;
+            }
+            if (state.unknownRemote && !localOnly) {
+              throw SiwcFailure.localOnlyRequired;
+            }
+          }
+          forget = raw.forget;
+      }
+      final observation = SiwcForgetObservation._(this, raw, forget);
+      _observations.add(observation);
+      return observation;
+    } catch (_) {
+      await _release(raw);
+      rethrow;
+    }
+  });
 
   Future<SiwcLease> _begin(
     _ManagedObservation observation,
     bool recovery,
   ) async {
     try {
-      final raw = observation.raw;
+      final raw = observation._raw;
       final AdeleManagedReservation reservation = switch ((raw, recovery)) {
         (final AdeleManagedReady evidence, false) => await _call(
           evidence.beginMutation,
@@ -408,17 +459,61 @@ final class SiwcManagedStore implements SiwcStore {
   }
 }
 
-enum _Configuration { attach, establish, forget }
+abstract base class _StoreObservation {
+  _StoreObservation(this._store, this._raw);
+  final SiwcManagedStore _store;
+  final AdeleManagedObservation _raw;
+  Future<void>? _releasing;
+  Future<void> release() {
+    if (_releasing case final pending?) return pending;
+    final done = Completer<void>();
+    _releasing = done.future;
+    done.complete(
+      _store
+          ._release(_raw)
+          .whenComplete(() => _store._observations.remove(this)),
+    );
+    return done.future;
+  }
+}
 
-final class _ManagedObservation implements SiwcObservation {
-  _ManagedObservation(this.store, this.raw, this.state);
-  final SiwcManagedStore store;
-  final AdeleManagedObservation raw;
+final class SiwcForgetObservation extends _StoreObservation {
+  SiwcForgetObservation._(super.store, super.raw, this._forget);
+  final Future<void> Function() _forget;
+  Future<void>? _deleting;
+
+  Future<void> forget() async {
+    if (_releasing != null || _deleting != null) {
+      throw SiwcFailure.staleObservation;
+    }
+    _store.checkLive();
+    await (_deleting = _store._configure(_forget, newReference: true));
+  }
+
+  @override
+  Future<void> release() async {
+    // Keep the evidence's one ticket until the conditional write drains. Do not
+    // spend its reserved cleanup slot on a concurrent second host request.
+    if (_deleting case final pending?) {
+      try {
+        await pending;
+      } catch (_) {
+        // The forget caller receives the failure; evidence still needs release.
+      }
+    }
+    await super.release();
+  }
+}
+
+final class _ManagedObservation extends _StoreObservation
+    implements SiwcObservation {
+  _ManagedObservation(super.store, super.raw, this.state);
+  @override
+  SiwcManagedStore get store => _store;
   @override
   final SiwcProtectedState? state;
   @override
-  bool get interrupted => raw is AdeleManagedInterrupted;
-  Future<void>? _releasing;
+  bool get interrupted => _raw is AdeleManagedInterrupted;
 
   @override
   Future<SiwcLease> reserve() => _begin(false);
@@ -427,17 +522,6 @@ final class _ManagedObservation implements SiwcObservation {
   Future<SiwcLease> _begin(bool recovery) async {
     if (_releasing != null) throw SiwcFailure.staleObservation;
     return store._allocate((_) => store._begin(this, recovery));
-  }
-
-  @override
-  Future<void> release() {
-    if (_releasing case final pending?) return pending;
-    final done = Completer<void>();
-    _releasing = done.future;
-    done.complete(
-      store._release(raw).whenComplete(() => store._observations.remove(this)),
-    );
-    return done.future;
   }
 }
 

@@ -4,11 +4,13 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
+import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_authorization.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
+import 'support/siwc_store_peer.dart';
 import 'support/siwc_tokens.dart';
 
 const _host = 'urn:uuid:f8c46758-4774-4e39-a4e2-9085b95dd724';
@@ -835,6 +837,120 @@ void main() {
       await _expectFailure(old, SiwcFailure.cancelled);
       expect(session.registration.clientId == 'oaiapp_other', isTrue);
       expect(oldHttp.closed && newHttp.closed, isTrue);
+    },
+  );
+
+  for (final stage in ['exchange', 'verification', 'commit']) {
+    test(
+      'cancelling owner authorization during $stage preserves actual settlement',
+      () async {
+        final peer = SiwcStorePeer();
+        addTearDown(peer.mux.close);
+        final store = await peer.open();
+        final owner = SiwcAuth.fromObservation(
+          await store.observe(),
+          now: () => _now,
+        );
+        addTearDown(owner.retire);
+        late Uri uri;
+        final exchange = Completer<Map<String, dynamic>>(),
+            keys = Completer<Map<String, dynamic>>(),
+            commit = Completer<Object?>(),
+            committing = Completer<void>();
+        peer.overrides['managedCommit'] = () {
+          committing.complete();
+          return commit.future;
+        };
+        final browser = _Browser(),
+            http = _Http(tokens, (_) => exchange.future, keys.future);
+        final cancellation = SiwcAuthorizationCancellation();
+        final pending = owner.authorize(
+          browser: browser,
+          cancellation: cancellation,
+          createHttp: () => http,
+        );
+        final result = stage == 'commit'
+            ? pending.then((_) {})
+            : expectLater(pending, throwsA(SiwcFailure.cancelled));
+        uri = await browser.first.future;
+        await _send(uri, {'code': 'one-code', 'client_id': _issued});
+        await http.postStarted.future;
+        final issued = tokens.response(
+          clientId: _issued,
+          nonce: uri.queryParameters['nonce']!,
+          now: _now,
+        );
+        if (stage != 'exchange') {
+          exchange.complete(issued);
+          await http.keysStarted.future;
+        }
+        if (stage == 'commit') {
+          keys.complete(tokens.jwks);
+          await committing.future;
+        }
+        cancellation.cancel();
+        if (stage == 'commit') commit.complete({'done': true});
+        await result;
+        if (!exchange.isCompleted) exchange.complete(issued);
+        if (!keys.isCompleted) keys.complete(tokens.jwks);
+        await Future<void>(() {});
+        expect(peer.methods, [
+          'captureCurrentConfiguration',
+          'managedRead',
+          'managedBegin',
+          'managedReleaseObservation',
+          stage == 'commit' ? 'managedCommit' : 'managedAbandon',
+        ]);
+        if (stage == 'commit') {
+          expect(owner.selectedState?.status, SiwcStatus.active);
+          expect(owner.revision, 1);
+        } else {
+          expect(owner.selectedState, isNull);
+          expect(owner.revision, 0);
+        }
+      },
+    );
+  }
+
+  test(
+    'a completed exact cancellation cannot disturb another attempt on the owner',
+    () async {
+      final owner = SiwcAuth(selected, now: () => _now);
+      addTearDown(owner.retire);
+      final first = SiwcAuthorizationCancellation(),
+          second = SiwcAuthorizationCancellation();
+      final browser = _Browser(), http = _Http(tokens);
+      final bound = owner.bind();
+      final stopped = expectLater(
+        owner.authorize(
+          browser: browser,
+          cancellation: first,
+          createHttp: () => http,
+        ),
+        throwsA(SiwcFailure.cancelled),
+      );
+      await browser.first.future;
+      first.cancel();
+      await stopped;
+      expect((await bound.acquire()).sameCredentials(selected), isTrue);
+      final other = _Browser();
+      final denied = expectLater(
+        owner.authorize(
+          browser: other,
+          cancellation: second,
+          createHttp: () => _Http(tokens),
+        ),
+        throwsA(SiwcFailure.denied),
+      );
+      final uri = await other.first.future;
+      first.cancel();
+      await expectLater(
+        owner.authorize(browser: other, cancellation: first),
+        throwsA(SiwcFailure.staleObservation),
+      );
+      await _send(uri, {'error': 'access_denied'});
+      await denied;
+      expect((await bound.acquire()).sameCredentials(selected), isTrue);
     },
   );
 }

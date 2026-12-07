@@ -37,6 +37,8 @@ enum SiwcFailure implements Exception {
   notConfigured,
   missingLocally,
   authenticationRequired,
+  signOutRequired,
+  localOnlyRequired,
   invalidStoredState,
   recoveryRequired,
   reconciliationRequired,

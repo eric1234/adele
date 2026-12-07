@@ -6,10 +6,21 @@ import 'dart:isolate';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
+import 'package:openai_contract/chatgpt_authentication.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
+import 'package:openai_model_provider_backend/src/openai_authentication_controls.dart';
 import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
 
-Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
+Future<void> main(List<String> arguments, Object? bootstrapMessage) =>
+    runOpenAiBackend(arguments, bootstrapMessage);
+
+// A compiled fixture can supply its system-browser adapter. Neither startup
+// arguments nor forward requests select this adapter or an OAuth endpoint.
+Future<void> runOpenAiBackend(
+  List<String> arguments,
+  Object? bootstrapMessage, {
+  OpenAiBrowserLauncher browser = const DesktopOpenAiBrowserLauncher(),
+}) async {
   if (bootstrapMessage is! Map) {
     throw StateError('Missing ADELE backend-host bootstrap metadata.');
   }
@@ -115,6 +126,10 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final hostRequests = AdeleHostRequestMultiplexer(send: responsePort.send);
   AdeleConfigurationContextRouter? router;
   OpenAiConfiguredProviders? configuredProviders;
+  final controls = OpenAiAuthenticationControls(
+    () => configuredProviders!,
+    browser: browser,
+  );
   try {
     if (apiKeyProvider != null &&
         chatGptProvider != null &&
@@ -137,13 +152,24 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         : null;
     router = AdeleConfigurationContextRouter(
       contexts: <String, Map<String, AdeleBackendDispatcher>>{
-        if (apiKeyProvider != null)
-          defaultConfigurationContext: <String, AdeleBackendDispatcher>{
+        defaultConfigurationContext: <String, AdeleBackendDispatcher>{
+          chatGptAuthenticationServiceId:
+              ChatGptAuthenticationServiceDispatcher(
+                controls,
+                concurrent: true,
+              ),
+          if (apiKeyProvider != null)
             modelProviderServiceId: ModelProviderServiceDispatcher(
               apiKeyProvider,
             ),
-          },
-        if (chatGptProvider != null)
+          if (chatGptProvider != null &&
+              defaultConfigurationContext == openAiChatGptConfigurationContext)
+            modelProviderServiceId: ModelProviderServiceDispatcher(
+              chatGptProvider,
+            ),
+        },
+        if (chatGptProvider != null &&
+            defaultConfigurationContext != openAiChatGptConfigurationContext)
           openAiChatGptConfigurationContext: <String, AdeleBackendDispatcher>{
             modelProviderServiceId: ModelProviderServiceDispatcher(
               chatGptProvider,
@@ -221,8 +247,9 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       if (!request.containsKey('serviceId') &&
           request['method'] == 'shutdown' &&
           request['requestId'] is int) {
+        final controlDrain = controls.close();
         hostRequests.close();
-        await configuredProviders.close();
+        await Future.wait([controlDrain, configuredProviders.close()]);
         responsePort.send(<String, Object?>{
           'kind': 'response',
           'requestId': request['requestId'],
@@ -241,9 +268,13 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       unawaited(router.handle(request, responsePort.send));
     }
   } finally {
+    final controlDrain = controls.close();
     hostRequests.close();
     try {
-      await configuredProviders?.close();
+      await Future.wait([
+        controlDrain,
+        if (configuredProviders != null) configuredProviders.close(),
+      ]);
       await router?.close();
     } finally {
       requests.close();

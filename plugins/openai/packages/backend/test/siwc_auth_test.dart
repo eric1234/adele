@@ -410,7 +410,7 @@ void main() {
       expect(remote.revoked.isEmpty, isTrue);
       await expectLater(
         owner.reauthorize((_, _) => fail('Browser must not start')),
-        throwsA(SiwcFailure.busy),
+        throwsA(SiwcFailure.signOutRequired),
       );
       await owner.bind().acquire();
       expect(await owner.signOut(), SiwcRevocation.confirmed);
@@ -520,7 +520,7 @@ void main() {
           status: returning ? SiwcStatus.active : SiwcStatus.unregistered,
           registration: returning ? initial.registration : null,
           session: returning ? initial : null,
-          lifecycle: returning ? '0' * 32 : null,
+          lifecycle: '0' * 32,
         );
         final store = SiwcMemoryStore(state);
         final selected = await SiwcAuth.open(store, now: () => now);

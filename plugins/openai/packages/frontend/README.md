@@ -10,8 +10,8 @@ composition loads prepared EVC rather than importing this widget as a native vie
 ## Safe Presentation Boundary
 
 OpenAI follows the canonical Contract/Backend/Frontend split. Pure-Dart
-[`openai_contract`](../contract/README.md) owns identities and payload schema only,
-with no algorithms. Raw identity remains `openai.responses.item.v1`, version 1;
+[`openai_contract`](../contract/README.md) owns the activity identities and
+payload schema, not presentation algorithms. Raw identity remains `openai.responses.item.v1`, version 1;
 this frontend is registered for safe presentation kind
 `openai.responses.reasoning-summary.v1`, version 1. The backend owns raw Responses
 classification and projection of supported nonblank `summary_text` parts.

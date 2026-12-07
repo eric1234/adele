@@ -1485,14 +1485,14 @@ final class DartContractEmitter {
     for (final EnumModel value in model.enums) {
       final String encoded = _local('value');
       out.writeln(
-        '${value.name} _decode${value.name}(Object? $encoded) { if ($encoded is! String) throw AdeleProtocolException(${_literal('Expected ${value.name}.')}); return switch($encoded) { ${value.values.map((String e) => '${_literal(e)} => ${value.name}.$e').join(',')}, _ => throw AdeleProtocolException(${_literal('Unknown ${value.name}: ')} + $encoded + ${_literal('.')}) }; }',
+        '${value.name} _decode${value.name}(Object? $encoded) { if ($encoded is! String) throw AdeleProtocolException(${_literal('Expected ${value.name}.')}); return switch($encoded) { ${value.values.map((String e) => '${_literal(e)} => ${value.name}.$e').join(',')}, _ => throw AdeleProtocolException(${_literal('Unknown ${value.name}.')}) }; }',
       );
     }
     out.writeln(
       "Map<Object?, Object?> _contractMap(Object? _adeleValue0, String _adeleLabel1) { if (_adeleValue0 is! Map<Object?, Object?>) throw AdeleProtocolException('Expected map for \$_adeleLabel1.'); for (final _adeleKey2 in _adeleValue0.keys) { if (_adeleKey2 is! String) throw AdeleProtocolException('Expected string keys for \$_adeleLabel1.'); } return _adeleValue0; }",
     );
     out.writeln(
-      "void _contractFields(Map<Object?, Object?> _adeleValue0, Set<String> _adeleExpected1, String _adeleLabel2) { for (final _adeleKey3 in _adeleValue0.keys) { if (_adeleKey3 is! String || !_adeleExpected1.contains(_adeleKey3)) throw AdeleProtocolException('Unknown field in \$_adeleLabel2: \$_adeleKey3.'); } for (final _adeleKey4 in _adeleExpected1) { if (!_adeleValue0.containsKey(_adeleKey4)) throw AdeleProtocolException('Missing field in \$_adeleLabel2: \$_adeleKey4.'); } }",
+      "void _contractFields(Map<Object?, Object?> _adeleValue0, Set<String> _adeleExpected1, String _adeleLabel2) { for (final _adeleKey3 in _adeleValue0.keys) { if (_adeleKey3 is! String || !_adeleExpected1.contains(_adeleKey3)) throw AdeleProtocolException('Unknown field in \$_adeleLabel2.'); } for (final _adeleKey4 in _adeleExpected1) { if (!_adeleValue0.containsKey(_adeleKey4)) throw AdeleProtocolException('Missing field in \$_adeleLabel2: \$_adeleKey4.'); } }",
     );
     out.writeln(
       "List<Object?> _contractList(Object? _adeleValue0, String _adeleLabel1) { if (_adeleValue0 is! List) throw AdeleProtocolException('Expected list for \$_adeleLabel1.'); return List<Object?>.of(_adeleValue0); }",

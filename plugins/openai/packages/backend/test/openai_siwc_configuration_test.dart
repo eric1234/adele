@@ -281,7 +281,9 @@ void main() {
       final a = await store(scope, 'work'),
           a2 = await store(scope, 'work'),
           b = await store(scope, 'home');
-      await a.forget();
+      final evidence = await a.observeForForget();
+      await evidence.forget();
+      await evidence.release();
       expect(a2.checkLive, throwsA(SiwcFailure.staleConfiguration));
       expect(
         () => scope.select('work'),

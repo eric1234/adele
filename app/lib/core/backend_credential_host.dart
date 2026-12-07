@@ -254,7 +254,12 @@ final class BackendCredentialHost implements AdeleBackendDispatcher {
   }
 
   Future<Map<String, Object?>> _capture({bool startupManaged = false}) {
-    if (_captureCount >= maxCaptures || _nextCapture >= 0x1fffffffffffff) {
+    if (_captureCount >= maxCaptures) {
+      throw const AdeleCredentialFailure(
+        AdeleCredentialFailureKind.captureCapacity,
+      );
+    }
+    if (_nextCapture >= 0x1fffffffffffff) {
       throw const AdeleCredentialFailure(
         AdeleCredentialFailureKind.credentialAccessFailed,
       );

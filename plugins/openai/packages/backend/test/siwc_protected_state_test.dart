@@ -252,7 +252,7 @@ void main() {
   );
 
   test(
-    'all non-active statuses exclude grant and lifecycle; uncertainty can persist',
+    'non-active states carry no grant; establishment has a distinct lifecycle',
     () async {
       for (final status in SiwcStatus.values.where(
         (s) => s != SiwcStatus.active,
@@ -262,6 +262,7 @@ void main() {
         final state = SiwcProtectedState(
           hostId: _host,
           status: status,
+          lifecycle: hasRegistration ? null : _lifecycle,
           registration: hasRegistration ? initial.registration : null,
           priorRenewables: [if (blocked) 'cleanup-only'],
           unknownRemote: true,
@@ -274,7 +275,10 @@ void main() {
         expect(restored.status, status);
         expect(restored.unknownRemote, isTrue);
         expect(restored.session, isNull);
-        expect(restored.lifecycle == null, isTrue);
+        expect(
+          restored.lifecycle == (hasRegistration ? null : _lifecycle),
+          isTrue,
+        );
         expect(restored.priorRenewables.isNotEmpty, blocked);
         expect(state.encode().contains(initial.idToken), isFalse);
       }

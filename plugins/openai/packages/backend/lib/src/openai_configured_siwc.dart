@@ -10,6 +10,14 @@ import 'siwc_host_id.dart';
 import 'siwc_http.dart';
 import 'siwc_store.dart';
 
+/// Select the lifecycle synchronously at ownership handoff, before publication
+/// waits in the manager's queue. The two services must use this exact binding.
+final class OpenAiSiwcLifecycle {
+  OpenAiSiwcLifecycle(this.owner) : binding = owner.bind();
+  final SiwcAuth owner;
+  final SiwcAuthBinding binding;
+}
+
 /// A service pair for one immutable executable revision. The route manager
 /// owns publication and decides when this instance can be closed.
 final class OpenAiConfiguredSiwc {
@@ -17,20 +25,29 @@ final class OpenAiConfiguredSiwc {
     required OpenAiSiwcCapture capture,
     required String recordId,
     required BackendLocalStateService localState,
+    OpenAiSiwcLifecycle? lifecycle,
+    SiwcFailure? pinnedFailure,
     SiwcHttp Function()? createHttp,
     HttpClient Function()? createInferenceClient,
     DateTime Function() now = DateTime.now,
   }) {
     final config = capture.select(recordId);
+    if (lifecycle != null &&
+        (pinnedFailure != null ||
+            !lifecycle.owner.isSelectedBy(capture, recordId))) {
+      throw SiwcFailure.staleConfiguration;
+    }
     final catalogHttp = createHttp?.call() ?? SiwcHttp();
     HttpClient? client;
     try {
       client = createInferenceClient?.call() ?? HttpClient();
       final owner = _ConfiguredOwner(
-        capture.retain(config),
+        pinnedFailure == null ? capture.retain(config) : null,
         localState,
         createHttp,
         now,
+        lifecycle,
+        pinnedFailure,
       );
       return OpenAiConfiguredSiwc._(config, owner, client, catalogHttp);
     } catch (_) {
@@ -59,6 +76,10 @@ final class OpenAiConfiguredSiwc {
   final SiwcHttp _catalogHttp;
   Future<void>? _closing;
 
+  /// No future demand may open or borrow this lifecycle, even if the route is
+  /// still advertised. Join credential settlement, not model/catalog streams.
+  Future<void> fenceDataPlane() => _owner.fenceDataPlane();
+
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
@@ -74,26 +95,47 @@ final class OpenAiConfiguredSiwc {
 }
 
 final class _ConfiguredOwner implements SiwcBindingSource {
-  _ConfiguredOwner(this.selection, this.localState, this.createHttp, this.now);
+  _ConfiguredOwner(
+    this.selection,
+    this.localState,
+    this.createHttp,
+    this.now,
+    OpenAiSiwcLifecycle? lifecycle,
+    this._failure,
+  ) : _owner = lifecycle?.owner,
+      _binding = lifecycle == null ? null : Future.value(lifecycle.binding);
 
-  final OpenAiSiwcSelection selection;
+  // A permanent failure needs neither protected authority nor a capture slot.
+  final OpenAiSiwcSelection? selection;
   final BackendLocalStateService localState;
   final SiwcHttp Function()? createHttp;
   final DateTime Function() now;
   SiwcAuth? _owner;
+  final SiwcFailure? _failure;
   SiwcManagedStore? _openingStore;
   Future<SiwcAuthBinding>? _binding;
   bool _closed = false;
+  bool _fenced = false;
 
   void _checkLive() {
     if (_closed) throw SiwcFailure.generationRetired;
-    selection.checkLive();
+    if (_fenced) throw SiwcFailure.sessionChanged;
+    selection?.checkLive();
   }
 
   @override
   Future<SiwcAuthBinding> selectBinding() {
     if (_closed) throw SiwcFailure.generationRetired;
+    if (_fenced) throw SiwcFailure.sessionChanged;
+    if (_failure case final failure?) throw failure;
     return _binding ??= _open();
+  }
+
+  Future<void> fenceDataPlane() {
+    _fenced = true;
+    // An opening has not acquired or reserved credentials yet. Its liveness
+    // check will discard it; do not wait on a location or keyring prompt.
+    return _owner?.fenceDataPlane() ?? Future.value();
   }
 
   Future<SiwcAuthBinding> _open() async {
@@ -101,7 +143,7 @@ final class _ConfiguredOwner implements SiwcBindingSource {
       _checkLive();
       final host = await resolveSiwcHostId(localState, checkLive: _checkLive);
       _checkLive();
-      final store = _openingStore = selection.openStore(hostId: host);
+      final store = _openingStore = selection!.openStore(hostId: host);
       final owner = await SiwcAuth.open(
         store,
         http: createHttp?.call(),
@@ -132,7 +174,7 @@ final class _ConfiguredOwner implements SiwcBindingSource {
               failure == SiwcFailure.hostIdentity)) {
         _binding = null; // Only subsequent explicit demand may try again.
       } else {
-        await selection.release();
+        await selection?.release();
       }
       throw failure;
     } finally {
@@ -144,7 +186,7 @@ final class _ConfiguredOwner implements SiwcBindingSource {
     _closed = true;
     _binding = null;
     return Future.wait<void>([
-      selection.release(), // A sole remaining store may now close the capture.
+      if (selection case final selected?) selected.release(),
       if (_owner case final owner?) owner.retire(),
       if (_openingStore case final store?) store.close(),
     ]).whenComplete(() => _owner = null);

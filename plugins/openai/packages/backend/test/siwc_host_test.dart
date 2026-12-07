@@ -28,6 +28,23 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  test('read-only host lookup never establishes or repairs identity', () async {
+    final service = TestLocalState(state.path);
+    expect(await readSiwcHostId(service), isNull);
+    expect(state.existsSync(), isFalse);
+    identity.createSync(recursive: true);
+    final pending = File('${identity.path}/host-id.pending')
+      ..writeAsStringSync('pending');
+    await expectLater(
+      readSiwcHostId(service),
+      throwsA(SiwcFailure.hostIdentity),
+    );
+    expect(pending.readAsStringSync(), 'pending');
+    pending.deleteSync();
+    final issued = await resolveSiwcHostId(service);
+    expect(await readSiwcHostId(service) == issued, isTrue);
+  });
+
   test(
     'concurrent processes share the host-supplied ID, separate from the CLI',
     () async {

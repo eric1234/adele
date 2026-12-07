@@ -479,9 +479,8 @@ uses the actual AOT backend, managed host transport and loopback OAuth, catalog 
 Responses services. It uses deterministic protected storage for write gates and a
 separate [disposable Secret Service run](../../../../docs/development/testing.md#credential-storage-checks)
 for actual restart persistence. The fixture can explicitly establish synthetic
-authentication; the stock backend can consume established authentication, but does
-not expose sign-in or recovery controls. API-key and experimental routes keep
-their own lifecycles.
+authentication. The stock backend's [configured controls](#configured-authentication-controls)
+use the same protected lifecycle. API-key and experimental routes keep their own lifecycles.
 
 ### Validating live renewal
 
@@ -613,6 +612,80 @@ retire their shared owner. Closing the instance fences new and late work, closes
 both transports and retires the owner. It neither signs out nor claims to undo an
 already submitted request.
 
+## Configured Authentication Controls
+
+The [typed owning-backend service](../contract/README.md#configured-chatgpt-authentication)
+`dev.adele.openai.authentication` runs only on the backend connection's default
+configuration context. It is neither a Capability nor the reserved configuration
+apply service. It accepts no invocation authority or caller-selected endpoint,
+slot, route, client, host or account. The only target is a saved `providers`
+record of type `dev.adele.openai.siwc`, slot `session`.
+
+`readStatus` captures the current record, checks its ordinary configuration and
+reads its actual managed state. It neither creates an installation identity nor
+retains a capture for the result. It does not renew, reserve, reconcile, open a
+browser or test inference. A plan grant and a currently eligible bearer are
+different facts; expiration does not discard a renewable session. The finite
+result has no email, subject, tier, quota or assertion about remote eligibility.
+Interrupted status never reads the retained payload.
+
+`authorize` selects the actual record and evidence on subscription. Initial
+sign-in conditionally attaches or establishes unregistered contents **before**
+remote registration. Attachment releases obsolete authority, explicitly
+recaptures and checks the new unregistered lifecycle. Cancellation does not
+detach it. Reconnect uses the selected verified registration. Only `enablePlan`
+requests renewed consent; the returned grant can still be identity-only. A
+second account requires a separate record, never an implicit switch. No
+authorization initiates discovery or inference.
+
+The stream subscription cancels only its authorization attempt. Before browser
+or exchange effects the managed reservation can settle no-effect; ambiguous
+effects leave it interrupted. Cancellation cannot retract a submitted exchange
+or undo an invoked durable write. Read status rather than repeating a lost
+request. Explicit reconciliation verifies **local persistence**; it does not
+replay OAuth or resolve a pending external operation. Explicit recovery reserves
+that exact interruption and performs fresh browser authorization. It never
+replays a retained refresh token. An unknown earlier registration or remote
+session may still require cleanup through ChatGPT Settings.
+
+Sign-out reserves the selected protected state, attempts revocation, and clears
+tokens while retaining the verified registration. Interrupted sign-out requires
+explicit recovery authority. The result distinguishes confirmed revocation, no
+renewable token, unconfirmed revocation with local clearing, and unconfirmed
+local settlement. Disconnect ADELE in ChatGPT Settings if remote cleanup is
+unconfirmed. Normal Forget requires sign-out when token cleanup remains.
+Exceptional local-only Forget uses the exact host-validated observation of
+missing, interrupted or unusable contents. It is never confirmed remote cleanup.
+Deletion precedes detachment; the ordinary record remains and is recaptured
+after confirmed detachment.
+
+The [control coordinator](lib/src/openai_authentication_controls.dart) admits
+one mutation per record, separately from its executable instance. Controls and
+same-record apply return busy on conflict; unrelated apply, catalog and inference
+never queue behind a browser or revocation. Fresh captures, including the
+post-attachment capture, share the host's finite capacity with configured
+revisions. Exhaustion never evicts a sibling. Before mutation, all affected
+executable instances, including cold and draining instances, permanently stop
+admitting credentials. An admitted rotation can settle. Previously submitted
+HTTP cannot be retracted. The control uses a separately selected `SiwcAuth`
+owner, not a retired instance's authority.
+
+Publication of the associated pair uses the normal configured manager. A new
+executable context binds the **committed lifecycle** (or its selected failure),
+never a later first sign-in; the semantic ProviderIds do not change. Durable
+authentication and runtime publication have independent results. Rejected
+publication does not undo credentials or revive old bindings. Use explicit
+apply to repair routing, or restart the backend when the publication outcome is
+unknown. Normal rotation does not republish. On shutdown, admission and late
+publication are fenced, browser attempts are cancelled and owners release their
+storage authority without revoking confirmed sessions.
+
+There is no graphical control or new frontend grant. A future record-bound
+Settings presentation must bind the owning installation, exact generation and
+service to the selected saved record. The backend contract alone does not
+authorize a presentation or provide an OS sandbox. Supply the required privacy
+notice, choices and plan-use disclosures before any live user interaction.
+
 ## Configured API-Key Instances
 
 [`OpenAiApiKeyConfiguration.fromRecords`](lib/src/openai_configured_provider.dart)
@@ -739,8 +812,8 @@ whose old route remains current. Both services use only that revision's captured
 authority. API-key changes require a fresh revision even when ordinary values
 compare equal; Forget leaves a valid record publishable without a usable key.
 Routine SIWC token rotation stays within its selected authentication lifecycle and
-does not republish the pair. Deliberate sign-in/recovery/sign-out and their
-republication are not implemented in stock controls. Confirmed record deletion
+does not republish the pair. [Deliberate authentication](#configured-authentication-controls)
+uses this same pair publication mechanism. Confirmed record deletion
 retires its pair; it does not bypass the host's association deletion guard.
 Partial observations that omit the target fail, never treating omission as deletion.
 The canonical [lifecycle rules](../../../../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
@@ -934,6 +1007,7 @@ codes use the `openai_credential_` prefix:
 | `reconciliationRequired` | `reconciliation_required` | Explicit Settings reconciliation is required. |
 | `staleConfiguration` | `stale_configuration` | Explicitly refresh or restart to capture current record/credential state; old bindings are not repaired. |
 | `generationUnavailable` | `generation_unavailable` | The generation cannot use its credential grant. |
+| `captureCapacity` | `capture_capacity` | The credential capture limit has been reached. |
 | `credentialAccessFailed` | `access_failed` | Credential access could not be completed. |
 
 `notAuthorized` maps to the existing `ModelProviderFailureKind.permission`; the

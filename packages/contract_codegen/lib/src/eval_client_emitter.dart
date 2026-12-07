@@ -140,7 +140,7 @@ import 'package:adele_contract/adele_contract.dart';
           );
         }
         out.writeln(
-          'throw AdeleProtocolException(${_names._literal('Unknown ${type.dart}: ')} + (value as String) + ${_names._literal('.')});',
+          'throw AdeleProtocolException(${_names._literal('Unknown ${type.dart}.')});',
         );
       } else if (type.kind == TypeKind.value) {
         final value = model.values.singleWhere((v) => v.name == type.dart);

@@ -249,7 +249,7 @@ void main() {
     final last = ids.last;
     expect(
       await fixture.refresh(last, openaiSiwcType),
-      refreshResult('failed', 'credential_capture_credential_access_failed'),
+      refreshResult('failed', 'credential_capture_capture_capacity'),
     );
     originals[last]!.expectSame(fixture.captureSiwc(last));
     expect(fixture.localStateLookups, 0);

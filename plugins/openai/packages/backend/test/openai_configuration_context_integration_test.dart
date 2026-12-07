@@ -10,6 +10,7 @@ import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
+import 'package:openai_contract/chatgpt_authentication.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:test/test.dart';
@@ -54,6 +55,50 @@ void main() {
         artifacts: artifacts,
         chatGpt: chatGpt,
       );
+
+  test(
+    'stock authentication service rejects executable routes and invocation authority',
+    () async {
+      final fixture = await configured();
+      final connection = fixture.connection;
+      final record = ChatGptRecord(recordId: 'work-openai');
+      final invalid = connection.channelFor(
+        connection.configurationContext(fixture.context('work-openai')),
+        chatGptAuthenticationServiceId,
+      );
+      await expectLater(
+        ChatGptAuthenticationServiceClient(invalid).readStatus(record),
+        throwsA(
+          isA<PluginRemoteFailure>().having(
+            (f) => f.code,
+            'code',
+            'service_unavailable',
+          ),
+        ),
+      );
+      final invocation = connection.openHostInvocation({});
+      addTearDown(invocation.close);
+      final contextual = connection.bindHostInvocation(
+        channel: connection.channelFor(
+          connection.defaultConfigurationContext,
+          chatGptAuthenticationServiceId,
+        ),
+        invocation: invocation,
+        validate: () {},
+      );
+      await expectLater(
+        ChatGptAuthenticationServiceClient(contextual).readStatus(record),
+        throwsA(
+          isA<PluginRemoteFailure>().having(
+            (f) => f.code,
+            'code',
+            'host_invocation_context_unsupported',
+          ),
+        ),
+      );
+      expect(fixture.credentials.requests, isEmpty);
+    },
+  );
 
   test(
     'AOT configuration isolates API key, ChatGPT-only, and combined contexts',
@@ -417,7 +462,7 @@ void main() {
             isA<PluginRemoteFailure>().having(
               (error) => error.code,
               'code',
-              'configuration_context_unavailable',
+              'service_unavailable',
             ),
           ),
         );
@@ -484,7 +529,9 @@ void main() {
               isA<PluginRemoteFailure>().having(
                 (failure) => failure.code,
                 'code',
-                'configuration_context_unavailable',
+                context == 'default'
+                    ? 'service_unavailable'
+                    : 'configuration_context_unavailable',
               ),
             ),
           );
@@ -669,11 +716,7 @@ void main() {
       ]);
 
       for (final (context, service, code) in [
-        (
-          'default',
-          modelProviderServiceId,
-          'configuration_context_unavailable',
-        ),
+        ('default', modelProviderServiceId, 'service_unavailable'),
         (
           'api-key-record:unknown',
           modelProviderServiceId,
@@ -718,6 +761,7 @@ void main() {
         ('reconciliationRequired', 'reconciliation_required'),
         ('staleConfiguration', 'stale_configuration'),
         ('generationUnavailable', 'generation_unavailable'),
+        ('captureCapacity', 'capture_capacity'),
         ('credentialAccessFailed', 'access_failed'),
       ]) {
         fixture.credentials.responses['work-openai'] = {'failure': failure};
@@ -873,7 +917,7 @@ void main() {
       final readsBeforeInvalidRoutes = fixture.credentials.requests.length;
       final httpBeforeInvalidRoutes = fixture.responses.catalogRequests.length;
       for (final (context, service, code) in [
-        ('default', modelCatalogServiceId, 'configuration_context_unavailable'),
+        ('default', modelCatalogServiceId, 'service_unavailable'),
         (
           'api-key-record:unknown',
           modelCatalogServiceId,

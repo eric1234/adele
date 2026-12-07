@@ -963,6 +963,18 @@ initialized, the binding accepts verified routine rotation in its own lifecycle,
 not a replacement sign-in. Retirement after drain closes the instance without
 signing out or deleting the durable session.
 
+Deliberate ChatGPT authentication is a separate OpenAI owning-backend service,
+not a record apply handler, model Capability, or generic credential-presentation
+grant. It selects fresh managed authority for the saved record and serializes
+mutations with same-record apply, not with unrelated providers. Before a
+deliberate change can become visible, all affected local executable revisions
+(including uninitialized and draining revisions) must fence credential admission.
+The fresh associated pair binds the selected lifecycle; ordinary rotation does not
+change the pair. Protected settlement and route publication fail independently:
+publication cannot roll credentials back or authorize repeating OAuth. See the
+[backend controls](../../plugins/openai/packages/backend/README.md#configured-authentication-controls)
+for exact operations, failure handling and the boundary of future presentation.
+
 A trusted explicit refresh names one record ID. The declared control method fixes
 the expected type: `refreshConfiguredProvider` for OpenAI API or
 `refreshConfiguredSiwcProvider` for ChatGPT. The backend captures current ordinary

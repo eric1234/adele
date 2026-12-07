@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'openai_chatgpt_auth.dart' show OpenAiBrowserLauncher;
 import 'siwc_authorization.dart';
@@ -33,12 +32,21 @@ final class SiwcAuthBinding implements SiwcBindingSource {
       _owner._accessToken(_lifecycle, snapshot);
 }
 
-String _newLifecycle() {
-  final random = Random.secure();
-  return List.generate(
-    16,
-    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
+/// One deliberate authorization, including the time before its host admission.
+/// It never cancels another operation on the owner, or retracts a commit.
+final class SiwcAuthorizationCancellation {
+  bool _claimed = false, _cancelled = false;
+  SiwcAttempt? _attempt;
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+    _attempt?.cancel();
+  }
+
+  void _check() {
+    if (_cancelled) throw SiwcFailure.cancelled;
+  }
 }
 
 SiwcProtectedState _active(
@@ -66,7 +74,7 @@ final class SiwcAuth {
     DateTime Function() now = DateTime.now,
     Duration revocationBackoff = const Duration(milliseconds: 500),
   }) {
-    final state = _active(initial, _newLifecycle());
+    final state = _active(initial, newSiwcLifecycle());
     return SiwcAuth._(
       SiwcMemoryStore(state),
       state,
@@ -81,10 +89,30 @@ final class SiwcAuth {
     SiwcProtectedState? initial,
     this._http,
     this._now,
-    this.revocationBackoff,
-  ) {
+    this.revocationBackoff, {
+    SiwcObservation? selection,
+  }) : _selection = selection,
+       _exactControl = selection != null {
     _remember(initial);
   }
+
+  /// Transfers the selected evidence AND its store. For a deliberate control,
+  /// reserve the exact checked observation; never reopen even an apparently
+  /// identical registration or another interrupted operation. To publish just
+  /// the selected binding, call [releaseSelection] before handing off ownership.
+  factory SiwcAuth.fromObservation(
+    SiwcObservation selected, {
+    SiwcHttp? http,
+    DateTime Function() now = DateTime.now,
+    Duration revocationBackoff = const Duration(milliseconds: 500),
+  }) => SiwcAuth._(
+    selected.store,
+    selected.state,
+    http ?? SiwcHttp(),
+    now,
+    revocationBackoff,
+    selection: selected,
+  );
 
   /// Takes ownership of the exact store/capture, including on failed open.
   /// Reconciliation is an explicit storage operation, not remote recovery.
@@ -122,11 +150,17 @@ final class SiwcAuth {
   SiwcRegistration? get registration => _registration;
   String? _lifecycle;
   SiwcStatus? _status;
-  SiwcSession? _snapshot;
+  // Only for projecting a selection or acknowledged commit. Not read authority.
+  SiwcProtectedState? _selectedState;
+  SiwcProtectedState? get selectedState => _selectedState;
+  SiwcSession? get _snapshot => _selectedState?.session;
   int _revision = 0;
   // Local change counter for the live development proof, not host authority.
   int get revision => _revision;
   bool _retired = false, _logoutFence = false, _settlementLost = false;
+  bool _dataPlaneFenced = false;
+  SiwcObservation? _selection;
+  final bool _exactControl;
   SiwcFailure? _cooldown;
   DateTime? _retryAt;
   SiwcAttempt? _attempt;
@@ -138,7 +172,7 @@ final class SiwcAuth {
     _registration = state?.registration;
     _status = state?.status;
     _lifecycle = state?.lifecycle;
-    _snapshot = state?.session;
+    _selectedState = state;
     _cooldown = null;
     _retryAt = null;
   }
@@ -151,6 +185,22 @@ final class SiwcAuth {
   }
 
   DateTime? get renewalAt => _renewalAt(_snapshot);
+  bool isSelectedBy(OpenAiSiwcCapture capture, String recordId) =>
+      capture.ownsStore(_store, recordId);
+
+  /// Rejects even already-issued bindings now. An admitted rotation must
+  /// settle on its original lease; this fence is not retirement or rollback.
+  Future<void> fenceDataPlane() {
+    _dataPlaneFenced = true;
+    return _settled(_acquiring);
+  }
+
+  Future<void> releaseSelection() async {
+    final selected = _selection;
+    _selection = null;
+    await selected?.release();
+  }
+
   SiwcAuthBinding bind() => SiwcAuthBinding._(this, _lifecycle);
 
   void _live() {
@@ -159,9 +209,11 @@ final class SiwcAuth {
     _store.checkLive();
   }
 
-  void _check(String? lifecycle) {
+  void _check(String? lifecycle, {bool admitted = false}) {
     _live();
-    if (_logoutFence || lifecycle != _lifecycle) {
+    if ((!admitted && _dataPlaneFenced) ||
+        _logoutFence ||
+        lifecycle != _lifecycle) {
       throw SiwcFailure.sessionChanged;
     }
     if (_reauthorizing != null) throw SiwcFailure.busy;
@@ -175,7 +227,7 @@ final class SiwcAuth {
             ? s.registration != null
             : s.registration == null ||
                   !_registration!.sameAccount(s.registration!))) {
-      _snapshot = null;
+      _selectedState = null;
       throw SiwcFailure.sessionChanged;
     }
   }
@@ -183,7 +235,7 @@ final class SiwcAuth {
   SiwcProtectedState _ready(SiwcObservation observation) {
     final state = observation.state;
     if (state == null) {
-      _snapshot = null;
+      _selectedState = null;
       throw SiwcFailure.recoveryRequired;
     }
     _selected(state);
@@ -208,7 +260,7 @@ final class SiwcAuth {
       _check(lifecycle);
       final state = _ready(observation);
       if (state.session?.sameCredentials(snapshot) != true) {
-        if (identical(_snapshot, snapshot)) _snapshot = null;
+        if (identical(_snapshot, snapshot)) _selectedState = null;
         throw SiwcFailure.sessionChanged;
       }
     } finally {
@@ -275,7 +327,7 @@ final class SiwcAuth {
       }
       await _operate(lease, (op) async {
         try {
-          _check(lifecycle);
+          _check(lifecycle, admitted: true);
         } on SiwcFailure {
           // Local sign-out or reauthorization won admission before the POST.
           await op.noEffect();
@@ -350,7 +402,7 @@ final class SiwcAuth {
         case _Outcome.unusable || _Outcome.invalidClient:
           await op.disable(reason);
         case _Outcome.unknown:
-          _snapshot = null;
+          _selectedState = null;
           if (exchanged && _outcome(reason) != _Outcome.unknown) {
             throw SiwcFailure.rotationUncertain;
           }
@@ -373,7 +425,14 @@ final class SiwcAuth {
     bool recovery = false,
     bool requestPlanConsent = false,
     SiwcHttp Function()? createHttp,
+    SiwcAuthorizationCancellation? cancellation,
   }) {
+    if (cancellation != null) {
+      if (cancellation._claimed) {
+        return Future.error(SiwcFailure.staleObservation);
+      }
+      cancellation._claimed = true;
+    }
     SiwcAttempt? attempt;
     return _authorize(
       (r, session) {
@@ -386,11 +445,16 @@ final class SiwcAuth {
           createHttp: createHttp,
           now: _now,
         );
+        if (cancellation != null) {
+          cancellation._attempt = attempt;
+          if (cancellation.isCancelled) attempt!.cancel();
+        }
         return attempt!.result;
       },
       recovery: recovery,
       harmless: () => attempt?.mayHaveRemoteEffect == false,
-    );
+      cancellation: cancellation,
+    ).whenComplete(() => cancellation?._attempt = null);
   }
 
   /// Returning authorization with a trusted verifier (also used by the local
@@ -411,6 +475,7 @@ final class SiwcAuth {
     Future<SiwcSession> Function(SiwcRegistration?, SiwcSession?) run, {
     required bool recovery,
     required bool Function() harmless,
+    SiwcAuthorizationCancellation? cancellation,
   }) {
     if (_retired) return Future.error(SiwcFailure.sessionChanged);
     if (_logoutFence || _reauthorizing != null) {
@@ -422,11 +487,16 @@ final class SiwcAuth {
           await _settled(acquiring);
           _live();
           if (_logoutFence) throw SiwcFailure.sessionChanged;
-          final lease = await _controlLease(recovery, forAuthorization: true);
+          final lease = await _controlLease(
+            recovery,
+            forAuthorization: true,
+            cancellation: cancellation,
+          );
           return _operate(lease, (op) async {
             final before = lease.state;
-            if (_logoutFence) {
+            if (_logoutFence || cancellation?.isCancelled == true) {
               if (!recovery) await op.noEffect();
+              cancellation?._check();
               throw SiwcFailure.sessionChanged;
             }
             final SiwcSession verified;
@@ -447,6 +517,10 @@ final class SiwcAuth {
               }
               throw e is SiwcFailure ? e : SiwcFailure.providerFailure;
             }
+            // A cancellation after verification but before invoking the commit
+            // cannot attest that issuance was harmless. Once commit is invoked
+            // it must drain normally, even if the original listener leaves.
+            cancellation?._check();
             if (verified.registration.hostId != before.hostId ||
                 before.registration?.sameAccount(verified.registration) ==
                     false) {
@@ -458,7 +532,7 @@ final class SiwcAuth {
             }..remove(verified.refreshToken);
             final candidate = _active(
               verified,
-              _newLifecycle(),
+              newSiwcLifecycle(),
               prior: prior,
               unknown: before.unknownRemote || recovery,
             );
@@ -478,8 +552,16 @@ final class SiwcAuth {
   Future<SiwcLease> _controlLease(
     bool recovery, {
     bool forAuthorization = false,
+    SiwcAuthorizationCancellation? cancellation,
   }) async {
-    final obs = await _store.observe();
+    final selected = _selection;
+    _selection = null;
+    if (selected == null && (_exactControl || (_status == null && recovery))) {
+      // An interrupted open has no registration to match on a later read.
+      // Only its original evidence can select this recovery reservation.
+      throw SiwcFailure.staleObservation;
+    }
+    final obs = selected ?? await _store.observe();
     SiwcLease? lease;
     void select(SiwcProtectedState state) {
       // Opening an interrupted store intentionally reveals no registration.
@@ -488,12 +570,15 @@ final class SiwcAuth {
         if (state.status == SiwcStatus.invalidClient) {
           throw SiwcFailure.invalidClient;
         }
-        if (state.priorRenewables.length >= 8) throw SiwcFailure.busy;
+        if (state.priorRenewables.length >= 8) {
+          throw SiwcFailure.signOutRequired;
+        }
       }
     }
 
     try {
       _live();
+      cancellation?._check();
       if (obs.interrupted != recovery) {
         throw obs.interrupted
             ? SiwcFailure.recoveryRequired
@@ -537,16 +622,19 @@ final class SiwcAuth {
           }
         }
         await op.commit(
-          SiwcProtectedState(
-            hostId: state.hostId,
-            registration: state.registration,
-            status: state.registration == null
-                ? SiwcStatus.unregistered
-                : state.status == SiwcStatus.invalidClient
-                ? SiwcStatus.invalidClient
-                : SiwcStatus.signedOut,
-            unknownRemote: unknown,
-          ),
+          state.registration == null
+              ? SiwcProtectedState.unregistered(
+                  state.hostId,
+                  unknownRemote: unknown,
+                )
+              : SiwcProtectedState(
+                  hostId: state.hostId,
+                  registration: state.registration,
+                  status: state.status == SiwcStatus.invalidClient
+                      ? SiwcStatus.invalidClient
+                      : SiwcStatus.signedOut,
+                  unknownRemote: unknown,
+                ),
         );
         _live();
         _logoutFence = false;
@@ -585,6 +673,7 @@ final class SiwcAuth {
     _attempt?.cancel();
     _http.close();
     _remember(null);
+    _selection = null; // Closing the store releases all its host evidence.
     return _closing ??= _store.close();
   }
 }
@@ -601,7 +690,7 @@ final class _Operation {
       owner._live();
       await settle();
     } catch (_) {
-      owner._snapshot = null;
+      owner._selectedState = null;
       owner._settlementLost = true;
       // Even a locally refused/oversize commit can leave a live reservation.
       // Release the exact capture; don't guess whether a host write happened.
@@ -614,7 +703,7 @@ final class _Operation {
   }
 
   Future<void> abandon() async {
-    owner._snapshot = null;
+    owner._selectedState = null;
     await _settle(lease.abandon);
   }
 
