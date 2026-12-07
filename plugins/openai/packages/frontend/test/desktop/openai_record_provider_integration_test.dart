@@ -252,10 +252,8 @@ void main() {
       expect(created.catalog.provider.displayName, 'Subscription Chat');
       await ui.expand(id);
       expect(find.text('ChatGPT authentication'), findsOneWidget);
-      expect(
-        find.text('This credential is managed outside Settings.'),
-        findsOneWidget,
-      );
+      expect(find.text('Credential presentation unavailable.'), findsOneWidget);
+      expect(find.text('Check status'), findsNothing);
       await ui.press('record-edit-providers-$id');
       await ui.enter('record-input-providers-$id-display-name', 'Renamed Chat');
       await ui.press('record-save-providers-$id');

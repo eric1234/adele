@@ -39,7 +39,7 @@ final class _GlobalSettingsDialogState extends State<GlobalSettingsDialog> {
   static const _recordDiagnostics = '@record-diagnostics';
   GlobalSettingsService? _service;
   String _section = '';
-  int _sectionRevision = 0;
+  final _sectionRevision = ValueNotifier(0);
   final _panels = <String, Widget Function(bool active)>{};
 
   @override
@@ -63,7 +63,20 @@ final class _GlobalSettingsDialogState extends State<GlobalSettingsDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
+  void dispose() {
+    _sectionRevision.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) _sectionRevision.value++;
+    },
+    child: _dialog(context),
+  );
+
+  Widget _dialog(BuildContext context) => CallbackShortcuts(
     bindings: {
       const SingleActivator(LogicalKeyboardKey.escape): () =>
           Navigator.of(context).pop(),
@@ -123,7 +136,7 @@ final class _GlobalSettingsDialogState extends State<GlobalSettingsDialog> {
                 onChanged: (value) {
                   if (value == null || value == _section) return;
                   setState(() {
-                    _sectionRevision++;
+                    _sectionRevision.value++;
                     _section = value;
                     _panels.putIfAbsent(
                       value,
@@ -134,7 +147,7 @@ final class _GlobalSettingsDialogState extends State<GlobalSettingsDialog> {
                           : (active) => RecordCollectionPanel(
                               service: _service!,
                               frontends: widget.frontends,
-                              sectionRevision: () => _sectionRevision,
+                              sectionRevision: _sectionRevision,
                               credentialAssociations: widget
                                   .credentialAssociations
                                   ?.call(),

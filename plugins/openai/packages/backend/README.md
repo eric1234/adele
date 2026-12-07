@@ -550,9 +550,12 @@ nonblank string without ASCII controls. Its one managed slot is `session`
 Neither parsing nor construction checks whether a user is signed in. This is an
 ordinary configured route: **Global Settings > Providers > Add > ChatGPT** creates
 it without signing in. An unassociated record can be renamed or deleted. The
-managed-slot information is not an account status or a sign-in control. There is
-no graphical sign-in, recovery or sign-out yet. The current native protected
-storage backend is Linux x64 Secret Service, with no plaintext fallback.
+managed-slot declaration does not itself check account status. For a saved
+record, expand its details and select **Check status** in the
+[OpenAI frontend](../frontend/README.md#saved-chatgpt-status) for a local
+observation. There is no graphical sign-in, recovery or sign-out. The current
+native protected storage backend is Linux x64 Secret Service, with no plaintext
+fallback.
 
 | Service | Semantic `ProviderId` |
 | --- | --- |
@@ -696,11 +699,13 @@ unknown. Normal rotation does not republish. On shutdown, admission and late
 publication are fenced, browser attempts are cancelled and owners release their
 storage authority without revoking confirmed sessions.
 
-There is no graphical control or new frontend grant. A future record-bound
-Settings presentation must bind the owning installation, exact generation and
-service to the selected saved record. The backend contract alone does not
-authorize a presentation or provide an OS sandbox. Supply the required privacy
-notice, choices and plan-use disclosures before any live user interaction.
+The [saved-record Settings view](../frontend/README.md#saved-chatgpt-status)
+has only an exact record-scoped unary `readStatus` grant. It cannot call
+`authorize` or `change`, edit records, or access protected storage directly.
+Reading local status neither starts a browser flow nor confirms remote plan
+availability. The backend contract alone does not authorize a presentation or
+provide an OS sandbox. Graphical authentication still requires the privacy
+notice, choices and plan-use disclosures described in the frontend guide.
 
 ## Configured API-Key Instances
 
@@ -1390,7 +1395,7 @@ Raw `nativeMetadata` stays exact and is the only native replay source. Safe
 presentation is never replayed, and no canonical history or persistence change is
 introduced. The backend and full Run retain native/encrypted evidence independently
 of presentation activation. Only the safe presentation data enters the
-separate [OpenAI frontend EVC](../frontend/README.md). Raw native envelopes,
+[OpenAI frontend's activity views](../frontend/README.md#safe-presentation-boundary). Raw native envelopes,
 compatibility metadata, encrypted content, and execution/approval authority do
 not cross that presentation bridge. The frontend depends on neither this backend
 implementation nor model readiness. Generic Chat and Inspection never parse OpenAI.

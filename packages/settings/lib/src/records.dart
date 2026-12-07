@@ -234,7 +234,7 @@ final class ContributedRecordFieldEditor extends RecordFieldEditor {
   int get hashCode => extensionId.hashCode;
 }
 
-/// Field editor and form behavior references belong directly to their declaring
+/// Record presentation references belong directly to their declaring
 /// plugin, not to a parent or nested plugin with a similar namespace.
 bool isOwnedRecordExtension(ExtensionId id, PluginId owner) =>
     id.value.substring(0, id.value.lastIndexOf('.')) == owner.value;
@@ -312,8 +312,19 @@ final class RecordCredentialSlotDefinition {
     required this.id,
     required this.label,
     required this.kind,
+    this.presentation,
   }) {
     _validatePresentation(label, 'label');
+    if (presentation case final id?) {
+      if (kind != RecordCredentialKind.managed) {
+        throw ArgumentError('Only managed slots may declare a presentation.');
+      }
+      if (id.value.length > maxPresentationIdLength) {
+        throw ArgumentError(
+          'Credential presentation ID exceeds $maxPresentationIdLength characters.',
+        );
+      }
+    }
     if (label.length > maxLabelLength) {
       throw ArgumentError.value(
         label,
@@ -324,10 +335,14 @@ final class RecordCredentialSlotDefinition {
   }
 
   static const maxLabelLength = 128;
+  static const maxPresentationIdLength = 256;
 
   final RecordCredentialSlotId id;
   final String label;
   final RecordCredentialKind kind;
+
+  /// Optional frontend presentation for this slot on a saved record, not a grant.
+  final ExtensionId? presentation;
 }
 
 /// A plugin-owned record type, grouped into a product-facing collection.
@@ -378,6 +393,7 @@ final class RecordTypeDefinition {
       byId[field.id] = field;
     }
     final slotIds = <RecordCredentialSlotId>{};
+    final slotPresentations = <ExtensionId>{};
     for (final slot in this.credentialSlots) {
       if (!slotIds.add(slot.id)) {
         throw ArgumentError.value(
@@ -385,6 +401,22 @@ final class RecordTypeDefinition {
           'credentialSlots',
           'Duplicate record credential slot.',
         );
+      }
+      if (slot.presentation case final presentation?) {
+        if (!isOwnedRecordExtension(presentation, owner)) {
+          throw ArgumentError.value(
+            presentation,
+            'presentation',
+            'Presentation for slot ${slot.id} must be directly within owner $owner.',
+          );
+        }
+        if (!slotPresentations.add(presentation)) {
+          throw ArgumentError.value(
+            presentation,
+            'presentation',
+            'A credential presentation must identify one slot.',
+          );
+        }
       }
     }
     RecordFieldDefinition<Object>? requiredStringField(
@@ -516,6 +548,7 @@ final class RecordCatalog {
           return order != 0 ? order : a.owner.value.compareTo(b.owner.value);
         }),
       ) {
+    final slotPresentations = <ExtensionId>{};
     for (final definition in this.definitions) {
       final previous = _byId[definition.id];
       if (previous != null) {
@@ -533,6 +566,15 @@ final class RecordCatalog {
           previousLabel,
           definition.collectionLabel,
         );
+      }
+      for (final slot in definition.credentialSlots) {
+        if (slot.presentation case final id? when !slotPresentations.add(id)) {
+          throw ArgumentError.value(
+            id,
+            'presentation',
+            'A credential presentation must identify one record type and slot.',
+          );
+        }
       }
       _byId[definition.id] = definition;
       _collectionLabels[definition.collection] = definition.collectionLabel;

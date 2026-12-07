@@ -75,6 +75,7 @@ final class PreparedOpenaiProvider {
 
   Future<OpenaiProviderFixture> prepareFixture({
     Future<void> Function(String installationRoot)? installConsumer,
+    List<int>? frontend,
   }) async {
     final temporary = await Directory.systemTemp.createTemp(
       'adele-configured-openai-',
@@ -90,7 +91,7 @@ final class PreparedOpenaiProvider {
       '${fixture.installationRoot}/openai',
     ).create(recursive: true);
     await openai.copy('${installation.path}/backend.aot');
-    await fixture.prepareRecords(repository);
+    await fixture.prepareRecords(repository, frontend: frontend);
     fixture.storage.clearCalls();
     return fixture;
   }
@@ -579,14 +580,19 @@ final class OpenaiProviderFixture {
   Future<void> prepareRecords(
     Directory repository, {
     String? workEndpoint,
+    List<int>? frontend,
   }) async {
     final installation = Directory('$installationRoot/openai');
+    if (frontend != null) {
+      await File('${installation.path}/frontend.evc').writeAsBytes(frontend);
+    }
     await publishStockPluginInstallation(
       repositoryRoot: repository,
       installationDirectory: installation,
       pluginId: openaiId,
       displayName: 'OpenAI',
       backend: true,
+      frontend: frontend != null,
     );
     final catalog = await PreparedPluginCatalog.discover(installationRoot);
     expect(catalog.issues, isEmpty);

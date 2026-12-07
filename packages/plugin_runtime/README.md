@@ -133,7 +133,8 @@ processes, compiling source, loading EVC, or watching for changes.
 artifact URI and separate immutable presentation and behavioral extension
 descriptor lists. The sealed, data-only
 `PreparedPresentationDescriptor` variants are `PreparedMainContentPresentation`,
-`PreparedSessionAccessoryPresentation`, `PreparedSettingsFieldEditorPresentation`, `PreparedConsolePresentation`,
+`PreparedSessionAccessoryPresentation`, `PreparedSettingsFieldEditorPresentation`,
+`PreparedSettingsCredentialPresentation`, `PreparedConsolePresentation`,
 `PreparedTaskBrowserPresentation`, `PreparedSessionContentInspection`,
 `PreparedToolActivityPresentation`, and `PreparedModelNativeActivityPresentation`.
 The separate sealed `PreparedFrontendExtension` includes
@@ -359,11 +360,16 @@ to the [Settings record contract](../settings/README.md#named-records). The
 schema version remains 1; strict readers reject types they do not recognize.
 
 `credentialSlots` defaults to an empty array and retains declaration order. Entries
-accept exactly the required `id`, `label`, and `kind` keys. The supported kinds are
+require `id`, `label`, and `kind`. The supported kinds are
 `secret-text` (manual entry) and `managed` (opaque, host-managed contents). A type
 may declare both. IDs and bounded presentation labels use the public Settings slot
 constructors. Duplicate slot IDs within one type reject the whole schema, even
-across kinds; different types may reuse them. Neither kind is a scalar field type
+across kinds; different types may reuse them. A `managed` slot may additionally
+declare `"presentation": "org.example.plugin.authentication"`, an exact extension
+ID one segment beneath the owning plugin, at most 256 UTF-16 code units. It cannot
+be shared by two slots or record types. Explicit null, a reference on a manual
+slot, or an unknown key rejects the schema. A missing frontend or descriptor does
+not invalidate the declaration. Neither kind is a scalar field type
 or an access grant. The schema contains no credential contents or references.
 
 The installation's `PluginId` is the `RecordTypeDefinition.owner`; schemas cannot
@@ -681,6 +687,34 @@ up to eight distinct `{observe, invokeAssociated}` pairs. Both sides must name
 an `id`, positive `majorVersion`, and `serviceId`, for distinct capabilities.
 Absence means no access. It is not a `backendServices` or `capabilities` grant;
 see [associated access from field editors](../../docs/architecture/contracts-and-capabilities.md#associated-access-from-field-editors).
+
+For saved managed slots, `frontend.presentations` accepts this distinct role:
+
+```json
+{
+  "role": "settingsCredentialPresentation",
+  "extensionId": "org.example.plugin.authentication",
+  "library": "package:example_frontend/authentication.dart",
+  "entrypoint": "buildStatus",
+  "service": "example.authentication",
+  "unary": ["readStatus"],
+  "stream": []
+}
+```
+
+All seven fields are required; no other keys are accepted. Exactly one managed slot
+in this installation's validated record schema must reference the descriptor ID.
+The canonical `package:` library URI is bounded to 1024 UTF-16 code units and the
+top-level entrypoint to 128. The owning backend `service` is a single service ID
+of at most 256 code units. It cannot be the raw `plugin` service, a record apply
+service, or another credential presentation's service, even for disjoint methods:
+the record ID in each request does not specify the record type or slot. `unary`
+and `stream` are explicit arrays of up to 16 local method names each, unique
+within and across both. Names match `[A-Za-z][A-Za-z0-9_]*`, at most 128
+characters; `shutdown` is reserved. The wire method is qualified by `service`.
+Malformed descriptors reject only the frontend. A backend need not be present
+to discover a valid descriptor. Neither component declaration grants frontend
+access to credentials, storage, or arbitrary backend services.
 
 Form behaviors declare `kind: 'settingsFormBehavior'` under `frontend.extensions`,
 with `extensionId`, `library`, and `entrypoint` only. The descriptor admits no

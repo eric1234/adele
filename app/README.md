@@ -488,8 +488,13 @@ retain drafts and fence that record until explicit Reload; no retry or field mer
 occurs. Known pre-write validation failures remain correctable without Reload.
 
 After record creation, [`RecordCollectionPanel`](lib/ui/settings/record_collection_panel.dart)
-generates manual controls and informational managed-slot labels from the type
-declaration, independently of scalar editing. Manual slots begin unchecked;
+generates manual controls and managed-slot details from the type declaration,
+independently of scalar editing. An expanded saved managed slot can select an
+exact prepared presentation. The [frontend owner](lib/frontend/prepared_settings_credential_presentation.dart)
+retains its registration, saved-view authority, and owning backend; only the
+record ID enters the widget. No presentation is mounted for creation drafts.
+An unselected managed slot is informational, and a failed selection remains
+unavailable. Manual slots begin unchecked;
 opening Settings or navigating records does not read the vault. Explicit actions
 check storage, set or replace a secret, establish a missing local value, forget an
 association, or reconcile an uncertain outcome. Masked secret input is transient,

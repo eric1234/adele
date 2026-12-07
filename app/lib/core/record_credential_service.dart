@@ -818,7 +818,7 @@ final class _RecordCredentialWorkflow {
             );
           }
           mutationStarted = true;
-          settings._worker._mutationEpochs[marker] = next;
+          settings._worker._observeMutation(marker, next);
           reply.send(null);
         } on RecordCredentialFailure catch (error) {
           reply.send(error.kind);
@@ -845,13 +845,13 @@ final class _RecordCredentialWorkflow {
     final saved =
         await _request(_Operation.setCredentialReference, reference: value)
             as _RecordValues;
-    record = RecordView._(settings._identity, saved);
+    record = settings._recordView(saved);
     reference = value;
   }
 
   Future<void> refresh() async {
     final saved = await _request(_Operation.refreshRecord) as _RecordValues;
-    record = RecordView._(settings._identity, saved);
+    record = settings._recordView(saved);
   }
 
   CredentialReference requireReference() =>

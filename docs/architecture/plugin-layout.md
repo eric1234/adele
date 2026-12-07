@@ -229,6 +229,14 @@ consumption. The [catalog schema](../../packages/plugin_runtime/README.md#compon
 owns exact representation, limits, and constructor behavior; application startup
 owns the read-only projection of configured data, not prepared discovery.
 
+A `managed` slot may declare `presentation`, an exact extension ID directly
+owned by this installation. Its corresponding `frontend.presentations` entry
+has role `settingsCredentialPresentation`, not `settingsFieldEditor`. It declares
+one dedicated service and explicit unary/stream method lists for that saved slot;
+see the [descriptor format](../../packages/plugin_runtime/README.md#record-schemas)
+and [scoped transport](contracts-and-capabilities.md#saved-credential-presentation-access).
+Declaring the slot alone does not create an association or require either artifact.
+
 The backend has two independent, default-empty credential declarations.
 `consumesCredentialSlots` requests read access to manual (`secret-text`) slots.
 `managesCredentialSlots` requests managed payload reads and lifecycle operations

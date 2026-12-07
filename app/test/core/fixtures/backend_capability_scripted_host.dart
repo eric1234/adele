@@ -12,6 +12,7 @@ void main() {
   final waiters = <String, List<Map<String, Object?>>>{};
   final reverse = <int, Map<String, Object?>>{};
   final calls = <Map<String, Object?>>[];
+  final streams = <int, Map<String, Object?>>{};
   var nextReverse = 0;
 
   void send(Map<String, Object?> message) => stdout.add(
@@ -68,6 +69,29 @@ void main() {
             'requestId': message['requestId'],
             'pluginId': pluginId,
           });
+        case 'streamOpen':
+          calls.add(message);
+          streams[message['requestId']! as int] = message;
+        case 'streamCredit':
+          final open = streams.remove(message['requestId']);
+          if (open != null) {
+            send({
+              'kind': 'streamItem',
+              'requestId': open['requestId'],
+              'pluginId': pluginId,
+              'payload': open['payload'],
+            });
+          }
+        case 'streamCancel':
+          calls.add(message);
+          streams.remove(message['requestId']);
+          for (final kind in ['streamCancelForwarded', 'streamCancelled']) {
+            send({
+              'kind': kind,
+              'pluginId': pluginId,
+              'requestId': message['requestId'],
+            });
+          }
         case 'request':
           final payload = (message['payload'] as Map).cast<String, Object?>();
           switch (message['method']) {

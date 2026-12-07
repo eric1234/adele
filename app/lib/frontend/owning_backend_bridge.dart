@@ -132,6 +132,7 @@ final class OwningBackendBridge extends OwningBackendDeclarations
       validateAdmission: _validate,
       validateSettlement: _validate,
       isPresentationActive: () => _presentationActive,
+      redactEvalFailures: _channel?.isCredentialPresentation ?? false,
     );
   }
 
@@ -156,6 +157,7 @@ final class OwningBackendBridge extends OwningBackendDeclarations
     if (!_active) return false;
     try {
       _validateBinding();
+      if (_channel?.isCredentialPresentation ?? false) _channel!.validate();
       return true;
     } on Object {
       invalidate();
@@ -168,7 +170,13 @@ final class OwningBackendBridge extends OwningBackendDeclarations
     runtime.registerBridgeFunc(
       _bridgeLibrary,
       'settleOwningBackendOperation',
-      (_, _, args) => BackendInvocationBridge.settleOperation(runtime, args),
+      (_, _, args) => BackendInvocationBridge.settleOperation(
+        runtime,
+        args,
+        isPresentationActive: _channel?.isCredentialPresentation == true
+            ? () => _presentationActive
+            : null,
+      ),
     );
     runtime.registerBridgeFunc(
       _bridgeLibrary,

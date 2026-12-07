@@ -1146,7 +1146,7 @@ association drain to the existing standalone credential lifecycle tests.
 `app/test/record_credential_settings_dialog_test.dart` exercises declaration-generated
 slot controls through the real coordinator and Settings worker with temporary roots,
 native TOML persistence and deterministic credential adapters, not mocked coordinator
-results. On a mixed record it checks that the managed slot shows only its label and
+results. On a mixed record it checks that an unselected managed slot shows only its label and
 an explanation, with no vault access, while the manual slot remains usable. Manual
 slot checks cover unchecked/no-automatic-read behavior, explicit check/set/replace,
 missing-local establishment, Forget and reconciliation, transient masked-input
@@ -1156,6 +1156,14 @@ sibling baselines, stale/configuration failure requiring Reload, and unknown-ent
 deletion guards. The actual OpenAI application case is described in
 [configuration checks](#configuration-foundation-checks). Both are discovered by the
 existing desktop target and shards; neither requires a live keyring or provider.
+
+[`prepared_credential_presentation_test.dart`](../../app/test/prepared_credential_presentation_test.dart)
+drives compiled callbacks through an exact installed, framed backend. It covers
+selector and operation rejection, registration provenance, stale observations,
+late unary settlement, lazy streams and withdrawal. The stock `openai_frontend`
+package tests compile the actual status widget and exercise it through Global
+Settings with the prepared OpenAI backend, temporary protected storage and
+synthetic loopback authorization. No account or developer keyring is used.
 
 Deterministic adapter tests do not establish real Secret Service behavior and do not
 replace the native fixtures below. Tooling tests check workspace,

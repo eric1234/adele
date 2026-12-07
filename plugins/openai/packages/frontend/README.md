@@ -1,11 +1,51 @@
-# OpenAI Activity Frontend
+# OpenAI Frontend
 
-`openai_frontend` owns interpreted, read-only compact activity and rich Inspection
-of provider-supplied OpenAI reasoning summaries. Its `lib/openai_frontend.dart`
-entrypoints are `buildOpenAiReasoningCompact` and `buildOpenAiReasoningInspection`
-in the same prepared artifact. It depends on Flutter and public `adele_ui`,
-not the OpenAI backend, app, kernel, or headless Chat implementation. Normal app
-composition loads prepared EVC rather than importing this widget as a native view.
+`openai_frontend` owns the read-only Settings presentation for a saved ChatGPT
+provider and the compact and rich Inspection views for provider-supplied OpenAI
+reasoning summaries. All three use the same prepared EVC. The plugin depends on
+Flutter, public `adele_ui`, and its own `openai_contract`, not the backend, app,
+kernel, or Chat implementation. The app hosts the EVC rather than linking a
+native OpenAI widget.
+
+## Saved ChatGPT Status
+
+In **Global Settings > Providers**, save a **ChatGPT** provider, expand its
+details, and choose **Check status** under **ChatGPT authentication**. Opening
+Settings or expanding a record does not check credentials. The presentation is
+not an ordinary field editor; an unsaved provider has no status action.
+
+The managed `session` slot in [`records.schema.json`](../../records.schema.json)
+selects `dev.adele.openai.authentication`. Its stock descriptor invokes
+[`buildAuthenticationStatus(String recordId)`](lib/authentication_status.dart).
+The compiler generates `ChatGptAuthenticationServiceClient` from the
+[shared contract](../contract/README.md#configured-chatgpt-authentication).
+The mount receives only the saved record ID. Its owning-backend bridge permits
+only unary `readStatus` on that record, with no streaming methods. Other methods
+on the generated client are not grants. This view does not receive any
+Inspection data, Settings handles, credential references or protected values.
+
+Each check makes one local observation. While it is pending, this view does not
+issue another check; siblings remain independent. A new mount does not inherit
+the old result. The panel distinguishes no account, signed out, identity-only
+sign-in, plan permission, expiration, interruption, storage or configuration
+problems, and uncertainty about earlier remote access. Even an unexpired local
+grant does not establish remote eligibility, limits or successful inference.
+Failed checks show fixed text rather than exception details. Checking cannot
+sign in, renew, reconcile, sign out, or publish an inference route.
+
+Graphical authentication and live account validation are not provided. Before
+adding authorization, follow the [SIWC Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
+on privacy notice before processing personal data, consent and user control.
+The [registration guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+and [account guidance](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
+distinguish adding a registration, returning to a verified account, and granting
+plan use. Email alone does not identify a registration. The
+[UI guidelines](https://developers.openai.com/siwc/ui-ux-guidelines) call for an
+approved **Continue with ChatGPT** button, a dismissible welcome only on first
+plan-enabled sign-in, and plan-use disclosure with a **Manage usage** link when
+requests use that plan. This status compiler supplies neither branded assets nor
+a link-opening API; preparation for a future interactive view must not grant
+arbitrary URL, browser, or filesystem access.
 
 ## Safe Presentation Boundary
 
@@ -72,7 +112,9 @@ Generic `app/lib/frontend/application_frontend_bootstrap.dart` registers
 at public `modelNativeActivityPresentationContributions`. The factory has type
 `Widget Function(ModelNativePresentation)` and hosts this EVC through existing
 `PreparedFrontend`. The installation's data-only `modelNativeActivity` descriptor
-supplies the exact kind, extension IDs, library, and entrypoints. Activation owns
+supplies the exact kind, extension IDs, and the `buildOpenAiReasoningCompact`
+and `buildOpenAiReasoningInspection` entrypoints in
+[`openai_frontend.dart`](lib/openai_frontend.dart). Activation owns
 loading and exact registration/resources, without OpenAI identity imports,
 projection, raw interpretation, or display-safety algorithms. Generic Chat and
 Inspection never parse OpenAI fields.
@@ -87,7 +129,7 @@ rich unavailability preserves the card with bounded unavailable framing.
 `ModelNativeActivityPresentationResolver` matches exact safe presentation kind.
 Zero matches make rich Inspection unavailable while safe activity still exists,
 one supplies a retained binding, and many are explicitly ambiguous without priority.
-The OpenAI presentation activates independently of model backend readiness,
+The OpenAI activity views activate independently of model backend readiness,
 credentials, Chat, and tool frontend support. Missing/corrupt EVC, malformed data,
 and bounded factory/interpreted failures do not fail the Run or trigger
 source compilation or a native card fallback. Exact-generation retirement removes
@@ -111,10 +153,9 @@ future continuation input.
 
 ## Prepared Artifact
 
-The Linux launcher prepares the OpenAI EVC alongside Chat, Local Directory Project,
-Filesystem Tools, and Command Tools. It installs `frontend.evc` alongside
-`backend.aot` in the one
-`dev.adele.openai` installation, with descriptors from
+The Linux launcher prepares the OpenAI EVC alongside other stock frontends.
+It installs `frontend.evc` and `backend.aot` in the one `dev.adele.openai`
+installation, with descriptors from
 `tools/stock_frontend_descriptors.dart`. Runtime discovers both components from
 `ADELE_PLUGIN_INSTALLATION_ROOT`; there is no separate frontend artifact define.
 The build-time entrypoint is `app/tool/compile_openai_activity_frontend.dart`.
@@ -130,7 +171,7 @@ The two environment variables are compiler inputs, not runtime configuration or
 model options. The `app/tool` compile harness is checkout tooling standing in for
 future installation/update preparation, not runtime activation. See
 [app frontend preparation](../../../../app/README.md#prepared-chat-frontend)
-for all five artifacts, the selected Flutter/eval pin, independent activation,
+for the stock artifacts, the selected Flutter/eval pin, independent activation,
 and source-checkout path limitations. Descriptors describe prepared execution and
 presentation roles, not profile participation. Profiles, installation management,
 and portable packaging remain deferred.
@@ -138,11 +179,18 @@ and portable packaging remain deferred.
 ## Validation Scope
 
 Run `dart tools/adele.dart test --target openai_frontend` from the repository
-root. It discovers two kinds of coverage under `test/`:
+root. Focused coverage includes:
 
 - The [activity presentation suite](test/openai_activity_frontend_eval_test.dart)
   compiles the OpenAI EVC and mounts the compact and rich views. It checks safe
   data and escaping, fallbacks, and retirement of one role without losing the other.
+- The [status widget suite](test/authentication_status_eval_test.dart) mounts the
+  compiled Settings widget with deterministic replies to the generated request.
+  It covers pending and late results, local plan/expiry distinctions, and safe
+  failures, without a keyring or live account.
+- The [prepared Settings integration](test/desktop/prepared_chatgpt_settings_test.dart)
+  exercises the saved slot using the actual stock EVC and AOT backend with
+  synthetic local authentication.
 - The [host-backed provider suite](test/desktop/openai_record_provider_integration_test.dart)
   tests the stock **backend**, not the activity widgets. It uses the existing
   development-only desktop host to check account-specific inference, catalogs,

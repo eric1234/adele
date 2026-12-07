@@ -208,6 +208,15 @@ const Map<String, List<Map<String, Object?>>> stockFrontendDescriptors = {
       'inspectionEntrypoint': 'buildOpenAiReasoningInspection',
       'compactEntrypoint': 'buildOpenAiReasoningCompact',
     },
+    {
+      'role': 'settingsCredentialPresentation',
+      'extensionId': 'dev.adele.openai.authentication',
+      'library': 'package:openai_frontend/authentication_status.dart',
+      'entrypoint': 'buildAuthenticationStatus',
+      'service': 'dev.adele.openai.authentication',
+      'unary': ['readStatus'],
+      'stream': [],
+    },
   ],
 };
 

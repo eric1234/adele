@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/frontend/model_native_activity_bridge.dart';
@@ -46,8 +47,12 @@ void main() {
     temporary = await Directory.systemTemp.createTemp('adele-openai-activity-');
     final root = Directory.current.parent.parent.parent.parent;
     artifact = File('${temporary.path}/openai.evc');
+    // As in the launcher, do not share eval's cached type indices between
+    // the OpenAI and Command Tools generated clients.
     await artifact.writeAsBytes(
-      await compileOpenAiActivityFrontend(repositoryRoot: root),
+      await Isolate.run(
+        () => compileOpenAiActivityFrontend(repositoryRoot: root),
+      ),
     );
     commandArtifact = File('${temporary.path}/command.evc');
     await compileToolInspectionFrontend(

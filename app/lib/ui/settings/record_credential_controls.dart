@@ -1,8 +1,47 @@
 import 'package:adele_settings/adele_settings.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../core/credential_service.dart';
 import '../../core/global_settings_service.dart';
+
+/// Resolve once per visible, saved slot. Rebuilding a draft or a sibling cannot
+/// rediscover a replacement registration or give a retained callback a new life.
+final class SavedCredentialPresentation extends StatefulWidget {
+  const SavedCredentialPresentation({
+    required super.key,
+    required this.lifetime,
+    required this.create,
+  });
+
+  final ValueListenable<bool> lifetime;
+  final Widget? Function(bool Function() isMounted, Listenable retirement)
+  create;
+
+  @override
+  State<SavedCredentialPresentation> createState() =>
+      _SavedCredentialPresentationState();
+}
+
+final class _SavedCredentialPresentationState
+    extends State<SavedCredentialPresentation> {
+  final _mounted = ValueNotifier(true);
+  late final Widget? _presentation = widget.create(
+    () => _mounted.value && widget.lifetime.value,
+    Listenable.merge([_mounted, widget.lifetime]),
+  );
+
+  @override
+  void dispose() {
+    _mounted.value = false;
+    _mounted.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _presentation ?? const Text('Credential presentation unavailable.');
+}
 
 enum RecordCredentialAction {
   check,

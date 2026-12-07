@@ -18,6 +18,7 @@ FutureOr<InterpretedWidget> loadInterpretedWidget({
   required EvalPlugin bridge,
   required String library,
   required String entrypoint,
+  List<$Value> arguments = const [],
   VoidCallback? onFailure,
 }) {
   final Runtime runtime = Runtime(ByteData.sublistView(bytes))
@@ -34,7 +35,7 @@ FutureOr<InterpretedWidget> loadInterpretedWidget({
     return (runtime: runtime, widget: widget);
   }
 
-  final Object? pending = runtime.executeLib(library, entrypoint);
+  final Object? pending = runtime.executeLib(library, entrypoint, arguments);
   return pending is Future<Object?> ? pending.then(reify) : reify(pending);
 }
 

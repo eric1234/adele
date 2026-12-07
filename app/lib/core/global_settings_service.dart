@@ -14,6 +14,7 @@ import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_settings_host/adele_settings_host.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier, ValueListenable;
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'credential_service.dart';
@@ -26,6 +27,7 @@ part 'captured_managed_credentials.dart';
 part 'managed_record_credentials.dart';
 part 'managed_association_lock.dart';
 part 'managed_mutation_coordinator.dart';
+part 'saved_record_authority.dart';
 
 /// An application owner's lease on the main isolate's shared settings worker.
 ///
@@ -56,6 +58,7 @@ base class GlobalSettingsService {
   final _startupAuthorities = Expando<_StartupAuthority>();
   final Set<Future<void>> _startupReads = {};
   final Set<_ManagedMutationCoordinator> _managedOwners = {};
+  final _recordLoads = <RecordCollectionId, Object>{};
 
   bool _ownsAssociation(RecordView record) => identical(
     record is _CapturedManagedRecord ? record.authority.owner : record._owner,
@@ -81,11 +84,28 @@ base class GlobalSettingsService {
 
   /// Deliberately revokes this owner's older handles in the collection, even if
   /// enumeration fails. Other collections retain their independent baselines.
-  Future<RecordCollectionView> loadRecords(RecordCollectionId collection) =>
-      _enqueue<_RecordCollectionValues>(
-        _Operation.loadRecords,
-        collection: collection,
-      ).then((loaded) => RecordCollectionView._(_identity, loaded));
+  Future<RecordCollectionView> loadRecords(
+    RecordCollectionId collection,
+  ) async {
+    final load = _recordLoads[collection] = Object();
+    final reading = _enqueue<_RecordCollectionValues>(
+      _Operation.loadRecords,
+      collection: collection,
+    );
+    // Fence before this read can wait behind another owner's credential work.
+    _worker._savedRecords.retireWhere(
+      (a) => a.owner == _owner && a.collection == collection,
+    );
+    final _RecordCollectionValues loaded;
+    try {
+      loaded = await reading;
+    } finally {
+      if (identical(_recordLoads[collection], load)) {
+        _recordLoads.remove(collection);
+      }
+    }
+    return RecordCollectionView._(loaded, _recordView);
+  }
 
   /// Read-only startup values for this exact installation's opted-in types.
   /// Unlike [loadRecords], this neither publishes nor invalidates edit handles.
@@ -238,7 +258,7 @@ base class GlobalSettingsService {
     recordType: type,
     recordId: id,
     recordValues: _captureRecordEdit(values),
-  ).then((saved) => RecordView._(_identity, saved));
+  ).then(_recordView);
 
   /// Replaces the complete known-field set using this owner's exact revision.
   /// A successful no-op also returns a fresh handle.
@@ -249,7 +269,7 @@ base class GlobalSettingsService {
     _Operation.updateRecord,
     expectedRecord: expected,
     recordValues: _captureRecordEdit(values),
-  ).then((saved) => RecordView._(_identity, saved));
+  ).then(_recordView);
 
   // The request can wait behind another write before crossing the isolate
   // boundary. Capture both supported levels at admission, not at dispatch.
@@ -337,7 +357,11 @@ base class GlobalSettingsService {
 
   /// Fences new work immediately and drains admitted work without cancellation.
   /// The final lease waits for the worker to exit, not merely a stop request.
-  Future<void> close() => _closing ??= _close();
+  Future<void> close() {
+    final closing = _closing ??= _close();
+    _worker._savedRecords.retireWhere((a) => a.owner == _owner);
+    return closing;
+  }
 
   Future<void> _close() async {
     try {
@@ -390,10 +414,10 @@ final class GlobalSettingsView {
 
 /// Immutable presentation data with no record document or edit baseline.
 final class RecordCollectionView {
-  RecordCollectionView._(Object owner, _RecordCollectionValues result)
-    : records = List.unmodifiable(
-        result.records.map((record) => RecordView._(owner, record)),
-      ),
+  RecordCollectionView._(
+    _RecordCollectionValues result,
+    RecordView Function(_RecordValues) publish,
+  ) : records = List.unmodifiable(result.records.map(publish)),
       diagnostics = List.unmodifiable(result.diagnostics);
 
   final List<RecordView> records;
@@ -433,7 +457,7 @@ final class RecordCollectionView {
 
 /// Immutable display values and an owner-scoped handle, never a native snapshot.
 final class RecordView {
-  RecordView._(this._owner, _RecordValues record)
+  RecordView._(this._owner, _RecordValues record, this._presentation)
     : _revision = record.revision,
       fileName = record.fileName,
       collection = record.collection,
@@ -448,6 +472,7 @@ final class RecordView {
     this.id,
     this.fileName,
   ) : _revision = null,
+      _presentation = null,
       values = const {};
 
   final RecordCollectionId collection;
@@ -456,6 +481,7 @@ final class RecordView {
   final Map<String, Object> values;
   final Object _owner;
   final int? _revision;
+  final _SavedRecordAuthority? _presentation;
 
   /// Observed basename, not a write target or a derived name.
   final String fileName;
@@ -585,14 +611,18 @@ final class _Values {
 }
 
 final class _RecordValues {
-  _RecordValues(this.revision, ConfigurationRecordSnapshot record)
-    : collection = record.collection,
+  _RecordValues(
+    this.revision,
+    ConfigurationRecordSnapshot record,
+    this.mutation,
+  ) : collection = record.collection,
       id = record.id,
       type = record.type.id,
       fileName = record.fileName,
       values = Map.unmodifiable(record.values);
 
   final int revision;
+  final (int, int)? mutation;
   final RecordCollectionId collection;
   final ConfigurationRecordId id;
   final RecordTypeId type;
@@ -649,6 +679,7 @@ final class _SettingsWorker {
   final _exited = Completer<void>();
   final _requests = <int, Completer<Object?>>{};
   final _mutationEpochs = <int, int>{};
+  final _savedRecords = _SavedRecordAuthorities();
   ReceivePort? _events;
   Object? _failure;
   StackTrace? _failureStack;
@@ -704,8 +735,12 @@ final class _SettingsWorker {
       case (final int marker, final int epoch, final SendPort acknowledge):
         // The writer waits for this root-visible fence before touching storage.
         // A completed worker postcheck alone cannot protect later root awaits.
-        _mutationEpochs[marker] = epoch;
+        _observeMutation(marker, epoch);
         acknowledge.send(null);
+      case (final int owner, final int revision):
+        _savedRecords.retireWhere(
+          (a) => a.owner == owner && a.revision == revision,
+        );
       case (
         final int id,
         final Object? value,
@@ -731,9 +766,15 @@ final class _SettingsWorker {
     }
   }
 
+  void _observeMutation(int marker, int epoch) {
+    _mutationEpochs[marker] = epoch;
+    _savedRecords.retireWhere((a) => a.marker == marker);
+  }
+
   void _fail(Object error, StackTrace stack) {
     _failure ??= error;
     _failureStack ??= stack;
+    _savedRecords.retireWhere((_) => true);
     if (!_ready.isCompleted) _ready.completeError(error, stack);
     for (final pending in _requests.values) {
       pending.completeError(error, stack);
@@ -790,7 +831,8 @@ final class _SettingsWorker {
 
 final class _SettingsOwner {
   _SettingsOwner(_Request request, this.mutationEpochs, this.mutationUpdates)
-    : store = GlobalSettingsStore(
+    : owner = request.owner,
+      store = GlobalSettingsStore(
         store: ConfigurationStore(request.roots!),
         catalog: request.catalog!,
       ) {
@@ -800,6 +842,7 @@ final class _SettingsOwner {
     );
   }
 
+  final int owner;
   final GlobalSettingsStore store;
   late final ConfigurationRecordStore records;
   GlobalSettingsSnapshot? baseline;
@@ -992,7 +1035,7 @@ final class _SettingsOwner {
           );
         } on Object {
           if (fenced) {
-            recordBaselines.remove((type.collection, request.recordId!));
+            _retireRecord((type.collection, request.recordId!));
           }
           rethrow;
         }
@@ -1079,7 +1122,7 @@ final class _SettingsOwner {
           }
           if (request.operation == _Operation.deleteRecord) {
             await records.delete(expected);
-            recordBaselines.remove(key);
+            _retireRecord(key);
             return null;
           }
           return _publishRecord(
@@ -1094,7 +1137,7 @@ final class _SettingsOwner {
         } on Object {
           // An unconfirmed transaction can have persisted. Only Reload may
           // establish a usable baseline after a conflict or uncertain failure.
-          recordBaselines.remove(key);
+          _retireRecord(key);
           rethrow;
         }
       case _Operation.load:
@@ -1108,8 +1151,30 @@ final class _SettingsOwner {
 
   _RecordValues _publishRecord(ConfigurationRecordSnapshot record) {
     final revision = ++recordRevision;
-    recordBaselines[(record.collection, record.id)] = (revision, record);
-    return _RecordValues(revision, record);
+    final key = (record.collection, record.id);
+    _retireRecord(key);
+    recordBaselines[key] = (revision, record);
+    (int, int)? mutation;
+    if (record.type.credentialSlots.any((slot) => slot.presentation != null)) {
+      try {
+        mutation = _recordMutation(
+          _recordPath(record.collection, record.fileName),
+        );
+      } on FileSystemException {
+        // Ordinary CRUD does not depend on establishing a presentation fence.
+      }
+    }
+    return _RecordValues(revision, record, mutation);
+  }
+
+  void _retireRecord((RecordCollectionId, ConfigurationRecordId) key) {
+    final previous = recordBaselines.remove(key);
+    if (previous != null &&
+        previous.$2.type.credentialSlots.any(
+          (slot) => slot.presentation != null,
+        )) {
+      mutationUpdates.send((owner, previous.$1));
+    }
   }
 
   Future<_CapturedStartupRecord> _captured(
@@ -1217,7 +1282,7 @@ final class _SettingsOwner {
           record.fileName,
           writeGate: request.writeGate,
         );
-        recordBaselines.remove((record.collection, record.id));
+        _retireRecord((record.collection, record.id));
       },
     );
     if (request.credentialReference == null) return null;

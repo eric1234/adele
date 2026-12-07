@@ -22,6 +22,7 @@ final _collection = RecordCollectionId('jobs');
 final _single = RecordTypeId('dev.example.credentials.single');
 final _multiple = RecordTypeId('dev.example.credentials.multiple');
 final _mixed = RecordTypeId('dev.example.credentials.mixed');
+final _presented = RecordTypeId('dev.example.credentials.presented');
 final _plain = RecordTypeId('dev.example.credentials.plain');
 final _token = RecordCredentialSlotId('token');
 final _transferred = CredentialReference.parse(
@@ -207,6 +208,38 @@ void main() {
   RecordApplyKey key(String id) =>
       (collection: _collection, type: _single, id: ConfigurationRecordId(id));
 
+  testWidgets(
+    'a saved presentation resolves only once, even when unavailable',
+    (tester) async {
+      final scope = ValueNotifier(true);
+      addTearDown(scope.dispose);
+      final calls = <bool Function()>[];
+      final retired = <bool>[];
+      Future<void> display({required bool available}) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SavedCredentialPresentation(
+            key: ObjectKey(scope),
+            lifetime: scope,
+            create: (active, retirement) {
+              calls.add(active);
+              retirement.addListener(() => retired.add(!active()));
+              return available ? const Text('New registration') : null;
+            },
+          ),
+        ),
+      );
+      await display(available: false);
+      await display(available: true);
+      expect(calls, hasLength(1));
+      expect(calls.single(), isTrue);
+      expect(find.text('New registration'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(retired, [true]);
+      expect(calls.single(), isFalse);
+    },
+  );
+
   scenario(
     'declarations render zero, one and multiple slots without vault reads',
     (tester) async {
@@ -367,6 +400,160 @@ void main() {
     expect(reference(id), ref);
     expect(file(id).readAsStringSync(), contains('Renamed account'));
   });
+
+  scenario(
+    'saved slot mounts follow the expanded record, not its title or draft',
+    (tester) async {
+      for (final id in ['left', 'right']) {
+        await settings.createRecord(_presented, ConfigurationRecordId(id), {
+          'caption': 'Duplicate',
+        });
+      }
+      await mount(tester);
+      final allMounts = find.byType(
+        SavedCredentialPresentation,
+        skipOffstage: false,
+      );
+      SavedCredentialPresentation mountedSlot(String id) => tester.widget(
+        find.descendant(of: _slot(id, 'bundle'), matching: allMounts),
+      );
+      expect(allMounts, findsNothing);
+      await _tap(tester, _key('records-add-jobs'));
+      await _choose(tester, _key('record-type-jobs'), 'Presented credential');
+      await _enter(tester, _key('record-input-jobs-caption'), 'Unsubmitted');
+      expect(allMounts, findsNothing);
+      await _tap(tester, find.text('Back to records'));
+      await _expand(tester, 'left');
+      await _expand(tester, 'right');
+      final left = mountedSlot('left').lifetime;
+      final right = mountedSlot('right').lifetime;
+      expect(left, isNot(same(right)));
+      _expectStatus('left', 'Credential presentation unavailable.', 'bundle');
+      _expectActions('left', [], 'bundle');
+      expect(storage.calls, isEmpty);
+      await _tap(tester, _key('record-edit-jobs-right'));
+      await _enter(tester, _editInput('right'), 'Unsaved sibling');
+      await _tap(tester, _key('record-edit-jobs-left'));
+      await _enter(tester, _editInput('left'), 'Edited');
+      expect(mountedSlot('left').lifetime, same(left));
+      expect(mountedSlot('right').lifetime, same(right));
+      await _tap(tester, _key('record-save-jobs-left'));
+      await _loaded(tester);
+      expect(left.value, isFalse);
+      final saved = mountedSlot('left').lifetime;
+      expect(saved.value, isTrue);
+      expect(right.value, isTrue);
+      await _expand(tester, 'left');
+      expect(saved.value, isFalse);
+      await _expand(tester, 'left');
+      final reopened = mountedSlot('left').lifetime;
+      expect(reopened, isNot(same(saved)));
+      await _tap(tester, _key('record-delete-jobs-left'));
+      await _tap(tester, _key('record-delete-confirm-jobs-left'));
+      await _loaded(tester);
+      expect(reopened.value, isFalse);
+      expect(mountedSlot('right').lifetime, same(right));
+      expect(
+        tester.widget<TextField>(_editInput('right')).controller!.text,
+        'Unsaved sibling',
+      );
+      await _section(tester, 'Preferences');
+      expect(right.value, isFalse);
+      expect(allMounts, findsNothing);
+      await _section(tester, 'Jobs');
+      final returned = mountedSlot('right').lifetime;
+      expect(returned.value, isTrue);
+      await _tap(tester, _key('record-cancel-jobs-right'));
+      expect(mountedSlot('right').lifetime, same(returned));
+      await _tap(tester, _key('records-add-jobs'));
+      expect(
+        tester
+            .widget<TextField>(_key('record-input-jobs-caption'))
+            .controller!
+            .text,
+        'Unsubmitted',
+      );
+      await _tap(tester, _key('record-create-jobs'));
+      await _loaded(tester);
+      expect(
+        allMounts,
+        findsOneWidget,
+        reason: 'newly saved record is still collapsed',
+      );
+      await _tap(tester, find.text('Unsubmitted'));
+      await tester.pumpAndSettle();
+      expect(allMounts, findsNWidgets(2));
+      expect(mountedSlot('right').lifetime, same(returned));
+      expect(storage.calls, isEmpty);
+      Navigator.of(tester.element(find.byType(GlobalSettingsDialog))).pop();
+      expect(
+        returned.value,
+        isFalse,
+        reason: 'withdraw before the dialog exit animation',
+      );
+    },
+  );
+
+  scenario(
+    'a busy worker cannot prolong a saved scope across deliberate reload',
+    (tester) async {
+      await seed('record', type: _presented, secret: _firstSecret);
+      await mount(tester);
+      await _expand(tester, 'record');
+      final record = tester
+          .widget<RecordCredentialControls>(_slot('record'))
+          .record;
+      final definition = settings.records.definition(record.type);
+      final slot = definition.credentialSlots.last;
+      final authority = settings.savedRecordAuthority(
+        record,
+        definition,
+        slot,
+      )!;
+      final view = tester
+          .widget<SavedCredentialPresentation>(
+            find.byType(SavedCredentialPresentation),
+          )
+          .lifetime;
+      final gate = _Gate();
+      storage.actions('read').add(_Action(gate: gate));
+      final checking = coordinator.inspect(record, _token);
+      try {
+        await gate.entered.future;
+        _callback(tester, _key('records-reload-jobs'))();
+        expect(view.value, isFalse);
+        expect(authority.value, isFalse);
+        await tester.pump();
+        expect(
+          find.byType(SavedCredentialPresentation, skipOffstage: false),
+          findsNothing,
+        );
+      } finally {
+        gate.release();
+        await checking;
+      }
+      await _loaded(tester);
+      final fresh = tester
+          .widget<RecordCredentialControls>(_slot('record'))
+          .record;
+      final current = settings.savedRecordAuthority(fresh, definition, slot)!;
+      // A separate caller's credential reconcile publishes a fresh worker edit
+      // revision even though the TOML and mutation epoch need not change.
+      final reconciled = await coordinator.reconcile(fresh, _token);
+      expect(current.value, isFalse);
+      expect(
+        settings
+            .savedRecordAuthority(reconciled.record, definition, slot)!
+            .value,
+        isTrue,
+      );
+      expect(
+        tester.widget<RecordCredentialControls>(_slot('record')).record,
+        same(fresh),
+        reason: 'independent service operations cannot retarget the panel',
+      );
+    },
+  );
 
   scenario(
     'records keep independent references and replacement never prefills a secret',
@@ -1516,6 +1703,7 @@ RecordCatalog _catalog() => RecordCatalog([
     (_single, 'Single credential', ['token']),
     (_multiple, 'Multiple credentials', ['token', 'backup']),
     (_mixed, 'Mixed credentials', ['token', 'bundle']),
+    (_presented, 'Presented credential', ['token', 'bundle']),
     (_plain, 'Plain record', <String>[]),
   ])
     RecordTypeDefinition(
@@ -1545,6 +1733,9 @@ RecordCatalog _catalog() => RecordCatalog([
             kind: slot == 'bundle'
                 ? RecordCredentialKind.managed
                 : RecordCredentialKind.secretText,
+            presentation: type == _presented && slot == 'bundle'
+                ? ExtensionId('dev.example.credentials.presentation')
+                : null,
           ),
       ],
     ),

@@ -34,7 +34,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../tools/backend_artifacts.dart';
-import '../../tools/stock_frontend_descriptors.dart';
 import '../tool/task_browser_frontend_compiler.dart';
 import 'support/command_palette_shortcut.dart';
 import 'support/gated_credential_storage.dart';
@@ -1778,24 +1777,15 @@ void main() {
         if (backendFailure) {
           File('${installation.path}/backend.aot').writeAsBytesSync([0]);
         }
-        File(
-          '${installation.path}/adele_plugin.installation.json',
-        ).writeAsStringSync(
-          jsonEncode({
-            'manifestVersion': 1,
-            'metadata': {
-              'id': 'dev.adele.openai',
-              'version': '0.1.0',
-              'displayName': 'OpenAI',
-            },
-            'components': {
-              if (backendFailure) 'backend': {'artifact': 'backend.aot'},
-              'frontend': {
-                'artifact': 'frontend.evc',
-                'presentations': stockFrontendDescriptors['dev.adele.openai'],
-              },
-            },
-          }),
+        await tester.runAsync(
+          () => publishStockPluginInstallation(
+            repositoryRoot: Directory.current.parent,
+            installationDirectory: installation,
+            pluginId: 'dev.adele.openai',
+            displayName: 'OpenAI',
+            backend: backendFailure,
+            frontend: true,
+          ),
         );
         final NativeAdeleRuntime runtime = NativeAdeleRuntime();
         addTearDown(runtime.close);

@@ -2,7 +2,7 @@
 
 `adele_ui` is the experimental public Flutter package for semantic Task Browser,
 Session, grouped Main Content, source-file display, shared console, Settings
-field editors, and read-only activity presentation.
+field editors, saved managed credential presentations, and read-only activity presentation.
 It depends only on Flutter and public ADELE contracts, never application code,
 internal host implementations, or stock plugins.
 Product, orchestration, model tools, and the extension registry remain pure Dart.
@@ -312,6 +312,17 @@ The preparation harness adds `flutterEvalPlugin` and
 to the EVC compiler. The plugin widget itself imports only Flutter and the public
 bridge stub. See the [standalone EVC fixture](../../app/test/prepared_settings_field_editor_test.dart)
 for the compiler inputs, installation descriptor, record schema, and widget.
+
+## Saved Credential Presentations
+
+[`settingsCredentialPresentationContributions`](lib/settings_credential_presentation.dart)
+is distinct from a draft field editor. Its owner-scoped factory receives a
+`SettingsCredentialPresentationContext` with only `recordId`. The prepared
+entrypoint takes that single positional `String` and returns a widget. Use an
+owning contract client over [`OwningBackendRequestChannel`](lib/owning_backend_bridge.dart);
+the runtime checks the declared method/kind and exact saved record even for
+direct bridge calls. No edit, Capability, credential or dialog bridge accompanies
+this role. See [saved record hosting](../../docs/architecture/profiles-and-configuration.md#record-credential-management).
 
 ## Interpreted Bridges
 

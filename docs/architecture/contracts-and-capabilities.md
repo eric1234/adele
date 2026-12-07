@@ -413,6 +413,27 @@ capture handle or host invocation context. The
 [OpenAI backend](../../plugins/openai/packages/backend/README.md#explicit-configured-refresh)
 owns its control implementation; record apply needs no OpenAI import or IDs in the app.
 
+### Saved credential presentation access
+
+A saved managed slot can select one prepared `settingsCredentialPresentation`.
+The host opens only the **captured owning backend's default configuration
+context**. The bridge checks one dedicated service, a finite allowlist of local
+method names by unary/stream kind, and the exact `record: {recordId: ...}`
+selector on the immutable request snapshot. Missing or additional selector
+keys, sibling IDs, and wrong operations are rejected. The installation may
+not reuse that service for different presented slots or for record apply. The
+service's strict typed contract fixes collection/type/slot and validates its
+other arguments; the desktop does not decode authentication intent or status.
+
+The interpreted entrypoint receives the saved ID, not a route or storage grant.
+Only the scoped owning bridge is installed, including when its low-level stub is
+called directly. Existing payload bounds, safe settlement and stream credit and
+cancellation apply. Authority is checked at admission, lazy listen and delivery;
+withdrawal discards late results, not durable authentication, and is not evidence
+that an external operation was undone. A backend's `managesCredentialSlots`
+declaration authorizes no frontend operations. The OpenAI status presentation
+has exactly one unary method, `readStatus`, and no streams.
+
 ### Configuration context
 
 A configured semantic/provider instance is a persistent/logical concept. Its live

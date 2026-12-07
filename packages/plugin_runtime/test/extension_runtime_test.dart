@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_settings/adele_settings.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:test/test.dart';
 
@@ -1486,6 +1487,29 @@ void main() {
     late OwningBackendChannel channel;
     var presentationLive = true;
 
+    const service = 'saved.slot';
+    final descriptor = PreparedSettingsCredentialPresentation(
+      extensionId: ExtensionId('dev.adele.test.slot'),
+      library: 'package:fixture/view.dart',
+      entrypoint: 'buildView',
+      service: service,
+      unary: ['inspect'],
+      stream: ['watch'],
+    );
+    OwningBackendChannel saved(String recordId) =>
+        OwningBackendChannel.credentialPresentation(
+          connection: connection,
+          descriptor: descriptor,
+          recordId: ConfigurationRecordId(recordId),
+          validateOwner: activation.validate,
+          observeOwnerRetirement: activation.onRetire,
+          validatePresentation: () {
+            if (recordId == 'work' && !presentationLive) {
+              throw StateError('Saved record retired.');
+            }
+          },
+        );
+
     setUp(() async {
       connection = await connect({
         'extensionExposures': [_exposure('first', 'configured')],
@@ -1504,6 +1528,189 @@ void main() {
         },
       );
     });
+
+    test(
+      'credential presentation admits only the captured selector and wire method',
+      () async {
+        final work = saved('work');
+        final personal = saved('personal');
+        final selector = {'recordId': 'work'};
+        final details = ['before'];
+        final pending = work.request(service, '$service.inspect', {
+          'record': selector,
+          'detail': details,
+        });
+        selector['recordId'] = 'personal';
+        details.clear();
+        final response = await pending as Map;
+        expect(response, {
+          'configurationContext': 'default',
+          'serviceId': service,
+          'payload': {
+            'record': {'recordId': 'work'},
+            'detail': ['before'],
+          },
+        });
+        expect(
+          () => (response['payload'] as Map).clear(),
+          throwsUnsupportedError,
+        );
+        final payload = {'record': selector};
+        expect(
+          (await personal.request(service, '$service.inspect', payload)
+              as Map)['payload'],
+          payload,
+        );
+        for (final invalid in <Map<String, Object?>>[
+          payload,
+          {},
+          {'recordId': 'work'},
+          for (final value in <Object?>[
+            null,
+            'work',
+            [],
+            <String, Object?>{},
+            {'id': 'work'},
+            {'recordId': true},
+            for (final extra in [
+              'collection',
+              'type',
+              'slot',
+              'credentialRef',
+              'revision',
+              'recordType',
+              'configurationContext',
+            ])
+              {'recordId': 'work', extra: 'private-selector'},
+          ])
+            {'record': value},
+        ]) {
+          await expectLater(
+            work.request(service, '$service.inspect', invalid),
+            throwsA(
+              isA<FormatException>().having(
+                (error) => error.message,
+                'fixed reason',
+                'Invalid saved record selector.',
+              ),
+            ),
+          );
+        }
+        final valid = {
+          'record': {'recordId': 'work'},
+        };
+        for (final (route, method) in [
+          ('unlisted', '$service.inspect'),
+          (service, 'inspect'),
+          (service, 'other.inspect'),
+          (service, '$service.watch'),
+          (service, '$service.change'),
+          (service, 'shutdown'),
+        ]) {
+          await expectLater(
+            work.request(route, method, valid),
+            throwsStateError,
+          );
+        }
+        for (final invalid in [
+          double.infinity,
+          List.filled(adelePluginBackendJsonMaxNodes, false),
+        ]) {
+          await expectLater(
+            work.request(service, '$service.inspect', {
+              ...valid,
+              'detail': invalid,
+            }),
+            throwsFormatException,
+          );
+        }
+        expect(await connection.request('requestCount', {}), 2);
+        presentationLive = false;
+        await expectLater(
+          work.request(service, '$service.inspect', valid),
+          throwsStateError,
+        );
+        await personal.request(service, '$service.inspect', payload);
+        expect(await connection.request('requestCount', {}), 3);
+        await expectLater(
+          personal.request(service, '$service.inspect', {
+            ...payload,
+            'oversizedResponse': true,
+          }),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'credential stream validates on listen and withdraws the exact subscription',
+      () async {
+        final work = saved('work');
+        final record = {'recordId': 'work'};
+        final payload = {'record': record, 'count': 3, 'value': 'first'};
+        final lazy = work.stream(service, '$service.watch', payload);
+        record['recordId'] = 'other';
+        await expectLater(lazy, emitsError(isA<FormatException>()));
+        record['recordId'] = 'work';
+        for (final (route, method) in [
+          (service, '$service.inspect'),
+          (service, 'watch'),
+          ('other', '$service.watch'),
+        ]) {
+          await expectLater(
+            work.stream(route, method, payload),
+            emitsError(isA<StateError>()),
+          );
+        }
+        final stale = work.stream(service, '$service.watch', payload);
+        presentationLive = false;
+        await expectLater(stale, emitsError(isA<StateError>()));
+        expect(
+          (await connection.request('streamStats', {}) as Map)['opens'],
+          0,
+        );
+
+        final personal = saved('personal');
+        final first = Completer<Object?>();
+        final done = Completer<void>();
+        final errors = <Object>[];
+        late StreamSubscription<Object?> sub;
+        sub = personal
+            .stream(service, '$service.watch', {
+              ...payload,
+              'record': {'recordId': 'personal'},
+            })
+            .listen(
+              (event) {
+                sub.pause();
+                first.complete(event);
+              },
+              onError: errors.add,
+              onDone: done.complete,
+            );
+        expect(await first.future, {
+          'configurationContext': 'default',
+          'serviceId': service,
+          'value': 'first',
+        });
+        await activation.retire();
+        await activate(connection);
+        expect(await connection.request('streamStats', {}), {
+          'opens': 1,
+          'credits': 1,
+          'cancels': 1,
+        });
+        sub.resume();
+        await done.future;
+        expect(errors, [isA<PluginConnectionClosed>()]);
+        await expectLater(
+          personal.request(service, '$service.inspect', {
+            'record': {'recordId': 'personal'},
+          }),
+          throwsA(isA<PluginConnectionClosed>()),
+        );
+      },
+    );
 
     test(
       'captures exact context, allowlist and immutable structured snapshots',
@@ -2670,6 +2877,7 @@ void main() {
   var streamCredits = 0;
   var streamCancels = 0;
   var echoRequests = 0;
+  var requestCount = 0;
   void reverse(Map<String, dynamic> message) {
     final id = nextHostRequest++;
     pending[id] = message;
@@ -2706,6 +2914,11 @@ void main() {
             send({'kind': 'pluginStopped', ...route});
           }
         case 'request':
+          if (message['method'] == 'requestCount') {
+            send({'kind': 'response', ...route, 'ok': true, 'payload': requestCount});
+            continue;
+          }
+          requestCount++;
           if (message['method'] == 'echo') echoRequests++;
           if (message['method'] == 'echoRequestCount') {
             send({'kind': 'response', ...route, 'ok': true, 'payload': echoRequests});
@@ -2717,6 +2930,9 @@ void main() {
             send({'kind': 'response', ...route, 'ok': true, 'payload': infrastructure[message['pluginId']]});
           } else if (message['method'] == 'echoPayload' || message['method'] == 'nonfiniteResponse') {
             send({'kind': 'response', ...route, 'ok': true, 'payload': message['method'] == 'echoPayload' ? message['payload'] : 'NONFINITE_TEST_VALUE'});
+          } else if (message['method'] == 'saved.slot.inspect') {
+            final payload = message['payload']['oversizedResponse'] == true ? List.filled($adelePluginBackendJsonMaxNodes, false) : {'configurationContext': message['configurationContext'], 'serviceId': message['serviceId'], 'payload': message['payload']};
+            send({'kind': 'response', ...route, 'ok': true, 'payload': payload});
           } else if (message['method'] == 'terminate') {
             send({'kind': 'pluginFailed', 'pluginId': message['pluginId'], 'error': {'code': 'plugin_exited', 'message': 'Fixture terminated'}});
           } else {
@@ -2733,7 +2949,7 @@ void main() {
           if (stream['remaining'] == 0) {
             streams.remove(message['requestId']);
             send({'kind': 'streamDone', 'requestId': message['requestId'], 'pluginId': message['pluginId']});
-          } else if (stream['method'] == 'owningEcho') {
+          } else if (stream['method'] == 'owningEcho' || stream['method'] == 'saved.slot.watch') {
             stream['remaining']--;
             send({'kind': 'streamItem', 'requestId': stream['requestId'], 'pluginId': stream['pluginId'], 'payload': {'value': stream['payload']['value'], 'configurationContext': stream['configurationContext'], 'serviceId': stream['serviceId']}});
           } else {

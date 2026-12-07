@@ -16,6 +16,7 @@ final class BackendInvocationBridge {
     required void Function() validateAdmission,
     required void Function() validateSettlement,
     required bool Function() isPresentationActive,
+    bool redactEvalFailures = false,
     void Function()? validateStream,
     EnvironmentCapabilityDiagnostic? Function(String method)? beginDiagnostic,
   }) : _channelFor = channelFor,
@@ -23,6 +24,7 @@ final class BackendInvocationBridge {
        _validateSettlement = validateSettlement,
        _validateStream = validateStream ?? validateSettlement,
        _isPresentationActive = isPresentationActive,
+       _redactEvalFailures = redactEvalFailures,
        _beginDiagnostic = beginDiagnostic;
 
   final AdeleRequestChannel? Function(String route) _channelFor;
@@ -30,6 +32,7 @@ final class BackendInvocationBridge {
   final void Function() _validateSettlement;
   final void Function() _validateStream;
   final bool Function() _isPresentationActive;
+  final bool _redactEvalFailures;
   final EnvironmentCapabilityDiagnostic? Function(String method)?
   _beginDiagnostic;
   final Zone _nativeZone = Zone.current;
@@ -195,15 +198,26 @@ final class BackendInvocationBridge {
 
   $Future<$Value> evalRequest(Runtime runtime, List<$Value?> args) {
     final completion = Completer<$Value>();
-    _nativeZone.run(() {
-      request(
-        args[0]!.$value as String,
-        args[1]!.$value as String,
-        args[2],
-      ).then(
-        (value) => completion.complete(wrapStructuredBridgeData(value)),
-        onError: completion.completeError,
-      );
+    _nativeZone.run(() async {
+      try {
+        final value = await request(
+          args[0]!.$value as String,
+          args[1]!.$value as String,
+          args[2],
+        );
+        if (_redactEvalFailures) _validate(_validateSettlement);
+        completion.complete(wrapStructuredBridgeData(value));
+      } on Object catch (error, stack) {
+        // The raw scoped Future is accessible without the settlement helper.
+        if (_redactEvalFailures) {
+          completion.completeError(
+            $String('Backend request unavailable.'),
+            StackTrace.empty,
+          );
+        } else {
+          completion.completeError(error, stack);
+        }
+      }
     });
     completion.future.ignore();
     return $Future<$Value>.wrap(completion.future);
@@ -212,10 +226,18 @@ final class BackendInvocationBridge {
   $Stream evalStream(Runtime runtime, List<$Value?> args) {
     final route = args[0]!.$value as String;
     final method = args[1]!.$value as String;
-    return _EvalBackendStream(
-      stream(route, method, args[2]).map(wrapStructuredBridgeData),
-      () => _active && _isPresentationActive(),
-    );
+    var events = stream(route, method, args[2]).map(wrapStructuredBridgeData);
+    if (_redactEvalFailures) {
+      // Sanitize at the stream boundary, not only the supported listen callback:
+      // a subscription's asFuture can observe terminal failures directly.
+      events = events.handleError((Object _) {
+        Error.throwWithStackTrace(
+          $String('Backend stream unavailable.'),
+          StackTrace.empty,
+        );
+      });
+    }
+    return _EvalBackendStream(events, () => _active && _isPresentationActive());
   }
 
   /// Preserve interpreted success values without exposing native failures.
@@ -224,16 +246,23 @@ final class BackendInvocationBridge {
     List<$Value?> args, {
     EnvironmentCapabilityDiagnostic? diagnostic,
     String? Function(Object error)? matchFailureCode,
+    bool Function()? isPresentationActive,
   }) {
     final operation = args.first! as $Future;
     return $Future<$Value>.wrap(
       operation.$value.then<$Value>(
         (value) {
           diagnostic?.settle(null);
+          final active = isPresentationActive?.call() ?? true;
           return $List.wrap(
             List<$Value>.unmodifiable([
-              $bool(true),
-              value is $Value ? value : runtime.wrap(value),
+              $bool(active),
+              if (!active)
+                const $null()
+              else if (value is $Value)
+                value
+              else
+                runtime.wrap(value),
             ]),
           );
         },

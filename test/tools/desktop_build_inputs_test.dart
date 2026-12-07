@@ -174,6 +174,12 @@ dev_dependencies:
       'plugins/model_configuration/packages/frontend/lib/model_browser.dart',
     );
     write('plugins/model_configuration/packages/frontend/lib/preset_form.dart');
+    write('plugins/openai/packages/frontend/lib/authentication_status.dart');
+    write(
+      'plugins/openai/packages/contract/pubspec.yaml',
+      'name: openai_contract\n',
+    );
+    write('plugins/openai/packages/contract/lib/chatgpt_authentication.dart');
     for (final plugin in [
       'agent_configuration',
       'model_configuration',
@@ -369,6 +375,21 @@ part 'public.g.dart';
           (file) => file.contains('/app/') || file.contains('/$agentPackages/'),
         ),
         isFalse,
+      );
+      expect(
+        inputs['openai-frontend-compilation'],
+        containsAll([
+          for (final path in [
+            'app/tool/openai_activity_frontend_compiler.dart',
+            'packages/contract_codegen/lib/src/eval_client_emitter.dart',
+            'app/lib/frontend/owning_backend_bridge.dart',
+            'packages/ui/lib/owning_backend_bridge.dart',
+            'plugins/openai/packages/contract/lib/chatgpt_authentication.dart',
+            'plugins/openai/packages/frontend/lib/authentication_status.dart',
+            'plugins/openai/packages/frontend/lib/openai_frontend.dart',
+          ])
+            File(path).absolute.path,
+        ]),
       );
       for (final (stage, plugin) in [
         ('agent-configuration', 'agent_configuration'),
@@ -643,7 +664,16 @@ part 'missing_part.dart';
       );
       expect(
         inputs['openai-frontend-compilation'],
-        contains(absolute('packages/ui/lib/model_native_activity_bridge.dart')),
+        containsAll([
+          absolute('packages/ui/lib/model_native_activity_bridge.dart'),
+          absolute('packages/ui/lib/owning_backend_bridge.dart'),
+          absolute(
+            'plugins/openai/packages/frontend/lib/authentication_status.dart',
+          ),
+          absolute(
+            'plugins/openai/packages/contract/lib/chatgpt_authentication.dart',
+          ),
+        ]),
       );
       expect(
         inputs['source-editor-frontend-compilation'],

@@ -284,6 +284,7 @@ final class PreparedFrontend {
     required String library,
     required String entrypoint,
     required PreparedFrontendBridge Function() createBridge,
+    List<$Value> arguments = const [],
     Key? key,
   }) => _PreparedPresentation(
     key: ValueKey((this, library, entrypoint, key)),
@@ -291,6 +292,7 @@ final class PreparedFrontend {
     library: library,
     entrypoint: entrypoint,
     createBridge: createBridge,
+    arguments: arguments,
   );
 
   void invalidate() {
@@ -423,12 +425,14 @@ class _PreparedPresentation extends StatefulWidget {
     required this.library,
     required this.entrypoint,
     required this.createBridge,
+    required this.arguments,
   });
 
   final PreparedFrontend generation;
   final String library;
   final String entrypoint;
   final PreparedFrontendBridge Function() createBridge;
+  final List<$Value> arguments;
 
   @override
   State<_PreparedPresentation> createState() => _PreparedPresentationState();
@@ -466,6 +470,7 @@ class _PreparedPresentationState extends State<_PreparedPresentation> {
         bridge: bridge,
         library: widget.library,
         entrypoint: widget.entrypoint,
+        arguments: widget.arguments,
         onFailure: _fail,
       );
       final InterpretedWidget loaded = pending is Future<InterpretedWidget>
