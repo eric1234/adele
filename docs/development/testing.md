@@ -945,6 +945,15 @@ test ! -e ../.adele/dependencies/code_forge-native
 
 ### Configured ChatGPT execution
 
+To exercise the **graphical account connection**, run the plugin-owned
+[`prepared_chatgpt_settings_test.dart`](../../plugins/openai/packages/frontend/test/desktop/prepared_chatgpt_settings_test.dart)
+from `plugins/openai/packages/frontend` with `flutter test --no-pub --concurrency 1 test/desktop/prepared_chatgpt_settings_test.dart`.
+The suite drives the actual stock EVC and AOT backend with a synthetic system-browser
+peer and protected store. It covers initial attachment while the original row is
+mounted, publication and ordinary configured invocation, identity-only consent,
+cancellation and recovery, and removal without live-account access. Use the
+existing `openai_frontend` target for this and the interpreted widget regressions.
+
 The [configured ChatGPT interaction](../../app/plugin_interactions_test/execution/configured_chatgpt_execution_interaction_test.dart)
 belongs to `adele_plugin_interactions`. Unlike the [API-key Model Browser suite](#model-browser-interaction),
 it uses the stock Chat strategy and Agent Configuration. Model Configuration is

@@ -199,6 +199,26 @@ void main() {
   );
 
   test(
+    'admitted credential control supersedes apply without scheduling another',
+    () async {
+      final f = await _Fixture.start();
+      f.apply.saved(key);
+      await f.call(0);
+      f.apply.credentialControlAdmitted(key);
+      await f.reply(0, _result('applied', 'added'));
+      await f.status(key, RecordApplyStatus.credentialControl);
+      expect(await f.count(), 1);
+      f.apply.retry(key);
+      await f.call(1);
+      await f.reply(1, _result('applied', 'replaced'));
+      await f.status(key, RecordApplyStatus.applied);
+      f.apply.credentialControlAdmitted(key);
+      expect(f.apply.outcome(key)?.status, RecordApplyStatus.credentialControl);
+      expect(await f.count(), 2);
+    },
+  );
+
+  test(
     'unconfirmed persistence suppresses late results without a new call',
     () async {
       final f = await _Fixture.start();

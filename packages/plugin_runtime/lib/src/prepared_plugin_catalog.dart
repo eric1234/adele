@@ -786,8 +786,10 @@ final class PreparedSettingsCredentialPresentation
     required this.service,
     required Iterable<String> unary,
     required Iterable<String> stream,
+    Iterable<String> mutating = const [],
   }) : unary = List.unmodifiable(unary.take(maxMethods + 1)),
-       stream = List.unmodifiable(stream.take(maxMethods + 1)) {
+       stream = List.unmodifiable(stream.take(maxMethods + 1)),
+       mutating = List.unmodifiable(mutating.take(maxMethods + 1)) {
     _schemaText(
       extensionId.value,
       'extensionId',
@@ -796,7 +798,9 @@ final class PreparedSettingsCredentialPresentation
     _library(_schemaText(library, 'library', 1024), 'library');
     _entrypoint(_schemaText(entrypoint, 'entrypoint', 128), 'entrypoint');
     _validateRecordService(service);
-    if (this.unary.length > maxMethods || this.stream.length > maxMethods) {
+    if (this.unary.length > maxMethods ||
+        this.stream.length > maxMethods ||
+        this.mutating.length > maxMethods) {
       throw const FormatException('Too many credential presentation methods.');
     }
     final seen = <String>{};
@@ -808,6 +812,13 @@ final class PreparedSettingsCredentialPresentation
         );
       }
     }
+    for (final method in this.mutating) {
+      if (!seen.remove(method)) {
+        throw const FormatException(
+          'Mutating methods must be distinct declared credential operations.',
+        );
+      }
+    }
   }
 
   static const maxMethods = 16;
@@ -816,6 +827,7 @@ final class PreparedSettingsCredentialPresentation
   final String service;
   final List<String> unary;
   final List<String> stream;
+  final List<String> mutating;
 
   Map<String, Object?> toJson() => {
     'role': 'settingsCredentialPresentation',
@@ -825,6 +837,7 @@ final class PreparedSettingsCredentialPresentation
     'service': service,
     'unary': [...unary],
     'stream': [...stream],
+    if (mutating.isNotEmpty) 'mutating': [...mutating],
   };
 }
 
@@ -2623,6 +2636,7 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
         'service',
         'unary',
         'stream',
+        'mutating',
       });
       List<String> methods(String field) {
         final items = value[field];
@@ -2648,6 +2662,9 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
         service: text('service'),
         unary: methods('unary'),
         stream: methods('stream'),
+        mutating: value.containsKey('mutating')
+            ? methods('mutating')
+            : const [],
       );
     case 'settingsFieldEditor':
       _object(value, label, {

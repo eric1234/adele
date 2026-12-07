@@ -5,10 +5,12 @@ import 'package:openai_contract/chatgpt_authentication.dart';
 import 'package:test/test.dart';
 
 const _wireRecord = {'recordId': 'work-2'};
+const _hint = 'registered@example.invalid';
 const _wireStatus = {
   'state': 'planAuthorized',
   'planAccess': 'expiredRenewable',
   'remoteCleanup': 'unconfirmed',
+  'accountHint': _hint,
 };
 const _wireResult = {
   'outcome': 'planAuthorized',
@@ -33,6 +35,8 @@ void main() {
       expect(status.state, ChatGptAuthState.planAuthorized);
       expect(status.planAccess, ChatGptPlanAccess.expiredRenewable);
       expect(status.remoteCleanup, ChatGptRemoteCleanup.unconfirmed);
+      expect(status.accountHint, _hint);
+      expect(status.toString(), isNot(contains(_hint)));
 
       expect(ChatGptAuthorizationIntent.values.map((v) => v.name), [
         'initial',
@@ -56,6 +60,7 @@ void main() {
         expect(channel.payload, {'record': _wireRecord, 'intent': intent.name});
         expect(result.outcome, ChatGptOutcome.planAuthorized);
         expect(result.publication, ChatGptPublication.unconfirmed);
+        expect(result.status!.accountHint, _hint);
         expect(() => stream.listen((_) {}), throwsStateError);
       }
       for (final intent in ChatGptChangeIntent.values) {
@@ -140,6 +145,7 @@ void main() {
             'captureId',
             'slot',
             'token',
+            'accountHint',
             _private,
           ])
             {
@@ -229,12 +235,30 @@ void main() {
         {..._wireStatus, _private: _private},
         {..._wireStatus, 'planAccess': 'notApplicable'},
         {..._wireStatus, 'state': 'identityOnly'},
+        for (final hint in [
+          '@example.invalid',
+          'missing-domain@',
+          'a@b@c',
+          '${'a' * 253}@b',
+          'invalid\u202e@example.invalid',
+          'invalid@ example.invalid',
+          'invalid@example.invalid\n',
+        ])
+          {..._wireStatus, 'accountHint': hint},
+        for (final state in ChatGptAuthState.values)
+          if (state != ChatGptAuthState.identityOnly &&
+              state != ChatGptAuthState.planAuthorized)
+            {
+              ..._wireStatus,
+              'state': state.name,
+              'planAccess': 'notApplicable',
+            },
       ];
       final failsSafely = throwsA(
         isA<AdeleProtocolException>().having(
           (e) => e.toString(),
           'diagnosis',
-          isNot(contains(_private)),
+          allOf(isNot(contains(_private)), isNot(contains(_hint))),
         ),
       );
       for (final invalid in invalidStatus) {
@@ -277,12 +301,14 @@ void main() {
             'state': 'signedOut',
             'planAccess': 'notApplicable',
             'remoteCleanup': 'unconfirmed',
+            'accountHint': null,
           },
         };
         final result = await client.change(record, ChatGptChangeIntent.signOut);
         expect(result.outcome, ChatGptOutcome.signedOutUnconfirmed);
         expect(result.publication, publication);
         expect(result.status!.state, ChatGptAuthState.signedOut);
+        expect(result.status!.accountHint, isNull);
       }
       channel.response = {
         'outcome': 'settlementUnconfirmed',

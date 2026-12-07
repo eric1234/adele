@@ -552,8 +552,8 @@ ordinary configured route: **Global Settings > Providers > Add > ChatGPT** creat
 it without signing in. An unassociated record can be renamed or deleted. The
 managed-slot declaration does not itself check account status. For a saved
 record, expand its details and select **Check status** in the
-[OpenAI frontend](../frontend/README.md#saved-chatgpt-status) for a local
-observation. There is no graphical sign-in, recovery or sign-out. The current
+[OpenAI frontend](../frontend/README.md#configured-chatgpt-authentication) for
+local status and deliberate sign-in, recovery, sign-out and removal. The current
 native protected storage backend is Linux x64 Secret Service, with no plaintext
 fallback.
 
@@ -645,8 +645,9 @@ reads its actual managed state. It neither creates an installation identity nor
 retains a capture for the result. It does not renew, reserve, reconcile, open a
 browser or test inference. A plan grant and a currently eligible bearer are
 different facts; expiration does not discard a renewable session. The finite
-result has no email, subject, tier, quota or assertion about remote eligibility.
-Interrupted status never reads the retained payload.
+result can include a bounded email hint from the validated protected registration
+only when connected. It has no subject, tier, quota or assertion about remote
+eligibility. Interrupted status never reads the retained payload.
 
 `authorize` selects the actual record and evidence on subscription. Initial
 sign-in conditionally attaches or establishes unregistered contents **before**
@@ -699,13 +700,13 @@ unknown. Normal rotation does not republish. On shutdown, admission and late
 publication are fenced, browser attempts are cancelled and owners release their
 storage authority without revoking confirmed sessions.
 
-The [saved-record Settings view](../frontend/README.md#saved-chatgpt-status)
-has only an exact record-scoped unary `readStatus` grant. It cannot call
-`authorize` or `change`, edit records, or access protected storage directly.
+The [saved-record Settings view](../frontend/README.md#configured-chatgpt-authentication)
+has exactly the record-scoped `readStatus`, `authorize` and `change` operations.
+It cannot edit records or access protected storage directly.
 Reading local status neither starts a browser flow nor confirms remote plan
 availability. The backend contract alone does not authorize a presentation or
-provide an OS sandbox. Graphical authentication still requires the privacy
-notice, choices and plan-use disclosures described in the frontend guide.
+provide an OS sandbox. See the frontend guide for the notice and consent workflow
+and for outstanding usage, privacy, branding and release requirements.
 
 ## Configured API-Key Instances
 

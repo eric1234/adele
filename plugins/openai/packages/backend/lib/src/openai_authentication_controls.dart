@@ -443,7 +443,13 @@ ChatGptStatus _status(
   ChatGptAuthState state, {
   ChatGptRemoteCleanup remote = ChatGptRemoteCleanup.notObserved,
   ChatGptPlanAccess access = ChatGptPlanAccess.notApplicable,
-}) => ChatGptStatus(state: state, remoteCleanup: remote, planAccess: access);
+  String? accountHint,
+}) => ChatGptStatus(
+  state: state,
+  remoteCleanup: remote,
+  planAccess: access,
+  accountHint: accountHint,
+);
 
 ChatGptStatus _project(SiwcProtectedState? state, DateTime now) {
   if (state == null) return _status(ChatGptAuthState.interrupted);
@@ -467,16 +473,21 @@ ChatGptStatus _project(SiwcProtectedState? state, DateTime now) {
       ChatGptAuthState.planAuthorized,
       remote: remote,
       access: access,
+      accountHint: s.registration.email,
     );
   }
-  return _status(switch (state.status) {
-    SiwcStatus.active => ChatGptAuthState.identityOnly,
-    SiwcStatus.unregistered => ChatGptAuthState.unregistered,
-    SiwcStatus.signedOut => ChatGptAuthState.signedOut,
-    SiwcStatus.reauthorizationRequired =>
-      ChatGptAuthState.reauthorizationRequired,
-    SiwcStatus.invalidClient => ChatGptAuthState.invalidClient,
-  }, remote: remote);
+  return _status(
+    switch (state.status) {
+      SiwcStatus.active => ChatGptAuthState.identityOnly,
+      SiwcStatus.unregistered => ChatGptAuthState.unregistered,
+      SiwcStatus.signedOut => ChatGptAuthState.signedOut,
+      SiwcStatus.reauthorizationRequired =>
+        ChatGptAuthState.reauthorizationRequired,
+      SiwcStatus.invalidClient => ChatGptAuthState.invalidClient,
+    },
+    remote: remote,
+    accountHint: s?.registration.email,
+  );
 }
 
 ChatGptOutcome _outcome(Object error) => switch (error) {
@@ -514,16 +525,24 @@ ChatGptOutcome _outcome(Object error) => switch (error) {
   _ => ChatGptOutcome.unavailable,
 };
 
-ChatGptStatus _failureStatus(Object e) => _status(switch (_outcome(e)) {
-  ChatGptOutcome.captureCapacity => ChatGptAuthState.captureCapacity,
-  ChatGptOutcome.recordUnavailable => ChatGptAuthState.recordUnavailable,
-  ChatGptOutcome.busy => ChatGptAuthState.busy,
-  ChatGptOutcome.invalidStoredState => ChatGptAuthState.invalidStoredState,
-  ChatGptOutcome.recoveryRequired => ChatGptAuthState.interrupted,
-  ChatGptOutcome.reconciliationRequired =>
-    ChatGptAuthState.reconciliationRequired,
-  ChatGptOutcome.staleConfiguration => ChatGptAuthState.staleConfiguration,
-  ChatGptOutcome.notConfigured => ChatGptAuthState.notConfigured,
-  ChatGptOutcome.missingLocally => ChatGptAuthState.missingLocally,
-  _ => ChatGptAuthState.unavailable,
-});
+ChatGptStatus _failureStatus(Object e) {
+  // Storage access failed. This is not evidence of a lock or missing account.
+  if (e == SiwcFailure.storageUnavailable ||
+      e is AdeleCredentialFailure &&
+          e.kind == AdeleCredentialFailureKind.storageUnavailable) {
+    return _status(ChatGptAuthState.storageUnavailable);
+  }
+  return _status(switch (_outcome(e)) {
+    ChatGptOutcome.captureCapacity => ChatGptAuthState.captureCapacity,
+    ChatGptOutcome.recordUnavailable => ChatGptAuthState.recordUnavailable,
+    ChatGptOutcome.busy => ChatGptAuthState.busy,
+    ChatGptOutcome.invalidStoredState => ChatGptAuthState.invalidStoredState,
+    ChatGptOutcome.recoveryRequired => ChatGptAuthState.interrupted,
+    ChatGptOutcome.reconciliationRequired =>
+      ChatGptAuthState.reconciliationRequired,
+    ChatGptOutcome.staleConfiguration => ChatGptAuthState.staleConfiguration,
+    ChatGptOutcome.notConfigured => ChatGptAuthState.notConfigured,
+    ChatGptOutcome.missingLocally => ChatGptAuthState.missingLocally,
+    _ => ChatGptAuthState.unavailable,
+  });
+}

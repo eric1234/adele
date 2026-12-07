@@ -893,6 +893,17 @@ void main() {
           expect(foreignAuthority.value, isFalse);
           expect(a.savedRecordAuthority(saved, definition, slot), isNull);
           expect(independent.value, isTrue);
+          // A still-identical file and another Settings owner's independent
+          // worker revision must not resurrect ordinary editing or deletion.
+          for (final submit in [
+            () => a.updateRecord(saved, values),
+            () => a.deleteRecord(saved),
+          ]) {
+            await expectLater(
+              submit(),
+              throwsA(isA<ConfigurationConflictException>()),
+            );
+          }
           await expectLater(
             b.deleteRecord(foreign),
             throwsA(isA<ConfigurationConflictException>()),

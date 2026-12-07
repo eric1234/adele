@@ -123,13 +123,19 @@ const _frontends =
       'openai': (
         plugin: 'openai',
         harness: 'compile_openai_activity_frontend.dart',
-        sources: ['openai_frontend.dart', 'authentication_status.dart'],
+        sources: [
+          'openai_frontend.dart',
+          'authentication_status.dart',
+          'authentication_feedback.dart',
+          'chatgpt_button.dart',
+        ],
         ui: [
           'model_native_activity_bridge.dart',
           'inspection_display.dart',
           'owning_backend_bridge.dart',
         ],
         contracts: [
+          'plugins/openai/packages/contract/lib/chatgpt_account_hint.dart',
           'plugins/openai/packages/contract/lib/chatgpt_authentication.dart',
         ],
       ),

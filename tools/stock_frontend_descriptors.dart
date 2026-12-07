@@ -214,8 +214,9 @@ const Map<String, List<Map<String, Object?>>> stockFrontendDescriptors = {
       'library': 'package:openai_frontend/authentication_status.dart',
       'entrypoint': 'buildAuthenticationStatus',
       'service': 'dev.adele.openai.authentication',
-      'unary': ['readStatus'],
-      'stream': [],
+      'unary': ['readStatus', 'change'],
+      'stream': ['authorize'],
+      'mutating': ['authorize', 'change'],
     },
   ],
 };

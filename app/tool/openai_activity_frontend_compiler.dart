@@ -26,7 +26,12 @@ Future<Uint8List> compileOpenAiActivityFrontend({
           packages.resolve('contract/lib/chatgpt_authentication.dart'),
         ),
       );
-  const libraries = ['openai_frontend.dart', 'authentication_status.dart'];
+  const libraries = [
+    'openai_frontend.dart',
+    'authentication_status.dart',
+    'authentication_feedback.dart',
+    'chatgpt_button.dart',
+  ];
   final Compiler compiler = Compiler()
     ..addPlugin(flutterEvalPlugin)
     ..addPlugin(const ModelNativeActivityDeclarations())
@@ -37,7 +42,12 @@ Future<Uint8List> compileOpenAiActivityFrontend({
       for (final library in libraries) 'package:openai_frontend/$library',
     ]);
   final Program program = compiler.compile({
-    'openai_contract': {'chatgpt_authentication.dart': contract},
+    'openai_contract': {
+      'chatgpt_authentication.dart': contract,
+      'chatgpt_account_hint.dart': await File.fromUri(
+        packages.resolve('contract/lib/chatgpt_account_hint.dart'),
+      ).readAsString(),
+    },
     'openai_frontend': {
       for (final library in libraries)
         library: await File.fromUri(

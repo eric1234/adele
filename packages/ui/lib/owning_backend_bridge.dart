@@ -29,6 +29,12 @@ Future<Object?> requestOwningBackend(
 Future<List<dynamic>> settleOwningBackendOperation(Future<dynamic> operation) =>
     throw UnsupportedError('Interpreted host only.');
 
+/// Whether this presentation still has a current saved baseline. This does not
+/// admit any service/method or indicate a completed mutation. Every request and
+/// stream listen independently checks its route, selector and lifetime.
+bool canAdmitCredentialPresentationOperation() =>
+    throw UnsupportedError('Interpreted saved credential presentation only.');
+
 Stream<Object?> streamOwningBackend(
   String serviceId,
   String method,

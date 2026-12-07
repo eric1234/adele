@@ -2032,6 +2032,7 @@ void main() {
       () async {
         final methods = ['readStatus'];
         final streams = ['observe'];
+        final mutating = ['observe'];
         final constructed = PreparedSettingsCredentialPresentation(
           extensionId: ExtensionId(id),
           library: descriptor['library']! as String,
@@ -2039,12 +2040,19 @@ void main() {
           service: 'example.authentication',
           unary: methods,
           stream: streams,
+          mutating: mutating,
         );
         methods.clear();
         streams.clear();
+        mutating.clear();
         (constructed.toJson()['unary']! as List).clear();
         (constructed.toJson()['stream']! as List).clear();
-        expect(constructed.toJson(), descriptor);
+        (constructed.toJson()['mutating']! as List).clear();
+        final expected = {
+          ...descriptor,
+          'mutating': ['observe'],
+        };
+        expect(constructed.toJson(), expected);
         final records = _schema([
           recordType(),
           recordType(
@@ -2071,9 +2079,10 @@ void main() {
         final parsed =
             installation.frontend!.presentations.single
                 as PreparedSettingsCredentialPresentation;
-        expect(parsed.toJson(), descriptor);
+        expect(parsed.toJson(), expected);
         expect(parsed.unary.clear, throwsUnsupportedError);
         expect(parsed.stream.clear, throwsUnsupportedError);
+        expect(parsed.mutating.clear, throwsUnsupportedError);
         expect(
           () => PreparedPluginInstallation(
             metadata: installation.metadata,
@@ -2129,7 +2138,7 @@ void main() {
         ('recordType', 'org.example.plugin.api'),
         ('slot', 'session'),
         ('capabilities', []),
-        for (final field in ['unary', 'stream'])
+        for (final field in ['unary', 'stream', 'mutating'])
           for (final value in <Object?>[
             null,
             'read',
@@ -2147,6 +2156,8 @@ void main() {
           ])
             (field, value),
         ('stream', ['readStatus']),
+        ('mutating', ['undeclared']),
+        ('mutating', ['observe', 'observe']),
       ])
         (
           '$field = $value',

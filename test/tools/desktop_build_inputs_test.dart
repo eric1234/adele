@@ -175,11 +175,14 @@ dev_dependencies:
     );
     write('plugins/model_configuration/packages/frontend/lib/preset_form.dart');
     write('plugins/openai/packages/frontend/lib/authentication_status.dart');
+    write('plugins/openai/packages/frontend/lib/authentication_feedback.dart');
+    write('plugins/openai/packages/frontend/lib/chatgpt_button.dart');
     write(
       'plugins/openai/packages/contract/pubspec.yaml',
       'name: openai_contract\n',
     );
     write('plugins/openai/packages/contract/lib/chatgpt_authentication.dart');
+    write('plugins/openai/packages/contract/lib/chatgpt_account_hint.dart');
     for (final plugin in [
       'agent_configuration',
       'model_configuration',
@@ -385,7 +388,10 @@ part 'public.g.dart';
             'app/lib/frontend/owning_backend_bridge.dart',
             'packages/ui/lib/owning_backend_bridge.dart',
             'plugins/openai/packages/contract/lib/chatgpt_authentication.dart',
+            'plugins/openai/packages/contract/lib/chatgpt_account_hint.dart',
             'plugins/openai/packages/frontend/lib/authentication_status.dart',
+            'plugins/openai/packages/frontend/lib/authentication_feedback.dart',
+            'plugins/openai/packages/frontend/lib/chatgpt_button.dart',
             'plugins/openai/packages/frontend/lib/openai_frontend.dart',
           ])
             File(path).absolute.path,

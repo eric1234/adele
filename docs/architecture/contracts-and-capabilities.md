@@ -428,11 +428,16 @@ other arguments; the desktop does not decode authentication intent or status.
 The interpreted entrypoint receives the saved ID, not a route or storage grant.
 Only the scoped owning bridge is installed, including when its low-level stub is
 called directly. Existing payload bounds, safe settlement and stream credit and
-cancellation apply. Authority is checked at admission, lazy listen and delivery;
-withdrawal discards late results, not durable authentication, and is not evidence
-that an external operation was undone. A backend's `managesCredentialSlots`
-declaration authorizes no frontend operations. The OpenAI status presentation
-has exactly one unary method, `readStatus`, and no streams.
+cancellation apply. Admission (on listen for a stream) requires the original live
+record baseline, mount, frontend registration and owning backend generation.
+Read-only settlement requires all four as well. A descriptor can name a bounded
+subset of its allowed operations as mutating: at most one exact invocation per
+mount may settle after the saved baseline is retired. It retains the other lifetime
+checks and cannot admit another invocation. A read-only admission query helps the
+frontend disable obsolete controls; it does not grant access. Actual retirement
+withdraws streams and fences delivery, not necessarily work already submitted.
+`managesCredentialSlots` authorizes no frontend operations. The OpenAI grant is
+unary `readStatus`, `change` and streaming `authorize`; only the last two mutate.
 
 ### Configuration context
 

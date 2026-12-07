@@ -1503,7 +1503,8 @@ void main() {
           recordId: ConfigurationRecordId(recordId),
           validateOwner: activation.validate,
           observeOwnerRetirement: activation.onRetire,
-          validatePresentation: () {
+          validatePresentation: () {},
+          validateSavedRecord: () {
             if (recordId == 'work' && !presentationLive) {
               throw StateError('Saved record retired.');
             }

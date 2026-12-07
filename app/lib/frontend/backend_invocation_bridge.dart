@@ -224,6 +224,15 @@ final class BackendInvocationBridge {
   }
 
   $Stream evalStream(Runtime runtime, List<$Value?> args) {
+    if (_redactEvalFailures && (args[0] is! $String || args[1] is! $String)) {
+      return _EvalBackendStream(
+        Stream<Object?>.error(
+          $String('Backend stream unavailable.'),
+          StackTrace.empty,
+        ),
+        () => _active && _isPresentationActive(),
+      );
+    }
     final route = args[0]!.$value as String;
     final method = args[1]!.$value as String;
     var events = stream(route, method, args[2]).map(wrapStructuredBridgeData);

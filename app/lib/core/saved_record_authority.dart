@@ -24,14 +24,18 @@ extension SavedRecordPresentations on GlobalSettingsService {
 
   RecordView _recordView(_RecordValues saved) {
     final mutation = saved.mutation;
-    final authority =
-        mutation != null &&
-            _closing == null &&
-            _worker._failure == null &&
-            !_recordLoads.containsKey(saved.collection) &&
-            (_worker._mutationEpochs[mutation.$1] ?? 0) == mutation.$2
-        ? _worker._savedRecords.issue(_owner, saved, mutation.$1)
-        : null;
+    final authority = mutation == null
+        ? null
+        : _worker._savedRecords.issue(
+            _owner,
+            saved,
+            mutation.$1,
+            current:
+                _closing == null &&
+                _worker._failure == null &&
+                !_recordLoads.containsKey(saved.collection) &&
+                (_worker._mutationEpochs[mutation.$1] ?? 0) == mutation.$2,
+          );
     return RecordView._(_identity, saved, authority);
   }
 }
@@ -61,14 +65,19 @@ final class _SavedRecordAuthority extends ChangeNotifier
 final class _SavedRecordAuthorities {
   final _current = <_SavedRecordAuthority>{};
 
-  _SavedRecordAuthority issue(int owner, _RecordValues record, int marker) {
+  _SavedRecordAuthority issue(
+    int owner,
+    _RecordValues record,
+    int marker, {
+    required bool current,
+  }) {
     final authority = _SavedRecordAuthority(
       owner,
       record.collection,
       record.revision,
       marker,
-    );
-    _current.add(authority);
+    ).._current = current;
+    if (current) _current.add(authority);
     return authority;
   }
 

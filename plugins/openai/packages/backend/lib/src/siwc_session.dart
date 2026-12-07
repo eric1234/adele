@@ -5,6 +5,7 @@ import 'package:adele_plugin_backend_support/adele_backend_credentials.dart'
     show AdeleManagedPayload;
 import 'package:crypto/crypto.dart';
 import 'package:jose/jose.dart';
+import 'package:openai_contract/chatgpt_account_hint.dart';
 
 import 'siwc_host_id.dart' show validSiwcHostId;
 import 'siwc_http.dart';
@@ -616,16 +617,6 @@ SiwcIdentity _boundIdentity(
   return SiwcIdentity._(siwcIssuer, sub, _emailHint(claims['email']));
 }
 
-// A usable display/login hint, not validation of ownership or an identity key.
 // Omit malformed hints instead of invalidating a sound account registration.
-String? _emailHint(Object? value) {
-  if (value is! String ||
-      value.length > 254 ||
-      value.contains(RegExp(r'[\p{C}\p{Z}]', unicode: true))) {
-    return null;
-  }
-  final at = value.indexOf('@');
-  return at > 0 && at < value.length - 1 && at == value.lastIndexOf('@')
-      ? value
-      : null;
-}
+String? _emailHint(Object? value) =>
+    value is String && isChatGptAccountHint(value) ? value : null;

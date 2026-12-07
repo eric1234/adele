@@ -393,8 +393,10 @@ bridges explicitly declared managed slots into this coordinator.
 second coordinator nor a credential storage adapter.
 See the canonical [association lifecycle](../docs/architecture/profiles-and-configuration.md#record-association-lifecycle)
 for exact binding, mutation ordering, partial failure, reconciliation and shutdown
-rules. Settings manages storage associations, not provider authentication or runtime
-delivery.
+rules. Settings hosts the owning plugin's saved credential presentation; it does
+not implement provider authentication or interpret its publication outcome. See
+[connecting a ChatGPT provider](../plugins/openai/packages/frontend/README.md#configured-chatgpt-authentication)
+for the account workflow and release prerequisites.
 
 Focused checks are `test/core/credential_service_test.dart`,
 `test/core/record_credential_service_test.dart`,

@@ -232,7 +232,8 @@ owns the read-only projection of configured data, not prepared discovery.
 A `managed` slot may declare `presentation`, an exact extension ID directly
 owned by this installation. Its corresponding `frontend.presentations` entry
 has role `settingsCredentialPresentation`, not `settingsFieldEditor`. It declares
-one dedicated service and explicit unary/stream method lists for that saved slot;
+one dedicated service and explicit unary/stream method lists for that saved slot.
+Its finite `mutating` list is a subset of the allowed methods, not another grant;
 see the [descriptor format](../../packages/plugin_runtime/README.md#record-schemas)
 and [scoped transport](contracts-and-capabilities.md#saved-credential-presentation-access).
 Declaring the slot alone does not create an association or require either artifact.
