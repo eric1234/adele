@@ -564,6 +564,22 @@ is an executable context, an account ID or a capability registration. The
 configured-provider manager associates and advertises both services on one fresh
 opaque route. Only the exact inference registration selects its sibling catalog.
 
+A configured ChatGPT record works with the ordinary [Model Preset](../../../model_configuration/README.md#choosing-a-model-preset).
+In **Browse models...**, choose the row for that record, not an API-key account
+listing the same model. The preset stores the semantic **inference** provider ID,
+the exact model slug and any explicit effort (for example, `gpt-6.2-sol` with
+`medium`). It stores neither the catalog binding nor authentication state. A
+stock Chat Run uses that preference alongside the selected Agent's instructions;
+neither browsing nor selecting the preset signs in.
+
+Replacing the inference/catalog pair leaves the saved preset and Session choice
+intact. A new Run can resolve the same provider ID to the replacement. A Run
+awaiting tool approval keeps its original binding: if that registration retires,
+the continuation fails rather than switching to the replacement.
+With the record signed out, a fresh invocation fails with `siwc_authenticationRequired`
+before Responses HTTP; it does not try an API key, experimental ChatGPT, another
+model, or a lower effort. See the [configured ChatGPT execution check](../../../../docs/development/testing.md#configured-chatgpt-execution).
+
 **Authority and bounds.** The stock entrypoint takes `startupManagedCapture` once
 on its generation's credential client. This is an ordinary host-issued capture,
 not the separate startup record list or a reverse request during startup. The

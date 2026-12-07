@@ -7,13 +7,15 @@ import 'package:crypto/crypto.dart';
 import 'siwc_tokens.dart';
 
 /// Loopback-only protocol peer, deliberately outside the backend generation.
-/// Test assertions use counts and ordinal token sets, never the request body.
+/// Credentials are identified to tests only by ordinal token set.
 final class ManagedSiwcPeer {
   ManagedSiwcPeer._(
     this._server,
     this.issued,
     this._newRegistrations,
     this._now,
+    this._catalogModelIds,
+    this._responseItem,
   ) {
     if (issued > 0) _active.add(issued);
     _server.listen(_serve);
@@ -22,11 +24,15 @@ final class ManagedSiwcPeer {
     int issued = 0,
     int newRegistrations = 1,
     DateTime Function()? now,
+    List<String> catalogModelIds = const ['fixture-model'],
+    Map<String, Object?>? Function(Map<String, Object?>)? responseItem,
   }) async => ManagedSiwcPeer._(
     await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     issued,
     newRegistrations,
     now,
+    List.unmodifiable(catalogModelIds),
+    responseItem,
   );
 
   final HttpServer _server;
@@ -35,6 +41,8 @@ final class ManagedSiwcPeer {
   static const _client = 'oaiapp_synthetic_test';
   final int _newRegistrations;
   final DateTime Function()? _now;
+  final List<String> _catalogModelIds;
+  final Map<String, Object?>? Function(Map<String, Object?>)? _responseItem;
   String? _host;
   bool matchesHost(String value) => _host == value;
   final _active = <int>{};
@@ -51,6 +59,7 @@ final class ManagedSiwcPeer {
   final requestedConsent = <bool>[];
   bool grantPlan = true;
   int expiresIn = 3600;
+  int catalogStatus = HttpStatus.ok;
   ManagedPeerGate? browserGate, exchangeGate;
   Completer<void>? refreshEntered, allowRefreshReply;
 
@@ -190,18 +199,37 @@ final class ManagedSiwcPeer {
           );
           if (request.uri.path == '/v1/models') {
             models.add(used);
-            json({
-              'models': [
-                {'visibility': 'list', 'slug': 'fixture-model'},
-              ],
-            });
+            reply.statusCode = catalogStatus;
+            if (catalogStatus == HttpStatus.ok) {
+              json({
+                'models': [
+                  for (final id in _catalogModelIds)
+                    {'visibility': 'list', 'slug': id},
+                ],
+              });
+            }
           } else {
             responses.add(used);
-            _require((jsonDecode(raw) as Map)['model'] == 'fixture-model');
+            final body = jsonDecode(raw) as Map<String, Object?>;
+            _require(_catalogModelIds.contains(body['model']));
+            final item =
+                _responseItem?.call(body) ??
+                const {
+                  'type': 'message',
+                  'id': 'msg-test',
+                  'role': 'assistant',
+                  'status': 'completed',
+                  'content': [
+                    {
+                      'type': 'output_text',
+                      'text': 'Hello.',
+                      'annotations': <Object?>[],
+                    },
+                  ],
+                };
             reply.headers.set('content-type', 'text/event-stream');
-            reply.write(
-              'data: {"type":"response.output_item.done","item":{"type":"message","id":"msg-test","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Hello.","annotations":[]}]}}\n\n',
-            );
+            final event = {'type': 'response.output_item.done', 'item': item};
+            reply.write('data: ${jsonEncode(event)}\n\n');
             reply.write(
               'data: {"type":"response.completed","response":{"id":"response-test","status":"completed"}}\n\n',
             );

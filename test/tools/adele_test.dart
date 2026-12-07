@@ -1016,6 +1016,10 @@ exit "$CLIPPY_EXIT"
         '$interactionRoot/console/prepared_console_residency_interaction_test.dart';
     const browser = 'openai_model_browser_interaction_test.dart';
     const browserPath = '$interactionRoot/configuration/$browser';
+    const configuredChatGpt =
+        'configured_chatgpt_execution_interaction_test.dart';
+    const configuredChatGptPath =
+        '$interactionRoot/execution/$configuredChatGpt';
     const selectors = 'model_preset_selector_interaction_test.dart';
     const selectorsPath = '$interactionRoot/configuration/$selectors';
     const retry = 'durable_chat_openai_retry_interaction_test.dart';
@@ -1163,6 +1167,7 @@ exit "$CLIPPY_EXIT"
         residencyPath,
         evidencePath,
         capturePath,
+        configuredChatGptPath,
         policyChatPath,
         retryPath,
         nativeToolsPath,
@@ -1717,11 +1722,16 @@ exit "$CLIPPY_EXIT"
       }
       const startupRecords = 'openai_record_startup_integration_test.dart';
       const provider = 'openai_record_provider_integration_test.dart';
-      const openaiSuites = {startupRecords, provider, browser};
+      const openaiSuites = {
+        startupRecords,
+        provider,
+        browser,
+        configuredChatGpt,
+      };
       final openai = lookupTestTarget('openai_frontend');
       for (final (files, expected) in [
         (core, ['test/core/$startupRecords']),
-        (plugin, [browserPath]),
+        (plugin, [browserPath, configuredChatGptPath]),
         (
           checkoutSuites(openai.path, openai.testDirectory),
           ['test/desktop/$provider'],
@@ -1729,7 +1739,7 @@ exit "$CLIPPY_EXIT"
       ]) {
         expect(
           files.where((path) => openaiSuites.contains(path.split('/').last)),
-          expected,
+          unorderedEquals(expected),
         );
       }
       const agentCatalog = 'agent_catalog_integration_test.dart';
