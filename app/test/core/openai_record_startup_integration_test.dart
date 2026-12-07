@@ -403,7 +403,20 @@ void main() {
         final events = await binding.inferenceClient
             .invoke(providerRequest(model))
             .toList();
-        expectProviderCompleted(events, 'Hello.');
+        final terminal = events.last.terminal!;
+        expect(
+          terminal.settlement,
+          ModelProviderSettlement.completed,
+          reason: terminal.failure?.providerCode,
+        );
+        expect(
+          events
+              .where((e) => e.kind == ModelProviderEventKind.output)
+              .single
+              .output!
+              .text,
+          'Hello.',
+        );
         expect(peer.models.skip(lists), [1]);
         expect(peer.responses.skip(calls), [1]);
         expect(fixture.storage.readReferences.toSet(), {references[active]});
