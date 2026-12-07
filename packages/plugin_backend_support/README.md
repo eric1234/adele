@@ -269,7 +269,7 @@ to bootstrap settings or records.
 
 Both startup and captured `readCredential` calls are limited to `secret-text`
 slots declared in `consumesCredentialSlots`. That grant cannot name a `managed`
-slot; the separate [managed API](#managed-credentials) has no startup form.
+slot; the separate [managed API](#managed-credentials) always requires a capture.
 
 `readCredential(collection: ..., recordType: ..., recordId: ..., slot: ...)`
 returns `Future<String>` from the original startup scope. It is unchanged by later
@@ -283,6 +283,24 @@ log returned secrets. Requests use fresh plain maps rather than unmodifiable map
 wrappers so they can cross spawned AOT isolate groups.
 
 ### Live captures
+
+`credentials.takeStartupManagedCapture(bootstrap)` synchronously adopts the
+optional `startupManagedCapture` from that client's own generation. It returns
+`null` when omitted, or an ordinary `AdeleCredentialCapture` with its own
+immutable `records` and `isComplete`. It does not use ordinary bootstrap
+`records` as authority. Only managed-granted installations receive this handoff;
+the host issues it against the same eight-capture quota as later live captures,
+without reading protected contents. The detachable startup scope grants **only
+managed slots**; the generation's original manual reader remains independent.
+
+Adoption validates exactly `{capture, records, isComplete}`, like a successful
+live capture result. Null, malformed data, a different infrastructure context,
+and repeated adoption are errors. Use one multiplexer per generation and share
+the adopted capture; do not reconstruct it from copied bootstrap data. Adoption
+makes no reverse request. Release an unused startup capture **after sending
+ready**, while continuing to process multiplexer responses, not by awaiting
+release during initialization. On failed startup or generation revocation the
+host retires the scope even if the backend never reached its receive loop.
 
 `AdeleCredentialClient.captureCurrentConfiguration()` takes no arguments and returns
 `Future<AdeleCredentialCapture>`. Send the backend ready handshake first and keep

@@ -6,10 +6,10 @@ import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/backend_local_state_host.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
-import 'package:adele_desktop/core/prepared_records.dart'
-    show StartupCredentialReader;
+import 'package:adele_desktop/core/prepared_records.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/settings/global_settings_dialog.dart';
@@ -17,6 +17,7 @@ import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_plugin_backend_support/backend_local_state.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,7 @@ import 'backend_test_sdk.dart';
 
 const openaiId = 'dev.adele.openai';
 const openaiRecordType = 'dev.adele.openai.api-key';
+const openaiSiwcType = 'dev.adele.openai.siwc';
 const openaiCatalogId = 'dev.adele.openai.model-catalog';
 const openaiConfigurationService = 'dev.adele.openai.configuration';
 const openaiChatGptId = 'dev.adele.openai.chatgpt-experimental';
@@ -202,7 +204,8 @@ final class ProviderHttpGate {
 
 /// Only delays admission or delivery of a genuine worker capture. Nothing holds
 /// the Settings writer, fabricates a reply or substitutes for the AOT control.
-final class _HeldCaptures implements StartupCredentialReader {
+final class _HeldCaptures
+    implements StartupCredentialReader, CapturedManagedCredentialReader {
   _HeldCaptures(
     this.owner,
     List<ProviderReadGate> gates, {
@@ -211,6 +214,31 @@ final class _HeldCaptures implements StartupCredentialReader {
   final RecordCredentialService owner;
   final List<ProviderReadGate> pending;
   final bool beforeScan;
+
+  @override
+  Future<StartupRecordsView> captureStartupManagedConfiguration(
+    PreparedPluginCatalog catalog,
+    PreparedPluginInstallation installation,
+  ) => owner.captureStartupManagedConfiguration(catalog, installation);
+
+  @override
+  Future<CapturedManagedObservation> observeManagedCredential(
+    StartupRecordsView snapshot, {
+    required String collection,
+    required String recordType,
+    required String recordId,
+    required String slot,
+    required bool reconcile,
+    required void Function() validateGeneration,
+  }) => owner.observeManagedCredential(
+    snapshot,
+    collection: collection,
+    recordType: recordType,
+    recordId: recordId,
+    slot: slot,
+    reconcile: reconcile,
+    validateGeneration: validateGeneration,
+  );
 
   @override
   Future<StartupRecordsView> captureCurrentConfiguration(
@@ -327,10 +355,14 @@ final class ProviderSettings {
     );
   }
 
-  Future<void> status(String id, String label) => until(
+  Future<void> status(
+    String id,
+    String label, {
+    String type = openaiRecordType,
+  }) => until(
     () => find
         .descendant(
-          of: key('record-apply-providers-$openaiRecordType-$id'),
+          of: key('record-apply-providers-$type-$id'),
           matching: find.text('Runtime application: $label'),
         )
         .evaluate()
@@ -403,6 +435,7 @@ final class OpenaiProviderFixture {
   HttpServer? personalServer;
   StreamSubscription<HttpRequest>? personalServerSubscription;
   final startupArguments = <String, List<String>>{};
+  int localStateLookups = 0;
   ApplicationPluginBootstrap? _bootstrap;
 
   ApplicationPluginBootstrap get bootstrap => _bootstrap!;
@@ -599,6 +632,17 @@ final class OpenaiProviderFixture {
     _bootstrap = ApplicationPluginBootstrap(
       _standaloneRegistry,
       ExtensionRegistry(),
+      createInfrastructureServices: (connection) => {
+        backendLocalStateServiceId: BackendLocalStateServiceDispatcher(
+          BackendLocalStateHost(
+            validateAccess: connection.validateInfrastructureContext,
+            localStateRoot: () {
+              localStateLookups++;
+              return roots.localStateRoot;
+            },
+          ),
+        ),
+      },
       loadSettings: (catalog) async =>
           PreparedSettingsSnapshot.resolve(catalog),
       loadRecords: (catalog, installation) async {
@@ -711,7 +755,10 @@ final class OpenaiProviderFixture {
     }
   }
 
-  Future<Map<String, Object?>> refresh([String id = 'work-openai']) async {
+  Future<Map<String, Object?>> refresh([
+    String id = 'work-openai',
+    String type = openaiRecordType,
+  ]) async {
     final owner = backend;
     final captured = connection;
     final generation = captured.defaultConfigurationContext;
@@ -723,7 +770,9 @@ final class OpenaiProviderFixture {
     owner.validate();
     final result = Map<String, Object?>.from(
       await captured.requestRecordApply(
-            owner.installation.backendRecordApplyHandlers.single,
+            owner.installation.backendRecordApplyHandlers.singleWhere(
+              (handler) => handler.recordType.value == type,
+            ),
             ConfigurationRecordId(id),
           )
           as Map,
@@ -767,6 +816,23 @@ final class OpenaiProviderFixture {
   }
 
   ConfiguredBinding capture(String account) => captureRecord('$account-openai');
+
+  ConfiguredBinding captureSiwc(String id) {
+    final inference = registry.resolve(
+      modelProviderCapability,
+      providerId: ProviderId('$openaiSiwcType.$id'),
+    );
+    final catalog = backend.resolveAssociatedProvider(
+      modelCatalogCapability,
+      associatedWith: inference,
+    );
+    expect(catalog.provider.id.value, '$openaiSiwcType.model-catalog.$id');
+    expect(
+      backend.associationFor(catalog)!.isSameRegistration(inference),
+      true,
+    );
+    return ConfiguredBinding(inference, catalog);
+  }
 
   ConfiguredBinding captureRecord(String recordId) => ConfiguredBinding(
     registry.resolve(

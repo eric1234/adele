@@ -13,6 +13,7 @@ import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/backend_credential_host.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
+import 'package:adele_desktop/core/prepared_records.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
@@ -1171,6 +1172,26 @@ final class _Fixture {
   File file(String id) => File('${roots.configurationRoot}/providers/$id.toml');
 
   Future<void> start({bool configureCredentials = true}) async {
+    await launch(configureCredentials: configureCredentials);
+    expect(bootstrap.state, ApplicationPluginState.ready);
+    expect(bootstrap.catalog!.issues, isEmpty);
+    expect(bootstrap.backends, hasLength(4));
+    if (configureCredentials) {
+      for (final backend in bootstrap.backends) {
+        expect(
+          backend.state,
+          InstalledBackendState.active,
+          reason: '${backend.failure}',
+        );
+      }
+    }
+  }
+
+  Future<void> launch({
+    bool configureCredentials = true,
+    StartupCredentialReader? reader,
+    Map<String, List<String>>? arguments,
+  }) async {
     bootstrap = ApplicationPluginBootstrap(
       CapabilityRegistry(),
       ExtensionRegistry(),
@@ -1219,7 +1240,7 @@ final class _Fixture {
       credentialAssociations: configureCredentials
           ? () {
               factoryCalls++;
-              return associations;
+              return reader ?? associations;
             }
           : null,
     );
@@ -1227,19 +1248,8 @@ final class _Fixture {
       installationRoot: installations.path,
       dartaotruntimeExecutable: runtime,
       hostArtifactPath: host,
+      startupArguments: arguments,
     );
-    expect(bootstrap.state, ApplicationPluginState.ready);
-    expect(bootstrap.catalog!.issues, isEmpty);
-    expect(bootstrap.backends, hasLength(4));
-    if (configureCredentials) {
-      for (final backend in bootstrap.backends) {
-        expect(
-          backend.state,
-          InstalledBackendState.active,
-          reason: '${backend.failure}',
-        );
-      }
-    }
   }
 
   InstalledBackendActivation backend(String id) => bootstrap.backends

@@ -97,7 +97,21 @@ final class _HostReader
   _HostReader(this.service);
   final RecordCredentialService service;
   StartupRecordsView? substitutedView;
+  StartupRecordsView? startupManaged;
+  _Gate? startupDelivery;
+  Future<void>? startupRelease;
   _Gate? beforeDelivery;
+
+  @override
+  Future<StartupRecordsView> captureStartupManagedConfiguration(
+    PreparedPluginCatalog catalog,
+    PreparedPluginInstallation installation,
+  ) async {
+    final result = startupManaged = await service
+        .captureStartupManagedConfiguration(catalog, installation);
+    await startupDelivery?.wait();
+    return result;
+  }
 
   @override
   Future<StartupRecordsView> captureCurrentConfiguration(
@@ -108,8 +122,11 @@ final class _HostReader
       await service.captureCurrentConfiguration(catalog, installation);
 
   @override
-  Future<void> releaseStartupRecords(StartupRecordsView snapshot) =>
-      service.releaseStartupRecords(snapshot);
+  Future<void> releaseStartupRecords(StartupRecordsView snapshot) {
+    final release = service.releaseStartupRecords(snapshot);
+    if (identical(snapshot, startupManaged)) startupRelease = release;
+    return release;
+  }
 
   @override
   Future<String> readStartupCredential(
@@ -197,6 +214,7 @@ final class _ManagedFixture {
   late final PluginBackendHost transport;
   late PluginBackendConnection connection;
   late BackendCredentialHost host;
+  late Map<String, Object?> startupPayload;
   int _nextRequest = 0;
 
   Future<void> prepare() async {
@@ -229,7 +247,9 @@ final class _ManagedFixture {
     await startGeneration();
   }
 
-  Future<void> startGeneration() async {
+  Future<void> startGeneration({
+    Future<void> Function()? beforeManagedCapture,
+  }) async {
     final startup = await settings.loadStartupRecords(catalog, installation);
     connection = await transport.startPlugin(
       pluginId: _plugin,
@@ -248,6 +268,13 @@ final class _ManagedFixture {
         addTearDown(host.close);
         return {backendCredentialServiceId: host};
       },
+      createStartupManagedCapture: beforeManagedCapture == null
+          ? null
+          : (conn) async {
+              expect(host.connection, same(conn));
+              await beforeManagedCapture();
+              return startupPayload = await host.createStartupManagedCapture();
+            },
     );
   }
 

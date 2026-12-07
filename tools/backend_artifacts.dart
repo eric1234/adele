@@ -49,7 +49,7 @@ const _stockRunModelPreferenceSources = {
 };
 
 const _stockBackendConsumedRecordTypes = {
-  'dev.adele.openai': ['dev.adele.openai.api-key'],
+  'dev.adele.openai': ['dev.adele.openai.api-key', 'dev.adele.openai.siwc'],
   'dev.adele.plugin.agent-configuration': [
     'dev.adele.plugin.agent-configuration.agent',
   ],
@@ -65,6 +65,11 @@ const _stockBackendRecordApplyHandlers = {
       'serviceId': 'dev.adele.openai.configuration',
       'method': 'refreshConfiguredProvider',
     },
+    {
+      'recordType': 'dev.adele.openai.siwc',
+      'serviceId': 'dev.adele.openai.configuration',
+      'method': 'refreshConfiguredSiwcProvider',
+    },
   ],
 };
 
@@ -77,9 +82,14 @@ const _stockBackendConsumedCredentialSlots = {
   ],
 };
 
-// Managed lifecycle access is independent of manual reads. No stock opt-ins.
-const _stockBackendManagedCredentialSlots =
-    <String, List<Map<String, Object?>>>{};
+const _stockBackendManagedCredentialSlots = {
+  'dev.adele.openai': [
+    {
+      'recordType': 'dev.adele.openai.siwc',
+      'slots': ['session'],
+    },
+  ],
+};
 
 Future<Map<String, Object>> desktopPreparationToolStats(Directory root) =>
     buildInputStats([

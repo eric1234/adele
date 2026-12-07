@@ -91,6 +91,16 @@ The application may separately install the
 through the existing infrastructure factory for declared record consumers. Runtime
 remains unaware of configuration persistence and performs no provider refresh.
 
+For a backend granted managed credential slots, the application also supplies
+`createStartupManagedCapture` to `startPlugin`. After installing the exact
+connection's credential dispatcher, runtime awaits this issuer, rechecks the
+generation, and validates the optional `startupManagedCapture` for the start
+frame. It contains only an ordinary opaque capture handle, **its own** bounded
+nonsecret records, and completeness flag. It neither replaces `records` nor
+grants the manual startup reader any managed authority. All startup failure and
+retirement paths revoke the connection's infrastructure; the owning credential
+dispatcher releases its quota-counted capture. See [capture adoption](../plugin_backend_support/README.md#live-captures).
+
 ## Prepared Catalog
 
 This section maps the current installed schema and catalog behavior. The
@@ -452,8 +462,8 @@ backend. `maxBackendConsumedRecordTypes` owns the entry limit;
 backend-only, not installation/metadata/frontend/descriptor metadata. Discovery
 does not read persisted records, activate code, route providers, or grant credential
 access. Metadata-only and frontend-only declarations remain independently available.
-The maintained stock publisher opts the OpenAI backend into
-`dev.adele.openai.api-key` without changing its authored record schema.
+The stock OpenAI backend consumes `dev.adele.openai.api-key` and
+`dev.adele.openai.siwc`.
 
 Two independent backend declarations request access to credential slots of
 already-consumed record types. A backend may request either, both, or neither:
@@ -509,7 +519,8 @@ Schema availability and ordinary record opt-in never imply credential consumptio
 Discovery neither reads credentials or references nor activates code or grants
 frontend access; [generation-bound mediation](../../docs/architecture/contracts-and-capabilities.md#backend-credential-access)
 belongs to the application. The stock publisher requests manual reads for OpenAI's
-`dev.adele.openai.api-key` / `api-key`; no stock installation requests managed access.
+`dev.adele.openai.api-key` / `api-key` and managed access for
+`dev.adele.openai.siwc` / `session`.
 The [record declaration tests](test/prepared_records_schema_test.dart) exercise
 the separate opt-ins, immutable snapshots, bounds, and exact-installation checks.
 

@@ -38,6 +38,45 @@ Future<Map<String, Object?>> _prepareManagedExit(
 }
 
 void _managedCredentialAotCases(Future<_Fixture> Function() prepare) {
+  for (final fault in ['invalid-ready', 'reject-registration', 'close']) {
+    test('managed AOT startup releases worker capture on $fault', () async {
+      final fixture = await prepare();
+      final probe = _StartupProbe(fixture);
+      final starting = fixture.launch(
+        arguments: {
+          _owner: [fault],
+        },
+        reader: probe,
+      );
+      await Future.any([
+        probe.entered.future,
+        starting.then<void>((_) {
+          if (!probe.entered.isCompleted) fail('No managed capture');
+        }),
+      ]);
+      final closing = fault == 'close' ? fixture.bootstrap.close() : null;
+      probe.resume.complete();
+      await starting;
+      await closing;
+      final attempt = fixture.backend(_owner);
+      if (fault == 'close') {
+        expect(fixture.bootstrap.state, ApplicationPluginState.closed);
+        expect(attempt.connection, isNull);
+      } else {
+        expect(attempt.state, InstalledBackendState.failed);
+        expect(fixture.backend(_child).state, InstalledBackendState.active);
+        if (fault == 'invalid-ready') {
+          expect(attempt.connection, isNull);
+        } else {
+          // The shared host accepted readiness; activation failed later.
+          expect(attempt.connection!.isClosed, isTrue);
+        }
+      }
+      await probe.released.future;
+      expect(fixture.storage.calls, isEmpty);
+    });
+  }
+
   test(
     'managed AOT reservation retires with its exact backend generation',
     () async {
@@ -85,11 +124,19 @@ void _managedCredentialAotCases(Future<_Fixture> Function() prepare) {
       expect(installation.backendConsumedCredentialSlots, isEmpty);
       expect(first.capabilityExposures, isEmpty);
       expect(first.extensionExposures, isEmpty);
-      expect(await capture(), 0);
+      final supplied = await fixture.request(_owner, 'takeStartup');
+      expect(supplied['index'], 0);
+      expect(supplied['records'], contains(equals(_record(id, id))));
+      expect(supplied['isComplete'], isFalse); // Malformed sibling omitted.
+      for (final other in [_child, _emptyOptIn, _noOptIn]) {
+        expect(await fixture.request(other, 'takeStartup'), {
+          'available': false,
+        });
+      }
       expect(await managed('read'), notConfigured);
 
-      // The managed-only grant is neither a manual read grant nor startup
-      // authority. The manual-only sibling has its own genuine capture but may
+      // The managed-only grant is not a manual read grant. The manual-only
+      // sibling can request its own fresh capture but may
       // not observe even its own schema-declared, non-opted-in managed slot.
       for (final method in ['read', 'readCaptured']) {
         for (final slot in ['key', 'session']) {
@@ -281,4 +328,41 @@ void _managedCredentialAotCases(Future<_Fixture> Function() prepare) {
       );
     },
   );
+}
+
+// Gates delivery of a genuine worker capture. The backend never initiates a
+// credential operation in the startup failure scenarios.
+final class _StartupProbe
+    implements StartupCredentialReader, CapturedManagedCredentialReader {
+  _StartupProbe(this.fixture);
+  final _Fixture fixture;
+  final entered = Completer<void>();
+  final resume = Completer<void>();
+  final released = Completer<void>();
+  StartupRecordsView? batch;
+
+  @override
+  Future<StartupRecordsView> captureStartupManagedConfiguration(
+    PreparedPluginCatalog catalog,
+    PreparedPluginInstallation installation,
+  ) async {
+    final view = await fixture.associations.captureStartupManagedConfiguration(
+      catalog,
+      installation,
+    );
+    batch = view;
+    entered.complete();
+    await resume.future;
+    return view;
+  }
+
+  @override
+  Future<void> releaseStartupRecords(StartupRecordsView view) async {
+    await fixture.associations.releaseStartupRecords(view);
+    if (identical(view, batch)) released.complete();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('Unexpected credential operation during startup.');
 }

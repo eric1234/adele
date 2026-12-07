@@ -47,6 +47,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
     hostInfrastructureContext: context ?? 'absent-test-context',
   );
   final captures = <AdeleCredentialCapture>[];
+  var startupCapture = client.takeStartupManagedCapture(bootstrap);
   final managed = _ManagedProbe(captures);
 
   Map<String, Object?> captured(int index) => {
@@ -64,6 +65,12 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
     try {
       final payload = Map<String, Object?>.from(command['payload'] as Map);
       switch (command['method']) {
+        case 'takeStartup':
+          final capture = startupCapture;
+          if (capture == null) return {'available': false};
+          startupCapture = null;
+          captures.add(capture);
+          return captured(captures.length - 1);
         case 'managed':
           return await managed.run(payload);
         case 'records':
@@ -183,7 +190,19 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   (bootstrap['bootstrapPort'] as SendPort).send({
     'kind': 'ready',
     'commandPort': commands.sendPort,
-    'pluginBackendProtocolVersion': adelePluginBackendProtocolVersion,
+    'pluginBackendProtocolVersion': arguments.contains('invalid-ready')
+        ? -1
+        : adelePluginBackendProtocolVersion,
+    if (arguments.contains('reject-registration'))
+      'extensionExposures': [
+        {
+          'extensionPointId': 'test.unsupported',
+          'extensionId': 'test.credentials.unsupported',
+          'configurationContext': 'default',
+          'serviceId': 'test.unsupported',
+          'metadata': <String, Object?>{},
+        },
+      ],
   });
   try {
     await for (final message in commands) {

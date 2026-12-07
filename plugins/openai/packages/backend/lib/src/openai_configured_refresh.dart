@@ -6,6 +6,11 @@ import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 
 import '../openai_model_provider_backend.dart';
+import 'openai_configured_siwc.dart';
+import 'openai_record_fields.dart';
+import 'openai_siwc_configuration.dart';
+import 'siwc_http.dart';
+import 'siwc_store.dart';
 
 /// Host control only: never advertised as a Capability or a frontend service.
 const openAiConfigurationServiceId = 'dev.adele.openai.configuration';
@@ -17,10 +22,50 @@ final class OpenAiConfiguredProviders {
     required this.defaultConfigurationContext,
     required this.credentials,
     required this.publisher,
-    required List<OpenAiApiKeyConfiguration> configurations,
+    required this.localState,
+    required AdeleBackendRecords startupRecords,
+    AdeleCredentialCapture? startupManagedCapture,
+    void Function(String id, String code)? onRejected,
   }) {
-    for (final configuration in configurations) {
-      _current[configuration.recordId] = _create(configuration);
+    final manual = {
+      for (final config in OpenAiApiKeyConfiguration.fromRecords(
+        startupRecords,
+        onRejected: onRejected,
+      ))
+        config.recordId: config,
+    };
+    final managed = _startupCreator = startupManagedCapture == null
+        ? null
+        : OpenAiSiwcCapture(startupManagedCapture);
+    final ordinaryTypes = {
+      for (final record in startupRecords.records)
+        if (record['collection'] == openAiProviderCollection)
+          record['id'] as String: record['type'],
+    };
+    final managedIds = <String>{};
+    final conflicts = <String>{};
+    for (final record
+        in startupManagedCapture?.records ?? const <Map<String, Object>>[]) {
+      if (record['collection'] != openAiProviderCollection) continue;
+      final id = record['id'] as String;
+      final type = record['type'];
+      if (ordinaryTypes.containsKey(id) && ordinaryTypes[id] != type) {
+        conflicts.add(id);
+      }
+      if (type == OpenAiSiwcConfiguration.recordType) managedIds.add(id);
+    }
+    for (final id in {...manual.keys, ...managedIds}.toList()..sort()) {
+      if (conflicts.contains(id)) {
+        onRejected?.call(id, 'openai_record_type_conflict');
+        continue;
+      }
+      try {
+        _current[id] = managedIds.contains(id)
+            ? _createSiwc(managed!, id)
+            : _createApiKey(manual[id]!);
+      } on Object {
+        onRejected?.call(id, 'openai_record_invalid_configuration');
+      }
     }
     initialExposures = List.unmodifiable([
       for (final revision in _current.values) ...revision.exposures,
@@ -31,11 +76,13 @@ final class OpenAiConfiguredProviders {
   final String defaultConfigurationContext;
   final AdeleCredentialClient? credentials;
   final AdeleCapabilityPublisher? publisher;
+  final BackendLocalStateService? localState;
   late final List<AdeleCapabilityExposure> initialExposures;
   final _current = <String, _ConfiguredRevision>{};
   final _revisions = <_ConfiguredRevision>{};
   final _draining = <_ConfiguredRevision>{};
-  final _scopes = <_CapturedConfiguration>{};
+  OpenAiSiwcCapture? _startupCreator;
+  final _cleaning = <Future<void>>{};
   Future<void> _serial = Future.value();
   Future<void>? _closing;
   bool _stopping = false;
@@ -46,7 +93,14 @@ final class OpenAiConfiguredProviders {
   // Local lifecycle evidence, never included in control responses.
   int get activeRevisionCount => _current.length;
   int get drainingRevisionCount => _draining.length;
-  int get retainedCaptureCount => _scopes.length;
+
+  /// Drop the creator only after sending ready. If there are no instance leases
+  /// this sends a reverse release; never await it on the receive loop.
+  Future<void> releaseStartupCreator() async {
+    final scope = _startupCreator;
+    _startupCreator = null;
+    if (scope != null) await _cleanup(scope.release);
+  }
 
   /// Called asynchronously by the receive loop so reverse replies keep flowing.
   Future<void> handleControl(
@@ -54,17 +108,25 @@ final class OpenAiConfiguredProviders {
     void Function(Map<String, Object?>) send,
   ) async {
     final payload = command['payload'];
+    final recordType = switch (command['method']) {
+      'refreshConfiguredProvider' => openAiApiKeyProviderId,
+      'refreshConfiguredSiwcProvider' => OpenAiSiwcConfiguration.recordType,
+      _ => null,
+    };
     final valid =
         command['kind'] == 'request' &&
+        command.length == 6 &&
+        command['requestId'] is int &&
+        (command['requestId'] as int) >= 0 &&
         command['serviceId'] == openAiConfigurationServiceId &&
         command['configurationContext'] == defaultConfigurationContext &&
         !command.containsKey('hostInvocationContext') &&
-        command['method'] == 'refreshConfiguredProvider' &&
+        recordType != null &&
         payload is Map &&
         payload.length == 1 &&
         payload.containsKey('recordId');
     final result = valid
-        ? await refreshConfiguredProvider(payload['recordId'])
+        ? await _enqueue(recordType, payload['recordId'])
         : _result('failed', 'invalid_request');
     send({
       'kind': command['kind'] == 'streamOpen' ? 'streamFailure' : 'response',
@@ -79,13 +141,13 @@ final class OpenAiConfiguredProviders {
     });
   }
 
-  Future<Map<String, Object?>> refreshConfiguredProvider(Object? recordId) {
+  Future<Map<String, Object?>> _enqueue(String recordType, Object? recordId) {
     try {
       // Reuse the public bounded, portable record-identity grammar.
       AdeleBackendRecords([
         {
           'collection': 'providers',
-          'type': openAiApiKeyProviderId,
+          'type': recordType,
           'id': recordId,
           'values': <String, Object>{},
         },
@@ -98,12 +160,17 @@ final class OpenAiConfiguredProviders {
       return Future.value(_result('unavailable', 'refresh_capacity'));
     }
     _pending++;
-    final result = _serial.then((_) => _refresh(recordId as String));
+    final result = _serial.then(
+      (_) => _refresh(recordType, recordId as String),
+    );
     _serial = result.then<void>((_) {}).whenComplete(() => _pending--);
     return result;
   }
 
-  Future<Map<String, Object?>> _refresh(String recordId) async {
+  Future<Map<String, Object?>> _refresh(
+    String recordType,
+    String recordId,
+  ) async {
     if (_stopping) return _result('unavailable', 'shutdown');
     if (_publicationUncertain) {
       return _result('unavailable', 'publication_outcome_unknown');
@@ -111,16 +178,18 @@ final class OpenAiConfiguredProviders {
     if (credentials == null || publisher == null) {
       return _result('unavailable', 'host_grants_unavailable');
     }
-    _CapturedConfiguration? scope;
+    Future<void> Function()? releaseCapture;
     _ConfiguredRevision? candidate;
     final old = _current[recordId];
+    if (old != null && old.recordType != recordType) {
+      return _result('failed', 'record_type_mismatch');
+    }
     var changingPublication = false;
     var status = 'failed';
     var code = 'refresh_failed';
     try {
       final capture = await credentials!.captureCurrentConfiguration();
-      scope = _CapturedConfiguration(capture);
-      _scopes.add(scope);
+      releaseCapture = capture.release;
       if (_stopping) throw const _RefreshOutcome('unavailable', 'shutdown');
       final records = capture.records
           .where(
@@ -132,14 +201,26 @@ final class OpenAiConfiguredProviders {
         throw const _RefreshOutcome('failed', 'incomplete_observation');
       }
       if (records.isNotEmpty) {
-        final configurations = OpenAiApiKeyConfiguration.fromRecords(
-          AdeleBackendRecords(records),
-        );
-        if (configurations.length != 1) {
-          throw const _RefreshOutcome('failed', 'invalid_configuration');
+        if (records.single['type'] != recordType) {
+          throw const _RefreshOutcome('failed', 'record_type_mismatch');
         }
-        // Equality of ordinary values cannot establish unchanged credentials.
-        candidate = _create(configurations.single, scope: scope);
+        // Equal ordinary values cannot establish unchanged credentials. Each
+        // capture has one ownership scheme: a single API revision, or SIWC's
+        // creator/selection/store leases (never a second counter over those).
+        if (recordType == OpenAiSiwcConfiguration.recordType) {
+          final scope = OpenAiSiwcCapture(capture);
+          releaseCapture = scope.release;
+          candidate = _createSiwc(scope, recordId);
+        } else {
+          final configurations = OpenAiApiKeyConfiguration.fromRecords(
+            AdeleBackendRecords(records),
+          );
+          if (configurations.length != 1) {
+            throw const _RefreshOutcome('failed', 'invalid_configuration');
+          }
+          candidate = _createApiKey(configurations.single, capture: capture);
+          releaseCapture = null; // Transferred to the route's cleanup.
+        }
       } else if (old == null) {
         throw const _RefreshOutcome('noChange', 'already_absent');
       }
@@ -214,7 +295,7 @@ final class OpenAiConfiguredProviders {
       // An uncertain publication may already have admitted candidate work. Its
       // route must drain independently, just like the superseded revision.
       if (candidate != null) unawaited(_retire(candidate));
-      if (scope != null) await _releaseScope(scope);
+      if (releaseCapture != null) await _cleanup(releaseCapture);
     }
     return _result(
       _stopping ? 'unavailable' : status,
@@ -222,13 +303,13 @@ final class OpenAiConfiguredProviders {
     );
   }
 
-  _ConfiguredRevision _create(
+  _ConfiguredRevision _createApiKey(
     OpenAiApiKeyConfiguration configuration, {
-    _CapturedConfiguration? scope,
+    AdeleCredentialCapture? capture,
   }) {
-    Future<String> read() => scope == null
+    Future<String> read() => capture == null
         ? configuration.readCredential(credentials)
-        : scope.capture.readCredential(
+        : capture.readCredential(
             collection: 'providers',
             recordType: openAiApiKeyProviderId,
             recordId: configuration.recordId,
@@ -242,19 +323,73 @@ final class OpenAiConfiguredProviders {
       configuration: configuration,
       readCredential: read,
     );
+    return _register(
+      configuration,
+      openAiApiKeyProviderId,
+      inference,
+      catalog,
+      stopCatalog: catalog.close,
+      dispose: () async {
+        catalog.close();
+        await capture?.release();
+      },
+    );
+  }
+
+  _ConfiguredRevision _createSiwc(OpenAiSiwcCapture scope, String id) {
+    final state = localState;
+    if (state == null) {
+      throw const _RefreshOutcome('unavailable', 'host_grants_unavailable');
+    }
+    final OpenAiConfiguredSiwc instance;
+    try {
+      instance = OpenAiConfiguredSiwc(
+        capture: scope,
+        recordId: id,
+        localState: state,
+      );
+    } on SiwcFailure catch (failure) {
+      if (failure == SiwcFailure.invalidStoredState) {
+        throw const _RefreshOutcome('failed', 'invalid_configuration');
+      }
+      rethrow;
+    }
+    try {
+      return _register(
+        instance.configuration,
+        OpenAiSiwcConfiguration.recordType,
+        instance.inference,
+        instance.catalog,
+        stopCatalog: instance.catalog.close,
+        dispose: instance.close,
+      );
+    } catch (_) {
+      // The selection exists even if synchronous route registration failed.
+      unawaited(_cleanup(instance.close));
+      rethrow;
+    }
+  }
+
+  _ConfiguredRevision _register(
+    OpenAiRecordConfiguration configuration,
+    String recordType,
+    ModelProviderService inference,
+    ModelCatalogService catalog, {
+    required void Function() stopCatalog,
+    required Future<void> Function() dispose,
+  }) {
     final route = router.registerContext(
       services: {
         modelProviderServiceId: ModelProviderServiceDispatcher(inference),
         modelCatalogServiceId: ModelCatalogServiceDispatcher(catalog),
       },
     );
-    scope?.retain();
     final revision = _ConfiguredRevision(
       configuration,
-      scope,
-      inference,
-      catalog,
+      recordType,
       route,
+      stopCatalog,
+      dispose,
     );
     _revisions.add(revision);
     return revision;
@@ -271,28 +406,25 @@ final class OpenAiConfiguredProviders {
           _cleanupFailed = true;
         })
         .then((_) async {
-          revision.catalog.close();
-          if (revision.scope case final scope?) await _releaseScope(scope);
+          await _cleanup(revision.dispose);
           _draining.remove(revision);
           _revisions.remove(revision);
         });
   }
 
-  Future<void> _releaseScope(_CapturedConfiguration scope) async {
-    if (!scope.releaseOwner()) return;
-    try {
-      await scope.capture.release();
-    } on Object {
+  Future<void> _cleanup(Future<void> Function() release) {
+    final done = Future.sync(release).catchError((Object _) {
       _cleanupFailed = true;
-    } finally {
-      _scopes.remove(scope);
-    }
+    });
+    _cleaning.add(done);
+    return done.whenComplete(() => _cleaning.remove(done));
   }
 
   Map<String, Object?> _result(String status, String code) => {
     'status': status,
     'code': code,
-    'cleanupPending': _draining.isNotEmpty || _cleanupFailed,
+    'cleanupPending':
+        _draining.isNotEmpty || _cleaning.isNotEmpty || _cleanupFailed,
   };
 
   /// The receive loop must revoke its host multiplexer before awaiting this.
@@ -301,16 +433,17 @@ final class OpenAiConfiguredProviders {
     if (_closing != null) return _closing!;
     _stopping = true;
     for (final revision in _revisions) {
-      revision.catalog.close();
+      revision.stopCatalog();
     }
     return _closing = () async {
-      await router.close();
+      await Future.wait([_cleanup(router.close), releaseStartupCreator()]);
       await _serial;
       for (final revision in _current.values) {
         _retire(revision);
       }
       _current.clear();
       await Future.wait([for (final revision in _draining) revision.drain!]);
+      await Future.wait(_cleaning);
     }();
   }
 }
@@ -327,31 +460,20 @@ String _failureCode(String prefix, Enum kind) =>
       (match) => '_${match[0]!.toLowerCase()}',
     );
 
-/// A batch may back several revisions/services. Only its last owner releases it;
-/// a revision keeps its lease until its exact route, including admitted work, drains.
-final class _CapturedConfiguration {
-  _CapturedConfiguration(this.capture);
-
-  final AdeleCredentialCapture capture;
-  int _owners = 1; // Candidate preparation owns the initial lease.
-  void retain() => _owners++;
-  bool releaseOwner() => --_owners == 0;
-}
-
 final class _ConfiguredRevision {
   _ConfiguredRevision(
     this.configuration,
-    this.scope,
-    this.inference,
-    this.catalog,
+    this.recordType,
     this.route,
+    this.stopCatalog,
+    this.dispose,
   );
 
-  final OpenAiApiKeyConfiguration configuration;
-  final _CapturedConfiguration? scope;
-  final OpenAiConfiguredModelProvider inference;
-  final OpenAiConfiguredModelCatalog catalog;
+  final OpenAiRecordConfiguration configuration;
+  final String recordType;
   final AdeleConfigurationContextRegistration route;
+  final void Function() stopCatalog;
+  final Future<void> Function() dispose;
   AdelePublishedCapabilityGroup? publication;
   Future<void>? drain;
 

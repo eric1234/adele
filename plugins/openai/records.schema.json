@@ -35,6 +35,32 @@
           "required": false
         }
       ]
+    },
+    {
+      "id": "dev.adele.openai.siwc",
+      "collection": "providers",
+      "collectionLabel": "Providers",
+      "label": "ChatGPT",
+      "description": "A provider authorized by a ChatGPT subscription.",
+      "displayField": "display-name",
+      "filenameField": "display-name",
+      "credentialSlots": [
+        {
+          "id": "session",
+          "label": "ChatGPT authentication",
+          "kind": "managed"
+        }
+      ],
+      "fields": [
+        {
+          "id": "display-name",
+          "label": "Name",
+          "type": "string",
+          "nonBlank": true,
+          "rejectAsciiControls": true,
+          "required": true
+        }
+      ]
     }
   ]
 }

@@ -161,6 +161,9 @@ final class AdeleBackendHost {
     }
     final settings = adeleCopyBackendSettings(message['settings']);
     final records = adeleCopyBackendRecords(message['records']);
+    final capture = message.containsKey('startupManagedCapture')
+        ? adeleCopyCredentialCapture(message['startupManagedCapture'])
+        : null;
     final _PluginIsolate plugin = await _PluginIsolate.start(
       pluginId: pluginId,
       generation: generation,
@@ -173,12 +176,16 @@ final class AdeleBackendHost {
       startupArgumentsOnly: startupArgumentsOnly,
       settings: settings,
       records: records,
+      startupManagedCapture: capture,
       send: _send,
       diagnostic: _diagnostic,
       onTerminated: _pluginTerminated,
       onHostRequest: _forwardHostRequest,
     );
     _plugins[pluginId] = plugin;
+    // A backend may send a capture release immediately after its ready port.
+    // Dispatch queued reverse calls only once this exact isolate owns the route.
+    plugin._responseSubscription.resume();
     try {
       await Future<void>.delayed(Duration.zero);
       if (_shutDown || plugin.isTerminated) {
@@ -547,7 +554,7 @@ final class _PluginIsolate {
        _diagnostic = diagnostic,
        _onTerminated = onTerminated,
        _onHostRequest = onHostRequest {
-    _responseSubscription = _responses.listen(_handleResponse);
+    _responseSubscription = _responses.listen(_handleResponse)..pause();
     _errorSubscription = _errors.listen(_handleError);
     _exitSubscription = _exits.listen(_handleExit);
   }
@@ -598,6 +605,7 @@ final class _PluginIsolate {
     required bool startupArgumentsOnly,
     required Map<String, Object> settings,
     required List<Map<String, Object>> records,
+    required Map<String, Object>? startupManagedCapture,
     required BackendHostSend send,
     required BackendHostDiagnostic diagnostic,
     required _PluginTerminated onTerminated,
@@ -623,21 +631,14 @@ final class _PluginIsolate {
           'startupArgumentsOnly': startupArgumentsOnly,
           // spawnUri cannot transfer the immutable snapshot's map wrapper.
           'settings': Map<String, Object>.of(settings),
-          'records': <Map<String, Object>>[
-            for (final record in records)
-              <String, Object>{
-                ...record,
-                'values': <String, Object>{
-                  for (final field
-                      in (record['values'] as Map<String, Object>).entries)
-                    field.key: switch (field.value) {
-                      final Map<String, Object> properties =>
-                        Map<String, Object>.of(properties),
-                      final scalar => scalar,
-                    },
-                },
-              },
-          ],
+          'records': _transferRecords(records),
+          if (startupManagedCapture != null)
+            'startupManagedCapture': <String, Object>{
+              ...startupManagedCapture,
+              'records': _transferRecords(
+                startupManagedCapture['records']! as List<Map<String, Object>>,
+              ),
+            },
         },
         onError: errorPort.sendPort,
         onExit: exitPort.sendPort,
@@ -1341,6 +1342,24 @@ typedef _PluginTerminated =
       String code,
       String message,
     );
+
+List<Map<String, Object>> _transferRecords(
+  List<Map<String, Object>> records,
+) => [
+  for (final record in records)
+    <String, Object>{
+      ...record,
+      'values': <String, Object>{
+        for (final field in (record['values'] as Map<String, Object>).entries)
+          field.key: switch (field.value) {
+            final Map<String, Object> properties => Map<String, Object>.of(
+              properties,
+            ),
+            final scalar => scalar,
+          },
+      },
+    },
+];
 
 String _requireString(Map<String, Object?> message, String key) {
   final Object? value = message[key];

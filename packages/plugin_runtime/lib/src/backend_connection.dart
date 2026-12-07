@@ -195,6 +195,9 @@ final class PluginBackendHost {
   /// [createInfrastructureServices] supplies only explicitly granted services for
   /// this exact connection. Dispatchers remain caller-owned. Capture the connection's
   /// [PluginBackendConnection.validateInfrastructureContext] for service-entry checks.
+  /// [createStartupManagedCapture] optionally issues a capture on this connection's
+  /// credential service after installation and before sending the start command.
+  /// The issuer owns cleanup on infrastructure revocation, including failed startup.
   Future<PluginBackendConnection> startPlugin({
     required String pluginId,
     required Uri artifactUri,
@@ -207,7 +210,10 @@ final class PluginBackendHost {
       PluginBackendConnection connection,
     )?
     createInfrastructureServices,
+    Future<Map<String, Object?>> Function(PluginBackendConnection connection)?
+    createStartupManagedCapture,
   }) async {
+    final capturedArguments = List<String>.of(arguments, growable: false);
     final capturedSettings = adeleCopyBackendSettings(settings);
     final capturedRecords = adeleCopyBackendRecords(records);
     final capturedHandlers = PreparedRecordApplyHandler.snapshot(
@@ -240,6 +246,17 @@ final class PluginBackendHost {
       }
       connection.validateInfrastructureContext();
       connection._infrastructure._services.addAll(services);
+      Map<String, Object>? startupManagedCapture;
+      if (createStartupManagedCapture != null) {
+        if (!services.containsKey(backendCredentialServiceId)) {
+          throw StateError(
+            'Startup managed capture requires credential infrastructure.',
+          );
+        }
+        final capture = await createStartupManagedCapture(connection);
+        connection.validateInfrastructureContext();
+        startupManagedCapture = adeleCopyCredentialCapture(capture);
+      }
       final Map<String, Object?> response = await _command(
         kind: 'startPlugin',
         pluginId: pluginId,
@@ -247,10 +264,11 @@ final class PluginBackendHost {
           'artifactUri': artifactUri.toString(),
           'generation': connection._generation,
           'hostInfrastructureContext': connection._infrastructure.id,
-          'arguments': List<String>.of(arguments, growable: false),
+          'arguments': capturedArguments,
           'startupArgumentsOnly': startupArgumentsOnly,
           'settings': capturedSettings,
           'records': capturedRecords,
+          'startupManagedCapture': ?startupManagedCapture,
           'defaultConfigurationContext':
               connection.defaultConfigurationContext._wireValue,
         },
@@ -265,6 +283,7 @@ final class PluginBackendHost {
           message: 'The plugin terminated during startup.',
         );
       }
+      connection.validateInfrastructureContext();
       connection._capabilityExposures = AdeleCapabilityExposure.fromReady(
         response,
       );
@@ -276,7 +295,7 @@ final class PluginBackendHost {
       return connection;
     } on Object {
       connection.revokeInfrastructureContext();
-      if (readyReceived && !connection.isClosed) {
+      if (readyReceived && !connection.isClosed && !_shuttingDown) {
         try {
           await _stopPlugin(connection).timeout(_shutdownTimeout);
         } on Object {

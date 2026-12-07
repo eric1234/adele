@@ -13,10 +13,28 @@ import '../../tools/stock_frontend_descriptors.dart';
 import 'support/desktop_launcher_fixture.dart';
 import 'support/desktop_launcher_inputs.dart';
 
-const _openaiApplyHandler = {
-  'recordType': 'dev.adele.openai.api-key',
-  'serviceId': 'dev.adele.openai.configuration',
-  'method': 'refreshConfiguredProvider',
+const _apiKeyType = 'dev.adele.openai.api-key';
+const _siwcType = 'dev.adele.openai.siwc';
+const _openaiTypes = [_apiKeyType, _siwcType];
+const _openaiApplyHandlers = [
+  {
+    'recordType': _apiKeyType,
+    'serviceId': 'dev.adele.openai.configuration',
+    'method': 'refreshConfiguredProvider',
+  },
+  {
+    'recordType': _siwcType,
+    'serviceId': 'dev.adele.openai.configuration',
+    'method': 'refreshConfiguredSiwcProvider',
+  },
+];
+const _openaiManualGrant = {
+  'recordType': _apiKeyType,
+  'slots': ['api-key'],
+};
+const _openaiManagedGrant = {
+  'recordType': _siwcType,
+  'slots': ['session'],
 };
 const _modelConfigurationId = 'dev.adele.plugin.model-configuration';
 const _modelPreferenceExtension = '$_modelConfigurationId.run-model-preference';
@@ -74,11 +92,19 @@ void main() {
       );
       const endpointHint =
           'Default when not set: https://api.openai.com/v1/responses';
+      const nameField = {
+        'id': 'display-name',
+        'label': 'Name',
+        'type': 'string',
+        'nonBlank': true,
+        'rejectAsciiControls': true,
+        'required': true,
+      };
       expect(jsonDecode(schemaFile.readAsStringSync()), {
         'schemaVersion': 1,
         'recordTypes': [
           {
-            'id': 'dev.adele.openai.api-key',
+            'id': _apiKeyType,
             'collection': 'providers',
             'collectionLabel': 'Providers',
             'label': 'OpenAI API',
@@ -89,14 +115,7 @@ void main() {
               {'id': 'api-key', 'label': 'API key', 'kind': 'secret-text'},
             ],
             'fields': [
-              {
-                'id': 'display-name',
-                'label': 'Name',
-                'type': 'string',
-                'nonBlank': true,
-                'rejectAsciiControls': true,
-                'required': true,
-              },
+              nameField,
               {
                 'id': 'endpoint',
                 'label': 'API endpoint',
@@ -107,6 +126,23 @@ void main() {
                 'required': false,
               },
             ],
+          },
+          {
+            'id': _siwcType,
+            'collection': 'providers',
+            'collectionLabel': 'Providers',
+            'label': 'ChatGPT',
+            'description': 'A provider authorized by a ChatGPT subscription.',
+            'displayField': 'display-name',
+            'filenameField': 'display-name',
+            'credentialSlots': [
+              {
+                'id': 'session',
+                'label': 'ChatGPT authentication',
+                'kind': 'managed',
+              },
+            ],
+            'fields': [nameField],
           },
         ],
       });
@@ -122,9 +158,9 @@ void main() {
       expect(catalog.settings.definitions, isEmpty);
       final schema = installation.recordsSchema!;
       expect(schema.artifactUri, schemaFile.uri);
-      final type = schema.definitions.single;
-      expect(catalog.records.definitions, [type]);
-      expect(type.id.value, 'dev.adele.openai.api-key');
+      expect(catalog.records.definitions, schema.definitions);
+      expect(schema.definitions.map((type) => type.id.value), _openaiTypes);
+      final type = catalog.records.definition(RecordTypeId(_apiKeyType));
       expect(type.owner.value, installation.metadata.id.value);
       expect(type.collection.value, 'providers');
       expect(type.collectionLabel, 'Providers');
@@ -487,6 +523,7 @@ void main() {
         ),
         [
           ('providers', 'dev.adele.openai.api-key'),
+          ('providers', _siwcType),
           ('agents', 'dev.adele.plugin.agent-configuration.agent'),
         ],
       );
@@ -629,14 +666,10 @@ void main() {
           if (backend) {
             expect(components['backend'], {
               'artifact': 'backend.aot',
-              'consumesRecordTypes': ['dev.adele.openai.api-key'],
-              'appliesRecordTypes': [_openaiApplyHandler],
-              'consumesCredentialSlots': [
-                {
-                  'recordType': 'dev.adele.openai.api-key',
-                  'slots': ['api-key'],
-                },
-              ],
+              'consumesRecordTypes': _openaiTypes,
+              'appliesRecordTypes': _openaiApplyHandlers,
+              'consumesCredentialSlots': [_openaiManualGrant],
+              'managesCredentialSlots': [_openaiManagedGrant],
             });
           }
           final catalog = await PreparedPluginCatalog.discover(
@@ -647,7 +680,7 @@ void main() {
           expect(installation.backendArtifactUri, backend ? isNotNull : isNull);
           expect(installation.frontend, frontend ? isNotNull : isNull);
           expect(installation.backendConsumedRecordTypesToJson(), [
-            if (backend) 'dev.adele.openai.api-key',
+            if (backend) ..._openaiTypes,
           ]);
           expect(
             installation.backendRecordApplyHandlers.map(
@@ -657,18 +690,17 @@ void main() {
                 'method': handler.method,
               },
             ),
-            [if (backend) _openaiApplyHandler],
+            [if (backend) ..._openaiApplyHandlers],
           );
           expect(installation.backendConsumedCredentialSlotsToJson(), [
-            if (backend)
-              {
-                'recordType': 'dev.adele.openai.api-key',
-                'slots': ['api-key'],
-              },
+            if (backend) _openaiManualGrant,
+          ]);
+          expect(installation.backendManagedCredentialSlotsToJson(), [
+            if (backend) _openaiManagedGrant,
           ]);
           expect(
-            catalog.records.definitions.single.id.value,
-            'dev.adele.openai.api-key',
+            catalog.records.definitions.map((type) => type.id.value),
+            _openaiTypes,
           );
           expect(
             await File.fromUri(
@@ -1198,22 +1230,19 @@ void main() {
                 'backend': {
                   'artifact': 'backend.aot',
                   if (plugin.directory == 'openai')
-                    'consumesRecordTypes': ['dev.adele.openai.api-key'],
+                    'consumesRecordTypes': _openaiTypes,
                   if (plugin.directory == 'agent-configuration')
                     'consumesRecordTypes': [
                       'dev.adele.plugin.agent-configuration.agent',
                     ],
                   if (plugin.directory == 'openai')
-                    'appliesRecordTypes': [_openaiApplyHandler],
+                    'appliesRecordTypes': _openaiApplyHandlers,
                   if (plugin.directory == 'model-configuration')
                     'consumesRecordTypes': ['$_modelConfigurationId.preset'],
                   if (plugin.directory == 'openai')
-                    'consumesCredentialSlots': [
-                      {
-                        'recordType': 'dev.adele.openai.api-key',
-                        'slots': ['api-key'],
-                      },
-                    ],
+                    'consumesCredentialSlots': [_openaiManualGrant],
+                  if (plugin.directory == 'openai')
+                    'managesCredentialSlots': [_openaiManagedGrant],
                 },
               if (hasFrontend)
                 'frontend': {
@@ -1305,14 +1334,15 @@ void main() {
           ),
           [recordsInstallation],
         );
-        expect(recordsInstallation.backendConsumedRecordTypesToJson(), [
-          'dev.adele.openai.api-key',
-        ]);
+        expect(
+          recordsInstallation.backendConsumedRecordTypesToJson(),
+          _openaiTypes,
+        );
         expect(recordsInstallation.backendConsumedCredentialSlotsToJson(), [
-          {
-            'recordType': 'dev.adele.openai.api-key',
-            'slots': ['api-key'],
-          },
+          _openaiManualGrant,
+        ]);
+        expect(recordsInstallation.backendManagedCredentialSlotsToJson(), [
+          _openaiManagedGrant,
         ]);
         expect(
           catalog.installations.where(
@@ -1323,10 +1353,11 @@ void main() {
         );
         final recordsSchema = recordsInstallation.recordsSchema!;
         expect(
-          catalog.installations.expand(
-            (installation) => installation.backendManagedCredentialSlots,
+          catalog.installations.where(
+            (installation) =>
+                installation.backendManagedCredentialSlots.isNotEmpty,
           ),
-          isEmpty,
+          [recordsInstallation],
         );
         expect(
           recordsSchema.artifactUri,
@@ -1459,12 +1490,12 @@ void main() {
           _modelPreferenceExtension,
         );
         expect(catalog.records.definitions, [
-          recordsSchema.definitions.single,
+          ...recordsSchema.definitions,
           agents.recordsSchema!.definitions.single,
           presets.recordsSchema!.definitions.single,
         ]);
         expect(catalog.records.definitions.map((type) => type.id.value), [
-          'dev.adele.openai.api-key',
+          ..._openaiTypes,
           'dev.adele.plugin.agent-configuration.agent',
           '$_modelConfigurationId.preset',
         ]);

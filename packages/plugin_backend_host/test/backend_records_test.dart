@@ -173,6 +173,49 @@ void main() {
         (sent.single['error'] as Map)['message'],
         contains('IsolateSpawnException'),
       );
+
+      const capture = {
+        'capture': '0123456789abcdef0123456789abcdef-0000000000000001',
+        'records': [record],
+        'isComplete': false,
+      };
+      for (final invalid in <Object?>[
+        null,
+        {...capture, 'reference': marker},
+        {...capture, 'capture': marker},
+        {...capture, 'isComplete': marker},
+        {...capture}..remove('records'),
+        {
+          ...capture,
+          'records': [record, record],
+        },
+        {
+          ...capture,
+          'records': [
+            {...record, 'credentials': marker},
+          ],
+        },
+        {
+          ...capture,
+          'records': [
+            for (var i = 0; i <= AdeleBackendRecords.maxRecords; i++)
+              {...record, 'id': 'record-$i'},
+          ],
+        },
+      ]) {
+        sent.clear();
+        diagnostics.clear();
+        final raw = encodeBackendHostFrame({
+          ...start,
+          'records': [],
+          'startupManagedCapture': invalid,
+        });
+        await host.handle(BackendHostFrameDecoder().add(raw).single);
+        final error = sent.single['error'] as Map;
+        expect(error['message'], startsWith('FormatException:'));
+        expect(error.toString(), isNot(contains(marker)));
+        expect(diagnostics.join(), isNot(contains(marker)));
+      }
     },
   );
 }

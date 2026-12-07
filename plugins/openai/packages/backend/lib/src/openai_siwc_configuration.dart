@@ -4,7 +4,7 @@ import 'package:adele_plugin_backend_support/adele_backend_records.dart';
 import 'openai_record_fields.dart';
 
 /// Nonsecret semantic identity. This value is not a credential or a route.
-final class OpenAiSiwcConfiguration {
+final class OpenAiSiwcConfiguration implements OpenAiRecordConfiguration {
   OpenAiSiwcConfiguration._(this.recordId, this.displayName)
     : providerId = ProviderId('$recordType.$recordId'),
       catalogProviderId = ProviderId('$recordType.model-catalog.$recordId');
@@ -14,9 +14,13 @@ final class OpenAiSiwcConfiguration {
   static const slot = 'session';
   static const displayNameField = openAiDisplayNameField;
 
+  @override
   final String recordId;
+  @override
   final String displayName;
+  @override
   final ProviderId providerId;
+  @override
   final ProviderId catalogProviderId;
 
   /// The host validates structural identity. A plugin-level rejection affects

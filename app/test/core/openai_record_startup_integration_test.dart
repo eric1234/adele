@@ -7,6 +7,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/backend_credential_host.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
@@ -22,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
+import '../../../plugins/openai/packages/backend/test/support/managed_siwc_peer.dart';
 import '../../../tools/backend_artifacts.dart';
 import '../support/openai_provider_fixture.dart';
 
@@ -203,6 +205,292 @@ void main() {
     heldCaptures: 1,
   );
 
+  test('stock SIWC startup shares one quota-counted managed capture', () async {
+    final fixture = await prepared.prepareFixture();
+    final ids = List.generate(
+      BackendCredentialHost.maxCaptures,
+      (i) => 'chat-$i',
+    );
+    for (final id in ids) {
+      await fixture.settings.createRecord(
+        RecordTypeId(openaiSiwcType),
+        ConfigurationRecordId(id),
+        {'display-name': id},
+      );
+    }
+    await fixture.start();
+    expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+    final work = fixture.capture('work');
+    final contexts = configuredContexts(fixture.connection).values.toSet();
+    final originals = {for (final id in ids) id: fixture.captureSiwc(id)};
+    for (final entry in originals.entries) {
+      final exposures = fixture.connection.capabilityExposures.where(
+        (e) =>
+            e.providerId == entry.value.inference.provider.id.value ||
+            e.providerId == entry.value.catalog.provider.id.value,
+      );
+      expect(exposures, hasLength(2));
+      final context = exposures
+          .map((e) => e.configurationContext)
+          .toSet()
+          .single;
+      expect(context, matches(RegExp(r'^dynamic:[0-9]+$')));
+      expect(contexts.add(context), true);
+    }
+    // Each targeted publication keeps its own genuine capture. The siblings
+    // still on the startup observation cost exactly one, not zero or N.
+    for (final id in ids.take(ids.length - 1)) {
+      expect(
+        await fixture.refresh(id, openaiSiwcType),
+        refreshResult('applied', 'replaced'),
+      );
+      originals[id]!.expectReplacement(fixture.captureSiwc(id));
+    }
+    final last = ids.last;
+    expect(
+      await fixture.refresh(last, openaiSiwcType),
+      refreshResult('failed', 'credential_capture_credential_access_failed'),
+    );
+    originals[last]!.expectSame(fixture.captureSiwc(last));
+    expect(fixture.localStateLookups, 0);
+    expect(
+      File(
+        '${fixture.roots.localStateRoot}/plugins/openai/siwc/host-id',
+      ).existsSync(),
+      false,
+    );
+    expect(fixture.storage.calls, isEmpty);
+    // This terminal, unassociated selection releases its last startup lease.
+    // A later explicit apply can use the returned capacity on the same host.
+    final events = await originals[last]!.inferenceClient
+        .invoke(providerRequest('fixture-model'))
+        .toList();
+    expect(events.single.terminal!.failure!.providerCode, 'siwc_notConfigured');
+    expect(
+      await fixture.refresh(last, openaiSiwcType),
+      refreshResult('applied', 'replaced'),
+    );
+    expect(fixture.storage.calls, isEmpty);
+    expect(fixture.requests, isEmpty);
+    work.expectSame(fixture.capture('work'));
+    await fixture.expectRoutes(
+      work,
+      'work',
+      'test-work-key',
+      fixture.reference('work'),
+    );
+  });
+
+  test(
+    'stock SIWC reconstructs only its durable session across apply and restart',
+    () async {
+      final fixture = await prepared.prepareFixture();
+      final peer = await ManagedSiwcPeer.start(newRegistrations: 2);
+      addTearDown(peer.close);
+      final setup = await prepared.compileBackend(
+        'plugins/openai/packages/backend/test/fixtures/managed_siwc_backend.dart',
+        'setup.aot',
+      );
+      final stock = await prepared.compileBackend(
+        'app/test/core/fixtures/openai_siwc_loopback.dart',
+        'stock-loopback.aot',
+      );
+      final executable = '${fixture.installationRoot}/openai/backend.aot';
+      const active = 'active-chat',
+          pending = 'interrupted-chat',
+          missing = 'missing-chat';
+      const ids = [active, pending, missing];
+      for (final id in ids) {
+        await fixture.settings.createRecord(
+          RecordTypeId(openaiSiwcType),
+          ConfigurationRecordId(id),
+          {'display-name': id},
+        );
+      }
+
+      // Only the setup artifact has test-only sign-in controls. Kill it during
+      // a real rotating exchange, leaving a genuine interrupted reservation.
+      await setup.copy(executable);
+      await fixture.start();
+      final seed = fixture.connection;
+      Future<void> setupCall(
+        String method,
+        Map<String, Object?> payload,
+      ) async => expect(await seed.request(method, payload), {
+        'result': 'done',
+      }, reason: method);
+      final minute = DateTime.now()
+          .toUtc()
+          .difference(DateTime.utc(2026, 12))
+          .inMinutes;
+      peer.minute = minute;
+      await setupCall('clock', {'minute': minute});
+      await setupCall('open', {'port': peer.port, 'records': <String>[]});
+      for (final id in ids) {
+        await setupCall('attach', {'record': id});
+        if (id != missing) await setupCall('authorize', {'record': id});
+      }
+      await setupCall('open', {
+        'port': peer.port,
+        'records': [pending],
+      });
+      await setupCall('clock', {'minute': minute + 60});
+      peer.holdRefresh();
+      final interrupted = seed
+          .request('infer', {'record': pending})
+          .then<void>((_) {}, onError: (Object _) {});
+      await Future.any([
+        peer.refreshEntered!.future,
+        interrupted.then<void>((_) => fail('Renewal was not admitted.')),
+      ]);
+      await fixture.bootstrap.close();
+      peer.releaseRefresh();
+      await interrupted;
+      final references = <String, CredentialReference>{};
+      for (final id in ids) {
+        final source = fixture.providerFile('$id.toml').readAsStringSync();
+        references[id] = fixture.storage.values.keys.singleWhere(
+          (r) => source.contains(r.value),
+        );
+      }
+      expect(references.values.toSet(), hasLength(ids.length));
+      expect(fixture.storage.values.remove(references[missing]) != null, true);
+      final durable = Map.of(fixture.storage.values);
+      final requestsAfterSeed = peer.requests;
+      final lookupsAfterSeed = fixture.localStateLookups;
+      void expectDurable() {
+        // Compare without rendering any protected envelope in test failures.
+        expect(fixture.storage.values.length, durable.length);
+        expect(
+          durable.entries.every(
+            (e) => fixture.storage.values[e.key] == e.value,
+          ),
+          true,
+        );
+        expect(peer.browserCalls, 2);
+        expect(peer.refreshCalls, 1);
+        expect(peer.revocations, isEmpty);
+        expect(peer.badRequests, 0);
+      }
+
+      // Same installation, records and protected storage. The controller dies
+      // with its host. No authority or in-memory authentication crosses this gap.
+      await stock.copy(executable);
+      fixture.startupArguments[openaiId] = ['${peer.port}'];
+      fixture.storage.clearCalls();
+      await fixture.start();
+      final connection = fixture.connection;
+      final api = fixture.capture('work');
+      final old = fixture.captureSiwc(active);
+      final interruptedBinding = fixture.captureSiwc(pending);
+      final missingBinding = fixture.captureSiwc(missing);
+      expect(connection.capabilityExposures, hasLength(2 * (2 + ids.length)));
+      expectCatalogAssociations(fixture.bootstrap, fixture.registry);
+      old.inferenceClient.invoke(
+        providerRequest('fixture-model'),
+      ); // Unlistened.
+      expect(fixture.localStateLookups, lookupsAfterSeed);
+      expect(fixture.storage.calls, isEmpty);
+      expect(peer.requests, requestsAfterSeed);
+      expect(fixture.requests, isEmpty);
+
+      Future<void> consume(ConfiguredBinding binding) async {
+        fixture.storage.clearCalls();
+        final lists = peer.models.length, calls = peer.responses.length;
+        final model =
+            (await binding.catalogClient.listModels()).models.single.modelId;
+        expect(model, 'fixture-model');
+        final events = await binding.inferenceClient
+            .invoke(providerRequest(model))
+            .toList();
+        expectProviderCompleted(events, 'Hello.');
+        expect(peer.models.skip(lists), [1]);
+        expect(peer.responses.skip(calls), [1]);
+        expect(fixture.storage.readReferences.toSet(), {references[active]});
+      }
+
+      await consume(old);
+      expect(fixture.localStateLookups, lookupsAfterSeed + 1);
+      final requestsAfterUse = peer.requests;
+      for (final (id, binding, code) in [
+        (pending, interruptedBinding, 'recoveryRequired'),
+        (missing, missingBinding, 'missingLocally'),
+      ]) {
+        fixture.storage.clearCalls();
+        final failed = await binding.inferenceClient
+            .invoke(providerRequest('fixture-model'))
+            .toList();
+        expect(failed.single.terminal!.failure!.providerCode, 'siwc_$code');
+        await expectLater(
+          binding.catalogClient.listModels(),
+          throwsA(
+            isA<ModelCatalogFailure>().having(
+              (e) => e.code,
+              'code',
+              'unavailable',
+            ),
+          ),
+        );
+        expect(fixture.storage.readReferences.toSet(), {references[id]});
+      }
+      expect(peer.requests, requestsAfterUse);
+      expect(fixture.requests, isEmpty);
+      expectDurable();
+
+      // Both controls are declared but only one kind may replace this pair.
+      expect(
+        await fixture.refresh(active),
+        refreshResult('failed', 'record_type_mismatch'),
+      );
+      expect(
+        await fixture.refresh('work-openai', openaiSiwcType),
+        refreshResult('failed', 'record_type_mismatch'),
+      );
+      api.expectSame(fixture.capture('work'));
+      old.expectSame(fixture.captureSiwc(active));
+      final record = (await fixture.settings.loadRecords(
+        RecordCollectionId('providers'),
+      )).records.singleWhere((e) => e.id.value == active);
+      await fixture.settings.updateRecord(record, {
+        'display-name': 'Renamed Chat',
+      });
+      final lookups = fixture.localStateLookups;
+      expect(
+        await fixture.refresh(active, openaiSiwcType),
+        refreshResult('applied', 'replaced'),
+      );
+      final fresh = fixture.captureSiwc(active);
+      old.expectReplacement(fresh);
+      expect(fresh.inference.provider.displayName, 'Renamed Chat');
+      expect(fresh.catalog.provider.displayName, 'Renamed Chat');
+      await old.expectRetired(fixture);
+      api.expectSame(fixture.capture('work'));
+      interruptedBinding.expectSame(fixture.captureSiwc(pending));
+      missingBinding.expectSame(fixture.captureSiwc(missing));
+      expect(fixture.localStateLookups, lookups);
+      expect(peer.requests, requestsAfterUse);
+      await consume(fresh);
+      expectDurable();
+
+      final beforeRestart = peer.requests;
+      final lookupsBeforeRestart = fixture.localStateLookups;
+      await fixture.restart();
+      expect(connection.isClosed, true);
+      final reconstructed = fixture.captureSiwc(active);
+      fresh.expectReplacement(reconstructed);
+      expect(fixture.storage.calls, isEmpty);
+      expect(peer.requests, beforeRestart);
+      expect(fixture.localStateLookups, lookupsBeforeRestart);
+      await consume(reconstructed);
+      final vaultCalls = List.of(fixture.storage.calls);
+      final requests = peer.requests;
+      await fixture.bootstrap.close();
+      expect(fixture.storage.calls, vaultCalls);
+      expect(peer.requests, requests);
+      expectDurable();
+    },
+  );
+
   for (final chatGptConfigured in [false, true]) {
     test('stock OpenAI AOT advertises records without reading API keys '
         '(ChatGPT configured: $chatGptConfigured)', () async {
@@ -236,6 +524,7 @@ void main() {
       final installation = catalog.installations.single;
       expect(installation.backendConsumedRecordTypes, [
         RecordTypeId(openaiRecordType),
+        RecordTypeId(openaiSiwcType),
       ]);
       expect(installation.backendConsumedCredentialSlotsToJson(), [
         {

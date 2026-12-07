@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
@@ -11,6 +12,15 @@ void main() {
     'missing': {},
     'null': {'records': null},
     'not a list': {'records': <String, Object?>{}},
+    'capture without infrastructure context': {
+      'records': [],
+      'startupManagedCapture': {},
+    },
+    'malformed managed capture': {
+      'records': [],
+      'hostInfrastructureContext': 'generation-grant',
+      'startupManagedCapture': {'records': <Object?>[], 'isComplete': true},
+    },
     'missing values': {
       'records': [
         {
@@ -67,6 +77,63 @@ void main() {
       },
     );
   }
+
+  test(
+    'unused startup capture release does not block ready or command dispatch',
+    () async {
+      final ready = ReceivePort();
+      final replies = ReceivePort();
+      addTearDown(ready.close);
+      addTearDown(replies.close);
+      final messages = StreamIterator(replies);
+      addTearDown(messages.cancel);
+      final capture = '${'a' * 32}-0000000000000001';
+      final running = backend.main([], {
+        'bootstrapPort': ready.sendPort,
+        'responsePort': replies.sendPort,
+        'defaultConfigurationContext': 'default',
+        'startupArgumentsOnly': true,
+        'hostInfrastructureContext': 'generation-grant',
+        'records': <Object?>[],
+        'startupManagedCapture': {
+          'capture': capture,
+          'records': <Object?>[],
+          'isComplete': false,
+        },
+      });
+      final handshake = await ready.first as Map;
+      expect(handshake['capabilityExposures'], isEmpty);
+      final commands = handshake['commandPort'] as SendPort;
+      expect(await messages.moveNext(), true);
+      final release = messages.current as Map;
+      expect(release['method'], 'releaseCapture');
+      expect(release['payload'], {'capture': capture});
+      commands.send({
+        'kind': 'request',
+        'requestId': 1,
+        'serviceId': 'dev.adele.openai.configuration',
+        'method': 'refreshConfiguredSiwcProvider',
+        'configurationContext': 'default',
+        'payload': {'recordId': 'invalid!'},
+      });
+      expect(await messages.moveNext(), true);
+      expect((messages.current as Map)['payload'], {
+        'status': 'failed',
+        'code': 'invalid_record_id',
+        'cleanupPending': true,
+      });
+      commands.send({
+        'kind': 'hostResponse',
+        'requestId': release['requestId'],
+        'ok': true,
+        'payload': {'released': true},
+      });
+      commands.send({'method': 'shutdown', 'requestId': 2});
+      expect(await messages.moveNext(), true);
+      expect((messages.current as Map)['payload'], {'stopping': true});
+      await running;
+    },
+  );
 
   for (final arguments in <List<String>>[
     const [],

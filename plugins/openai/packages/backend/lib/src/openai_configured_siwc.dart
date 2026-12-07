@@ -62,11 +62,14 @@ final class OpenAiConfiguredSiwc {
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
-    catalog.close();
-    inference.close();
-    _catalogHttp.close();
-    _client.close(force: true);
-    await _owner.close();
+    try {
+      catalog.close();
+      inference.close();
+      _catalogHttp.close();
+      _client.close(force: true);
+    } finally {
+      await _owner.close();
+    }
   }
 }
 

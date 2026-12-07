@@ -662,8 +662,9 @@ Credential authority has distinct coverage from nonsecret record delivery.
 The `plugin_runtime` target validates the separate manual-read and managed-lifecycle
 declarations: default denial, exact owned types and slot kinds, record opt-in,
 duplicates, bounds, malformed/missing schemas and component-local failure.
-Stock publication tests assert OpenAI's manual `api-key` permission; managed
-authority is exercised with synthetic installations. The backend-support target's
+Stock publication tests assert OpenAI's manual `api-key` permission, its managed
+`session` permission, and separate apply handlers for their exact record types.
+The backend-support target's
 `packages/plugin_backend_support/test/backend_credentials_test.dart` checks startup
 and live-capture wire shapes, bounded immutable records, independent scopes, local
 release/late-publication fencing, fixed failures, malformed responses and strict
@@ -708,7 +709,9 @@ also proves admission fencing and dependency draining with a live AOT read.
 
 For managed credentials, run the `managed AOT` cases in that same integration
 suite on Linux x64. It starts a managed-only backend through normal prepared
-bootstrap and checks its grant against a manual-only sibling. The fixture attaches
+bootstrap, adopts the supplied capture and checks its grant against a manual-only
+sibling. Malformed readiness, rejected registration and close during delivery
+exercise worker-batch release without protected storage access. The fixture attaches
 a synthetic value above the manual delivery limit, recaptures, then holds the
 verification read for pending publication while an independent coordinator tries
 to reserve the same association. After replacement and stale-handle checks it
@@ -987,7 +990,7 @@ The [host-backed provider suite](../../plugins/openai/packages/frontend/test/des
 in `openai_frontend` checks the full configuration-to-HTTP path. It compiles the
 shared host, the [stock backend entrypoint](../../plugins/openai/packages/backend/bin/openai_model_provider_backend.dart)
 and a test catalog consumer. It uses the stock installation declarations for
-record consumption, the `api-key` slot and the Settings apply handler, real TOML
+record consumption, credential slots and Settings apply handlers, real TOML
 records, and the host's credential coordinator. Protected storage is deterministic
 and HTTP stays on loopback. The consumer is a probe, not Model Browser; no
 OpenAI activity frontend is needed. Cases
@@ -1006,7 +1009,14 @@ establish a bound on OS unlock prompts.
 
 The [desktop startup and Settings suite](../../app/test/core/openai_record_startup_integration_test.dart)
 in `adele_desktop` checks stock advertisements alongside nonsecret startup
-projection, with and without ChatGPT configured. A compiled observer tests exact
+projection, with and without experimental ChatGPT configured. For official
+ChatGPT it uses the managed SIWC fixture to establish synthetic durable state,
+then starts the stock entrypoint on a fresh generation. A **test-only** HTTP
+override routes its fixed catalog and Responses destinations to loopback; no
+production endpoint setting, live account or keyring is needed. Check cold
+advertisement, shared capture capacity, exact catalog association and inference,
+missing/interrupted state, replacement and reconstruction without sign-out.
+A compiled observer tests exact
 credential grants and foreign denials under the same stock declarations. Its
 Settings cases check retry without re-saving or losing the draft, ordered
 acknowledgements across dialog dismissal, and accepted exit while a capture is

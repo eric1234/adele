@@ -243,8 +243,9 @@ schemas and the independent frontend.
 These are requested permissions, not credentials, references, or authority for
 frontend code. Publishing the schema or declaring either permission does not read
 protected storage. The host binds actual access to the exact live backend
-generation and captured record authority. Managed operations require an explicit
-live configuration capture; neither startup records nor a manual read grant
+generation and captured record authority. Managed operations require a genuine
+live configuration capture supplied at startup or requested later; neither
+ordinary startup records nor a manual read grant
 provides that authority. See
 [backend credential access](contracts-and-capabilities.md#backend-credential-access). The
 [catalog schema](../../packages/plugin_runtime/README.md#component-declarations)
