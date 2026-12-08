@@ -6,6 +6,7 @@ import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/project_storage_host.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
+import 'package:adele_desktop/frontend/prepared_session_services.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
@@ -109,12 +110,26 @@ final class PreparedEnvironmentCapabilityInstallation {
           ? null
           : (connection) => projectStorageServices(lifecycle, connection),
     );
+    mainContent = PreparedMainContentHost(
+      environmentRuntime: environmentRuntime,
+    );
     frontends = ApplicationFrontendBootstrap(
       extensions: extensions,
       backends: backends,
-      mainContentHost: PreparedMainContentHost(
-        environmentRuntime: environmentRuntime,
-      ),
+      mainContentHost: mainContent,
+      sessionServices: lifecycle == null
+          ? null
+          : PreparedSessionServices(
+              extensions: extensions,
+              backends: backends,
+              lifecycle: lifecycle,
+              isCurrent: (session) =>
+                  _presented.contains(session) &&
+                  identical(lifecycle.store.session(session.id), session),
+              controllerForSession: (_, _) =>
+                  throw StateError('Unexpected execution'),
+              inspectActivity: (_, _) => false,
+            ),
     );
     extensions.register(
       point: mainContentContributions,
@@ -142,6 +157,8 @@ final class PreparedEnvironmentCapabilityInstallation {
   late final EnvironmentRuntime environmentRuntime;
   late final ApplicationPluginBootstrap backends;
   late final ApplicationFrontendBootstrap frontends;
+  late final PreparedMainContentHost mainContent;
+  Set<Session> _presented = {};
   InstalledBackendActivation get callableOwner => backends.backends.singleWhere(
     (backend) =>
         backend.installation.metadata.id.value ==
@@ -240,29 +257,34 @@ final class PreparedEnvironmentCapabilityInstallation {
     );
   }
 
-  Widget widget({bool concurrent = false, Session? session}) => MaterialApp(
-    home: Scaffold(
-      body: Column(
-        children: [
-          Expanded(
-            child: MainContentHost(
-              key: const ValueKey('a'),
-              session: session ?? sessionA,
-              extensions: extensions,
-            ),
-          ),
-          if (concurrent)
+  Widget widget({bool concurrent = false, Session? session}) {
+    final selected = session ?? sessionA;
+    _presented = {selected, if (concurrent) sessionB};
+    return MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
             Expanded(
               child: MainContentHost(
-                key: const ValueKey('b'),
-                session: sessionB,
+                key: const ValueKey('a'),
+                session: selected,
                 extensions: extensions,
+                actionCoordinator: mainContent.actionCoordinator,
               ),
             ),
-        ],
+            if (concurrent)
+              Expanded(
+                child: MainContentHost(
+                  key: const ValueKey('b'),
+                  session: sessionB,
+                  extensions: extensions,
+                ),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> close() async {
     await frontends.close();

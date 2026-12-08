@@ -1049,6 +1049,12 @@ The stock Diff/Review Viewer is a first-class review experience, not merely anot
 
 The stock viewer is singleton, unified initially, continuous across files/hunks, and backed by SCM/change-provider state.
 
+Diff is hidden by default. With a Session presented, **Toggle Diff Viewer** in the
+Command Palette shows current changes or hides the pane. Runs and code changes do
+not open it automatically. Each Session remembers its own choice, including when
+a durable Project is reopened. See [remembered singleton Main Content](../../architecture/plugin-system.md#grouped-main-content)
+and [Session presentation preferences](../../architecture/profiles-and-configuration.md#session-presentation-preferences).
+
 Side-by-side Diff is deliberately postponed.
 
 ## 26.1 Review scopes

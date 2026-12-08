@@ -1608,8 +1608,9 @@ schema, limits, and semantics.
 
 The `diff_viewer_frontend` target discovers the
 [frontend-only installation test](../../plugins/diff_viewer/packages/frontend/test/desktop/change_source_absent_test.dart).
-It compiles only Diff's frontend and mounts it through normal host activation.
-The product lifecycle establishes the Session and Environment, so the test
+It opens canonical Sessions through the compiled Task Browser and invokes the
+stock Diff frontend's toggle through the application Command Palette. The
+Sessions share an Environment but remember visibility independently. The test
 needs neither a Git worktree nor an active backend. Refresh and scope selection
 must retain the Diff pane and report the change source as unavailable, never
 clean. To run this case alone after bootstrap, with the

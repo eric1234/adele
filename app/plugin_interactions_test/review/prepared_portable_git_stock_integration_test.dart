@@ -17,6 +17,7 @@ import 'package:git_backend/git_backend.dart';
 import '../../test/support/portable_git_review_repository.dart';
 import '../../test/support/prepared_environment_capability_installation.dart';
 import '../../test/support/prepared_portable_git.dart';
+import '../../test/support/stock_diff_visibility.dart';
 
 void main() {
   final suite = PreparedPortableGit(
@@ -49,6 +50,7 @@ void main() {
         additionalRoot: repositories['additional'],
         primaryRoot: repositories['primary'],
       );
+      await showHiddenDiff(tester, fixture.extensions);
       expect(fixture.connection.pluginId, gitPluginId);
       expect(fixture.connection, isNot(same(fixture.environmentConnection)));
       final approval = fixture.capabilities.resolve(reviewApprovalCapability);
@@ -167,6 +169,7 @@ void main() {
         primaryRoot: repositories['primary'],
         withTaskAnchor: false,
       );
+      await showHiddenDiff(tester, fixture.extensions);
       tester.view.physicalSize = const Size(1600, 5000);
       await tester.pump();
       expect(fixture.connection.pluginId, gitPluginId);
@@ -390,6 +393,7 @@ void main() {
           primaryRoot: repositories['primary'],
           withTaskAnchor: false,
         );
+        await showHiddenDiff(tester, fixture.extensions);
         expect(fixture.connection.pluginId, gitPluginId);
         expect(fixture.connection, isNot(same(fixture.environmentConnection)));
         final approval = fixture.capabilities.resolve(reviewApprovalCapability);
@@ -564,6 +568,7 @@ void main() {
           primaryRoot: repositories['primary'],
           withTaskAnchor: false,
         );
+        await showHiddenDiff(tester, fixture.extensions);
         expect(fixture.connection.pluginId, gitPluginId);
         expect(fixture.connection, isNot(same(fixture.environmentConnection)));
         expect(fixture.environmentConnection.pluginId, environmentPluginId);
@@ -795,6 +800,20 @@ void main() {
           final elapsed = Stopwatch()..start();
           if (previousCount == 0) {
             await tester.pumpWidget(fixture.widget());
+            await tester.pumpAndSettle();
+            expect(
+              fixture.environmentRuntime.currentMaterialization(
+                EnvironmentId('additional'),
+              ),
+              isNull,
+            );
+            expect(
+              (await tester.runAsync(
+                () => _stockEvidence(fixture),
+              ))!['processes'],
+              isEmpty,
+            );
+            await showHiddenDiff(tester, fixture.extensions);
           } else {
             pressPaneButton(tester, scope);
           }
@@ -932,6 +951,7 @@ void main() {
           expect(find.textContaining('-baseline 0'), findsOneWidget);
           fixture.frontends.unbind(fixture.sessionA);
           await tester.pumpWidget(fixture.widget(session: fixture.sessionB));
+          await showHiddenDiff(tester, fixture.extensions);
           await _stockVisible(tester, '+new primary');
           pressPaneButton(tester, 'Task / Branch');
           await _stockVisible(tester, 'No committed changes');
@@ -966,6 +986,7 @@ void main() {
         registry: durable.registry,
         lifecycle: durable.lifecycle,
       );
+      await showHiddenDiff(tester, fixture.extensions);
       // Eligibility assertions inspect every lazy row across all four layers,
       // including the extra header controls, rather than only the viewport.
       tester.view.physicalSize = const Size(1600, 5000);
@@ -1062,6 +1083,7 @@ void main() {
         registry: durable.registry,
         lifecycle: durable.lifecycle,
       );
+      await showHiddenDiff(tester, fixture.extensions);
       await _stockVisible(tester, '+new selected');
       final retained = anchorRows(durable.lifecycle);
       final before =

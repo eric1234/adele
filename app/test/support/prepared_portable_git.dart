@@ -341,6 +341,9 @@ final class PreparedPortableGit {
         {
           'frontend': {
             'artifact': 'frontend.evc',
+            if (stock)
+              'extensions':
+                  stockFrontendExtensionDescriptors['dev.adele.diff-viewer']!,
             'presentations': stock
                 ? stockFrontendDescriptors['dev.adele.diff-viewer']!
                 : [

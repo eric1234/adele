@@ -1587,7 +1587,18 @@ void main() {
           'snapshot $diffViewerEntrypoint\n',
         );
         expect(diff.backendConsumedCapabilities, isEmpty);
-        expect(diff.frontend!.extensions, isEmpty);
+        final toggle = diff.frontend!.extensions
+            .whereType<PreparedMainContentVisibilityCommandExtension>()
+            .singleWhere(
+              (e) => e.commandId.value == 'dev.adele.diff-viewer.toggle',
+            );
+        expect(toggle.toJson(), {
+          'kind': 'mainContentVisibilityCommand',
+          'extensionId': 'dev.adele.diff-viewer.command.toggle',
+          'commandId': 'dev.adele.diff-viewer.toggle',
+          'label': 'Toggle Diff Viewer',
+          'mainContentExtensionId': 'dev.adele.diff-viewer.main-content',
+        });
         expect(
           diff.frontend!.artifactUri,
           installations.uri.resolve('diff-viewer/frontend.evc'),

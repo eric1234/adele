@@ -15,6 +15,7 @@ import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/environment_capability_invocation.dart';
 import 'package:adele_desktop/core/environment_capability_selection.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
+import 'package:adele_desktop/core/presentation_preference_key.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/project_storage_host.dart';
 import 'package:adele_desktop/core/session_feedback_host.dart';
@@ -49,6 +50,7 @@ import '../../../tools/stock_frontend_descriptors.dart';
 import '../../test/support/gated_project_storage.dart';
 import '../../test/support/project_provider.dart';
 import '../../test/support/review_execution_fixture.dart';
+import '../../test/support/stock_diff_visibility.dart';
 import '../../tool/chat_frontend_compiler.dart';
 import '../../tool/diff_viewer_frontend_compiler.dart';
 import '../../tool/source_editor_frontend_compiler.dart';
@@ -127,13 +129,13 @@ void main() {
       File(dart).parent.parent.path,
       '${diff.path}/frontend.evc',
     );
-    final component = {
-      'frontend': {
-        'artifact': 'frontend.evc',
-        'presentations': stockFrontendDescriptors[_diffPlugin]!,
-      },
-    };
-    await _manifest(diff, _diffPlugin, component);
+    await publishStockPluginInstallation(
+      repositoryRoot: repository,
+      installationDirectory: diff,
+      pluginId: _diffPlugin,
+      displayName: 'Diff',
+      frontend: true,
+    );
     final deniedGit = await Directory('${approvalDenied.path}/git').create();
     for (final name in ['backend.aot', 'adele_plugin.installation.json']) {
       await File('${git.path}/$name').copy('${deniedGit.path}/$name');
@@ -145,6 +147,7 @@ void main() {
     await _manifest(deniedDiff, _diffPlugin, {
       'frontend': {
         'artifact': 'frontend.evc',
+        'extensions': stockFrontendExtensionDescriptors[_diffPlugin]!,
         'presentations': [
           {
             ...stockFrontendDescriptors[_diffPlugin]!.single,
@@ -308,6 +311,7 @@ void main() {
     WidgetTester tester, {
     Directory? catalog,
     bool approvalPresent = true,
+    bool rememberedVisible = false,
     String? expectedBackendFailure,
     Future<void> Function()? beforeMount,
   }) async {
@@ -332,6 +336,9 @@ void main() {
     await tester.runAsync(
       () => tester.pumpWidget(fixture.widget(fixture.additionalSession)),
     );
+    if (!rememberedVisible) {
+      await showHiddenDiff(tester, fixture.extensions);
+    }
     await _waitFor(
       tester,
       () => find.text('Unstaged changes').evaluate().isNotEmpty,
@@ -1049,7 +1056,7 @@ void main() {
         fixture = (await tester.runAsync(fixture.reopen))!;
         expect(fixture.additionalSession, isNot(same(priorSession)));
         expect(fixture.additionalSession.id, priorSession.id);
-        await mount(tester, catalog: catalog);
+        await mount(tester, catalog: catalog, rememberedVisible: true);
         await _visible(
           tester,
           'Review accepted. Run scheduled: ${frozen.runId}',
@@ -1656,7 +1663,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         fixture = (await tester.runAsync(fixture.reopen))!;
         expect(fixture.additionalSession, isNot(same(oldSession)));
-        await mount(tester, catalog: withFeedback);
+        await mount(tester, catalog: withFeedback, rememberedVisible: true);
         await _visible(tester, expectedText);
         expect(fixture.feedbackRows(), receiptRows);
         expect(fixture.executionFixture.requests, isEmpty);
@@ -1850,6 +1857,7 @@ void main() {
         SessionId('additional-peer-session'),
       )!;
       await fixture.navigate(tester, fixture.additionalSession, sibling);
+      await showHiddenDiff(tester, fixture.extensions);
       await _visible(tester, '+Working comment target');
       await _visible(tester, 'Pending review comments (0)');
       expect(find.text(editedText), findsNothing);
@@ -1863,6 +1871,7 @@ void main() {
       expect(siblingComment.id, saved.first.id);
 
       await fixture.navigate(tester, sibling, fixture.primarySession);
+      await showHiddenDiff(tester, fixture.extensions);
       await _visible(tester, '+Primary comment target');
       await _visible(tester, 'Pending review comments (0)');
       expect(find.text('Other Session comment'), findsNothing);
@@ -1915,6 +1924,64 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
     skip: !Platform.isLinux,
+  );
+
+  testWithFixture(
+    'hiding Diff protects an unsaved comment; showing again reads current changes',
+    (tester) async {
+      await tester.runAsync(
+        () => fixture.write(_reviewPath, _reviewContent(first: true)),
+      );
+      await mount(tester, catalog: withDraft);
+      await _visible(tester, '+Selected first change');
+      await _openFromDiff(tester);
+      final neighbor = _editor(tester).controller;
+      final session = fixture.additionalSession;
+      final core = fixture.coreRows();
+      final before = await tester.runAsync(fixture.reviewState);
+      final toggle = stockDiffToggle(fixture.extensions);
+      bool? stored() => fixture.lifecycle.presentationPreferences.readBool(
+        session,
+        PresentationPreferenceKey('$_diffPlugin.main-content', 'visible'),
+      );
+      expect(stored(), isTrue);
+      await _beginComment(tester, '+Selected first change');
+      const text = 'Not saved yet';
+      await tester.enterText(_commentEditor(), text);
+      await expectLater(toggle.invoke(), throwsStateError);
+      await tester.pump();
+      expect(
+        find.text(
+          'Save or cancel the comment before hiding Diff or leaving this Session.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Diff'), findsOneWidget);
+      expect(tester.widget<TextField>(_commentEditor()).controller!.text, text);
+      expect(stored(), isTrue);
+
+      await tester.tap(_reviewAction('Cancel editing'));
+      await tester.pump();
+      await toggle.invoke();
+      await tester.pump();
+      expect(stored(), isFalse);
+      expect(find.text('Diff'), findsNothing);
+      expect(_editor(tester).controller, same(neighbor));
+      expect(fixture.currentSession, same(session));
+      expect(fixture.coreRows(), core);
+      expect(await tester.runAsync(fixture.reviewState), before);
+      await tester.runAsync(
+        () => fixture.write(_reviewPath, 'Changed while hidden\n'),
+      );
+      await showHiddenDiff(tester, fixture.extensions);
+      await _visible(tester, '+Changed while hidden');
+      expect(find.textContaining('+Selected first change'), findsNothing);
+      expect(_editor(tester).controller, same(neighbor));
+      expect(fixture.indexWrites, isEmpty);
+      expect(fixture.coreRows(), core);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
   );
 
   testWithFixture(
@@ -2007,7 +2074,7 @@ void main() {
         ),
         isNull,
       );
-      await mount(tester, catalog: withDraft);
+      await mount(tester, catalog: withDraft, rememberedVisible: true);
       await _visible(tester, 'Pending review comments (1)');
       await _visible(tester, 'Keep the original review location');
       await _visible(tester, '+Changed after comment');
@@ -3948,6 +4015,7 @@ void main() {
         fixture.additionalSession,
         fixture.primarySession,
       );
+      await showHiddenDiff(tester, fixture.extensions);
       await _visible(tester, 'New Session primary Environment Source content');
       staleOpen();
       await _openFromDiff(tester);
@@ -4797,6 +4865,7 @@ void main() {
               fixture.additionalSession,
               fixture.primarySession,
             );
+            await showHiddenDiff(tester, fixture.extensions);
           } else {
             await tester.runAsync(
               () => fixture.backends.backends.single.retireProvider(
@@ -5061,7 +5130,7 @@ final class _Fixture {
       sessionServices: PreparedSessionServices(
         extensions: extensions,
         backends: backends,
-        lifecycle: feedback ? lifecycle : null,
+        lifecycle: lifecycle,
         controllerForSession: controllerFor,
         lookupControllerForSession: (session) => controllers[session.id],
         inspectActivity: inspectActivity,
