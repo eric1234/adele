@@ -56,12 +56,34 @@ void main() {
         'adele_execution_tool_invocations',
         'adele_execution_tool_changes',
         'adele_execution_rejected_proposals',
+        'adele_presentation_preferences',
       ]),
     );
     expect(inspection.select('SELECT * FROM adele_schema_versions'), <Object?>[
       <String, Object?>{'owner_id': 'dev.adele.product', 'version': 1},
       <String, Object?>{'owner_id': 'dev.adele.execution', 'version': 1},
+      <String, Object?>{
+        'owner_id': 'dev.adele.presentation-preferences',
+        'version': 1,
+      },
     ]);
+    expect(
+      inspection
+          .select('PRAGMA table_info(adele_presentation_preferences)')
+          .map((row) => (row['name'], row['type'], row['notnull'], row['pk'])),
+      [
+        ('session_id', 'TEXT', 1, 1),
+        ('owner_id', 'TEXT', 1, 2),
+        ('preference_key', 'TEXT', 1, 3),
+        ('value', 'INTEGER', 1, 0),
+      ],
+    );
+    expect(
+      inspection
+          .select('PRAGMA foreign_key_list(adele_presentation_preferences)')
+          .map((row) => (row['from'], row['table'], row['to'])),
+      [('session_id', 'adele_product_sessions', 'id')],
+    );
     expect(
       inspection
           .select('PRAGMA table_info(adele_product_projects)')
@@ -154,7 +176,11 @@ void main() {
     );
   });
 
-  for (final owner in ['dev.adele.product', 'dev.adele.execution']) {
+  for (final owner in [
+    'dev.adele.product',
+    'dev.adele.execution',
+    'dev.adele.presentation-preferences',
+  ]) {
     test('plugin migrations cannot claim reserved core owner $owner', () {
       final database = _open(backing);
       final inspection = _connect(database.path);
@@ -176,6 +202,7 @@ void main() {
           ),
           [
             {'owner_id': 'dev.adele.execution', 'version': 1},
+            {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
             {'owner_id': 'dev.adele.product', 'version': 1},
           ],
         );
@@ -933,6 +960,7 @@ void main() {
         'ADELE_PRODUCT_unknown',
         'adele_execution_run_activity',
         'ADELE_EXECUTION_unknown',
+        'ADELE_PRESENTATION_PREFERENCES',
         'AdElE_sChEmA_vErSiOnS',
         'sqlite_schema',
         'SQLITE_unknown',
@@ -1607,6 +1635,10 @@ void main() {
       ),
       <Object?>[
         <String, Object?>{'owner_id': 'dev.adele.execution', 'version': 1},
+        <String, Object?>{
+          'owner_id': 'dev.adele.presentation-preferences',
+          'version': 1,
+        },
         <String, Object?>{'owner_id': 'dev.adele.product', 'version': 1},
         <String, Object?>{'owner_id': 'unknown.owner', 'version': 900},
       ],
@@ -1633,6 +1665,28 @@ void main() {
     expect(() => ProjectDatabase.open(backing), throwsStateError);
     expect(File(database.path).readAsBytesSync(), before);
   });
+
+  for (final (corruption, failure) in [
+    (
+      "UPDATE adele_schema_versions SET version = 2 WHERE owner_id = 'dev.adele.presentation-preferences'",
+      throwsStateError,
+    ),
+    ('DROP TABLE adele_presentation_preferences', throwsFormatException),
+    (
+      'DROP TABLE adele_presentation_preferences; CREATE TABLE adele_presentation_preferences (session_id TEXT, owner_id TEXT, preference_key TEXT, value INTEGER)',
+      throwsFormatException,
+    ),
+  ]) {
+    test('unsupported preference storage is not repaired: $corruption', () {
+      final database = _open(backing)..close();
+      final inspection = _connect(database.path)..execute(corruption);
+      inspection.close();
+      final file = File(database.path);
+      final before = file.readAsBytesSync();
+      expect(() => ProjectDatabase.open(backing), failure);
+      expect(file.readAsBytesSync(), before);
+    });
+  }
 
   test('schema conflicts do not leave migration metadata behind', () {
     final String path = File.fromUri(

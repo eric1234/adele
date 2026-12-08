@@ -1579,6 +1579,24 @@ become shared Profile configuration; a future explicit save-as-default operation
 would be a separate choice. Exact remembered-state keying and garbage collection
 remain deferred.
 
+### Session presentation preferences
+
+`ProductLifecycleCoordinator.presentationPreferences` remembers individual Boolean
+values for an explicitly captured canonical Session. The consumer chooses a stable
+semantic owner namespace, a local key, its meaning and its default. Absence is
+not `false`: neither reading nor subscribing writes a default. These values are
+application-managed presentation state, not TOML settings, Session fields,
+strategy state or execution evidence. They do not restore a window or its selection.
+
+The service validates the Session without resolving its strategy or materializing
+an Environment. It uses the existing [Project database](product-model.md#project-storage):
+values survive durable Project reopen; an explicitly volatile Project uses its
+lifecycle-owned temporary backing, removed at close. Storage errors propagate
+without fallback. Detachable observers receive only matching, committed changes
+within this lifecycle, not an initial event or an unchanged write. Closing the
+lifecycle drops subscriptions and fences access. This is not cross-window layout
+synchronization or a public plugin service.
+
 ## Runtime activation context
 
 The intended model is normally one plugin runtime per activation context. One

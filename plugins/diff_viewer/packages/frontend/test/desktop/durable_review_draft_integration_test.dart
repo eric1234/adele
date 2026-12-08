@@ -533,6 +533,7 @@ void _expectOwner(Directory source) {
     [
       {'owner_id': diffReviewPlugin, 'version': 2},
       {'owner_id': 'dev.adele.execution', 'version': 1},
+      {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
       {'owner_id': 'dev.adele.product', 'version': 1},
     ],
   );

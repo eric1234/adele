@@ -160,6 +160,7 @@ void main() {
           ),
           [
             {'owner_id': 'dev.adele.execution', 'version': 1},
+            {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
             {'owner_id': 'dev.adele.product', 'version': 1},
             {'owner_id': _owner.value, 'version': 1},
           ],
@@ -281,7 +282,7 @@ void main() {
           expect(_tableExists(database, 'fixture_initial'), isFalse);
           expect(
             database.select('SELECT * FROM adele_schema_versions'),
-            hasLength(2),
+            hasLength(3),
           );
         } else {
           expect(fixture.source.listSync(), isEmpty);
@@ -372,7 +373,7 @@ void main() {
         expect(_tableExists(database, 'leaked_initial'), isFalse);
         expect(
           database.select('SELECT * FROM adele_schema_versions'),
-          hasLength(2),
+          hasLength(3),
         );
       });
     }
@@ -824,7 +825,7 @@ void main() {
             expect(_tableExists(database, 'fixture_initial'), isFalse);
             expect(
               database.select('SELECT * FROM adele_schema_versions'),
-              hasLength(2),
+              hasLength(3),
             );
           }
         },
@@ -865,6 +866,7 @@ const _unsupportedSql = [
   "ATTACH DATABASE ':memory:' AS other",
   'INSERT INTO adele_product_tasks (id) VALUES (:value)',
   'INSERT INTO ADELE_EXECUTION_EVENTS (id) VALUES (:value)',
+  'INSERT INTO adele_presentation_preferences (value) VALUES (:value)',
   'INSERT INTO adele_schema_versions (owner_id) VALUES (:value)',
   'INSERT INTO sqlite_master (name) VALUES (:value)',
 ];

@@ -126,6 +126,7 @@ void main() {
         ),
         [
           {'owner_id': 'dev.adele.execution', 'version': 1},
+          {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
           {'owner_id': 'dev.adele.product', 'version': 1},
           {'owner_id': 'dev.adele.test.storage', 'version': 1},
         ],
@@ -169,6 +170,7 @@ void main() {
       expect(database.select('SELECT * FROM adele_schema_versions'), [
         {'owner_id': 'dev.adele.product', 'version': 1},
         {'owner_id': 'dev.adele.execution', 'version': 1},
+        {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
       ]);
       await storage.ensureSchemaForSession(session.id.value, [
         _baseline,
@@ -183,13 +185,17 @@ void main() {
       ], _durable);
       expect(
         database.select('SELECT * FROM adele_schema_versions'),
-        hasLength(4),
+        hasLength(5),
       );
     },
   );
 
-  test('plugins cannot initialize either core schema owner', () async {
-    for (final owner in ['dev.adele.product', 'dev.adele.execution']) {
+  test('plugins cannot initialize a core schema owner', () async {
+    for (final owner in [
+      'dev.adele.product',
+      'dev.adele.execution',
+      'dev.adele.presentation-preferences',
+    ]) {
       final coreOwner = ProjectStorageHost(
         lifecycle: runtime.lifecycle,
         owner: PluginId(owner),
@@ -1006,7 +1012,11 @@ void main() {
           graph.additional.id,
           accessMode: mode,
         )!;
-        for (final owner in ['dev.adele.product', 'dev.adele.execution']) {
+        for (final owner in [
+          'dev.adele.product',
+          'dev.adele.execution',
+          'dev.adele.presentation-preferences',
+        ]) {
           final reserved = ProjectStorageHost(
             lifecycle: runtime.lifecycle,
             owner: PluginId(owner),
@@ -1065,6 +1075,7 @@ void main() {
               .map((row) => row.values),
           [
             {'owner_id': 'dev.adele.execution', 'version': 1},
+            {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
             {'owner_id': 'dev.adele.product', 'version': 1},
             {'owner_id': 'dev.adele.test.other-storage', 'version': 1},
             {'owner_id': 'dev.adele.test.storage', 'version': 1},
