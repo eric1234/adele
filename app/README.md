@@ -1026,14 +1026,14 @@ and paste recheck the captured selection, content revision and live focused view
 after the asynchronous clipboard operation. Undo/redo uses the existing document
 history, including code creation and exit, without reparenting surrounding lists.
 
-**Ctrl/Cmd+V** imports clipboard text as Markdown when the target is an empty
-top-level paragraph and the first nonblank line starts with a recognized block
-marker (ATX heading, list, quote, fence, image, table or HTML opener). Supported
-headings, emphasis, inline code, lists and fenced code become native blocks using
-the same Markdown adapter as hydration. Unsupported imports are rejected, not
-partially imported or silently retried as literal text. Import uses the documented
-post-edit normalization below, including canonical paragraph spacing rather than
-retaining source-only leading/trailing blank lines.
+**Ctrl/Cmd+V** imports clipboard text as Markdown in an empty top-level
+paragraph. Plain prose is valid Markdown: instructions can start with a paragraph
+and contain headings or lists later, or use only inline formatting. The same
+Markdown adapter used to open saved documents creates editable blocks and inline
+marks, including supported links and fenced code. Unsupported imports are
+rejected, not partially imported or silently retried as literal text. Import
+uses the post-edit normalization below, including canonical paragraph spacing
+rather than retaining source-only leading/trailing blank lines.
 
 **Ctrl/Cmd+Shift+V** always pastes literal text. Ordinary paste into existing text,
 headings, lists or code also stays literal; it replaces a selection within one

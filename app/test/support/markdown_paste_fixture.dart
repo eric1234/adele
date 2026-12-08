@@ -26,7 +26,7 @@ Answer the user's question directly, with detail proportional to its complexity.
 
 Use code examples and diagrams when helpful, without applying changes. Do not unnecessarily turn questions into implementation plans.''';
 
-// Independent expected snapshot for the prose-first (literal) paste path.
+// Independent expected snapshot when the identifier prompt is pasted literally.
 const literalIdentifierMarkdown =
     'Inspect &#96;read_file&#96; and &#96;stream_transport&#96; with file_name.'
     '&#10;\n'

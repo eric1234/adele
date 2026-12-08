@@ -18,6 +18,7 @@ import '../../tools/backend_artifacts.dart';
 import 'native_rich_document_editor_test.dart'
     as native_input
     show control, frames, input, insertAtSelection;
+import 'support/markdown_paste_fixture.dart' show askInstructions;
 
 final _collection = RecordCollectionId('jobs');
 final _job = RecordTypeId('dev.example.records.job');
@@ -627,6 +628,97 @@ void main() {
           replacement,
         );
         expect(File(settings.filePath).existsSync(), isFalse);
+        await unmount(tester);
+      }),
+    );
+
+    testWidgets(
+      'Ctrl+V in Add Agent imports Ask instructions that remain editable after reopening Settings',
+      (tester) => tester.runAsync(() async {
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method != 'Clipboard.getData') return null;
+          expect(call.arguments, Clipboard.kTextPlain);
+          return {'text': askInstructions};
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+
+        void expectAskBlocks(rich.EditorState state, String markdown) {
+          final blocks = state.document.root.children;
+          final paragraph = rich.ParagraphBlockKeys.type;
+          final heading = rich.HeadingBlockKeys.type;
+          final bullet = rich.BulletedListBlockKeys.type;
+          expect(blocks.map((block) => block.type), [
+            paragraph,
+            heading,
+            paragraph,
+            heading,
+            ...List.filled(5, bullet),
+            heading,
+            paragraph,
+            paragraph,
+          ]);
+          expect(
+            blocks
+                .where((block) => block.type == heading)
+                .map(
+                  (block) =>
+                      (block.attributes['level'], block.delta!.toPlainText()),
+                ),
+            [(2, 'Investigation'), (2, 'Boundaries'), (2, 'Answers')],
+          );
+          expect(
+            blocks.map((block) => block.delta!.toPlainText()),
+            markdown
+                .split('\n')
+                .where((line) => line.isNotEmpty)
+                .map((line) => line.replaceFirst(RegExp(r'^(## |- )'), '')),
+          );
+        }
+
+        await open(tester);
+        await _tap(tester, _key('records-add-agents'));
+        await _enter(tester, _key('record-input-agents-name'), 'Ask');
+        final draft = await _selectInstructions(tester, 'agents');
+        final empty = draft.document.root.children.single;
+        expect(empty.type, rich.ParagraphBlockKeys.type);
+        expect(empty.delta!.toPlainText(), isEmpty);
+        await native_input.control(tester, LogicalKeyboardKey.keyV);
+        expectAskBlocks(draft, askInstructions);
+
+        const addition = ' Cite primary sources.';
+        await native_input.insertAtSelection(tester, addition);
+        await submit(tester, createButton);
+        const created = '$askInstructions$addition';
+        expect(await stored(), {'name': 'Ask', 'instructions': created});
+
+        final id = settings.submittedIds.single;
+        final suffix = 'agents-$id';
+        await _edit(tester, id, collection: 'agents');
+        await _selectInstructions(
+          tester,
+          suffix,
+          offset: 'You are the '.length,
+        );
+        await native_input.insertAtSelection(tester, 'project ');
+        await submit(tester, _key('record-save-$suffix'));
+        final saved = created.replaceFirst(
+          'the Ask Agent',
+          'the project Ask Agent',
+        );
+        expect(await stored(), {'name': 'Ask', 'instructions': saved});
+
+        await _tap(tester, find.byTooltip('Close Settings'));
+        await tester.pumpAndSettle();
+        expect(find.byType(GlobalSettingsDialog), findsNothing);
+        await open(tester);
+        await _edit(tester, id, collection: 'agents');
+        expectAskBlocks(await _selectInstructions(tester, suffix), saved);
         await unmount(tester);
       }),
     );

@@ -725,14 +725,20 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
 
   for (final proseFirst in [false, true]) {
     testWidgets(
-      'normal Chat ${proseFirst ? 'pastes a prose-first identifier prompt literally' : 'imports a full clipboard Markdown prompt'} and sends exact model input in one Run',
+      'normal Chat imports a ${proseFirst ? 'prose-first identifier' : 'heading-first'} Markdown prompt and sends exact model input in one Run',
       (tester) => tester.runAsync(() async {
         await tester.binding.setSurfaceSize(const Size(1400, 1100));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final fixture = await NormalProductFixture.create();
-        // The expected wire text is independent of the native Markdown codec.
+        // Paste noncanonical Markdown. The expected wire text is independent
+        // of the editor snapshot and the native Markdown codec.
+        final clipboard = proseFirst
+            ? markdownIdentifierPrompt
+                  .replaceAll('**', '__')
+                  .replaceAll('\n', '\r\n')
+            : markdownPasteFixture;
         final markdown = proseFirst
-            ? literalIdentifierMarkdown
+            ? markdownIdentifierPrompt
             : markdownPasteFixture
                   .trimRight()
                   .replaceAll(':', r'\:')
@@ -825,11 +831,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
                 expect(call.arguments, Clipboard.kTextPlain);
                 reads++;
                 return Future.value(
-                  channel.codec.encodeSuccessEnvelope({
-                    'text': proseFirst
-                        ? markdownIdentifierPrompt
-                        : markdownPasteFixture,
-                  }),
+                  channel.codec.encodeSuccessEnvelope({'text': clipboard}),
                 );
               }
             }
@@ -850,12 +852,23 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
 
           final blocks = state.document.root.children;
           if (proseFirst) {
-            expect(blocks, hasLength(1));
-            expect(blocks.single.type, rich.ParagraphBlockKeys.type);
-            expect(blocks.single.children, isEmpty);
-            expect(blocks.single.delta!.toJson(), [
-              {'insert': markdownIdentifierPrompt},
+            expect(blocks.map((node) => node.type), [
+              rich.ParagraphBlockKeys.type,
+              rich.HeadingBlockKeys.type,
+              rich.ParagraphBlockKeys.type,
+              RichDocumentMarkdown.codeBlockType,
             ]);
+            expect(
+              blocks.first.delta,
+              rich.Delta()
+                ..insert('Inspect ')
+                ..insert('read_file', attributes: {'code': true})
+                ..insert(' and ')
+                ..insert('stream_transport', attributes: {'code': true})
+                ..insert(' with file_name.'),
+            );
+            expect(blocks[1].attributes['level'], 2);
+            expect(blocks.last.attributes['language'], 'sh');
           } else {
             expect(blocks.first.type, rich.HeadingBlockKeys.type);
             expect(blocks.first.attributes['level'], 1);
