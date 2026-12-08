@@ -670,6 +670,12 @@ context, admission, and lifetime remain with the
 [Main Content host](../../app/README.md#grouped-main-content); declaration creates
 no authority and captured targets never migrate to replacement registrations.
 
+`mainContentVisibilityCommand` declares exactly `kind`, `extensionId`, `commandId`,
+`label`, and `mainContentExtensionId`. Its static Command label uses ordinary Command
+validation. At activation the target must be exactly one sibling `mainContent`
+presentation declaring `rememberedVisibility`. The adapter needs no evaluator
+entrypoint and acquires no preference or pane services on behalf of plugin code.
+
 Settings field editors declare `role: 'settingsFieldEditor'` under
 `frontend.presentations`. Required fields are `extensionId`,
 canonical `package:` Dart `library`, and top-level `entrypoint`. The ID must be
@@ -734,7 +740,15 @@ access stays unavailable for that presentation. No Main Content, execution,
 Environment, or configuration-context selection grant is part of this descriptor.
 
 Main Content descriptors use `role: 'mainContent'` with required `extensionId`,
-integer `order`, `library`, `initialize`, and `entrypoint`. Optional
+integer `order`, `library`, and `entrypoint`, plus exactly one of `initialize` or
+`rememberedVisibility`. The latter is an object such as
+`{"paneId":"review","title":"Review","defaultVisible":false}`. All three fields
+are required; ID and title follow ordinary pane metadata bounds. The extension ID
+must be a valid preference owner (at most 255 UTF-16 units). This form disallows
+collection actions, finite operations and their hooks, retained data, native code
+editors, and operation-scoped Environment text files. Pane grants remain independent.
+See [visibility ownership](../../docs/architecture/plugin-system.md#grouped-main-content).
+Optional
 `sessionExecution` defaults to false, `backendServices` is a duplicate-free
 required service-ID allowlist defaulting to empty, and `strategyAffinity` is `independent`
 by default or `owningBackend`. There is no strategy selector, role-level `displayName`, or

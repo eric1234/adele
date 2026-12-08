@@ -105,6 +105,75 @@ void main() {
   }
 
   testWidgets(
+    'ordinary palette toggles hidden singleton without settling its neighbor',
+    (tester) => tester.runAsync(() async {
+      await tester.binding.setSurfaceSize(const Size(1400, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final f = await _Fixture.create(producer, renderer);
+      await f.install(
+        'review',
+        producer,
+        [
+          {
+            'role': 'mainContent',
+            'extensionId': 'test.review.main-content',
+            'order': 200,
+            'library': _producerLibrary,
+            'entrypoint': 'buildReview',
+            'rememberedVisibility': {
+              'paneId': 'review',
+              'title': 'Review',
+              'defaultVisible': false,
+            },
+          },
+        ],
+        extensions: [
+          {
+            'kind': 'mainContentVisibilityCommand',
+            'extensionId': 'test.review.command',
+            'commandId': 'test.review.toggle',
+            'label': 'Toggle Review',
+            'mainContentExtensionId': 'test.review.main-content',
+          },
+        ],
+      );
+      final ready = f.runtime.extensions.changes.firstWhere(
+        (_) => f.runtime.extensions
+            .discover(commandContributions)
+            .any(
+              (binding) => binding.value.id == CommandId('test.review.toggle'),
+            ),
+      );
+      await f.mount(tester);
+      await ready.timeout(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      try {
+        final neighbor = tester.element(find.text('Producer session'));
+        Future<void> toggle() async {
+          await tester.tap(find.byTooltip('Show Command Palette'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Toggle Review'));
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+
+        expect(find.text('Review body'), findsNothing);
+        await toggle();
+        expect(find.text('Review body'), findsOneWidget);
+        await toggle();
+        expect(find.text('Review body'), findsNothing);
+        expect(tester.element(find.text('Producer session')), same(neighbor));
+        expect(find.text('Leave content?'), findsNothing);
+        f.expectNoExecution();
+      } finally {
+        f.cleanup.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await f.close(tester);
+      }
+    }),
+  );
+
+  testWidgets(
     'application content Inspection rejects pending navigation, survives cancellation and clears on departure',
     (tester) => tester.runAsync(() async {
       final f = await mount(tester);
@@ -967,8 +1036,9 @@ final class _Fixture {
   Future<void> install(
     String name,
     List<int> bytes,
-    List<Map<String, Object?>> descriptors,
-  ) async {
+    List<Map<String, Object?>> descriptors, {
+    List<Map<String, Object?>> extensions = const [],
+  }) async {
     final installation = await Directory(
       '${directory.path}/installed/$name',
     ).create(recursive: true);
@@ -983,6 +1053,7 @@ final class _Fixture {
           'frontend': {
             'artifact': 'frontend.evc',
             'presentations': descriptors,
+            'extensions': extensions,
           },
         },
       }),
@@ -1160,6 +1231,7 @@ Future<Map<String, dynamic>> prepareLeave() async {
   });
   return <String, dynamic>{'accepted': accepted};
 }
+Widget buildReview() => const Text('Review body');
 Widget buildProducer() {
   registerSessionPrepareToDeactivate(prepareToDeactivate);
   return Column(children: [

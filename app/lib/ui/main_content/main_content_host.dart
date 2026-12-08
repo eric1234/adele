@@ -18,6 +18,28 @@ final class MainContentActionCoordinator {
 
   bool get hasSession => _host?._hasSession ?? false;
 
+  final _changes = StreamController<void>.broadcast();
+  Stream<void> get availabilityChanges => _changes.stream;
+  void invalidateAvailability() {
+    if (!_changes.isClosed) _changes.add(null);
+  }
+
+  void close() => unawaited(_changes.close());
+
+  MainContentAccess? attached(
+    ExtensionBinding<MainContentContribution> owner,
+  ) => _host?._controller.attached(owner);
+
+  bool canInteract(MainContentAccess access) {
+    final host = _host;
+    return host != null &&
+        host._hasSession &&
+        host._controller.owns(access) &&
+        !host._openingInput &&
+        host._inputRoute == null &&
+        (host.widget.canInteract?.call() ?? true);
+  }
+
   bool canOpen(
     ExtensionBinding<MainContentContribution> owner,
     MainContentAction action,
@@ -44,11 +66,15 @@ final class MainContentActionCoordinator {
     if (identical(_host, host)) return;
     final previous = _host;
     _host = host;
+    invalidateAvailability();
     previous?._dismissInput();
   }
 
   void _unmount(_MainContentHostState host) {
-    if (identical(_host, host)) _host = null;
+    if (identical(_host, host)) {
+      _host = null;
+      invalidateAvailability();
+    }
   }
 }
 
@@ -60,6 +86,7 @@ class MainContentHost extends StatefulWidget {
     required this.session,
     required this.extensions,
     this.isCurrent,
+    this.canInteract,
     this.actionCoordinator,
   });
 
@@ -70,6 +97,7 @@ class MainContentHost extends StatefulWidget {
   /// Optional composition-root guard for departure before the next widget frame.
   /// Once observed false, that attachment cannot become active again.
   final bool Function()? isCurrent;
+  final bool Function()? canInteract;
 
   @override
   State<MainContentHost> createState() => _MainContentHostState();
@@ -120,6 +148,7 @@ class _MainContentHostState extends State<MainContentHost> {
   }
 
   void _changed() {
+    widget.actionCoordinator?.invalidateAvailability();
     if (_inputAction?.isActive == false) _dismissInput();
     if (!mounted || !_attached || _building) return;
     if (SchedulerBinding.instance.schedulerPhase !=
@@ -283,6 +312,10 @@ class _MainContentHostState extends State<MainContentHost> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_controller.visibilityUnavailable)
+                  const Text(
+                    'Remembered Main Content visibility is unavailable.',
+                  ),
                 if (actions.isNotEmpty)
                   SizedBox(
                     height: math.min(40, constraints.maxHeight),

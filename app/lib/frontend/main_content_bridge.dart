@@ -106,6 +106,7 @@ final class MainContentBridge extends MainContentDeclarations
     implements PreparedFrontendBridge {
   MainContentBridge({
     MainContentAccess? access,
+    this.canManageCollection = true,
     required Map<String, Object?> context,
     required bool Function() isActive,
     void Function(String id, String title, bool canClose)? open,
@@ -126,6 +127,7 @@ final class MainContentBridge extends MainContentDeclarations
        _inspectSessionContent = inspectSessionContent;
 
   final MainContentAccess? _access;
+  final bool canManageCollection;
   final Map<String, Object?> _context;
   final bool Function() _isActive;
   final void Function(String, String, bool)? _open;
@@ -256,7 +258,7 @@ final class MainContentBridge extends MainContentDeclarations
   bool _request(void Function() action) {
     try {
       return _nativeZone.run(() {
-        if (!isActive || _access == null) return false;
+        if (!isActive || _access == null || !canManageCollection) return false;
         action();
         return true;
       });

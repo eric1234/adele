@@ -379,10 +379,9 @@ final class InstalledFrontendActivation {
   final PreparedConsoleHost? _consoleHost;
   final PreparedMainContentHost _mainContentHost;
   final List<(String, ExtensionId, ExtensionRegistration)> _registrations = [];
-  final List<(ExtensionRegistration, ExtensionRegistration)>
+  final List<(ExtensionBinding<Object>, ExtensionRegistration)>
   _dependentCommands = [];
   final List<PreparedSessionCommand> _sessionCommands = [];
-  StreamSubscription<void>? _registrationChanges;
   InstalledFrontendState _state = InstalledFrontendState.pending;
   Object? _failure;
   PreparedFrontend? _generation;
@@ -422,6 +421,11 @@ final class InstalledFrontendActivation {
           <
             PreparedConsoleActionCommandExtension,
             PreparedConsolePresentation
+          >{};
+      final visibilityTargets =
+          <
+            PreparedMainContentVisibilityCommandExtension,
+            PreparedMainContentPresentation
           >{};
       final mainContentTargets =
           <
@@ -484,17 +488,31 @@ final class InstalledFrontendActivation {
               );
             }
             mainContentTargets[descriptor] = targets.single;
+          case PreparedMainContentVisibilityCommandExtension():
+            final target = component.presentations
+                .whereType<PreparedMainContentPresentation>()
+                .where(
+                  (target) =>
+                      target.extensionId == descriptor.mainContentExtensionId,
+                )
+                .singleOrNull;
+            if (target == null || target.rememberedVisibility == null) {
+              throw StateError(
+                'A visibility Command requires one exact sibling remembered singleton.',
+              );
+            }
+            visibilityTargets[descriptor] = target;
         }
       }
       final consoles =
           <
             PreparedConsolePresentation,
-            (ExtensionRegistration, ExtensionBinding<ConsoleContribution>)
+            ExtensionBinding<ConsoleContribution>
           >{};
       final mainContents =
           <
             PreparedMainContentPresentation,
-            (ExtensionRegistration, ExtensionBinding<MainContentContribution>)
+            ExtensionBinding<MainContentContribution>
           >{};
       for (final descriptor in component.presentations) {
         if (_closed) return;
@@ -507,7 +525,7 @@ final class InstalledFrontendActivation {
             _registerSessionAccessory(generation, descriptor);
           case PreparedMainContentPresentation():
             for (final entrypoint in [
-              descriptor.initialize,
+              ?descriptor.initialize,
               descriptor.entrypoint,
               ...descriptor.actions.map((action) => action.entrypoint),
               ...descriptor.operations.values,
@@ -527,6 +545,8 @@ final class InstalledFrontendActivation {
                 descriptor: descriptor,
                 isActive: isActive,
                 services: _sessionServices,
+                presentationPreferences:
+                    _sessionServices?.lifecycle?.presentationPreferences,
                 capabilityRegistry: _backends?.registry,
                 backends: _backends,
                 readSetting: (id) => settings.read(installation, id).value,
@@ -538,7 +558,7 @@ final class InstalledFrontendActivation {
             binding.onRetire(
               () => _mainContentHost.revokeContextualAccess(descriptor),
             );
-            mainContents[descriptor] = (registration, binding);
+            mainContents[descriptor] = binding;
             if (descriptor.displaySourceFileOperation != null) {
               _register(
                 point: displaySourceFileContributions,
@@ -575,12 +595,9 @@ final class InstalledFrontendActivation {
                 isActive: isActive,
               ),
             );
-            consoles[descriptor] = (
-              registration,
-              _extensions
-                  .discover(consoleContributions)
-                  .singleWhere(registration.owns),
-            );
+            consoles[descriptor] = _extensions
+                .discover(consoleContributions)
+                .singleWhere(registration.owns);
           case PreparedTaskBrowserPresentation():
             _register(
               point: taskBrowserContributions,
@@ -843,8 +860,7 @@ final class InstalledFrontendActivation {
               ),
             );
           case PreparedConsoleActionCommandExtension():
-            final (consoleRegistration, binding) =
-                consoles[consoleTargets[descriptor]]!;
+            final binding = consoles[consoleTargets[descriptor]]!;
             final registration = _register(
               point: commandContributions,
               id: descriptor.extensionId,
@@ -856,10 +872,9 @@ final class InstalledFrontendActivation {
                 isActive: isActive,
               ),
             );
-            _dependOn(consoleRegistration, registration);
+            _dependOn(binding, registration);
           case PreparedMainContentActionCommandExtension():
-            final (mainContentRegistration, binding) =
-                mainContents[mainContentTargets[descriptor]]!;
+            final binding = mainContents[mainContentTargets[descriptor]]!;
             final registration = _register(
               point: commandContributions,
               id: descriptor.extensionId,
@@ -871,7 +886,22 @@ final class InstalledFrontendActivation {
                 isActive: isActive,
               ),
             );
-            _dependOn(mainContentRegistration, registration);
+            _dependOn(binding, registration);
+          case PreparedMainContentVisibilityCommandExtension():
+            final binding = mainContents[visibilityTargets[descriptor]]!;
+            final registration = _register(
+              point: commandContributions,
+              id: descriptor.extensionId,
+              contribution: (isActive) =>
+                  _mainContentHost.createVisibilityCommand(
+                    installation: installation,
+                    generation: generation,
+                    descriptor: descriptor,
+                    owner: binding,
+                    isActive: isActive,
+                  ),
+            );
+            _dependOn(binding, registration);
           case PreparedSessionCommandExtension():
             late final PreparedSessionCommand command;
             final registration = _register(
@@ -1139,13 +1169,18 @@ final class InstalledFrontendActivation {
     }
   }
 
-  void _dependOn(ExtensionRegistration owner, ExtensionRegistration command) {
+  void _dependOn(
+    ExtensionBinding<Object> owner,
+    ExtensionRegistration command,
+  ) {
     _dependentCommands.add((owner, command));
-    _registrationChanges ??= _extensions.changes.listen((_) {
-      for (final (owner, command) in _dependentCommands) {
-        if (owner.isClosed) unawaited(command.close());
-      }
-    });
+    // Fence raw closure in the same turn, before a same-ID replacement can
+    // register. Closing only the Command detaches this one-way dependency.
+    final detach = owner.onRetire(() => unawaited(command.close()));
+    _extensions
+        .discover(commandContributions)
+        .singleWhere(command.owns)
+        .onRetire(detach);
   }
 
   /// Retires the captured point/ID registration, never a replacement binding.
@@ -1175,7 +1210,8 @@ final class InstalledFrontendActivation {
     ];
     await Future.wait([
       for (final (owner, command) in _dependentCommands)
-        if (retiring.contains(owner)) command.close(),
+        if (retiring.any((registration) => registration.owns(owner)))
+          command.close(),
       for (final registration in retiring) registration.close(),
     ]);
     if (point.value == mainContentContributions.value) {
@@ -1224,7 +1260,6 @@ final class InstalledFrontendActivation {
       await Future.wait([
         for (final (_, _, registration) in _registrations.reversed)
           registration.close(),
-        if (_registrationChanges case final changes?) changes.cancel(),
       ]);
     } finally {
       await closeResources([

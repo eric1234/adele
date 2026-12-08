@@ -3032,7 +3032,123 @@ void main() {
     }
   });
 
+  const visibility = {
+    'paneId': 'review',
+    'title': 'Review',
+    'defaultVisible': false,
+  };
+  final paneGrants = {
+    'optionalBackendServices': ['org.example.review'],
+    'sessionFeedback': true,
+    'environmentBufferedProcessCapabilities': [
+      {'id': 'org.example.change-source', 'majorVersion': 1},
+    ],
+    'canRequestSourceDisplay': true,
+  };
+  final singleton = {
+    ..._mainContent,
+    ...paneGrants,
+    'rememberedVisibility': visibility,
+  }..remove('initialize');
+  const visibilityCommand = {
+    'kind': 'mainContentVisibilityCommand',
+    'commandId': 'org.example.toggle',
+    'extensionId': 'org.example.toggle-review',
+    'mainContentExtensionId': 'org.example.main-content',
+    'label': 'Toggle Review',
+  };
+  test(
+    'round-trips remembered singleton and its host-only visibility Command',
+    () async {
+      await install(
+        'singleton',
+        _manifest(
+          components: {
+            'frontend': {
+              ..._frontend(presentations: [singleton]),
+              'extensions': [visibilityCommand],
+            },
+          },
+        ),
+      );
+      final catalog = await PreparedPluginCatalog.discover(root.path);
+      expect(catalog.issues, isEmpty);
+      final frontend = catalog.installations.single.frontend!;
+      final pane =
+          frontend.presentations.single as PreparedMainContentPresentation;
+      expect(pane.initialize, isNull);
+      expect(pane.toJson().containsKey('initialize'), isFalse);
+      final serialized = pane.toJson();
+      expect(serialized['rememberedVisibility'], visibility);
+      for (final field in paneGrants.keys) {
+        expect(serialized[field], paneGrants[field]);
+      }
+      expect(frontend.extensions.single.toJson(), visibilityCommand);
+    },
+  );
+  for (final invalid in <Map<String, Object?>>[
+    for (final field in visibilityCommand.keys)
+      {...visibilityCommand}..remove(field),
+    {...visibilityCommand, 'label': '  '},
+    {...visibilityCommand, 'label': 'x' * 161},
+    {...visibilityCommand, 'mainContentExtensionId': 'not namespaced'},
+    {...visibilityCommand, 'library': _mainContent['library']},
+    {...visibilityCommand, 'actionId': 'open'},
+  ]) {
+    test(
+      'rejects malformed visibility Command ${jsonEncode(invalid)}',
+      () async {
+        await install(
+          'invalid',
+          _manifest(
+            components: {
+              'frontend': {
+                ..._frontend(presentations: [singleton]),
+                'extensions': [invalid],
+              },
+            },
+          ),
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        expect(catalog.installations.single.frontend, isNull);
+        expect(
+          catalog.issues.single.component,
+          PreparedPluginComponent.frontend,
+        );
+      },
+    );
+  }
   final invalidMainContent = <String, Object?>{
+    'both forms': {..._mainContent, 'rememberedVisibility': visibility},
+    'long preference namespace': {
+      ...singleton,
+      'extensionId': 'test.${'a' * 251}',
+    },
+    for (final data in <Object?>[
+      null,
+      {},
+      true,
+      {...visibility}..remove('defaultVisible'),
+      {...visibility, 'defaultVisible': 1},
+      {...visibility, 'paneId': '_invalid'},
+      {...visibility, 'title': 'a\nb'},
+      {...visibility, 'title': '\u202e'},
+      {...visibility, 'extra': true},
+    ])
+      'invalid singleton ${jsonEncode(data)}': {
+        ...singleton,
+        'rememberedVisibility': data,
+      },
+    for (final entry in {
+      'actions': [_mainContentAction],
+      'operations': {'open': 'open'},
+      'closeOperation': 'close',
+      'exitOperation': 'exit',
+      'retainedData': true,
+      'nativeCodeEditor': true,
+      'environmentTextFiles': true,
+    }.entries)
+      'singleton with ${entry.key}': {...singleton, entry.key: entry.value},
     for (final field in _mainContent.keys)
       'missing $field': {..._mainContent}..remove(field),
     for (final field in ['extensionId', 'library', 'initialize', 'entrypoint'])

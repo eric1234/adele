@@ -1812,8 +1812,11 @@ dummy editor pane to expose Open.
 
 The window-local `MainContentActionCoordinator`, defined alongside the host, is
 shared by `AdeleApplication` and `PreparedMainContentHost`. It exposes only current
-host presence and exact action admission, not Session objects or arbitrary widget
-presentation. `MainContentController` matches both registration identity and the
+host presence, exact action admission and the attached target of a remembered
+singleton, not arbitrary widget presentation. `PreparedMainContentHost.visibilityFor`
+captures the app-private setter for that attachment; it never redirects a request
+through a pane ID. The [visibility Command](../docs/architecture/plugin-system.md#commands-and-input)
+uses the same setter as an explicit show or hide. `MainContentController` matches both registration identity and the
 actual `MainContentAction` object after attachment succeeds. Command and button
 open through the same host input method, including local factory-failure text
 (`Main Content input is unavailable.`), action-label chrome, and exact-route

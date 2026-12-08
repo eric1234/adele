@@ -7,6 +7,11 @@ import 'package:flutter/widgets.dart';
 
 import 'session_accessory_host.dart';
 
+/// Safe attachment failure; no storage or plugin diagnostic crosses into UI.
+final class RememberedVisibilityUnavailable implements Exception {
+  const RememberedVisibilityUnavailable();
+}
+
 /// Current-Session ownership. The widget host reconciles before rendering, so
 /// registry notification cannot detach views during exit retention.
 final class MainContentController extends ChangeNotifier {
@@ -43,6 +48,25 @@ final class MainContentController extends ChangeNotifier {
   void Function(MainContentEntry entry, bool keyboardFocus)? onFocus;
 
   bool get hasSession => !_closed && !_retaining && _hasContext;
+
+  bool get visibilityUnavailable =>
+      _groups.any((group) => group._visibilityUnavailable);
+
+  MainContentAccess? attached(
+    ExtensionBinding<MainContentContribution> owner,
+  ) => hasSession
+      ? _groups
+            .where(
+              (group) =>
+                  group.binding.isSameRegistration(owner) &&
+                  group._attached &&
+                  group.isActive,
+            )
+            .firstOrNull
+      : null;
+
+  bool owns(MainContentAccess access) =>
+      hasSession && _groups.contains(access) && access.isActive;
 
   /// Finds only an already attached exact registration and action object.
   /// This is an admission check, never discovery or contribution initialization.
@@ -134,6 +158,8 @@ final class MainContentController extends ChangeNotifier {
             onError: (Object error, StackTrace stack) {
               // Keep the failed registration recorded: unrelated rebuilds do not
               // retry an attachment. Failure is local to this collection.
+              group._visibilityUnavailable =
+                  error is RememberedVisibilityUnavailable;
               if (_retaining) {
                 group._retired = true;
               } else {
@@ -285,6 +311,7 @@ final class _MainContentAccess implements MainContentAccess {
   late final List<MainContentActionEntry> actions;
   final List<MainContentEntry> _entries = [];
   bool _attached = false;
+  bool _visibilityUnavailable = false;
   bool _retired = false;
   bool _detached = false;
 
