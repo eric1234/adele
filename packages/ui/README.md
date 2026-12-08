@@ -51,6 +51,9 @@ Command, as well as its button. This does not add Command concepts to the public
 action/access contract: Main Content still owns current attachment, input
 presentation, and retirement. See the
 [contextual adapter](../../docs/architecture/plugin-system.md#commands-and-input).
+A prepared remembered singleton likewise uses the normal group and pane lifetime,
+without exposing preference access or interpreted collection mutation. Its optional
+visibility Command remains available with an empty group.
 
 `MainContentAccess` exposes the captured `session`, `isActive`, and immutable local
 `panes` snapshots, plus `open(MainContentPane)`, `setTitle(id, title)`,

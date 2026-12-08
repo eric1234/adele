@@ -651,6 +651,33 @@ final class PreparedMainContentActionCommandExtension
   };
 }
 
+/// Host operation on one opted-in sibling, with no interpreted entrypoint.
+final class PreparedMainContentVisibilityCommandExtension
+    extends PreparedFrontendExtension {
+  PreparedMainContentVisibilityCommandExtension({
+    required this.extensionId,
+    required this.commandId,
+    required this.label,
+    required this.mainContentExtensionId,
+  }) {
+    CommandContribution.validateLabel(label);
+  }
+
+  final ExtensionId extensionId;
+  final CommandId commandId;
+  final String label;
+  final ExtensionId mainContentExtensionId;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'mainContentVisibilityCommand',
+    'extensionId': extensionId.value,
+    'commandId': commandId.value,
+    'label': label,
+    'mainContentExtensionId': mainContentExtensionId.value,
+  };
+}
+
 final class PreparedProjectSelectorExtension extends PreparedFrontendExtension {
   const PreparedProjectSelectorExtension({
     required this.extensionId,
@@ -907,7 +934,35 @@ final class PreparedMainContentAction {
   final String entrypoint;
 }
 
-/// One contribution initializes its collection, then presents each admitted pane
+final class PreparedRememberedVisibility {
+  PreparedRememberedVisibility({
+    required this.paneId,
+    required this.title,
+    required this.defaultVisible,
+  }) {
+    _boundedAsciiId(paneId, 'paneId');
+    if (title.trim().isEmpty ||
+        title.length > 160 ||
+        RegExp(
+          r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]',
+        ).hasMatch(title)) {
+      throw const FormatException(
+        'Invalid remembered Main Content pane title.',
+      );
+    }
+  }
+
+  final String paneId;
+  final String title;
+  final bool defaultVisible;
+  Map<String, Object?> toJson() => {
+    'paneId': paneId,
+    'title': title,
+    'defaultVisible': defaultVisible,
+  };
+}
+
+/// One contribution declares its collection policy and presents each admitted pane
 /// through the same content entrypoint in an independent runtime.
 final class PreparedMainContentPresentation
     extends PreparedPresentationDescriptor {
@@ -915,7 +970,8 @@ final class PreparedMainContentPresentation
     required this.extensionId,
     required this.order,
     required super.library,
-    required this.initialize,
+    this.initialize,
+    this.rememberedVisibility,
     required this.entrypoint,
     this.sessionExecution = false,
     this.sessionFeedback = false,
@@ -948,7 +1004,32 @@ final class PreparedMainContentPresentation
        actions = List.unmodifiable(actions),
        operations = Map.unmodifiable(operations) {
     _library(library, 'library');
-    _entrypoint(initialize, 'initialize');
+    if ((initialize == null) == (rememberedVisibility == null)) {
+      throw const FormatException(
+        'Specify exactly one of initialize or rememberedVisibility.',
+      );
+    }
+    if (initialize != null) _entrypoint(initialize, 'initialize');
+    if (rememberedVisibility != null) {
+      // ExtensionId already enforces the semantic public-ID grammar.
+      if (extensionId.value.length > 255) {
+        throw const FormatException(
+          'Presentation preference owner is too long.',
+        );
+      }
+      if (retainedData ||
+          nativeCodeEditor ||
+          environmentTextFiles ||
+          this.actions.isNotEmpty ||
+          this.operations.isNotEmpty ||
+          closeOperation != null ||
+          exitOperation != null ||
+          displaySourceFileOperation != null) {
+        throw const FormatException(
+          'A remembered singleton cannot declare collection management.',
+        );
+      }
+    }
     _entrypoint(entrypoint, 'entrypoint');
     final seen = <String>{};
     for (final service in this.backendServices) {
@@ -1013,7 +1094,8 @@ final class PreparedMainContentPresentation
 
   final ExtensionId extensionId;
   final int order;
-  final String initialize;
+  final String? initialize;
+  final PreparedRememberedVisibility? rememberedVisibility;
   final String entrypoint;
   final bool sessionExecution;
 
@@ -1063,7 +1145,8 @@ final class PreparedMainContentPresentation
     'extensionId': extensionId.value,
     'order': order,
     'library': library,
-    'initialize': initialize,
+    'initialize': ?initialize,
+    'rememberedVisibility': ?rememberedVisibility?.toJson(),
     'entrypoint': entrypoint,
     'sessionExecution': sessionExecution,
     'sessionFeedback': sessionFeedback,
@@ -2578,6 +2661,24 @@ PreparedFrontendExtension _extension(Object? value, String label) {
         consoleExtensionId: ExtensionId(text('consoleExtensionId')),
         actionId: _consoleActionId(value['actionId'], '$label.actionId'),
       );
+    case 'mainContentVisibilityCommand':
+      _object(value, label, {
+        'kind',
+        'extensionId',
+        'commandId',
+        'label',
+        'mainContentExtensionId',
+      });
+      try {
+        return PreparedMainContentVisibilityCommandExtension(
+          extensionId: ExtensionId(text('extensionId')),
+          commandId: CommandId(text('commandId')),
+          label: text('label'),
+          mainContentExtensionId: ExtensionId(text('mainContentExtensionId')),
+        );
+      } on ArgumentError catch (error) {
+        throw FormatException('$label: ${error.message}');
+      }
     case 'mainContentActionCommand':
       _object(value, label, {
         'kind',
@@ -2729,6 +2830,7 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
         'order',
         'library',
         'initialize',
+        'rememberedVisibility',
         'entrypoint',
         'sessionExecution',
         'sessionFeedback',
@@ -2828,11 +2930,38 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
         return permission;
       }
 
+      if (value.containsKey('initialize') ==
+          value.containsKey('rememberedVisibility')) {
+        throw FormatException(
+          'Specify exactly one of $label.initialize or $label.rememberedVisibility.',
+        );
+      }
+      PreparedRememberedVisibility? singleton;
+      if (value.containsKey('rememberedVisibility')) {
+        final field = '$label.rememberedVisibility';
+        final data = _object(value['rememberedVisibility'], field, {
+          'paneId',
+          'title',
+          'defaultVisible',
+        });
+        final visible = data['defaultVisible'];
+        if (visible is! bool) {
+          throw FormatException('$field.defaultVisible must be a boolean.');
+        }
+        singleton = PreparedRememberedVisibility(
+          paneId: _text(data['paneId'], '$field.paneId'),
+          title: _text(data['title'], '$field.title'),
+          defaultVisible: visible,
+        );
+      }
       return PreparedMainContentPresentation(
         extensionId: ExtensionId(text('extensionId')),
         order: order,
         library: _library(value['library'], '$label.library'),
-        initialize: _entrypoint(value['initialize'], '$label.initialize'),
+        initialize: singleton == null
+            ? _entrypoint(value['initialize'], '$label.initialize')
+            : null,
+        rememberedVisibility: singleton,
         entrypoint: _entrypoint(value['entrypoint'], '$label.entrypoint'),
         sessionExecution: execution,
         sessionFeedback: permission('sessionFeedback'),
@@ -3380,7 +3509,10 @@ String _library(Object? value, String label) {
   return library;
 }
 
-String _consoleActionId(Object? value, String label) {
+String _consoleActionId(Object? value, String label) =>
+    _boundedAsciiId(value, label);
+
+String _boundedAsciiId(Object? value, String label) {
   final id = _text(value, label);
   if (id.length > 128 ||
       !RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$').hasMatch(id)) {

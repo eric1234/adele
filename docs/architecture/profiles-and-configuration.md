@@ -1595,7 +1595,9 @@ lifecycle-owned temporary backing, removed at close. Storage errors propagate
 without fallback. Detachable observers receive only matching, committed changes
 within this lifecycle, not an initial event or an unchanged write. Closing the
 lifecycle drops subscriptions and fences access. This is not cross-window layout
-synchronization or a public plugin service.
+synchronization or a public plugin service. [Remembered singleton Main Content](plugin-system.md#grouped-main-content)
+uses this service on fresh attachment and explicit visibility changes, not as a
+subscription that rearranges other live windows.
 
 ## Runtime activation context
 

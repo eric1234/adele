@@ -1343,6 +1343,8 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
                         session: session,
                         extensions: _runtime.extensions,
                         actionCoordinator: _mainContentHost.actionCoordinator,
+                        canInteract: () =>
+                            _commandsInteractive && _settingsDialog == null,
                         isCurrent: () =>
                             _closing == null &&
                             workbench != null &&

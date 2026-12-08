@@ -10,8 +10,10 @@ import 'package:flutter/widgets.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../core/application_plugin_bootstrap.dart';
+import '../core/presentation_preference_key.dart';
 import '../core/product_lifecycle.dart';
 import '../core/resource_cleanup.dart';
+import '../ui/main_content/main_content_controller.dart';
 import '../ui/main_content/main_content_host.dart';
 import 'capability_access_bridge.dart';
 import 'code_editor_bridge.dart';
@@ -27,6 +29,8 @@ import 'rich_document_editor_bridge.dart';
 import 'session_feedback_bridge.dart';
 import 'session_presentation_lifecycle_bridge.dart';
 import 'structured_bridge_data.dart';
+
+part 'remembered_main_content_visibility.dart';
 
 /// Safe host-owned reasons, never plugin exception text or an inferred hang.
 enum ExitPreflightIssue { prolonged, unavailable }
@@ -72,6 +76,9 @@ final class PreparedMainContentHost {
   )?
   inspectSessionContent;
   final _metadata = Expando<(PreparedPluginInstallation, PreparedFrontend)>();
+  final _singletons = <MainContentAccess, RememberedMainContentVisibility>{};
+  final _departing = <Session>{};
+  int _exitRevision = 0;
   final _sourceDisplays = Expando<PreparedMainContentPresentation>();
   final Map<PreparedMainContentPresentation, _RetainedMainContent> _retained =
       {};
@@ -107,6 +114,7 @@ final class PreparedMainContentHost {
     required PreparedMainContentPresentation descriptor,
     required bool Function() isActive,
     PreparedSessionServices? services,
+    SessionPresentationPreferences? presentationPreferences,
     CapabilityRegistry? capabilityRegistry,
     ApplicationPluginBootstrap? backends,
     Object Function(String id)? readSetting,
@@ -162,6 +170,7 @@ final class PreparedMainContentHost {
           ),
       ],
       detach: (access) {
+        _singletons.remove(access);
         if (identical(retained?.attachment?.access, access)) {
           retained!.attachment = null;
         }
@@ -178,7 +187,8 @@ final class PreparedMainContentHost {
         final context = _contextForSession(session);
         late final _MainContentAttachment attachment;
 
-        void open(String id, String title, bool canClose) {
+        final singleton = descriptor.rememberedVisibility;
+        Object open(String id, String title, bool canClose) {
           validate();
           if (access.panes.any((pane) => pane.id == id)) {
             throw ArgumentError.value(id, 'id', 'Duplicate Main Content pane.');
@@ -202,12 +212,26 @@ final class PreparedMainContentHost {
           }
 
           try {
-            binding = createBinding?.call(
-              installation: installation,
-              descriptor: descriptor,
-              session: access.session,
-              paneId: id,
-            );
+            try {
+              binding = createBinding?.call(
+                installation: installation,
+                descriptor: descriptor,
+                session: access.session,
+                paneId: id,
+              );
+            } on Object {
+              if (singleton == null) rethrow;
+              // A construction failure does not rewrite committed visibility.
+              access.open(
+                MainContentPane(
+                  id: id,
+                  title: title,
+                  createPresentation: () =>
+                      const Text('Main Content presentation is unavailable.'),
+                ),
+              );
+              return identity;
+            }
             if (descriptor.nativeCodeEditor && retained != null) {
               if (binding != null) {
                 throw StateError(
@@ -249,6 +273,7 @@ final class PreparedMainContentHost {
                     late final MainContentBridge collection;
                     collection = MainContentBridge(
                       access: access,
+                      canManageCollection: singleton == null,
                       context: context,
                       isActive: paneActive,
                       open: open,
@@ -414,17 +439,23 @@ final class PreparedMainContentHost {
                     }
                   },
                 );
-                if (ready == null) return present();
-                return FutureBuilder<bool>(
-                  future: ready,
-                  builder: (context, snapshot) {
-                    if (!paneActive() || snapshot.data == false) {
-                      return const Text('Frontend unavailable.');
-                    }
-                    if (snapshot.data != true) return const SizedBox.shrink();
-                    return present();
-                  },
-                );
+                Widget buildContent() {
+                  if (ready == null) return present();
+                  return FutureBuilder<bool>(
+                    future: ready,
+                    builder: (context, snapshot) {
+                      if (!paneActive() || snapshot.data == false) {
+                        return const Text('Frontend unavailable.');
+                      }
+                      if (snapshot.data != true) return const SizedBox.shrink();
+                      return present();
+                    },
+                  );
+                }
+
+                final content = buildContent();
+                if (singleton == null) return content;
+                return _singletons[access]!._gateInput(content);
               },
               onClose: canClose
                   ? () {
@@ -448,6 +479,7 @@ final class PreparedMainContentHost {
             );
             _releases[release] = access.session;
             access.open(pane);
+            return identity;
           } on Object {
             try {
               release();
@@ -462,7 +494,7 @@ final class PreparedMainContentHost {
           if (!available()) return;
           await generation.invoke<void>(
             library: descriptor.library,
-            entrypoint: descriptor.initialize,
+            entrypoint: descriptor.initialize!,
             createBridge: () => PreparedFrontendBridges([
               MainContentBridge(
                 access: access,
@@ -492,12 +524,105 @@ final class PreparedMainContentHost {
         );
         if (retained != null) retained.attachment = attachment;
         validate();
-        await initialize();
+        if (singleton == null) {
+          await initialize();
+          return;
+        }
+        if (!_accepting || !generation.acceptsPresentations) {
+          throw StateError('Main Content attachment is retiring.');
+        }
+        final key = PresentationPreferenceKey(
+          descriptor.extensionId.value,
+          'visible',
+        );
+        final bool visible;
+        if (presentationPreferences == null) {
+          throw const RememberedVisibilityUnavailable();
+        }
+        try {
+          visible =
+              presentationPreferences.readBool(session, key) ??
+              singleton.defaultVisible;
+        } on Object {
+          throw const RememberedVisibilityUnavailable();
+        }
+        final state = _singletons[access] = RememberedMainContentVisibility._(
+          this,
+          access,
+          session,
+          () => generation.acceptsPresentations && available(),
+          () => open(singleton.paneId, singleton.title, false),
+          () => access.remove(singleton.paneId),
+          (visible) => presentationPreferences.writeBool(session, key, visible),
+        );
+        if (visible) state._pane = state._open();
       },
     );
     _metadata[contribution] = (installation, generation);
     services?.registerMetadata(contribution, installation, descriptor);
     return contribution;
+  }
+
+  /// Captures an exact window attachment; the returned operation never retargets.
+  RememberedMainContentVisibility? visibilityFor(
+    ExtensionBinding<MainContentContribution> owner,
+  ) => _singletons[actionCoordinator.attached(owner)];
+
+  void _validateCommandOwner(
+    ExtensionBinding<MainContentContribution> owner,
+    ExtensionId targetId,
+    PreparedPluginInstallation installation,
+    PreparedFrontend generation,
+  ) {
+    final metadata = _metadata[owner.value];
+    if (metadata == null ||
+        !identical(metadata.$1, installation) ||
+        !identical(metadata.$2, generation) ||
+        owner.id != targetId) {
+      throw StateError('The Main Content Command target is unavailable.');
+    }
+  }
+
+  CommandContribution createVisibilityCommand({
+    required PreparedPluginInstallation installation,
+    required PreparedFrontend generation,
+    required PreparedMainContentVisibilityCommandExtension descriptor,
+    required ExtensionBinding<MainContentContribution> owner,
+    required bool Function() isActive,
+  }) {
+    _validateCommandOwner(
+      owner,
+      descriptor.mainContentExtensionId,
+      installation,
+      generation,
+    );
+    CommandAvailability availability() {
+      if (_closed || !isActive() || !actionCoordinator.hasSession) {
+        return CommandAvailability.hidden;
+      }
+      try {
+        owner.validate();
+      } on StaleExtensionBinding {
+        return CommandAvailability.hidden;
+      }
+      return visibilityFor(owner)?.canChange == true
+          ? CommandAvailability.enabled
+          : CommandAvailability.disabled;
+    }
+
+    return CommandContribution(
+      id: descriptor.commandId,
+      label: descriptor.label,
+      availability: availability,
+      availabilityChanges: actionCoordinator.availabilityChanges,
+      invoke: () {
+        final capture = visibilityFor(owner);
+        if (!isActive() || capture == null || !capture.canChange) {
+          throw CommandUnavailable(descriptor.commandId);
+        }
+        return capture._toggle(isActive);
+      },
+    );
   }
 
   /// Delegates to the mounted input host using the captured sibling, not IDs.
@@ -508,17 +633,13 @@ final class PreparedMainContentHost {
     required ExtensionBinding<MainContentContribution> owner,
     required bool Function() isActive,
   }) {
-    final contribution = owner.value;
-    final metadata = _metadata[contribution];
-    if (metadata == null ||
-        !identical(metadata.$1, installation) ||
-        !identical(metadata.$2, generation) ||
-        owner.id != descriptor.mainContentExtensionId) {
-      throw StateError(
-        'The Main Content action Command target is unavailable.',
-      );
-    }
-    final action = contribution.actions.singleWhere(
+    _validateCommandOwner(
+      owner,
+      descriptor.mainContentExtensionId,
+      installation,
+      generation,
+    );
+    final action = owner.value.actions.singleWhere(
       (action) => action.id == descriptor.actionId,
     );
     CommandAvailability availability() {
@@ -777,7 +898,9 @@ final class PreparedMainContentHost {
     Future<bool> Function(ExitPreflightIssue issue)? confirmIncomplete,
   }) async {
     if (_preflighting || !_accepting || _closed) return false;
+    _exitRevision++;
     final attempt = _preflight = _ExitPreflight(waitingThreshold);
+    actionCoordinator.invalidateAvailability();
     attempt.waitForHuman(_confirmations != 0);
     var accepted = false;
     try {
@@ -808,12 +931,22 @@ final class PreparedMainContentHost {
     } finally {
       attempt.cancel();
       if (identical(_preflight, attempt)) _preflight = null;
+      actionCoordinator.invalidateAvailability();
       attempt.finished.complete(!accepted && !_closed && _accepting);
     }
   }
 
   Future<void> _checkExit(_ExitPreflight attempt) async {
     try {
+      // Include target settlement in the existing bounded, reversible check,
+      // never in the irreversible shutdown drain. Exit fences its hide commit.
+      for (final pending in [
+        for (final state in _singletons.values)
+          if (state._live()) ?state._preparing,
+      ]) {
+        await Future.any([pending, attempt.ended.future]);
+        if (!attempt.checking) return;
+      }
       await drainOperations();
       if (!attempt.checking) return;
       final participants = _retained.values
@@ -874,6 +1007,7 @@ final class PreparedMainContentHost {
 
   Future<void> stopOperations() {
     _accepting = false;
+    actionCoordinator.invalidateAvailability();
     cancelExitPreflight();
     return drainOperations();
   }
@@ -900,32 +1034,48 @@ final class PreparedMainContentHost {
   /// Settle only hooks belonging to currently mounted contributed panes. A
   /// rejected hook leaves every pane live so the user can repair and retry.
   Future<void> prepareToDeactivate(Session session) async {
-    final cohort = {
-      for (final entry in _lifecycles.entries)
-        if (identical(entry.value.$1, session) && entry.value.$2())
-          entry.key: entry.value,
-    };
-    for (final entry in cohort.entries) {
-      final (owner, isActive, lifecycle) = entry.value;
-      if (identical(owner, session) &&
-          identical(_lifecycles[entry.key]?.$3, lifecycle) &&
-          isActive()) {
-        await lifecycle.prepareToDeactivate();
-      }
+    if (_singletons.values.any(
+          (state) =>
+              identical(state._session, session) &&
+              state._pending.value &&
+              state._live(),
+        ) ||
+        !_departing.add(session)) {
+      throw StateError('Session presentation preparation is already pending.');
     }
-    if (_lifecycles.entries.any(
-      (entry) =>
-          identical(entry.value.$1, session) &&
-          entry.value.$2() &&
-          !identical(cohort[entry.key]?.$3, entry.value.$3),
-    )) {
-      throw StateError(
-        'The workbench presentations changed during settlement.',
-      );
+    actionCoordinator.invalidateAvailability();
+    try {
+      final cohort = {
+        for (final entry in _lifecycles.entries)
+          if (identical(entry.value.$1, session) && entry.value.$2())
+            entry.key: entry.value,
+      };
+      for (final entry in cohort.entries) {
+        final (owner, isActive, lifecycle) = entry.value;
+        if (identical(owner, session) &&
+            identical(_lifecycles[entry.key]?.$3, lifecycle) &&
+            isActive()) {
+          await lifecycle.prepareToDeactivate();
+        }
+      }
+      if (_lifecycles.entries.any(
+        (entry) =>
+            identical(entry.value.$1, session) &&
+            entry.value.$2() &&
+            !identical(cohort[entry.key]?.$3, entry.value.$3),
+      )) {
+        throw StateError(
+          'The workbench presentations changed during settlement.',
+        );
+      }
+    } finally {
+      _departing.remove(session);
+      actionCoordinator.invalidateAvailability();
     }
   }
 
   void unbind(Session session) {
+    _singletons.removeWhere((_, state) => identical(state._session, session));
     for (final retained in _retained.values) {
       final access = retained.attachment?.access;
       if (access != null &&
@@ -942,6 +1092,8 @@ final class PreparedMainContentHost {
   Future<void> close() {
     if (_closing != null) return _closing!;
     _closed = true;
+    _singletons.clear();
+    actionCoordinator.close();
     cancelExitPreflight();
     for (final descriptor in _contextualAccess.keys.toList()) {
       revokeContextualAccess(descriptor);

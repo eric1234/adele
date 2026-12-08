@@ -30,7 +30,6 @@ Future<void> installMainContentFixture({
     '${installationRoot.path}/$mainContentFixturePluginId',
   ).create();
   await artifact.copy('${installed.path}/frontend.evc');
-  final descriptor = mainContentFixtureDescriptor;
   await File('${installed.path}/adele_plugin.installation.json').writeAsString(
     jsonEncode({
       'manifestVersion': 1,
@@ -42,16 +41,7 @@ Future<void> installMainContentFixture({
       'components': {
         'frontend': {
           'artifact': 'frontend.evc',
-          'presentations': [
-            {
-              'role': 'mainContent',
-              'extensionId': descriptor.extensionId.value,
-              'order': descriptor.order,
-              'library': descriptor.library,
-              'initialize': descriptor.initialize,
-              'entrypoint': descriptor.entrypoint,
-            },
-          ],
+          'presentations': [mainContentFixtureDescriptor.toJson()],
         },
       },
     }),

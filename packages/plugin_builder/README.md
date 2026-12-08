@@ -166,8 +166,8 @@ console, tool activity, or model-native activity roles, and an optional separate
 Commands. Session Evaluator uses `kind: 'sessionCommand'`, allowlisting its generated
 handoff service and explicitly opting into clipboard writing and feedback. Empty
 lists are valid and both may coexist under manifest version 1. Main Content
-descriptors declare a group order and initialization and
-pane entrypoints; optional `sessionExecution`, `backendServices`, and
+descriptors declare a group order and pane entrypoint, with either a dynamic
+initializer or remembered singleton metadata; optional `sessionExecution`, `backendServices`, and
 `strategyAffinity` request scoped services. Chat's initializer decides its own
 applicability; its pane allowlists generated `chatSessionServiceId` and uses
 `owningBackend`. Descriptors are executable

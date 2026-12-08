@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
+import 'package:adele_desktop/core/presentation_preference_key.dart';
 import 'package:adele_desktop/editor/native_rich_document_editor.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/frontend/contribution_bridge.dart';
@@ -12,8 +13,10 @@ import 'package:adele_desktop/frontend/environment_capability_access_bridge.dart
 import 'package:adele_desktop/frontend/main_content_bridge.dart';
 import 'package:adele_desktop/frontend/prepared_frontend.dart';
 import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
+import 'package:adele_desktop/frontend/prepared_session_services.dart';
 import 'package:adele_desktop/frontend/rich_document_editor_bridge.dart';
 import 'package:adele_desktop/frontend/session_feedback_bridge.dart';
+import 'package:adele_desktop/frontend/session_presentation_lifecycle_bridge.dart';
 import 'package:adele_desktop/frontend/structured_bridge_data.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
 import 'package:adele_environment/adele_environment.dart';
@@ -29,6 +32,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+import 'package:sqlite3/sqlite3.dart' hide Session;
+
+import 'support/project_provider.dart';
+import 'support/selection_sessions.dart';
 
 const _library = 'package:prepared_panes/main.dart';
 final _extensionId = ExtensionId('test.prepared-panes');
@@ -50,6 +57,7 @@ void main() {
               ..addPlugin(const EnvironmentCapabilityAccessDeclarations())
               ..addPlugin(const RichDocumentEditorDeclarations())
               ..addPlugin(const SessionFeedbackDeclarations())
+              ..addPlugin(const SessionPresentationLifecycleDeclarations())
               ..entrypoints.add(_library))
             .compile({
               'prepared_panes': {'main.dart': _source},
@@ -63,6 +71,7 @@ void main() {
                   'environment_capability_bridge',
                   'rich_document_editor_bridge',
                   'session_feedback_bridge',
+                  'session_presentation_lifecycle_bridge',
                 ])
                   '$library.dart': await File(
                     '../packages/ui/lib/$library.dart',
@@ -105,6 +114,10 @@ void main() {
     String initialize = 'initializePanes',
     String entrypoint = 'buildPane',
     bool actionCommand = false,
+    bool? defaultVisible,
+    String? visibilityTarget,
+    bool duplicateTarget = false,
+    AdeleRuntime? runtime,
     String actionEntrypoint = 'buildInput',
     bool capabilityProbe = false,
     bool sessionFeedback = false,
@@ -135,7 +148,14 @@ void main() {
                 'extensionId': _extensionId.value,
                 'order': 200,
                 'library': _library,
-                'initialize': initialize,
+                if (defaultVisible == null)
+                  'initialize': initialize
+                else
+                  'rememberedVisibility': {
+                    'paneId': 'review',
+                    'title': 'Review',
+                    'defaultVisible': defaultVisible,
+                  },
                 'entrypoint': entrypoint,
                 'sessionFeedback': sessionFeedback,
                 'richDocumentEditor': ?richDocumentEditor,
@@ -164,15 +184,36 @@ void main() {
                     },
                   ],
               },
+              if (duplicateTarget)
+                {
+                  'role': 'mainContent',
+                  'extensionId': _extensionId.value,
+                  'order': 201,
+                  'library': _library,
+                  'initialize': initialize,
+                  'entrypoint': entrypoint,
+                },
             ],
-            if (actionCommand)
+            if (actionCommand ||
+                visibilityTarget != null ||
+                defaultVisible != null)
               'extensions': [
-                PreparedMainContentActionCommandExtension(
-                  extensionId: ExtensionId('test.prepared-input-command'),
-                  commandId: _commandId,
-                  mainContentExtensionId: _extensionId,
-                  actionId: 'open',
-                ).toJson(),
+                if (defaultVisible != null || visibilityTarget != null)
+                  PreparedMainContentVisibilityCommandExtension(
+                    extensionId: ExtensionId('test.toggle-review-command'),
+                    commandId: _commandId,
+                    label: 'Toggle Review',
+                    mainContentExtensionId: ExtensionId(
+                      visibilityTarget ?? _extensionId.value,
+                    ),
+                  ).toJson(),
+                if (actionCommand)
+                  PreparedMainContentActionCommandExtension(
+                    extensionId: ExtensionId('test.prepared-input-command'),
+                    commandId: _commandId,
+                    mainContentExtensionId: _extensionId,
+                    actionId: 'open',
+                  ).toJson(),
               ],
           },
         },
@@ -183,6 +224,17 @@ void main() {
     final bootstrap = ApplicationFrontendBootstrap(
       extensions: extensions,
       mainContentHost: host,
+      sessionServices: runtime == null
+          ? null
+          : PreparedSessionServices(
+              extensions: extensions,
+              backends: runtime.plugins,
+              lifecycle: runtime.lifecycle,
+              controllerForSession: (_, _) =>
+                  throw StateError('Unexpected execution grant'),
+              inspectActivity: (_, _) => false,
+              isCurrent: (_) => true,
+            ),
     );
     addTearDown(bootstrap.close);
     await bootstrap.start(catalog);
@@ -234,6 +286,440 @@ void main() {
         Runtime.ofProgram(program),
       ),
       throwsUnsupportedError,
+    );
+  });
+
+  for (final scenario in ['missing', 'dynamic', 'ambiguous']) {
+    test(
+      'visibility adapter rejects $scenario sibling before registration',
+      () async {
+        final bootstrap = await activate(
+          defaultVisible: scenario == 'dynamic' ? null : false,
+          visibilityTarget: scenario == 'missing'
+              ? 'test.missing'
+              : _extensionId.value,
+          duplicateTarget: scenario == 'ambiguous',
+        );
+        expect(
+          bootstrap.generations.single.state,
+          InstalledFrontendState.failed,
+        );
+        expect(extensions.discover(commandContributions), isEmpty);
+        expect(extensions.discover(mainContentContributions), hasLength(1));
+      },
+    );
+  }
+
+  group('remembered singleton', () {
+    late AdeleRuntime runtime;
+    late SelectionGraph graph;
+    late Directory source;
+    late Database inspection;
+    late PreparedMainContentHost prepared;
+    late List<_Binding> records;
+    final key = PresentationPreferenceKey(_extensionId.value, 'visible');
+    const table = 'adele_presentation_preferences';
+    Future<Project> open() async {
+      runtime = AdeleRuntime();
+      addTearDown(runtime.close);
+      final provider = TestProjectProvider(runtime.registry);
+      addTearDown(provider.close);
+      return runtime.lifecycle.openProject(
+        sourceLocation: source.uri,
+        provider: runtime.lifecycle.resolveProjectProvider(provider.providerId),
+      );
+    }
+
+    setUp(() async {
+      source = await Directory(
+        '${temporary.path}/project-${sequence++}',
+      ).create();
+      final project = await open();
+      graph = await createSelectionSessions(
+        runtime,
+        project,
+        session.strategyId,
+      );
+      session = graph.session;
+      inspection = sqlite3.open(
+        runtime.lifecycle.databaseForSession(session.id)!.path,
+      );
+      addTearDown(inspection.close);
+      records = [];
+      prepared = _recordingHost(records);
+    });
+    Future<ApplicationFrontendBootstrap> start(
+      WidgetTester tester, {
+      bool visible = false,
+      bool hook = false,
+    }) async => (await tester.runAsync(
+      () => activate(
+        host: prepared,
+        defaultVisible: visible,
+        entrypoint: hook ? 'buildHookPane' : 'buildPane',
+        runtime: runtime,
+      ),
+    ))!;
+    Future<void> mount(WidgetTester tester, [Session? current]) async {
+      await tester.pumpWidget(
+        host(current: current, actionCoordinator: prepared.actionCoordinator),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    ResolvedCommand command() =>
+        CommandResolver(extensions).resolve(_commandId);
+    ExtensionBinding<MainContentContribution> target() => extensions
+        .discover(mainContentContributions)
+        .singleWhere((e) => e.id == _extensionId);
+    bool? stored() =>
+        runtime.lifecycle.presentationPreferences.readBool(session, key);
+    testWidgets(
+      'lazily opens one fresh pane and restores independent Session choices after reopen',
+      (tester) async {
+        final first = await start(tester);
+        final toggle = command();
+        expect(toggle.availability, CommandAvailability.hidden);
+        await mount(tester);
+        final capture = prepared.visibilityFor(target())!;
+        expect(toggle.availability, CommandAvailability.enabled);
+        await capture.setVisible(false);
+        expect(inspection.select('SELECT * FROM $table'), isEmpty);
+        expect(records, isEmpty);
+        final neighbor = tester.element(find.text('Independent content'));
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(stored(), isTrue);
+        expect(find.text('body review'), findsOneWidget);
+        final original = records.single;
+        expect(
+          original.call('open', [$String('b'), $String('B'), $bool(true)]),
+          isFalse,
+        );
+        expect(original.call('remove', [$String('review')]), isFalse);
+        await capture.setVisible(true);
+        expect(records.single, same(original));
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(find.text('Review'), findsNothing);
+        expect(
+          tester.element(find.text('Independent content')),
+          same(neighbor),
+        );
+        expect(original.releases, 1);
+        expect(original.active!(), isFalse);
+        expect(original.call('context'), isEmpty);
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(
+          records.last.runtimes.single,
+          isNot(same(original.runtimes.single)),
+        );
+        expect(original.call('context'), isEmpty);
+        expect(records.last.call('paneId'), 'review');
+        await mount(tester, graph.otherSession);
+        expect(find.text('Review'), findsNothing);
+        await expectLater(capture.setVisible(false), throwsStateError);
+        await mount(tester);
+        expect(find.text('Review'), findsOneWidget);
+        expect(inspection.select('SELECT * FROM $table'), hasLength(1));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await first.close();
+          await runtime.close();
+          await open();
+        });
+        session = runtime.store.session(session.id)!;
+        prepared = _recordingHost(records);
+        await start(tester);
+        await mount(tester);
+        expect(find.text('body review'), findsOneWidget);
+        expect(stored(), isTrue);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'live windows do not follow writes, including an unchanged database write',
+      (tester) async {
+        final other = _recordingHost([]);
+        await start(tester);
+        final firstRegistry = extensions;
+        final first = command();
+        extensions = ExtensionRegistry();
+        await tester.runAsync(
+          () => activate(host: other, defaultVisible: false, runtime: runtime),
+        );
+        final second = command();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Column(
+              children: [
+                for (final (registry, window) in [
+                  (firstRegistry, prepared),
+                  (extensions, other),
+                ])
+                  Expanded(
+                    child: MainContentHost(
+                      session: session,
+                      extensions: registry,
+                      actionCoordinator: window.actionCoordinator,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await first.invoke();
+        await tester.pumpAndSettle();
+        expect(find.text('Review'), findsOneWidget);
+        await second.invoke();
+        await tester.pumpAndSettle();
+        expect(find.text('Review'), findsNWidgets(2));
+        expect(stored(), isTrue);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'construction failure preserves the committed choice and neighbors',
+      (tester) async {
+        final duringBinding = <CommandAvailability>[];
+        prepared = PreparedMainContentHost(
+          createBinding:
+              ({
+                required installation,
+                required descriptor,
+                required session,
+                required paneId,
+              }) {
+                duringBinding.add(command().availability);
+                if (duringBinding.length == 2) {
+                  throw StateError('private factory failure');
+                }
+                return null;
+              },
+        );
+        await start(tester, visible: true);
+        await mount(tester);
+        // The first binding was constructed before this attachment settled.
+        expect(duringBinding, [CommandAvailability.disabled]);
+        expect(stored(), isNull);
+        final toggle = command();
+        final neighbor = tester.element(find.text('Independent content'));
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(stored(), isTrue);
+        expect(prepared.visibilityFor(target())!.visible, isTrue);
+        expect(
+          find.text('Main Content presentation is unavailable.'),
+          findsOneWidget,
+        );
+        expect(find.text('body review'), findsNothing);
+        expect(
+          tester.element(find.text('Independent content')),
+          same(neighbor),
+        );
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(stored(), isFalse);
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(find.text('body review'), findsOneWidget);
+        expect(duringBinding, everyElement(CommandAvailability.disabled));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'a retained hidden frontend cannot acquire a pane or remember a change',
+      (tester) async {
+        final bootstrap = await start(tester);
+        await mount(tester);
+        final capture = prepared.visibilityFor(target())!;
+        bootstrap.retainPresentations();
+        expect(command().availability, CommandAvailability.disabled);
+        await expectLater(capture.setVisible(true), throwsStateError);
+        expect(records, isEmpty);
+        expect(stored(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'read failure is not a default; passive availability does not reread storage',
+      (tester) async {
+        await start(tester, visible: true);
+        await mount(tester);
+        expect(find.text('body review'), findsOneWidget);
+        expect(stored(), isNull);
+        inspection.execute('ALTER TABLE $table RENAME TO missing_preferences');
+        expect(command().availability, CommandAvailability.enabled);
+        await mount(tester, graph.otherSession);
+        expect(
+          find.text('Remembered Main Content visibility is unavailable.'),
+          findsOneWidget,
+        );
+        expect(command().availability, CommandAvailability.disabled);
+        expect(find.text('Review'), findsNothing);
+        expect(find.text('Independent content'), findsOneWidget);
+        expect(records, hasLength(1));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'targeted settlement gates input, recovers from refusal, hook and storage failures',
+      (tester) async {
+        await start(tester, visible: true, hook: true);
+        await mount(tester);
+        final record = records.single;
+        final body = tester.element(find.text('body review'));
+        await tester.enterText(find.byType(TextField), 'unsaved local input');
+        final input = tester.widget<EditableText>(find.byType(EditableText));
+        final toggle = command();
+        expect(stored(), isNull);
+        for (final reason in ['refuse', 'fail', 'storage', 'accept']) {
+          record.call('decision', [$String(reason)]);
+          if (reason == 'storage') {
+            inspection.execute(
+              "CREATE TRIGGER rejecting BEFORE INSERT ON $table BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            );
+          }
+          final hide = toggle.invoke();
+          final checked = reason == 'accept'
+              ? hide
+              : expectLater(
+                  hide,
+                  throwsA(
+                    reason == 'storage'
+                        ? isA<SqliteException>()
+                        : isA<StateError>(),
+                  ),
+                );
+          expect(toggle.availability, CommandAvailability.disabled);
+          await expectLater(
+            toggle.invoke(),
+            throwsA(isA<CommandUnavailable>()),
+          );
+          await expectLater(
+            prepared.prepareToDeactivate(session),
+            throwsStateError,
+          );
+          await tester.pump();
+          expect(
+            tester
+                .widgetList<IgnorePointer>(
+                  find.ancestor(
+                    of: find.text('body review'),
+                    matching: find.byType(IgnorePointer),
+                  ),
+                )
+                .any((widget) => widget.ignoring),
+            isTrue,
+          );
+          await tester.tap(find.byType(TextField), warnIfMissed: false);
+          await tester.pump();
+          expect(input.focusNode.hasFocus, isFalse);
+          expect(stored(), isNull);
+          await tester.pump(const Duration(milliseconds: 50));
+          await checked;
+          await tester.pumpAndSettle();
+          if (reason == 'storage') inspection.execute('DROP TRIGGER rejecting');
+          if (reason != 'accept') {
+            expect(tester.element(find.text('body review')), same(body));
+            expect(input.controller.text, 'unsaved local input');
+            expect(record.releases, 0);
+            expect(stored(), isNull);
+          }
+          expect(toggle.availability, CommandAvailability.enabled);
+        }
+        expect(stored(), isFalse);
+        expect(record.releases, 1);
+        expect(find.text('Review'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    for (final fence in ['reattach', 'raw retirement', 'exit', 'shutdown']) {
+      testWidgets('pending hide cannot publish after $fence', (tester) async {
+        final bootstrap = await start(tester, visible: true, hook: true);
+        await mount(tester);
+        final toggle = command();
+        final callback = toggle.binding.value.invoke;
+        final binding = target();
+        final old = prepared.visibilityFor(binding)!;
+        final failed = expectLater(toggle.invoke(), throwsStateError);
+        Future<bool>? exit;
+        switch (fence) {
+          case 'reattach':
+            await tester.pumpWidget(const SizedBox.shrink());
+            await mount(tester);
+            expect(prepared.visibilityFor(target()), isNot(same(old)));
+          case 'raw retirement':
+            final registration = bootstrap.generations.single.registrations
+                .singleWhere((r) => r.owns(binding));
+            final retirement = registration.close();
+            expect(CommandResolver(extensions).discover(), isEmpty);
+            await retirement;
+            final replacement = await start(tester, visible: true);
+            expect(
+              replacement.generations.single.state,
+              InstalledFrontendState.active,
+            );
+            await tester.pump();
+            expect(target().isSameRegistration(binding), isFalse);
+            expect(
+              command().binding.isSameRegistration(toggle.binding),
+              isFalse,
+            );
+            await expectLater(
+              Future<void>.sync(callback),
+              throwsA(isA<CommandUnavailable>()),
+            );
+            await expectLater(old.setVisible(false), throwsStateError);
+          case 'exit':
+            exit = prepared.prepareToExit(confirmActiveWork: () async => false);
+          case 'shutdown':
+            await prepared.stopOperations();
+        }
+        await tester.pump(const Duration(milliseconds: 50));
+        await failed;
+        if (exit != null) expect(await exit, isFalse);
+        expect(stored(), isNull);
+        if (fence != 'shutdown') {
+          expect(prepared.visibilityFor(target())!.visible, isTrue);
+          expect(command().availability, CommandAvailability.enabled);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+    testWidgets(
+      'Command retirement preserves pane and explicit captured setter',
+      (tester) async {
+        final bootstrap = await start(tester, visible: true, hook: true);
+        await mount(tester);
+        final toggle = command();
+        final capture = prepared.visibilityFor(target())!;
+        final pending = expectLater(toggle.invoke(), throwsStateError);
+        await bootstrap.generations.single.retire(
+          commandContributions,
+          toggle.binding.id,
+        );
+        expect(toggle.binding.validate, throwsA(isA<StaleExtensionBinding>()));
+        await tester.pump(const Duration(milliseconds: 50));
+        await pending;
+        expect(records.single.active!(), isTrue);
+        expect(stored(), isNull);
+        final hide = capture.setVisible(false);
+        await tester.pump(const Duration(milliseconds: 50));
+        await hide;
+        expect(stored(), isFalse);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
     );
   });
 
@@ -1628,6 +2114,20 @@ import 'package:adele_ui/contribution_bridge.dart';
 import 'package:adele_ui/environment_capability_bridge.dart';
 import 'package:adele_ui/rich_document_editor_bridge.dart';
 import 'package:adele_ui/session_feedback_bridge.dart';
+
+import 'package:adele_ui/session_presentation_lifecycle_bridge.dart';
+
+String outcome = 'accept';
+bool decision(String value) { outcome = value; return true; }
+Future<bool> prepare() async {
+  await Future<void>.delayed(Duration(milliseconds: 30));
+  if (outcome == 'fail') throw StateError('private failure');
+  return outcome != 'refuse';
+}
+Widget buildHookPane() {
+  registerSessionPrepareToDeactivate(prepare);
+  return Column(children: [TextField(), buildPane()]);
+}
 
 String richHandle = '';
 String currentRichHandle() => richHandle;

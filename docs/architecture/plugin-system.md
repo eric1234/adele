@@ -357,7 +357,7 @@ The current implementation accepts native/in-process contributions, context-free
 backend Commands through ordinary backend-ready extension exposures, and prepared
 frontend Commands through behavioral `frontend.extensions` descriptors, including
 context-free operations, Session-aware operations, and explicit contextual
-Console-action and Main Content input-action adapters.
+Console-action, Main Content input-action, and Main Content visibility adapters.
 Application adapters register the same public contribution; the palette
 does not distinguish its origin. Context-free backend-only and frontend-only
 Commands need no Main Content, Console, Task Browser, or other presentation contribution.
@@ -445,6 +445,16 @@ or action retirement dismisses the captured input; returning may use fresh acces
 for the same contribution, never a replacement generation. Target retirement also
 retires dependent Commands, including raw registration closure; Command-only
 retirement leaves panes and buttons usable.
+
+A `mainContentVisibilityCommand` instead supplies a static label and names one
+[remembered singleton](#grouped-main-content) in the same frontend component.
+It has the same exact-target and asymmetric retirement rules, but opens no input
+route. It toggles the current attachment, not the shared database value. Even a
+zero-pane attachment is eligible. Without a current Session host or live target
+the Command is hidden; initialization, failure, pending settlement, or blocked
+interaction disables it. Availability neither reads storage nor executes frontend code.
+If the Command retires while its hide is preparing, it cannot commit; the
+contribution's separate explicit setter remains bound to the original attachment.
 
 Stock Source Editor deliberately declares `dev.adele.source-editor.open-source`.
 It and the existing button present the same `openSourceInput()` form. The Command
@@ -615,7 +625,7 @@ reasons to change canonical Session/strategy identity or retire healthy contribu
 Focus/reveal and geometry changes are not Session navigation. Revoking a presentation does not close its
 independently hosted Run or universally dispose underlying domain resources.
 
-Prepared contributions initialize through a short-lived operation runtime that
+Ordinary dynamic prepared contributions initialize through a short-lived operation runtime that
 reads captured Session/strategy/Task/Environment identities through the collection
 bridge, may open initial panes, and is disposed on settlement. The Environment
 identity comes from canonical `SessionEnvironmentAuthority`, without provider
@@ -630,6 +640,24 @@ fresh input presentations without manufacturing a pane or execution authority.
 Descriptor-selected finite operations use fresh short-lived runtimes, not retained
 callbacks. No initializer callback is retained as a factory, and no hidden evaluator
 or background residency updates a collection after its views depart.
+
+Alternatively, a prepared contribution can declare one pane with `rememberedVisibility`
+instead of an initializer. On fresh attachment the host reads its [Session presentation
+preference](profiles-and-configuration.md#session-presentation-preferences), keyed by the
+semantic Main Content ExtensionId and `visible`. Absence selects the explicit default
+without a write. A hidden attachment contributes no pane, evaluator, or pane grants.
+A read failure is local and disables mutation rather than choosing the default.
+An explicit set on the exact current attachment is idempotent. A change commits
+before opening or removing the pane; another window does not follow that write.
+The interpreted pane cannot mutate its collection. Showing again creates a fresh
+presentation through the same factory and grants as ordinary panes.
+
+Before hiding, the host gates target input and awaits only that pane's existing
+Session deactivation hook. Refusal, hook failure or storage failure keeps the
+pane live for repair. Navigation and hide cannot concurrently prepare that pane;
+replacement or departure invalidates the original capture. Reversible exit checks
+include pending preparation under the existing recovery deadline; accepted shutdown
+fences publication without waiting indefinitely for the hook.
 
 An explicit retention grant lets the host keep copied opaque plugin data and native
 editor owners beyond a Session attachment. The plugin owns record meaning, document

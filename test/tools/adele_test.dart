@@ -3355,7 +3355,8 @@ exit "$CLIPPY_EXIT"
                 'command' ||
                     'sessionCommand' ||
                     'consoleActionCommand' ||
-                    'mainContentActionCommand',
+                    'mainContentActionCommand' ||
+                    'mainContentVisibilityCommand',
                 'extensionId',
               ) =>
                 'commands',
@@ -3385,6 +3386,17 @@ exit "$CLIPPY_EXIT"
               isTrue,
               reason: '${entry.key}: duplicate model presentation kind $kind',
             );
+          }
+          if (descriptor['kind'] == 'mainContentVisibilityCommand') {
+            final target = stockFrontendDescriptors[entry.key]!.singleWhere(
+              (presentation) =>
+                  presentation['role'] == 'mainContent' &&
+                  presentation['extensionId'] ==
+                      descriptor['mainContentExtensionId'],
+            );
+            expect(target['rememberedVisibility'], isA<Map<String, Object?>>());
+            expect(target.containsKey('initialize'), isFalse);
+            continue; // Host adapter: no library or entrypoint to compile.
           }
           if (descriptor['kind'] == 'consoleActionCommand' ||
               descriptor['kind'] == 'mainContentActionCommand') {
