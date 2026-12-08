@@ -1718,7 +1718,9 @@ void main() {
         await expectLater(lifecycle.prepareToDeactivate(), throwsStateError);
         await tester.pumpAndSettle();
         expect(
-          find.text('Save or cancel the comment before leaving this Session.'),
+          find.text(
+            'Save or cancel the comment before hiding Diff or leaving this Session.',
+          ),
           findsOneWidget,
         );
         expect(
@@ -1864,7 +1866,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(
             find.text(
-              'Save or cancel the comment before leaving this Session.',
+              'Save or cancel the comment before hiding Diff or leaving this Session.',
             ),
             findsOneWidget,
           );
@@ -2725,7 +2727,7 @@ void main() {
           await reveal(
             tester,
             find.text(
-              'Save or cancel the comment before leaving this Session.',
+              'Save or cancel the comment before hiding Diff or leaving this Session.',
             ),
           );
           gate.complete();

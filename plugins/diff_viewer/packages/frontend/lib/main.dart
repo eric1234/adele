@@ -6,13 +6,6 @@ import 'package:adele_ui/session_presentation_lifecycle_bridge.dart';
 import 'package:diff_viewer_contract/diff_viewer_contract.dart';
 import 'package:flutter/material.dart';
 
-void initializeDiff() {
-  final context = readMainContentContext();
-  if (context['sessionId'] != null) {
-    openMainContentPane('diff', 'Diff', false);
-  }
-}
-
 Widget buildDiffPane() => DiffPane();
 
 class DiffPane extends StatefulWidget {
@@ -86,7 +79,7 @@ class DiffPaneState extends State<DiffPane> {
           (editorAnchor != null && editor.text != originalText)) {
         setState(() {
           commentMessage =
-              'Save or cancel the comment before leaving this Session.';
+              'Save or cancel the comment before hiding Diff or leaving this Session.';
         });
         return false;
       }

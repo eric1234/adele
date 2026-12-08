@@ -2,8 +2,11 @@
 
 Diff Viewer is a stock plugin with a shared, pure-Dart public contract, an
 independent pending-comment storage backend, and one `Diff` Main Content pane for
-any canonical Session, at order 200 between stock Chat and Source. It does not
-require Chat, a strategy frontend, or a Run. The pane acquires its draft service
+any canonical Session, at order 200 between stock Chat and Source. Diff is hidden
+by default. Use **Toggle Diff Viewer** in the Command Palette to show or hide it.
+Visibility is remembered independently for each Session, including after reopening
+a durable Project. Showing Diff does not require Chat, an executable strategy,
+a strategy frontend, or a Run. The pane acquires its draft service
 through an optional, exact-owning-backend grant: missing or failed comment storage
 leaves change snapshots, review approval, and Source navigation available through
 their existing providers.
@@ -403,17 +406,19 @@ Failed or uncertain writes show **Comment change not confirmed. Reload comments
 before trying again.** The editor text is retained but its mutation selection is
 invalidated; a fresh snapshot and explicit reselection are required. There is no
 automatic retry or text/location deduplication: an unacknowledged create may already
-have committed. Unsaved text or a pending write refuses Session departure with an
-explicit save/cancel instruction. Disposal and presentation retirement fence late
-publication, not already admitted backend effects. Remounts read saved state from
+have committed. Unsaved text or a pending comment write prevents both hiding Diff
+and leaving the Session. The pane, its editor text and the remembered visibility
+stay intact; save or cancel the edit before retrying. Disposal and presentation
+retirement fence late publication, not already admitted backend effects. Remounts read saved state from
 the backend, including after durable Project close/reopen.
 
 ## Presentation
 
-`packages/frontend/lib/main.dart` supplies `initializeDiff()` and
-`buildDiffPane()`. Initialization opens only local pane ID `diff`; reinitializing
-does not duplicate it. The descriptor declares `environmentBufferedProcessCapabilities`
-for both `adele.diff.change-set-source` v1 and `adele.diff.review-approval` v1,
+The stock descriptor declares a [remembered singleton](../../docs/architecture/plugin-system.md#grouped-main-content)
+with local pane ID `diff`. Each time it is shown, `buildDiffPane()` in
+`packages/frontend/lib/main.dart` creates a fresh presentation. While hidden it
+occupies no layout space and requests no snapshots. The descriptor declares
+`environmentBufferedProcessCapabilities` for both `adele.diff.change-set-source` v1 and `adele.diff.review-approval` v1,
 separately, and `canRequestSourceDisplay` for pane-only requests
 through the public source-display point. There is no context-free capability
 grant, direct file access, process, terminal, editor, or

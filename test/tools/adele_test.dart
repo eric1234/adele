@@ -3106,7 +3106,11 @@ exit "$CLIPPY_EXIT"
               'role': 'mainContent',
               'extensionId': 'dev.adele.diff-viewer.main-content',
               'library': 'package:diff_viewer_frontend/main.dart',
-              'initialize': 'initializeDiff',
+              'rememberedVisibility': {
+                'paneId': 'diff',
+                'title': 'Diff',
+                'defaultVisible': false,
+              },
               'entrypoint': 'buildDiffPane',
               'order': 200,
               'optionalBackendServices': ['diff.reviewDraft'],
@@ -3121,7 +3125,15 @@ exit "$CLIPPY_EXIT"
         );
         expect(
           stockFrontendExtensionDescriptors['dev.adele.diff-viewer'],
-          isNull,
+          contains(
+            equals({
+              'kind': 'mainContentVisibilityCommand',
+              'extensionId': 'dev.adele.diff-viewer.command.toggle',
+              'commandId': 'dev.adele.diff-viewer.toggle',
+              'label': 'Toggle Diff Viewer',
+              'mainContentExtensionId': 'dev.adele.diff-viewer.main-content',
+            }),
+          ),
         );
         expect(
           stockFrontendDescriptors.entries

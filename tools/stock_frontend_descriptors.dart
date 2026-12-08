@@ -51,7 +51,11 @@ const Map<String, List<Map<String, Object?>>> stockFrontendDescriptors = {
       'role': 'mainContent',
       'extensionId': 'dev.adele.diff-viewer.main-content',
       'library': 'package:diff_viewer_frontend/main.dart',
-      'initialize': 'initializeDiff',
+      'rememberedVisibility': {
+        'paneId': 'diff',
+        'title': 'Diff',
+        'defaultVisible': false,
+      },
       'entrypoint': 'buildDiffPane',
       'order': 200,
       'optionalBackendServices': ['diff.reviewDraft'],
@@ -224,6 +228,15 @@ const Map<String, List<Map<String, Object?>>> stockFrontendDescriptors = {
 /// Build-time non-presentation extension metadata, keyed by owning PluginId.
 const Map<String, List<Map<String, Object?>>>
 stockFrontendExtensionDescriptors = {
+  'dev.adele.diff-viewer': [
+    {
+      'kind': 'mainContentVisibilityCommand',
+      'extensionId': 'dev.adele.diff-viewer.command.toggle',
+      'commandId': 'dev.adele.diff-viewer.toggle',
+      'label': 'Toggle Diff Viewer',
+      'mainContentExtensionId': 'dev.adele.diff-viewer.main-content',
+    },
+  ],
   'dev.adele.plugin.model-configuration': [
     {
       'kind': 'settingsFormBehavior',
