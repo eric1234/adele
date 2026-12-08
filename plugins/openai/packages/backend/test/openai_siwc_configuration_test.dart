@@ -143,8 +143,7 @@ void main() {
         config.catalogProviderId.value,
         api.providerId.value,
         api.catalogProviderId.value,
-        openAiChatGptProviderId,
-      }, hasLength(5));
+      }, hasLength(4));
       expect(peer.calls, isEmpty);
     },
   );

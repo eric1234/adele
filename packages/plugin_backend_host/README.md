@@ -26,12 +26,8 @@ select stock backends, interpret plugin configuration argv, or own the active
 capability or extension registry, or remote extension adapters. See
 [`contracts-and-capabilities.md`](../../docs/architecture/contracts-and-capabilities.md#backend-ready-advertisements).
 
-The host also forwards `startupArgumentsOnly` from `startPlugin` into the backend
-startup message alongside argv, without a PluginId switch or configuration parsing.
-The flag defaults to `false` for direct callers; normal application
-bootstrap always sets it to `true`. This is temporary deployment metadata, not an
-environment scrubber or settings/profile/credential service. See
-[`plugin_runtime` startup arguments](../plugin_runtime/README.md#startup-arguments).
+The host passes [startup arguments](../plugin_runtime/README.md#startup-arguments)
+to the selected backend isolate without interpreting them.
 
 Every `startPlugin` frame also carries an explicit `settings` map, including when
 empty. The host uses public

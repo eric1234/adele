@@ -678,17 +678,6 @@ void main() {
     expect(fixture.host.keyReads, isEmpty);
   });
 
-  test('replacements never retire independent constructor routes', () async {
-    final fixture = _Fixture([_record('work')]);
-    for (var i = 0; i < 12; i++) {
-      _expectResult(await fixture.refresh('work'), 'applied', 'replaced');
-      for (final context in ['default', openAiChatGptConfigurationContext]) {
-        await fixture.expectRoute(context);
-        expect((await fixture.catalog(context))['ok'], isTrue);
-      }
-    }
-  });
-
   test(
     'more than 64 startup accounts adopt only the affected pair lazily',
     () async {
@@ -1456,16 +1445,7 @@ final class _Fixture {
   final host = _ScriptedHost();
   final noDemand = _NoDemand();
   final rejections = <(String, String)>[];
-  final router = AdeleConfigurationContextRouter(
-    contexts: {
-      for (final context in ['default', openAiChatGptConfigurationContext])
-        context: {
-          modelCatalogServiceId: ModelCatalogServiceDispatcher(
-            _IndependentCatalog(),
-          ),
-        },
-    },
-  );
+  final router = AdeleConfigurationContextRouter(contexts: {});
   late final OpenAiConfiguredProviders manager;
   int _requestId = 0;
 
@@ -1528,12 +1508,6 @@ final class _Fixture {
       active ? 'unknown_method' : 'configuration_context_unavailable',
     );
   }
-}
-
-final class _IndependentCatalog implements ModelCatalogService {
-  @override
-  Future<ModelCatalogSnapshot> listModels() async =>
-      ModelCatalogSnapshot(models: []);
 }
 
 final class _NoDemand implements BackendLocalStateService {

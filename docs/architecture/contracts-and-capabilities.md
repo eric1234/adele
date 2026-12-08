@@ -496,7 +496,7 @@ channels; held bindings never follow the replacement. The revision retains its
 credential-scope lease until its exact route drains, not merely until publication
 or a model-domain terminal event.
 Unknown contexts or services fail closed, without routing through the default
-context, another record or a development-only route. Mapping belongs to the
+context or another record. Mapping belongs to the
 [OpenAI backend](../../plugins/openai/packages/backend/README.md#configured-api-key-instances),
 while immutable revisions, refresh and restart behavior belong to the
 [configuration lifecycle](profiles-and-configuration.md#configured-openai-providers).

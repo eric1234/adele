@@ -5,7 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
-import 'openai_chatgpt_auth.dart' show OpenAiBrowserLauncher;
+import 'openai_browser_launcher.dart' show OpenAiBrowserLauncher;
 import 'siwc_host_id.dart';
 import 'siwc_http.dart';
 import 'siwc_session.dart';

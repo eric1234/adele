@@ -1,11 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:adele_capabilities/adele_capabilities.dart';
-import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_environment/adele_environment.dart';
-import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -40,14 +37,10 @@ const String _validationInstructions =
 void main() {
   final bool apiKeyEnabled =
       Platform.environment['ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST'] == '1';
-  final bool chatGptEnabled =
-      Platform
-          .environment['ADELE_OPENAI_CHATGPT_SOURCE_VALIDATION_LIVE_TEST'] ==
-      '1';
   late SourceCodingLiveArtifacts artifacts;
 
   setUpAll(() async {
-    if (!apiKeyEnabled && !chatGptEnabled) return;
+    if (!apiKeyEnabled) return;
     artifacts = await SourceCodingLiveArtifacts.compile(
       'phase-v-c3-openai-source-validation-live',
     );
@@ -55,79 +48,24 @@ void main() {
 
   test(
     'OpenAI API key patches and validates maintained ADELE source',
-    () async {
-      final String selectedModel = _requiredEnvironment(
-        'ADELE_OPENAI_TEST_MODEL',
-      );
-      await _runSourceValidation(
-        artifacts: artifacts,
-        identity: 'openai-api-key-validation',
-        taskTitle: 'Edit and validate ADELE source with OpenAI API key',
-        hostEnvironment: <String, String>{
-          'OPENAI_API_KEY': _requiredEnvironment('OPENAI_API_KEY'),
-          'ADELE_OPENAI_ENDPOINT': 'https://api.openai.com/v1/responses',
-        },
-        providerId: openAiApiKeyProviderId,
-        selectedModel: selectedModel,
-        expectedEffectiveModel: null,
-        evidenceLabel: 'V-C3',
-        startProvider: (SourceCodingLiveHarness harness) =>
-            startOpenAiApiKeyProvider(harness: harness),
-      );
-    },
+    () => _runSourceValidation(artifacts),
     skip: apiKeyEnabled
         ? false
         : 'Set ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST=1 and provide '
-              'OPENAI_API_KEY plus ADELE_OPENAI_TEST_MODEL to enable the paid '
+              'ADELE_OPENAI_TEST_API_KEY plus ADELE_OPENAI_TEST_MODEL to enable the paid '
               'full-stack source-validation smoke.',
-    timeout: const Timeout(Duration(minutes: 6)),
-  );
-
-  test(
-    'experimental ChatGPT patches and validates maintained ADELE source',
-    () async {
-      final String selectedModel = sourceCodingChatGptSelectedModel();
-      await _runSourceValidation(
-        artifacts: artifacts,
-        identity: 'openai-chatgpt-validation',
-        taskTitle: 'Edit and validate ADELE source with experimental ChatGPT',
-        hostEnvironment: sourceCodingChatGptHostEnvironment(),
-        providerId: openAiChatGptProviderId,
-        selectedModel: selectedModel,
-        expectedEffectiveModel: selectedModel,
-        evidenceLabel: 'ChatGPT subscription validation',
-        startProvider: (SourceCodingLiveHarness harness) =>
-            startOpenAiChatGptProvider(harness: harness),
-      );
-    },
-    skip: chatGptEnabled
-        ? false
-        : 'Set ADELE_OPENAI_CHATGPT_SOURCE_VALIDATION_LIVE_TEST=1 and provide '
-              'the existing ChatGPT credential configuration to enable the '
-              'experimental subscription-backed source-validation smoke.',
     timeout: const Timeout(Duration(minutes: 6)),
   );
 }
 
-Future<void> _runSourceValidation({
-  required SourceCodingLiveArtifacts artifacts,
-  required String identity,
-  required String taskTitle,
-  required Map<String, String> hostEnvironment,
-  required String providerId,
-  required String selectedModel,
-  required String? expectedEffectiveModel,
-  required String evidenceLabel,
-  required Future<SourceCodingLiveProviderActivation> Function(
-    SourceCodingLiveHarness harness,
-  )
-  startProvider,
-}) async {
+Future<void> _runSourceValidation(SourceCodingLiveArtifacts artifacts) async {
+  const identity = 'openai-api-key-validation';
+  const evidenceLabel = 'API-key validation';
   final SourceCodingLiveHarness harness = await SourceCodingLiveHarness.start(
     artifacts: artifacts,
-    hostEnvironment: hostEnvironment,
+    withLiveOpenai: true,
     identity: identity,
-    taskTitle: taskTitle,
+    taskTitle: 'Edit and validate ADELE source with OpenAI API key',
     enableCommandTools: true,
   );
   addTearDown(harness.close);
@@ -146,16 +84,7 @@ Future<void> _runSourceValidation({
       'delete_file',
     ],
   );
-  final SourceCodingLiveProviderActivation model = await startProvider(harness);
-  addTearDown(model.close);
-  final ModelProviderCapabilityAdapter modelAdapter =
-      ModelProviderCapabilityAdapter(
-        harness.registry.resolve(
-          modelProviderCapability,
-          providerId: ProviderId(providerId),
-        ),
-        selectedModel: selectedModel,
-      );
+  final modelAdapter = harness.liveOpenaiModel();
   final File checkoutSource = File(
     '${artifacts.repository}/$sourceCodingStrategyPath',
   );
@@ -181,32 +110,6 @@ Future<void> _runSourceValidation({
     originalText: originalProjectText,
     expectedText: expectedTaskText,
   );
-  final List<String?> completedEffectiveModels = result.run.journal.records
-      .map((ExecutionEventRecord record) => record.event)
-      .whereType<ModelInvocationSettled>()
-      .where(
-        (ModelInvocationSettled settlement) =>
-            settlement.settlement == ModelSettlement.completed,
-      )
-      .map(
-        (ModelInvocationSettled settlement) =>
-            settlement.metadata.effectiveModel,
-      )
-      .toList(growable: false);
-  if (expectedEffectiveModel != null) {
-    expect(
-      completedEffectiveModels,
-      isNotEmpty,
-      reason: 'The successful ChatGPT Run had no completed model invocation.',
-    );
-    expect(
-      completedEffectiveModels,
-      everyElement(expectedEffectiveModel),
-      reason:
-          'The experimental ChatGPT parity baseline must not silently '
-          'substitute the selected model for any completed invocation.',
-    );
-  }
   final EnvironmentTextFile resultingFile = await harness.readEnvironmentFile(
     sourceCodingStrategyPath,
   );
@@ -225,18 +128,8 @@ Future<void> _runSourceValidation({
   expect(await checkoutSource.readAsString(), originalCheckoutText);
 
   // Keep successful paid-smoke evidence visible in the test transcript.
-  print('$evidenceLabel selected model: $selectedModel');
+  print('$evidenceLabel selected model: ${modelAdapter.selectedModel}');
   print('$evidenceLabel effective model: ${evidence.effectiveModel}');
-  if (expectedEffectiveModel != null) {
-    print(
-      '$evidenceLabel completed model invocation count: '
-      '${completedEffectiveModels.length}',
-    );
-    print(
-      '$evidenceLabel completed effective models: '
-      '${completedEffectiveModels.join(' -> ')}',
-    );
-  }
   print('$evidenceLabel read revision R1: ${evidence.readRevision}');
   print('$evidenceLabel patch expectedRevision matched R1: true');
   print('$evidenceLabel resulting revision R2: ${evidence.newRevision}');
@@ -270,9 +163,6 @@ Future<void> _runSourceValidation({
     'launching checkout unchanged',
   );
   print('$evidenceLabel final assistant: ${evidence.finalAnswer}');
-
-  await model.close();
-  await harness.close();
 }
 
 _ValidationEvidence _expectSuccessfulValidationRun({
@@ -736,14 +626,6 @@ String _replaceUnique(String original, String search, String replace) {
     throw StateError('The maintained mutation target is not unique.');
   }
   return original.replaceRange(match, match + search.length, replace);
-}
-
-String _requiredEnvironment(String name) {
-  final String? value = Platform.environment[name];
-  if (value == null || value.trim().isEmpty) {
-    throw StateError('$name is required for the OpenAI validation live test.');
-  }
-  return value;
 }
 
 final class _ValidationEvidence {

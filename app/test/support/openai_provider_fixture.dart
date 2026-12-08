@@ -56,6 +56,74 @@ Future<RecordView> createOpenaiApiKeyRecord(
   )).record;
 }
 
+/// Save one API-key record before startup. The running backend gets a fresh
+/// Settings owner for its exact catalog and reads the saved association.
+Future<ProviderStorage> configureOpenaiApiKeyFixture({
+  required ApplicationPluginBootstrap bootstrap,
+  required Directory directory,
+  required Directory installations,
+  required String recordId,
+  required String endpoint,
+  required String apiKey,
+}) async {
+  final roots = PlatformStorageRoots(
+    operatingSystem: Platform.operatingSystem,
+    configurationRoot: '${directory.path}/config',
+    localStateRoot: '${directory.path}/state',
+    localDataRoot: '${directory.path}/data',
+    cacheRoot: '${directory.path}/cache',
+  );
+  GlobalSettingsService settingsFor(PreparedPluginCatalog catalog) =>
+      GlobalSettingsService(
+        catalog: catalog.settings,
+        records: catalog.records,
+        roots: roots,
+      );
+  final catalog = await PreparedPluginCatalog.discover(installations.path);
+  expect(catalog.issues, isEmpty);
+  final storage = ProviderStorage();
+  final credentials = CredentialService(storage);
+  addTearDown(credentials.close);
+  final writer = settingsFor(catalog);
+  final author = RecordCredentialService(
+    settings: writer,
+    credentials: credentials,
+  );
+  try {
+    await createOpenaiApiKeyRecord(
+      writer,
+      author,
+      id: recordId,
+      name: 'Fixture OpenAI',
+      endpoint: endpoint,
+      apiKey: apiKey,
+    );
+  } finally {
+    await author.close();
+    await writer.close();
+  }
+  expect(storage.values.length, 1);
+  storage.clearCalls();
+
+  GlobalSettingsService? reader;
+  RecordCredentialService? associations;
+  bootstrap.configureRecordsLoader((catalog, installation) {
+    final settings = reader ??= settingsFor(catalog);
+    associations ??= RecordCredentialService(
+      settings: settings,
+      credentials: credentials,
+    );
+    return settings.loadStartupRecords(catalog, installation);
+  });
+  bootstrap.configureCredentialAssociations(() => associations!);
+  addTearDown(() async {
+    await bootstrap.close();
+    await associations?.close();
+    await reader?.close();
+  });
+  return storage;
+}
+
 /// A fresh host and stock OpenAI backend per suite. Each suite compiles its
 /// own independent observer or consumer alongside them.
 final class PreparedOpenaiProvider {

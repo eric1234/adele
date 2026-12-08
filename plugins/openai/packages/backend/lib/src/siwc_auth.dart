@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'openai_chatgpt_auth.dart' show OpenAiBrowserLauncher;
+import 'openai_browser_launcher.dart' show OpenAiBrowserLauncher;
 import 'siwc_authorization.dart';
 import 'siwc_http.dart';
 import 'siwc_session.dart';

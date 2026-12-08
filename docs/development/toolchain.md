@@ -828,8 +828,8 @@ Startup arguments are separate content-identified JSON under
 `startup/<identity>/entry-*/`. This file maps PluginIds to argument lists. When
 the [Git PTY helper](#git-pty-preparation) is prepared, its list contains
 `--pty-helper=<absolute path to the published helper>`; otherwise the launcher
-adds no Git argument. There is no OpenAI entry. Provider environment variables,
-credential files and model choices are not inputs to startup JSON or its identity.
+adds no Git argument. There is no OpenAI entry. Provider credentials and model
+choices are not inputs to startup JSON or its identity.
 Unchanged snapshot and startup inputs keep the generic deployment defines stable.
 Configure [providers and Session Model Presets](../../app/README.md#model-selection-for-a-session)
 in ADELE, not during a checkout build.

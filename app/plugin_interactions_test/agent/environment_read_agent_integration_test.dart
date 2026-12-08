@@ -111,8 +111,6 @@ void main() {
           repository: repository,
           dartAotRuntime: dartaotruntime,
           hostArtifact: hostArtifact,
-          // This deterministic fixture never starts a model provider.
-          openAiArtifact: File('${hostArtifact.parent.path}/unused-openai.aot'),
           backends: {
             chatStrategyPluginId.value: chatStrategyArtifact,
             _gitPluginId: gitArtifact,
@@ -122,7 +120,6 @@ void main() {
             'dev.adele.plugin.filesystem-tools': filesystemToolsArtifact,
           },
         ),
-        hostEnvironment: const <String, String>{},
         identity: 'topology',
         taskTitle: 'Establish a canonical development Session',
         maxModelInvocations: 3,

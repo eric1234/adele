@@ -183,8 +183,6 @@ final class PluginBackendHost {
   /// This signals closure independently of plugin connections and cleanup.
   Future<Object> get terminated => _terminated.future;
 
-  /// [startupArgumentsOnly] conveys explicit-configuration intent to the backend.
-  /// It is bootstrap metadata, not process-environment isolation.
   /// [settings] is copied and structurally validated before callbacks or awaits,
   /// then delivered only to this new generation. The caller owns resolution and
   /// declaration validation; this transport accepts only bool, int, and String.
@@ -202,7 +200,6 @@ final class PluginBackendHost {
     required String pluginId,
     required Uri artifactUri,
     List<String> arguments = const <String>[],
-    bool startupArgumentsOnly = false,
     Map<String, Object> settings = const {},
     List<Map<String, Object?>> records = const [],
     Iterable<PreparedRecordApplyHandler> recordApplyHandlers = const [],
@@ -265,7 +262,6 @@ final class PluginBackendHost {
           'generation': connection._generation,
           'hostInfrastructureContext': connection._infrastructure.id,
           'arguments': capturedArguments,
-          'startupArgumentsOnly': startupArgumentsOnly,
           'settings': capturedSettings,
           'records': capturedRecords,
           'startupManagedCapture': ?startupManagedCapture,

@@ -987,7 +987,6 @@ exit "$CLIPPY_EXIT"
     const agentRoot = '$interactionRoot/agent';
     const agentInteractions = [
       '$agentRoot/environment_read_agent_integration_test.dart',
-      '$agentRoot/live/chatgpt_source_coding_live_test.dart',
       '$agentRoot/live/openai_source_coding_live_test.dart',
       '$agentRoot/live/openai_source_mutation_live_test.dart',
       '$agentRoot/live/openai_source_validation_live_test.dart',

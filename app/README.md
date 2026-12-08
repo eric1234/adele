@@ -99,8 +99,8 @@ at least one valid backend component exists. Empty/unconfigured composition can
 settle without a child process, including with frontend-only installations.
 
 The bootstrap accepts generic deployment locations and an optional PluginId-to-argv
-file. It forwards opaque arguments with `startupArgumentsOnly: true`; neither the
-bootstrap nor shared host interprets provider credentials or stock configuration.
+file. It forwards each backend's opaque arguments; neither the bootstrap nor
+shared host interprets provider credentials or stock configuration.
 Separately, it projects declared scalar values from the shared
 [startup settings snapshot](#prepared-settings) and passes them to each
 `startPlugin(settings: ...)` call before that backend advertises readiness.
@@ -1416,7 +1416,7 @@ menu. See the [workbench commands and prerequisites](../docs/development/testing
 
 ### Model selection for a Session
 
-Start ADELE without provider environment variables. In **Global Settings >
+In **Global Settings >
 Providers**, create an **OpenAI API** provider and set its API key on the saved
 record, or create a **ChatGPT** provider and follow the [official sign-in and plan
 access workflow](../plugins/openai/packages/frontend/README.md#configured-chatgpt-authentication).
@@ -1433,10 +1433,8 @@ another account, or a model from the environment.
 preference](../docs/architecture/execution-model.md#run-model-preferences) and
 binds the exact provider for each new Run. A provider can still reject an
 invocation, for example if its credential is unavailable. That failure does not
-invalidate the Project, Task, Environment or Session. [Direct backend development
-routes](../plugins/openai/packages/backend/README.md#direct-development-routes)
-are separate from desktop startup and do not supply missing credentials or a
-fallback model.
+invalidate the Project, Task, Environment or Session. The Run does not fall
+back to another provider or model.
 
 ## Current product shell
 

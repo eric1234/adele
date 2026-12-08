@@ -95,13 +95,11 @@ void main() {
       pluginId: 'pty-proof',
       artifactUri: backendAot.uri,
       arguments: [helper.path],
-      startupArgumentsOnly: true,
     );
     peer = await host.startPlugin(
       pluginId: 'pty-peer',
       artifactUri: backendAot.uri,
       arguments: [helper.path],
-      startupArgumentsOnly: true,
     );
   });
 

@@ -37,20 +37,12 @@ start fails explicitly instead of racing old-generation cleanup.
 
 ## Startup Arguments
 
-[`PluginBackendHost.startPlugin`](lib/src/backend_connection.dart) accepts
-`bool startupArgumentsOnly = false`, forwarded through the shared host to the
-backend startup message alongside opaque argv. Normal application bootstrap always
-sets it to `true`, including when no startup-arguments file or plugin entry exists.
-Direct backend development callers can retain the default `false`; the backend,
-not the runtime, defines what its environment means in that case.
-
-This argv-only deployment mode carries no plugin-specific configuration
-schema, PluginId switch, or credential interpretation in generic runtime code.
-The owning backend honors the mode; it is not process-environment scrubbing,
-sandboxing, or general settings/profile/credential infrastructure. See
-[normal backend startup](../../app/README.md#normal-backend-startup) for the
-separate record projection and [OpenAI development routes](../../plugins/openai/packages/backend/README.md#direct-development-routes)
-for the backend-specific behavior.
+[`PluginBackendHost.startPlugin`](lib/src/backend_connection.dart) forwards opaque
+arguments to one backend through the shared host. The owning backend defines
+their meaning. For example, [desktop preparation](../plugin_builder/README.md)
+can supply a Git PTY helper path. Passing arguments neither isolates the process
+environment nor grants access to credentials. See [normal backend startup](../../app/README.md#normal-backend-startup)
+for the separate settings and record projections.
 
 ## Bootstrap Settings
 

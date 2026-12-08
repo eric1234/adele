@@ -1,11 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:adele_capabilities/adele_capabilities.dart';
-import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_environment/adele_environment.dart';
-import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -51,25 +48,11 @@ void main() {
       final SourceCodingLiveHarness harness =
           await SourceCodingLiveHarness.start(
             artifacts: artifacts,
-            hostEnvironment: <String, String>{
-              'OPENAI_API_KEY': _requiredEnvironment('OPENAI_API_KEY'),
-              'ADELE_OPENAI_ENDPOINT': 'https://api.openai.com/v1/responses',
-            },
+            withLiveOpenai: true,
             identity: 'openai-api-key-mutation',
             taskTitle: 'Mutate ADELE source with OpenAI API key',
           );
       addTearDown(harness.close);
-      final SourceCodingLiveProviderActivation model =
-          await startOpenAiApiKeyProvider(harness: harness);
-      addTearDown(model.close);
-      final ModelProviderCapabilityAdapter modelAdapter =
-          ModelProviderCapabilityAdapter(
-            harness.registry.resolve(
-              modelProviderCapability,
-              providerId: ProviderId(openAiApiKeyProviderId),
-            ),
-            selectedModel: _requiredEnvironment('ADELE_OPENAI_TEST_MODEL'),
-          );
       final File checkoutSource = File(
         '${artifacts.repository}/$sourceCodingStrategyPath',
       );
@@ -84,7 +67,7 @@ void main() {
 
       final SourceCodingLiveResult result = await harness.run(
         identity: 'openai-api-key-mutation',
-        model: modelAdapter,
+        model: harness.liveOpenaiModel(),
         userPrompt: _mutationPrompt,
         developmentInstructions: _mutationInstructions,
       );
@@ -110,14 +93,11 @@ void main() {
         originalProjectText,
       );
       expect(await checkoutSource.readAsString(), originalCheckoutText);
-
-      await model.close();
-      await harness.close();
     },
     skip: enabled
         ? false
         : 'Set ADELE_OPENAI_SOURCE_MUTATION_LIVE_TEST=1 and provide '
-              'OPENAI_API_KEY plus ADELE_OPENAI_TEST_MODEL to enable the paid '
+              'ADELE_OPENAI_TEST_API_KEY plus ADELE_OPENAI_TEST_MODEL to enable the paid '
               'full-stack source-mutation smoke.',
     timeout: const Timeout(Duration(minutes: 6)),
   );
@@ -411,14 +391,6 @@ String _expectedMutation(String original) {
     match + _originalFragment.length,
     _replacementFragment,
   );
-}
-
-String _requiredEnvironment(String name) {
-  final String? value = Platform.environment[name];
-  if (value == null || value.trim().isEmpty) {
-    throw StateError('$name is required for the OpenAI mutation live test.');
-  }
-  return value;
 }
 
 final class _MutationEvidence {

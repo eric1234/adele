@@ -954,7 +954,7 @@ does not cache a key for future invocations. Missing configuration
 or local data, unavailable storage, invalid binding, reconciliation-required state,
 stale configuration and retired generation produce explicit safe failures. They are
 not OpenAI HTTP authentication rejections when no request was sent. No error selects
-another configured account, the legacy environment key or ChatGPT; there is no
+another account or billing route; there is no
 automatic retry, repair or reconciliation. Waiting for a keyring prompt does not
 authorize later HTTP after invocation cancellation or generation retirement.
 
@@ -1044,11 +1044,10 @@ cannot retract network authorization already in flight or erase immutable backen
 strings. Existing cancellation/retirement mechanisms remain distinct from that limit.
 Advertisement therefore means an invocable route for a valid record, not a successful
 credential check or externally authenticated account. Neither registration nor
-authentication selects a provider for a Session. The [direct development routes](../../plugins/openai/packages/backend/README.md#direct-development-routes)
-are separate from both configured records and normal desktop startup.
+authentication selects a provider for a Session.
 
-OpenAI's official Sign in with ChatGPT registration is **not** the experimental
-ChatGPT credential or a configuration record. The plugin owns the protocol and
+An official Sign in with ChatGPT registration is not itself a configuration
+record. The plugin owns the protocol and
 the association between an issued client, verified issuer/subject, grants and
 its renewable session. Neither a host identifier, an email nor a subject alone
 selects a workspace-bound client. Protected binding, storage and authorization

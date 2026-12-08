@@ -724,7 +724,6 @@ final class ApplicationPluginBootstrap {
             artifactUri: backend.installation.backendArtifactUri!,
             arguments:
                 startup[backend.installation.metadata.id.value] ?? const [],
-            startupArgumentsOnly: true,
             settings: settings,
             records: records,
             recordApplyHandlers:

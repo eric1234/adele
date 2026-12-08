@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart'
+import 'package:openai_model_provider_backend/src/openai_browser_launcher.dart'
     show OpenAiBrowserLauncher;
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_authorization.dart';

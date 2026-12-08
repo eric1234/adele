@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
+import 'package:openai_model_provider_backend/src/openai_browser_launcher.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';
 
 /// No desktop process or private launcher privileges. Deliver the real OAuth

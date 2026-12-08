@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_model_provider/adele_model_catalog.dart';
-import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart'
+import 'package:openai_model_provider_backend/src/openai_browser_launcher.dart'
     show DesktopOpenAiBrowserLauncher;
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_authorization.dart';
