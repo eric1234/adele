@@ -190,6 +190,10 @@ class _RichEditorState extends EditorState {
   bool get acceptsInput => viewActive && !_retired && !isDisposed && editable;
 
   @override
+  bool get disableAutoScroll =>
+      super.disableAutoScroll || !viewActive || !inputEnabled;
+
+  @override
   UnmodifiableMapView<String, dynamic> get toggledStyle =>
       _touchesCode(this) ? UnmodifiableMapView({}) : super.toggledStyle;
 
@@ -455,6 +459,7 @@ class _RichDocumentViewState extends State<NativeRichDocumentEditorView> {
 
   void _releaseInput({bool clearSelection = true}) {
     if (!_attached || owner._state == null) return;
+    owner._state!.autoScroller?.stopAutoScroll();
     // Close synchronously while AppFlowy's service is still mounted. Flutter
     // focus notifications alone may arrive after a subtree has been removed.
     owner._state!.service.keyboardService?.closeKeyboard();
