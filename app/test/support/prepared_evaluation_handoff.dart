@@ -281,7 +281,6 @@ final class PreparedEvaluationHandoff {
       await tester.pumpWidget(
         AdeleApplication(
           createRuntime: () => native,
-          readChatGptConfiguration: () => null,
           configurationRoots: PlatformStorageRoots(
             operatingSystem: Platform.operatingSystem,
             configurationRoot: '${fixture.localState.path}/config',

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
@@ -88,11 +87,7 @@ void registerMainContentWorkbenchCases(PreparedNormalProduct prepared) {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final subscription = server.listen((request) async {
           try {
-            expect(request.method, 'POST');
-            expect(request.uri.path, '/backend-api/codex/responses');
-            final body =
-                jsonDecode(await utf8.decoder.bind(request).join())
-                    as Map<String, Object?>;
+            final body = await readWorkbenchModelRequest(request);
             outbound.add(body);
             expect(
               (body['input']! as List).where((item) => item['role'] == 'user'),
@@ -110,7 +105,7 @@ void registerMainContentWorkbenchCases(PreparedNormalProduct prepared) {
             );
             writeResponseEvent(request.response, {
               'type': 'response.completed',
-              'response': {'id': 'main-content-run', 'model': 'gpt-6-astra'},
+              'response': {'id': 'main-content-run', 'model': workbenchModel},
             });
           } on Object catch (error, stack) {
             endpointFailures.add((error, stack));
@@ -127,7 +122,7 @@ void registerMainContentWorkbenchCases(PreparedNormalProduct prepared) {
             tester,
             prepared,
             root: root,
-            endpoint: server,
+            modelPreference: await fixture.prepareOpenAiModel(root, server),
             mainContentHost: mainContentHost,
           );
           final runtime = fixture.runtime;

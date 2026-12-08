@@ -549,8 +549,6 @@ class OptionalBackendState extends State<OptionalBackendProbe> {
             return controller = SessionExecutionController(
               runtime: runtime,
               session: canonical,
-              providerId: ProviderId('dev.example.model'),
-              model: null,
               // Model a core owner already pinned independently of its frontend.
               strategy: noStrategy
                   ? null

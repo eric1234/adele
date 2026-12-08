@@ -305,18 +305,11 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
     frontendArguments = File('${logs.path}/frontend-arguments.txt');
     frontendEnvironment = File('${logs.path}/frontend-environment.txt');
     environment = <String, String>{
-      ...Platform.environment,
+      for (final entry in Platform.environment.entries)
+        if (!entry.key.startsWith('ADELE_OPENAI_') &&
+            !entry.key.startsWith('OPENAI_'))
+          entry.key: entry.value,
       'PATH': '${bin.path}:${Platform.environment['PATH']}',
-      for (final suffix in [
-        'CREDENTIAL_FILE',
-        'CLIENT_ID',
-        'INSTANCE_ID',
-        'OAUTH_ISSUER',
-        'REDIRECT_URI',
-        'ENDPOINT',
-        'MODEL',
-      ])
-        'ADELE_OPENAI_CHATGPT_$suffix': '',
     }..remove('FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR');
     _writeExecutables(bin, logs, packageConfig);
   }

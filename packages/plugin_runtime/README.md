@@ -41,15 +41,16 @@ start fails explicitly instead of racing old-generation cleanup.
 `bool startupArgumentsOnly = false`, forwarded through the shared host to the
 backend startup message alongside opaque argv. Normal application bootstrap always
 sets it to `true`, including when no startup-arguments file or plugin entry exists.
-Direct callers retain the default `false` and their existing
-environment-based configuration behavior.
+Direct backend development callers can retain the default `false`; the backend,
+not the runtime, defines what its environment means in that case.
 
-This temporary argv-only deployment mode carries no plugin-specific configuration
+This argv-only deployment mode carries no plugin-specific configuration
 schema, PluginId switch, or credential interpretation in generic runtime code.
 The owning backend honors the mode; it is not process-environment scrubbing,
 sandboxing, or general settings/profile/credential infrastructure. See
-[`app/README.md`](../../app/README.md#chatgpt-source-checkout-configuration) for
-OpenAI's no-fallback and empty-configuration behavior.
+[normal backend startup](../../app/README.md#normal-backend-startup) for the
+separate record projection and [OpenAI development routes](../../plugins/openai/packages/backend/README.md#direct-development-routes)
+for the backend-specific behavior.
 
 ## Bootstrap Settings
 

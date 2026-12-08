@@ -9,6 +9,7 @@ import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
+import 'package:adele_desktop/ui/execution/session_execution_owners.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -187,17 +188,12 @@ void main() {
           evaluate: (_) => ToolAuthorizationDecision.ask,
         ),
       );
-      owner = SessionExecutionController(
-        runtime: app,
-        session: session,
-        // A usable direct configuration offering the very same model.
-        providerId: ProviderId(_work),
-        model: _model,
-      );
+      final owners = SessionExecutionOwners(runtime: app);
+      owner = owners.getOrCreate(session);
       try {
         await exercise(ui);
       } finally {
-        await owner.close();
+        await owners.close();
         await policy.close();
         await tools.close();
       }
@@ -390,7 +386,7 @@ void main() {
           host.registry
               .providersFor(modelProviderCapability)
               .map((p) => p.id.value),
-          isNot(contains(openaiChatGptId)),
+          unorderedEquals([_work, '$openaiRecordType.personal-openai', _siwc]),
         );
         final apiRequests = host.requests.length;
         propose = true;

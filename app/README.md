@@ -29,7 +29,7 @@ and [architecture overview](../docs/architecture/overview.md) for cross-system c
 | Generic shell, Task Browser/Session/Inspection hosting, grouped Main Content, shared console chrome, and application-local window state | Browser presentation: [Task Browser](../plugins/task_browser/README.md); console content: [Terminal](../plugins/terminal/README.md); tool behavior and bespoke cards: [Filesystem](../plugins/filesystem_tools/README.md), [Command](../plugins/command_tools/README.md), and [Search](../plugins/search_tools/README.md). |
 | Global Command Palette and application-owned Commands | Presentation-independent Command contract, composition, and dispatch admission: [core extensions](../packages/core_extensions/README.md#commands). |
 | Trusted host credential identity and lifecycle | Internal OS storage binding: [credential store](../packages/credential_store/README.md); authorization and configuration separation: [profiles and configuration](../docs/architecture/profiles-and-configuration.md#credentials-and-secrets). |
-| Temporary source-checkout provider/model selection | OpenAI protocol, credentials, and provider algorithms: [OpenAI backend](../plugins/openai/packages/backend/README.md). |
+| Resolution of an exact executable provider for the Run | Session [Model Preset selection](../plugins/model_configuration/README.md#choosing-a-model-preset) belongs to Model Configuration; OpenAI authentication and inference belong to the [OpenAI backend](../plugins/openai/packages/backend/README.md). |
 | Live in-memory product graph and fixed startup participation | General installation/Profile management and complete runtime restoration remain unimplemented: [profiles and configuration](../docs/architecture/profiles-and-configuration.md), [storage scope](../docs/architecture/product-model.md#storage-scope-and-limits). |
 
 ## Normal startup
@@ -144,7 +144,7 @@ registrations owned by external callers.
 | `ADELE_DARTAOTRUNTIME_EXECUTABLE` | Matched SDK runtime executable. |
 | `ADELE_BACKEND_HOST_ARTIFACT` | Prepared shared-host AOT snapshot. |
 | `ADELE_PLUGIN_INSTALLATION_ROOT` | Prepared installation root. |
-| `ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE` | Optional generic startup-argv file. |
+| `ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE` | Optional PluginId-to-argv file. The Linux launcher supplies Git's prepared PTY helper path here, not provider records, model choices or credentials. |
 
 Exact formats and transport belong to [plugin layout](../docs/architecture/plugin-layout.md),
 [runtime catalog/startup documentation](../packages/plugin_runtime/README.md), and
@@ -580,9 +580,8 @@ The plugin owns both [API-key](../plugins/openai/packages/backend/README.md#conf
 and [managed](../plugins/openai/packages/backend/README.md#configured-siwc-instances)
 record-to-provider mappings; the app neither derives OpenAI IDs nor inspects
 endpoints. Record IDs remain configuration identities, not credentials or host
-authorization. These advertisements
-do not prove local key availability or successful authentication. The separately
-configured ChatGPT route remains the explicit source-checkout direct selection.
+authorization. These advertisements do not prove local key availability or
+successful authentication, and adding a provider does not select it for a Session.
 See the [configuration lifecycle](../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
 for revision and no-fallback rules.
 
@@ -1415,62 +1414,29 @@ instead runs real commands in Git worktrees: T3b displays foreground pipe output
 beside an interactive Terminal; T2 opens real Git PTYs from the palette and `+`
 menu. See the [workbench commands and prerequisites](../docs/development/testing.md#focused-normal-product-workbench-checks).
 
-### ChatGPT source-checkout configuration
+### Model selection for a Session
 
-The source-checkout direct configuration selects
-`dev.adele.openai.chatgpt-experimental`; it has no API-key provider selector.
-Configured API-key and managed ChatGPT records are independently advertised and
-can be resolved explicitly through the ordinary capability registry, without
-changing the selected ChatGPT path.
-`SessionExecutionOwners` passes that explicit provider ID to every
-`SessionExecutionController`. Without a contributed [Run model preference](../docs/architecture/execution-model.md#run-model-preferences),
-execution uses that ID, not the registry's first provider. Adding configured records therefore does not prefer
-Work or Personal, and missing ChatGPT remains unavailable even when an API-key route
-exists. Default resolution elsewhere retains the registry's provisional rank/ID
-ordering, not an account preference policy. This launcher/backend-startup seam and app
-model choice are temporary, not the
-[Profile/settings architecture](../docs/architecture/profiles-and-configuration.md).
+Start ADELE without provider environment variables. In **Global Settings >
+Providers**, create an **OpenAI API** provider and set its API key on the saved
+record, or create a **ChatGPT** provider and follow the [official sign-in and plan
+access workflow](../plugins/openai/packages/frontend/README.md#configured-chatgpt-authentication).
+Then [create a Model Preset and choose it in the Session](../plugins/model_configuration/README.md#choosing-a-model-preset).
+Saving a provider or preset does not select it. Existing configured accounts and
+saved Session selections need no conversion.
 
-Set backend configuration before invoking the Linux repository launcher. It
-snapshots references/public options into the startup-argv file, not tokens or
-credential contents. **Model selection is different:**
-[`StockChatGptConfiguration.fromEnvironment`](lib/plugins/temporary_chatgpt_selection.dart)
-reads only `ADELE_OPENAI_CHATGPT_MODEL` during initialization. A model override
-supplied only while building is not embedded; supply it when launching the built
-app too. The [product selection cases](test/plugins/stock_openai_test.dart) check
-this snapshot, not whether the backend advertises the selected provider. See
-[stock OpenAI activation checks](../docs/development/testing.md#stock-openai-activation-checks)
-to test that boundary separately.
+**No Model Preset means no selected model.** A Session can open and retain its
+Chat draft and history without a model. To run Chat, choose a preset that names
+an available provider. Clearing the choice does not select the first provider,
+another account, or a model from the environment.
 
-| Environment variable | Current use |
-| --- | --- |
-| `ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE` | Credential-store reference for the source-checkout route; use an absolute path. No reference means no such direct route; configured provider records remain independent. |
-| `ADELE_OPENAI_CHATGPT_MODEL` | App model selection; missing/blank defaults to `gpt-6-astra`. |
-| `ADELE_OPENAI_CHATGPT_CLIENT_ID` | Optional public OAuth client ID; omission selects the experimental Codex-client opt-in. |
-| `ADELE_OPENAI_CHATGPT_INSTANCE_ID` | Optional configured credential instance; backend default `development-chatgpt`. |
-| `ADELE_OPENAI_CHATGPT_OAUTH_ISSUER` | Optional issuer override. |
-| `ADELE_OPENAI_CHATGPT_REDIRECT_URI` | Optional OAuth redirect override. |
-| `ADELE_OPENAI_CHATGPT_ENDPOINT` | Optional experimental Responses endpoint override. |
-
-The launcher supplies `--chatgpt-only` for the legacy startup-argument path; it does
-not suppress independently delivered configured provider records. Normal bootstrap's
-argv-only mode also prevents OpenAI from exposing an inherited environment API-key
-provider when startup arguments are absent. The explicit direct/development
-`OPENAI_API_KEY` / `ADELE_OPENAI_ENDPOINT` route remains separate and never supplies
-a configured record's missing key. No valid selected provider context means
-unavailable, not fallback.
-A configured file reference does not prove usable credentials: the backend can
-advertise the provider before invocation discovers credential failure. That failure
-does not invalidate the Project, Task, Environment, or Session.
-
-The OpenAI backend interprets credentials, OAuth options, and endpoints. Normal
-startup performs no browser login and adds no account UI or secure-storage claim.
-Manual login is available after bootstrap through
-`dart run plugins/openai/packages/backend/bin/openai_chatgpt_development.dart login`
-from the repository root, with the credential-file variable above. Follow the
-[OpenAI backend README](../plugins/openai/packages/backend/README.md) and
-[ADR 0028](../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
-for credential semantics and experimental support limits.
+`AdeleApplication` supplies no direct model configuration. It hosts the [Run
+preference](../docs/architecture/execution-model.md#run-model-preferences) and
+binds the exact provider for each new Run. A provider can still reject an
+invocation, for example if its credential is unavailable. That failure does not
+invalidate the Project, Task, Environment or Session. [Direct backend development
+routes](../plugins/openai/packages/backend/README.md#direct-development-routes)
+are separate from desktop startup and do not supply missing credentials or a
+fallback model.
 
 ## Current product shell
 
@@ -2450,8 +2416,7 @@ generic native/host libraries such as `file_selector`, `sqlite3`, and eval runti
 
 Plugin-aware tests, source preparation, and evaluation handoffs use development dependencies
 outside the normal runtime graph. Source/build tooling is not a normal runtime
-dependency. The temporary provider identity/model seam grants no plugin-import
-exception. Follow [dependency rules](../docs/architecture/dependency-rules.md);
+dependency. Follow [dependency rules](../docs/architecture/dependency-rules.md);
 the [application boundary test](../test/tools/app_plugin_boundary_test.dart) checks
 production manifest dependencies and import/export directives.
 
@@ -2549,12 +2514,11 @@ and concurrent editing are unimplemented. The browser supports one open Project
 and one presented Session with multiple independently active Sessions, not multiple
 active Runs per Session. Global scalar settings and nonsecret configuration records
 are implemented, with startup-only scalar delivery to frontends and backends.
-Global Settings manages host-only credential associations separately from runtime
-delivery. OpenAI's configured API-key providers use that delivery lazily and
-support [targeted record apply](#global-settings). Automatic selection/resume,
-Profiles, Session provider/model selection, and workbench persistence remain absent.
-Current model-provider selection is the source-checkout seam above, not finished
-settings.
+Global Settings manages credential associations separately from runtime delivery.
+Configured OpenAI providers support [targeted record apply](#global-settings);
+the [Session Model Preset](#model-selection-for-a-session) selects the provider
+and model for future Runs. Automatic selection/resume, Profiles and workbench
+persistence remain absent.
 Intended UX belongs to
 [product direction](../docs/product/README.md); future technical work belongs to
 [technical direction](../docs/direction/README.md) and
@@ -2595,6 +2559,5 @@ repository-wide deferred-feature ledger here.
 | Policy composition/common execution UI | [`lib/core/tool_authorization_policy_composer.dart`](lib/core/tool_authorization_policy_composer.dart), [`lib/ui/execution/`](lib/ui/execution/) |
 | Project selector/native picker and shell | [`lib/frontend/directory_picker_bridge.dart`](lib/frontend/directory_picker_bridge.dart), [`lib/ui/shell/`](lib/ui/shell/), `AdeleApplication` |
 | Inspection/compact hosts | [`lib/ui/inspection/`](lib/ui/inspection/), [`lib/ui/activity/`](lib/ui/activity/) |
-| Temporary provider/model choice | [`lib/plugins/temporary_chatgpt_selection.dart`](lib/plugins/temporary_chatgpt_selection.dart) |
 | Source-checkout frontend compilation | [`tool/`](tool/): compiler harnesses listed [above](#prepared-chat-frontend) |
 | Prepared Session Command native operations | [`lib/frontend/prepared_session_command.dart`](lib/frontend/prepared_session_command.dart), [`lib/frontend/command_bridge.dart`](lib/frontend/command_bridge.dart); stock [Session Evaluator frontend](../plugins/session_evaluator/packages/frontend/README.md) owns handoff-specific behavior |

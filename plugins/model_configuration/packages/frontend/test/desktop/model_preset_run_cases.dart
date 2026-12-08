@@ -2,10 +2,8 @@ part of 'model_preset_integration_test.dart';
 
 const _models = 'test.preset.models';
 const _strategyPlugin = 'test.preset.orchestration';
-const _direct = 'test.preset.direct';
 const _first = 'test.preset.first';
 const _second = 'test.preset.second';
-const _directModel = 'launch-default';
 const _sharedModel = ' Vendor/MiX:v1.2+custom ';
 const _firstValues = {
   'name': 'Review',
@@ -23,7 +21,7 @@ final _runArguments = {
   ],
   _models: [
     jsonEncode({
-      'providers': [_direct, _first, _second],
+      'providers': [_first, _second],
       'toolProvider': _first,
     }),
   ],
@@ -67,11 +65,6 @@ Future<void> _prepareRunInstallations(
   }
 }
 
-const _directRequest = {
-  'providerId': _direct,
-  'modelId': _directModel,
-  'reasoningEffort': null,
-};
 const _firstRequest = {
   'providerId': _first,
   'modelId': _sharedModel,
@@ -97,7 +90,7 @@ void _registerRunCases(
   start,
 ) {
   testWidgets(
-    'interpreted stock selection fixes the actual model route across tool approval; later Runs recapture or use direct on clear',
+    'stock selection fixes the route across approval; fresh Runs recapture and clear selects no model',
     (tester) => tester.runAsync(() async {
       final runs = await start(selector: true);
       final f = runs.fixture;
@@ -122,12 +115,13 @@ void _registerRunCases(
         0,
       ));
 
-      final beforeDirect = f.reads;
-      await runs.advance(RunState.completed);
-      expect(await runs.requests(), [_directRequest, _directRequest]);
+      final beforeSelection = f.reads;
+      await runs.advance(RunState.failed);
+      expect(runs.owner.failureMessage, contains('Model Preset'));
+      expect(await runs.requests(), isEmpty);
       expect(
         f.reads,
-        beforeDirect,
+        beforeSelection,
         reason: 'Untouched selection does not consult the catalog.',
       );
 
@@ -165,11 +159,7 @@ void _registerRunCases(
       ));
       final beforeA = f.reads;
       final runA = await runs.advance(RunState.waiting);
-      expect(await runs.requests(), [
-        _directRequest,
-        _directRequest,
-        _firstRequest,
-      ]);
+      expect(await runs.requests(), [_firstRequest]);
       expect(f.reads, beforeA + 1);
       expect(runs.tool.executedSessions, isEmpty);
 
@@ -191,12 +181,7 @@ void _registerRunCases(
       expect(runs.owner.failure, isNull);
       expect(runs.owner.stateForRun(runA), RunState.completed);
       expect(runs.tool.executedSessions, [id]);
-      expect(await runs.requests(), [
-        _directRequest,
-        _directRequest,
-        _firstRequest,
-        _continuedRequest,
-      ]);
+      expect(await runs.requests(), [_firstRequest, _continuedRequest]);
       expect(
         f.reads,
         afterChanges,
@@ -216,22 +201,18 @@ void _registerRunCases(
         null,
         3,
       ));
-      await runs.advance(RunState.completed);
+      await runs.advance(RunState.failed);
+      expect(runs.owner.failureMessage, contains('Model Preset'));
       expect(
         f.reads,
         beforeClear,
-        reason:
-            'Neither clear nor the next direct Run needs another catalog read.',
+        reason: 'Cleared selection does not consult the catalog.',
       );
       expect(await runs.requests(), [
-        _directRequest,
-        _directRequest,
         _firstRequest,
         _continuedRequest,
         _secondRequest,
         _secondRequest,
-        _directRequest,
-        _directRequest,
       ]);
     }),
   );
@@ -418,7 +399,7 @@ void _registerRunCases(
   );
 
   testWidgets(
-    'retiring the captured provider while waiting cannot switch the continuation to direct',
+    'retiring the captured provider while waiting cannot switch the continuation to a sibling',
     (tester) => tester.runAsync(() async {
       final runs = await start(selector: true);
       final f = runs.fixture;
@@ -530,11 +511,9 @@ final class _StockRuns {
     : owner = SessionExecutionController(
         runtime: fixture.runtime,
         session: session,
-        providerId: ProviderId(_direct),
-        model: _directModel,
       ) {
     expect(fixture.runtime.plugins.state, ApplicationPluginState.ready);
-    for (final id in [_direct, _first, _second]) {
+    for (final id in [_first, _second]) {
       fixture.runtime.registry
           .resolveExact(modelProviderCapability, ProviderId(id))
           .streamChannel;
@@ -607,7 +586,7 @@ final class _StockRuns {
     expect(
       await requests(),
       isEmpty,
-      reason: 'Not even the available direct provider may be invoked.',
+      reason: 'An available provider is not a substitute for a selection.',
     );
   }
 

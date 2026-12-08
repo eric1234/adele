@@ -10,6 +10,12 @@ resolves that choice when a new Run is prepared.
 
 ## Choosing a Model Preset
 
+For stock Chat, first configure the account in **Global Settings > Providers**:
+save an **OpenAI API** provider and attach its API key, or save a **ChatGPT**
+provider and [connect the account with plan access](../openai/packages/frontend/README.md#configured-chatgpt-authentication).
+No provider environment variable is needed. One provider can serve several
+presets; the Session chooses a preset, not an account by display name.
+
 1. Open **Global Settings → Model Presets**. Choose **Add** or edit an existing
    preset. Enter a **Name**. Choose **Browse models...** to see models across
    configured providers. Search the loaded results, filter by provider, or
@@ -24,8 +30,9 @@ resolves that choice when a new Run is prepared.
    example after a change in another window. The displayed configuration is what
    the record requests, not a check that the provider or model is available.
 3. To switch, choose a different preset. To clear, choose **No Model Preset**.
-   This allows a direct model configuration to be used **if one is configured**.
-   Changes apply to newly prepared Runs, not to an active Run awaiting approval.
+   In the normal desktop this leaves the Session with **no selected model**.
+   Select a preset before starting another Run. Changes apply to newly prepared
+   Runs, not to an active Run awaiting approval.
 
 Only explicit browsing and refresh request catalogs. One provider's missing or
 failed catalog does not prevent using a healthy sibling. If the provider has no

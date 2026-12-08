@@ -30,8 +30,8 @@ A valid application can exist with zero installed plugins. Core/application code
 must not require concrete stock implementations; missing plugin behavior stays
 unavailable rather than acquiring a built-in substitute. Plugins cooperate through
 deliberately public typed APIs, not dependencies on one another's implementation
-packages. Exact package and application boundaries, including the temporary
-provider-selection identity exception, belong to [dependency rules](dependency-rules.md).
+packages. Exact package and application boundaries belong to
+[dependency rules](dependency-rules.md).
 The [product model](product-model.md) owns shared product semantics.
 
 ## Identity and lifecycle distinctions

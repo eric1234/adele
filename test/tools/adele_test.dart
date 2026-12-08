@@ -1453,7 +1453,7 @@ exit "$CLIPPY_EXIT"
           'test/core/remote_tool_authorization_integration_test.dart',
           'test/core/tool_authorization_policy_composer_test.dart',
           ...desktopExamples,
-          'test/plugins/stock_openai_test.dart',
+          'test/core/remote_run_model_preference_integration_test.dart',
           'test/project_opening_test.dart',
           'test/task_creation_test.dart',
         ],

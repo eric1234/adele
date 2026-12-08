@@ -175,8 +175,6 @@ void main() {
     final controller = SessionExecutionController(
       runtime: fresh,
       session: restored,
-      providerId: ProviderId('dev.adele.test.absent-model'),
-      model: 'deterministic',
     );
     addTearDown(controller.close);
     expect(controller.currentRun, isNull);

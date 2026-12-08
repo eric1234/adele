@@ -289,8 +289,10 @@ void main() {
           final controller = SessionExecutionController(
             runtime: fixture.runtime,
             session: graph.session,
-            providerId: ReviewExecutionFixture.providerId,
-            model: ReviewExecutionFixture.model,
+            directModel: RunModelPreference(
+              providerId: ReviewExecutionFixture.providerId,
+              modelId: ReviewExecutionFixture.model,
+            ),
           );
           try {
             runId = (await controller.startRun(

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -71,9 +70,7 @@ void registerShutdownWorkbenchCases(
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final subscription = server.listen((request) async {
           try {
-            final body =
-                jsonDecode(await utf8.decoder.bind(request).join())
-                    as Map<String, Object?>;
+            final body = await readWorkbenchModelRequest(request);
             requests++;
             expect(
               requests,
@@ -105,7 +102,7 @@ void registerShutdownWorkbenchCases(
             }
             writeResponseEvent(request.response, {
               'type': 'response.completed',
-              'response': {'id': 'shutdown-response', 'model': 'gpt-6-astra'},
+              'response': {'id': 'shutdown-response', 'model': workbenchModel},
             });
           } on Object catch (error, stack) {
             if (!forced ||
@@ -140,7 +137,10 @@ void registerShutdownWorkbenchCases(
             tester,
             prepared,
             root: root,
-            endpoint: server,
+            modelPreference: await fixture.prepareOpenAiModel(
+              root ?? prepared.root,
+              server,
+            ),
             exitTimeout: exitTimeout,
             exitPreflightThreshold: const Duration(milliseconds: 100),
           );

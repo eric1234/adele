@@ -67,12 +67,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          outbound.add(
-            jsonDecode(await utf8.decoder.bind(request).join())
-                as Map<String, Object?>,
-          );
+          outbound.add(await readWorkbenchModelRequest(request));
           final n = outbound.length;
           request.response.headers.contentType = ContentType(
             'text',
@@ -85,7 +80,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
           );
           writeResponseEvent(request.response, {
             'type': 'response.completed',
-            'response': {'id': 'agent-response-$n', 'model': 'gpt-6-astra'},
+            'response': {'id': 'agent-response-$n', 'model': workbenchModel},
           });
         } on Object catch (error, stack) {
           failures.add((error, stack));
@@ -100,7 +95,12 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
 
       final runtime = fixture.runtime;
       try {
-        await fixture.launch(tester, prepared, root: root, endpoint: server);
+        await fixture.launch(
+          tester,
+          prepared,
+          root: root,
+          modelPreference: await fixture.prepareOpenAiModel(root, server),
+        );
         final settings = await _globalSettings(tester);
         final type = RecordTypeId('$agentConfigurationPluginId.agent');
         final a = await settings.createRecord(
@@ -158,7 +158,6 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         final prompts = [firstPrompt];
         void expectWire(String? instructions, String environment) {
           final body = outbound.last;
-          expect(body['model'], 'gpt-6-astra');
           expect(
             body['instructions'],
             [
@@ -366,11 +365,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          final body =
-              jsonDecode(await utf8.decoder.bind(request).join())
-                  as Map<String, Object?>;
+          final body = await readWorkbenchModelRequest(request);
           outbound.add(body);
           expect(
             agentInstructions.allMatches(body['instructions']! as String),
@@ -397,7 +392,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
           );
           writeResponseEvent(request.response, {
             'type': 'response.completed',
-            'response': {'id': 'rich-request-run', 'model': 'gpt-6-astra'},
+            'response': {'id': 'rich-request-run', 'model': workbenchModel},
           });
         } on Object catch (error, stack) {
           failures.add((error, stack));
@@ -445,7 +440,12 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
             },
           }),
         );
-        await fixture.launch(tester, prepared, root: root, endpoint: server);
+        await fixture.launch(
+          tester,
+          prepared,
+          root: root,
+          modelPreference: await fixture.prepareOpenAiModel(root, server),
+        );
         Finder key(String value) => find.byKey(ValueKey(value));
         Future<void> openAgents() async {
           await terminalTap(tester, key('settings-button'));
@@ -754,11 +754,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final subscription = server.listen((request) async {
           try {
-            expect(request.method, 'POST');
-            expect(request.uri.path, '/backend-api/codex/responses');
-            final body =
-                jsonDecode(await utf8.decoder.bind(request).join())
-                    as Map<String, Object?>;
+            final body = await readWorkbenchModelRequest(request);
             outbound.add(body);
             expect(body['input'], [
               {
@@ -783,7 +779,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
               'type': 'response.completed',
               'response': {
                 'id': 'clipboard-request-run',
-                'model': 'gpt-6-astra',
+                'model': workbenchModel,
               },
             });
           } on Object catch (error, stack) {
@@ -797,7 +793,14 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
           await subscription.cancel();
         });
         try {
-          await fixture.launch(tester, prepared, endpoint: server);
+          await fixture.launch(
+            tester,
+            prepared,
+            modelPreference: await fixture.prepareOpenAiModel(
+              prepared.root,
+              server,
+            ),
+          );
           await fixture.openTask(tester);
           await tap(tester, 'New Chat Session');
           await pumpUntil(tester, () => composer().evaluate().isNotEmpty);

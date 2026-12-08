@@ -1,22 +1,26 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/credential_service.dart';
+import 'package:adele_desktop/core/global_settings_service.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
+import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 
+import '../../../tools/backend_artifacts.dart';
 import 'backend_test_sdk.dart';
 import 'git_worktree_fixture.dart';
 
 const String openaiPluginId = 'dev.adele.openai';
-final ProviderId _chatGptProviderId = ProviderId(
-  'dev.adele.openai.chatgpt-experimental',
-);
+const _recordType = '$openaiPluginId.api-key';
+const _recordId = 'startup';
 
 final Matcher staleProvider = isA<ProviderUnavailable>().having(
   (error) => error.stale,
@@ -85,8 +89,8 @@ final class NormalTaskGitCase {
   late final Directory container;
   late final Directory installationRoot;
   late final AdeleRuntime runtime;
-  late final File credentialFile;
-  late final Map<String, List<String>> startupArguments;
+  late final PlatformStorageRoots _roots;
+  late final String _endpoint;
   int _requests = 0;
 
   Future<void> _prepare() async {
@@ -95,57 +99,93 @@ final class NormalTaskGitCase {
     installationRoot = await Directory(
       '${container.path}/installations',
     ).create();
-    credentialFile = File('${container.path}/never-created-credentials.json');
+    _roots = PlatformStorageRoots(
+      operatingSystem: Platform.operatingSystem,
+      configurationRoot: '${container.path}/config',
+      localStateRoot: '${container.path}/state',
+      localDataRoot: '${container.path}/data',
+      cacheRoot: '${container.path}/cache',
+    );
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       _requests++;
       request.response.statusCode = HttpStatus.internalServerError;
       await request.response.close();
     });
+    _endpoint = 'http://${server.address.address}:${server.port}/v1/responses';
+    final storage = _UnusedCredentialStorage();
+    final credentials = CredentialService(storage);
+    GlobalSettingsService? settings;
+    RecordCredentialService? associations;
     addTearDown(() async {
+      await associations?.close();
+      await settings?.close();
+      await credentials.close();
       await server.close(force: true);
       expect(
         _requests,
         0,
-        reason: 'Bootstrap must not make OAuth or model calls.',
+        reason: 'Advertising a provider must not make HTTP requests.',
       );
-      expect(await credentialFile.exists(), isFalse);
+      expect(storage.calls, 0, reason: 'Startup must not access credentials.');
     });
-    final String endpoint = 'http://${server.address.address}:${server.port}';
-    startupArguments = {
-      openaiPluginId: [
-        '--chatgpt-only',
-        jsonEncode({
-          'credentialFile': credentialFile.path,
-          'clientId': 'adele-test-client',
-          'issuer': endpoint,
-          'endpoint': '$endpoint/responses',
-        }),
-      ],
-    };
-    runtime = AdeleRuntime(ids: MonotonicProductIdSource(seed: 'normal'));
-    addTearDown(runtime.close);
-  }
-
-  Future<void> installBackends() async {
-    await install('10-git', gitPluginId, _suite.gitArtifact);
-    await install('30-openai', openaiPluginId, _suite._openaiArtifact);
-  }
-
-  Future<void> start({bool argumentsFromFile = true}) async {
-    String argumentsFile = '';
-    if (argumentsFromFile) {
-      argumentsFile = '${container.path}/startup-arguments.json';
-      await File(argumentsFile).writeAsString(jsonEncode(startupArguments));
-    }
-    await runtime.plugins.start(
-      installationRoot: installationRoot.path,
-      dartaotruntimeExecutable: _suite.sdk.aotRuntime,
-      hostArtifactPath: _suite.hostArtifact.path,
-      startupArgumentsFile: argumentsFile,
-      startupArguments: argumentsFromFile ? null : startupArguments,
+    runtime = AdeleRuntime(
+      ids: MonotonicProductIdSource(seed: 'normal'),
+      localStateRoot: () => _roots.localStateRoot,
     );
+    addTearDown(runtime.close);
+    runtime.plugins.configureSettingsLoader(
+      (catalog) => PreparedSettingsSnapshot.load(catalog, roots: _roots),
+    );
+    runtime.plugins.configureRecordsLoader((catalog, installation) {
+      final reader = settings ??= GlobalSettingsService(
+        catalog: catalog.settings,
+        records: catalog.records,
+        roots: _roots,
+      );
+      associations ??= RecordCredentialService(
+        settings: reader,
+        credentials: credentials,
+      );
+      return reader.loadStartupRecords(catalog, installation);
+    });
+    runtime.plugins.configureCredentialAssociations(() => associations!);
   }
+
+  Future<void> installBackends({
+    bool withProviderRecord = true,
+    File? openaiArtifact,
+  }) async {
+    await install('10-git', gitPluginId, _suite.gitArtifact);
+    await install(
+      '30-openai',
+      openaiPluginId,
+      openaiArtifact ?? _suite._openaiArtifact,
+    );
+    if (withProviderRecord) await writeProviderRecord(_recordId);
+  }
+
+  Future<void> writeProviderRecord(String id, {String? endpoint}) async {
+    final records = await Directory(
+      '${_roots.configurationRoot}/providers',
+    ).create(recursive: true);
+    await File('${records.path}/$id.toml').writeAsString('''
+recordVersion = 2
+recordId = "$id"
+recordType = "$_recordType"
+
+[values]
+display-name = "$id"
+endpoint = "${endpoint ?? _endpoint}"
+''');
+  }
+
+  Future<void> start() => runtime.plugins.start(
+    installationRoot: installationRoot.path,
+    dartaotruntimeExecutable: _suite.sdk.aotRuntime,
+    hostArtifactPath: _suite.hostArtifact.path,
+    startupArgumentsFile: '',
+  );
 
   InstalledBackendActivation backend(String id) => runtime.plugins.backends
       .singleWhere((entry) => entry.installation.metadata.id.value == id);
@@ -158,7 +198,11 @@ final class NormalTaskGitCase {
     expect(runtime.plugins.catalog!.issues, isEmpty);
     for (final id in [gitPluginId, openaiPluginId]) {
       final InstalledBackendActivation entry = backend(id);
-      expect(entry.state, InstalledBackendState.active);
+      expect(
+        entry.state,
+        InstalledBackendState.active,
+        reason: '${entry.failure}',
+      );
       expect(entry.failure, isNull);
       expect(entry.connection!.isClosed, isFalse);
       expect(entry.connection!.pluginId, id);
@@ -179,10 +223,22 @@ final class NormalTaskGitCase {
     final ProviderDescriptor openai = runtime.registry
         .providersFor(modelProviderCapability)
         .single;
-    expect(openai.id, _chatGptProviderId);
+    expect(openai.id, ProviderId('$_recordType.$_recordId'));
     expect(openai.pluginId, openaiPluginId);
+    final catalog = runtime.registry.resolve(modelCatalogCapability);
+    expect(
+      catalog.provider.id,
+      ProviderId('$openaiPluginId.model-catalog.$_recordId'),
+    );
+    expect(
+      backend(openaiPluginId)
+          .associationFor(catalog)!
+          .isSameRegistration(
+            runtime.registry.resolve(modelProviderCapability),
+          ),
+      isTrue,
+    );
     expect(_requests, 0);
-    expect(credentialFile.existsSync(), isFalse);
   }
 
   Future<void> install(String name, String id, File artifact) async {
@@ -190,16 +246,23 @@ final class NormalTaskGitCase {
       '${installationRoot.path}/$name',
     ).create();
     await artifact.copy('${directory.path}/backend.aot');
-    await File(
-      '${directory.path}/adele_plugin.installation.json',
-    ).writeAsString(
-      jsonEncode({
-        'manifestVersion': 1,
-        'metadata': {'id': id, 'version': '1.0.0', 'displayName': name},
-        'components': {
-          'backend': {'artifact': 'backend.aot'},
-        },
-      }),
+    await publishStockPluginInstallation(
+      repositoryRoot: _suite.repositoryRoot,
+      installationDirectory: directory,
+      pluginId: id,
+      displayName: name,
+      backend: true,
     );
+  }
+}
+
+class _UnusedCredentialStorage extends Fake
+    implements CredentialStorageAdapter {
+  int calls = 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    calls++;
+    return super.noSuchMethod(invocation);
   }
 }

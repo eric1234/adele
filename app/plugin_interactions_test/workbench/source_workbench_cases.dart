@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, IsolateNameServer;
 
@@ -51,12 +50,7 @@ void registerSourceWorkbenchCases(
       await Directory('${root.path}/$chatPluginId').delete(recursive: true);
       final runtime = fixture.runtime;
       try {
-        await fixture.launch(
-          tester,
-          prepared,
-          root: root,
-          configureModel: false,
-        );
+        await fixture.launch(tester, prepared, root: root);
         expect(runtime.plugins.catalog!.issues, isEmpty);
         final sourceInstallation = runtime.plugins.catalog!.installations
             .singleWhere(
@@ -734,11 +728,7 @@ void registerSourceWorkbenchCases(
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          final body =
-              jsonDecode(await utf8.decoder.bind(request).join())
-                  as Map<String, Object?>;
+          final body = await readWorkbenchModelRequest(request);
           outbound.add(body);
           expect(body['input'], [userInput(prompt)]);
           await release.future;
@@ -753,7 +743,7 @@ void registerSourceWorkbenchCases(
           );
           writeResponseEvent(request.response, {
             'type': 'response.completed',
-            'response': {'id': 'source-exit-run', 'model': 'gpt-6-astra'},
+            'response': {'id': 'source-exit-run', 'model': workbenchModel},
           });
         } on Object catch (error, stack) {
           errors.add((error, stack));
@@ -767,7 +757,12 @@ void registerSourceWorkbenchCases(
       });
       final runtime = fixture.runtime;
       try {
-        await fixture.launch(tester, prepared, root: root, endpoint: server);
+        await fixture.launch(
+          tester,
+          prepared,
+          root: root,
+          modelPreference: await fixture.prepareOpenAiModel(root, server),
+        );
         await fixture.openTask(tester);
         final task = fixture.shell(tester).task!;
         final environmentA = fixture.shell(tester).environment!;
@@ -872,6 +867,12 @@ void registerSourceWorkbenchCases(
         final foldingElement = tester.element(folding);
         final savedRecord = await _seedProviderRecord(fixture);
         final savedRecordBytes = await savedRecord.readAsBytes();
+        // This case also has the configured API-key provider for its active Run.
+        final providerFiles = await savedRecord.parent
+            .list()
+            .map((entry) => entry.path)
+            .toList();
+        expect(providerFiles, hasLength(2));
         await _providerRecordDraft(tester, 'Work OpenAI draft');
         await _providerRecordEditDraft(tester);
         // Select the visible drafts before opening the exit prompt. Other
@@ -916,7 +917,7 @@ void registerSourceWorkbenchCases(
           expect(await savedRecord.readAsBytes(), savedRecordBytes);
           expect(
             await savedRecord.parent.list().map((entry) => entry.path).toList(),
-            [savedRecord.path],
+            unorderedEquals(providerFiles),
           );
         }
 
@@ -1191,7 +1192,6 @@ void registerSourceWorkbenchCases(
             root: root,
             usingRuntime: fresh,
             usingRunIds: ids,
-            configureModel: false,
           );
           expect(
             fresh.registry.providersFor(environmentProviderCapability),

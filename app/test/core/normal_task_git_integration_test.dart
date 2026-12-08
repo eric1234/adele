@@ -10,6 +10,7 @@ import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_product/adele_product.dart';
@@ -39,7 +40,7 @@ void main() {
           installationRoot: fixture.installationRoot.path,
           dartaotruntimeExecutable: suite.sdk.aotRuntime,
           hostArtifactPath: '${fixture.container.path}/missing-host.aot',
-          startupArguments: fixture.startupArguments,
+          startupArgumentsFile: '',
         ),
         throwsA(isA<PluginConnectionClosed>()),
       );
@@ -79,7 +80,7 @@ void main() {
   for (final document in [
     (name: 'invalid JSON', text: '{'),
     (name: 'non-object', text: '[]'),
-    (name: 'non-string argv', text: '{"$openaiPluginId":[42]}'),
+    (name: 'non-string argv', text: '{"dev.adele.test.argv":[42]}'),
   ]) {
     test(
       'startup file with ${document.name} fails before host startup',
@@ -267,6 +268,7 @@ void main() {
       final List<ProviderBinding> bindings = [
         runtime.registry.resolve(environmentProviderCapability),
         runtime.registry.resolve(modelProviderCapability),
+        runtime.registry.resolve(modelCatalogCapability),
       ];
       final Future<ApplicationPluginState> failed = runtime.plugins.changes
           .firstWhere((state) => state == ApplicationPluginState.failed)
@@ -320,6 +322,7 @@ void main() {
       final List<ProviderBinding> bindings = [
         runtime.registry.resolve(environmentProviderCapability),
         runtime.registry.resolve(modelProviderCapability),
+        runtime.registry.resolve(modelCatalogCapability),
       ];
       expect(runtime.store.project(ProjectId('project-normal-1')), isNull);
       expect(runtime.store.task(TaskId('task-normal-1')), isNull);

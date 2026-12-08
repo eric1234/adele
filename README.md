@@ -50,3 +50,4 @@ See [toolchain and generation](docs/development/toolchain.md),
 [desktop evaluation handoffs](plugins/session_evaluator/README.md#desktop-handoff)
 for repository workflows, and the
 [application README](app/README.md) for local launch configuration and limitations.
+To run stock Chat, [configure a provider and select a Session Model Preset](app/README.md#model-selection-for-a-session).

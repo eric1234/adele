@@ -1011,7 +1011,6 @@ final class _Fixture {
         mainContentHost: mainContentHost,
         exitTimeout: exitTimeout,
         exitPreflightThreshold: exitPreflightThreshold,
-        readChatGptConfiguration: () => null,
         configurationRoots: PlatformStorageRoots(
           operatingSystem: Platform.operatingSystem,
           configurationRoot: '${directory.path}/config',

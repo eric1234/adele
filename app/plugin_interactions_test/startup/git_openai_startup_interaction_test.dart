@@ -1,7 +1,6 @@
 @Timeout(Duration(minutes: 2))
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
@@ -9,6 +8,7 @@ import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_model_provider/adele_model_catalog.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
@@ -31,78 +31,76 @@ void main() {
     runtime = fixture.runtime;
   });
 
-  for (final bool invalidConfiguration in [false, true]) {
-    test(
-      'OpenAI ${invalidConfiguration ? 'invalid' : 'absent'} configuration leaves Git available',
-      () async {
-        await fixture.installBackends();
-        fixture.startupArguments[openaiPluginId] = [
-          '--chatgpt-only',
-          if (invalidConfiguration)
-            jsonEncode({
-              'credentialFile': fixture.credentialFile.path,
-              'clientId': 'adele-test-client',
-              'endpoint': 'relative',
-            }),
-        ];
-        await fixture.start(argumentsFromFile: invalidConfiguration);
-        expect(runtime.plugins.state, ApplicationPluginState.ready);
-        expect(runtime.plugins.failure, isNull);
-        expect(
-          fixture.backend(gitPluginId).state,
-          InstalledBackendState.active,
-        );
-        expect(
-          runtime.registry.resolve(environmentProviderCapability).provider.id,
-          gitProviderId,
-        );
-        final InstalledBackendActivation openai = fixture.backend(
-          openaiPluginId,
-        );
-        expect(
-          openai.state,
-          invalidConfiguration
-              ? InstalledBackendState.failed
-              : InstalledBackendState.active,
-        );
-        if (invalidConfiguration) {
-          expect(openai.failure, isNotNull);
-        } else {
-          expect(openai.failure, isNull);
-          expect(openai.connection!.isClosed, isFalse);
-          expect(openai.connection!.capabilityExposures, isEmpty);
-        }
-        expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
-      },
+  Future<void> expectGitTaskAvailable() async {
+    expect(runtime.plugins.state, ApplicationPluginState.ready);
+    expect(runtime.plugins.failure, isNull);
+    expect(fixture.backend(gitPluginId).state, InstalledBackendState.active);
+    expect(
+      runtime.registry.resolve(environmentProviderCapability).provider.id,
+      gitProviderId,
     );
+    final source = await Directory('${fixture.container.path}/repo').create();
+    await git(source, ['init', '--initial-branch=main']);
+    await git(source, ['commit', '--allow-empty', '-m', 'Fixture baseline']);
+    final project = runtime.lifecycle.createProject(source.uri);
+    final created = await runtime.lifecycle.createTask(
+      projectId: project.id,
+      title: 'Independent Git task',
+    );
+    expect(runtime.store.tasksFor(project.id), [same(created.task)]);
+    expect(created.environment.providerId, gitProviderId);
   }
+
+  test('Git can establish a Task with no OpenAI installation', () async {
+    await fixture.install('git', gitPluginId, suite.gitArtifact);
+    await fixture.start();
+    expect(runtime.plugins.backends, hasLength(1));
+    expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
+    await expectGitTaskAvailable();
+  });
+
+  test('OpenAI activation failure leaves Git available', () async {
+    final corrupt = await File(
+      '${fixture.container.path}/corrupt.aot',
+    ).writeAsString('Not an AOT snapshot.');
+    await fixture.installBackends(openaiArtifact: corrupt);
+    await fixture.start();
+    final openai = fixture.backend(openaiPluginId);
+    expect(openai.state, InstalledBackendState.failed);
+    expect(openai.failure, isNotNull);
+    expect(openai.connection, isNull);
+    expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
+    expect(runtime.registry.providersFor(modelCatalogCapability), isEmpty);
+    await expectGitTaskAvailable();
+  });
+
+  test(
+    'OpenAI rejects only the invalid endpoint record, not its sibling or Git',
+    () async {
+      await fixture.installBackends();
+      await fixture.writeProviderRecord('broken', endpoint: 'relative');
+      await fixture.start();
+      fixture.expectBothActive();
+      expect(
+        fixture.backend(openaiPluginId).connection!.capabilityExposures,
+        hasLength(2),
+      );
+      await expectGitTaskAvailable();
+    },
+  );
 
   test(
     'root-only startup leaves unconfigured OpenAI empty and Git active',
     () async {
-      await fixture.installBackends();
-      await runtime.plugins.start(
-        installationRoot: fixture.installationRoot.path,
-        dartaotruntimeExecutable: suite.sdk.aotRuntime,
-        hostArtifactPath: suite.hostArtifact.path,
-        startupArgumentsFile: '',
-      );
-      expect(runtime.plugins.state, ApplicationPluginState.ready);
-      expect(runtime.plugins.failure, isNull);
-      expect(fixture.backend(gitPluginId).state, InstalledBackendState.active);
-      expect(
-        fixture.backend(openaiPluginId).state,
-        InstalledBackendState.active,
-      );
-      expect(
-        fixture.backend(openaiPluginId).connection!.capabilityExposures,
-        isEmpty,
-      );
+      await fixture.installBackends(withProviderRecord: false);
+      await fixture.start();
+      final openai = fixture.backend(openaiPluginId);
+      expect(openai.state, InstalledBackendState.active);
+      expect(openai.connection!.isClosed, isFalse);
+      expect(openai.connection!.capabilityExposures, isEmpty);
       expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
-      expect(
-        runtime.registry.resolve(environmentProviderCapability).provider.id,
-        gitProviderId,
-      );
+      expect(runtime.registry.providersFor(modelCatalogCapability), isEmpty);
+      await expectGitTaskAvailable();
     },
   );
 
@@ -121,6 +119,12 @@ void main() {
       final ProviderBinding model = runtime.registry.resolve(
         modelProviderCapability,
       );
+      final catalog = fixture
+          .backend(openaiPluginId)
+          .resolveAssociatedProvider(
+            modelCatalogCapability,
+            associatedWith: model,
+          );
       final Directory source = await Directory(
         '${fixture.container.path}/repo',
       ).create();
@@ -224,10 +228,13 @@ void main() {
       );
       expect(materialization.validateBinding, returnsNormally);
       expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
-      expect(
-        () => model.endpointAs<CapabilityEndpoint>(),
-        throwsA(staleProvider),
-      );
+      expect(runtime.registry.providersFor(modelCatalogCapability), isEmpty);
+      for (final binding in [model, catalog]) {
+        expect(
+          () => binding.endpointAs<CapabilityEndpoint>(),
+          throwsA(staleProvider),
+        );
+      }
       expect(runtime.store.session(session.id), same(session));
       expect(runtime.store.sessionsForTask(first.task.id), [
         same(session),

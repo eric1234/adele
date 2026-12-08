@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/run_id_source.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -12,19 +11,11 @@ import 'session_execution_controller.dart';
 /// Lookup is passive; explicit execution-service acquisition creates an owner.
 /// Presentation is optional, including for accepted-feedback scheduling.
 final class SessionExecutionOwners extends ChangeNotifier {
-  SessionExecutionOwners({
-    required AdeleRuntime runtime,
-    required this.providerId,
-    required this.model,
-    this.configurationUnavailableReason,
-    RunIdSource? runIds,
-  }) : _runtime = runtime,
-       _runIds = runIds ?? runtime.runIds;
+  SessionExecutionOwners({required AdeleRuntime runtime, RunIdSource? runIds})
+    : _runtime = runtime,
+      _runIds = runIds ?? runtime.runIds;
 
   final AdeleRuntime _runtime;
-  final ProviderId providerId;
-  final String? model;
-  final String? configurationUnavailableReason;
   final RunIdSource _runIds;
   final Map<SessionId, SessionExecutionController> _owners = {};
   final Map<SessionId, (String, String?)> _statuses = {};
@@ -56,11 +47,8 @@ final class SessionExecutionOwners extends ChangeNotifier {
     final controller = SessionExecutionController(
       runtime: _runtime,
       session: session,
-      providerId: providerId,
-      model: model,
       strategy: strategy,
       runIds: _runIds,
-      configurationUnavailableReason: configurationUnavailableReason,
     );
     _owners[session.id] = controller;
     controller.addListener(() => _ownerChanged(controller));

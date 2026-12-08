@@ -11,8 +11,10 @@ extension PolicyChat on PolicyFixture {
     final controller = SessionExecutionController(
       runtime: runtime,
       session: session,
-      providerId: policyModelId,
-      model: 'fixture-model',
+      directModel: RunModelPreference(
+        providerId: policyModelId,
+        modelId: 'fixture-model',
+      ),
     );
     addTearDown(controller.close);
     final runId = await controller.startRun();

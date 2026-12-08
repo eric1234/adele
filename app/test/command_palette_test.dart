@@ -60,7 +60,6 @@ void main() {
       AdeleApplication(
         createRuntime: () => runtime,
         bootstrapPlugins: (_) async {},
-        readChatGptConfiguration: () => null,
       ),
     );
     await tester.pumpAndSettle();

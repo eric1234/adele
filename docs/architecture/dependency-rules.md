@@ -191,10 +191,9 @@ their role requires it. Keep those dependencies development-only and outside
 the normal production import graph; a `dev_dependencies` entry does not permit
 an import from `app/lib/**`.
 
-The existing identity-only provider-selection exception is documented in the
-[application README](../../app/README.md#chatgpt-source-checkout-configuration).
-It does not relax the plugin package/import prohibition. Current startup,
-frontend hosting, native bridges, and stock composition belong in the
+Normal application composition does not encode a stock provider ID or model
+default. It resolves the provider named by the [Run model preference](execution-model.md#run-model-preferences).
+Current startup, frontend hosting, native bridges, and stock composition belong in the
 [application map](../../app/README.md), [plugin system](plugin-system.md),
 [plugin layout](plugin-layout.md), and
 [contracts and capabilities](contracts-and-capabilities.md), not this rule set.

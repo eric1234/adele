@@ -861,7 +861,6 @@ void main() {
               createRuntime: () => appRuntime,
               createCredentials: () => appCredentials,
               configurationRoots: fixture.roots,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (plugins) => starting = plugins.start(
                 installationRoot: fixture.installations.path,
                 dartaotruntimeExecutable: fixture.runtime,

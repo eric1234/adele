@@ -52,6 +52,11 @@ void main() {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final subscription = server.listen((request) async {
           try {
+            expect(
+              request.uri.path,
+              '/draft',
+              reason: 'Navigation must not invoke the model.',
+            );
             final body =
                 jsonDecode(await utf8.decoder.bind(request).join()) as Map;
             final content = (body['parameters'] as Map)[':draft'] as String;
@@ -85,10 +90,15 @@ void main() {
           await subscription.cancel();
           await server.close(force: true);
         });
+        final model = await fixture.prepareOpenAiModel(
+          prepared.root,
+          server,
+          attachCredential: false,
+        );
         await fixture.launch(
           tester,
           prepared,
-          endpoint: server,
+          modelPreference: model,
           startupArguments: {
             _chatPluginId: [
               'http://${server.address.address}:${server.port}/draft',
@@ -126,6 +136,15 @@ void main() {
           rejectLatest ? 'project-breadcrumb' : 'task-breadcrumb',
         );
         expect(fixture.shell(tester).navigating, isTrue);
+        expect(
+          find.ancestor(
+            of: find.byType(MainContentHost),
+            matching: find.byWidgetPredicate(
+              (w) => w is IgnorePointer && w.ignoring,
+            ),
+          ),
+          findsWidgets,
+        );
         expect(_session(tester), same(session));
         expect(console.session, same(session));
         expect(fixture.shell(tester).task, same(task));

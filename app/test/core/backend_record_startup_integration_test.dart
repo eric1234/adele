@@ -697,7 +697,6 @@ void main() {
             createRuntime: () => appRuntime,
             createCredentials: () => credentials,
             configurationRoots: fixture.roots,
-            readChatGptConfiguration: () => null,
             bootstrapPlugins: (plugins) => starting = fixture.start(plugins),
           ),
         );
@@ -771,7 +770,6 @@ void main() {
             createRuntime: () => appRuntime,
             createCredentials: () => credentials,
             configurationRoots: fixture.roots,
-            readChatGptConfiguration: () => null,
             bootstrapPlugins: (plugins) {
               plugins.configureSettingsLoader(
                 (catalog) async => PreparedSettingsSnapshot.resolve(catalog),

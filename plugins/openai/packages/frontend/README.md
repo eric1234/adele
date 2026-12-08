@@ -27,8 +27,8 @@ native OpenAI widget.
    without inference permission. Use **Enable plan access** and the branded button
    to ask explicitly; ordinary reconnect does not force plan consent. A local grant
    is not proof of quota, remote availability or successful renewal. With permission
-   and confirmed publication, use the provider in the normal Model Preset workflow
-   immediately: no second apply, sign-in or restart.
+   and confirmed publication, [create or select a Model Preset](../../../model_configuration/README.md#choosing-a-model-preset)
+   for this provider immediately: no second apply, sign-in or restart.
 
 The backend may attach a protected association **before** the browser completes.
 Keep the row open to receive the result. Its old edit handle becomes obsolete;
@@ -262,7 +262,7 @@ checks Model Configuration using OpenAI, not OpenAI activity presentation.
 None of these deterministic suites establishes live-provider summary support.
 
 Hidden chain-of-thought and encrypted reasoning are never user-presented.
-Reasoning deltas, compaction/configuration UI, arbitrary plugin
+Reasoning deltas, compaction UI, arbitrary plugin
 drill-down, Source/Diff/Console navigation, terminal/PTY/full-output views, and
 workbench restoration remain deferred. Summary request support is provider-local
 and narrowly guarded, as documented in the [backend README](../backend/README.md).

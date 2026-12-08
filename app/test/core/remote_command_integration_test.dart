@@ -635,7 +635,6 @@ void main() {
           await tester.pumpWidget(
             AdeleApplication(
               createRuntime: () => runtime,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (plugins) => starting = plugins.start(
                 installationRoot: directory.path,
                 dartaotruntimeExecutable: aotRuntime,

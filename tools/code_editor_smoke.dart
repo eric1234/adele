@@ -105,7 +105,6 @@ Future<void> runCodeEditorSmoke(
           ? await prepareDesktopPluginDefines(
               repositoryRoot: repository,
               flutterExecutable: '$flutterRoot/bin/flutter',
-              environment: environment,
             )
           : const <String>[];
       await run('prepare-evc', '$flutterRoot/bin/flutter', [
@@ -196,7 +195,13 @@ Future<void> runCodeEditorSmoke(
             'xvfb-run',
             [...launch, '--workspace-smoke'],
             cwd: runtime,
-            env: runtimeEnvironment,
+            env: {
+              ...runtimeEnvironment,
+              'XDG_CONFIG_HOME': '${runtime.path}/config',
+              'XDG_DATA_HOME': '${runtime.path}/data',
+              'XDG_STATE_HOME': '${runtime.path}/state',
+              'XDG_CACHE_HOME': '${runtime.path}/cache',
+            },
             seconds: 180,
             allowFailure: true,
           );

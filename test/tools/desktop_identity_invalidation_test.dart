@@ -75,7 +75,7 @@ void main() {
   }
 
   test(
-    'startup configuration changes neither compile nor replace snapshots',
+    'legacy OpenAI environment changes do not invalidate any desktop output',
     () async {
       final before = await fixture.prepare();
       final retained = fixture.retainedFiles();
@@ -83,38 +83,13 @@ void main() {
         'ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE':
             '${fixture.root.path}/credential-reference.json',
         'ADELE_OPENAI_CHATGPT_CLIENT_ID': 'different-public-client',
+        'ADELE_OPENAI_CHATGPT_MODEL': 'not-a-build-input',
+        'OPENAI_API_KEY': 'not-a-startup-input',
       });
-      final configured = await fixture.prepare();
-      expect(fixture.compilations(), isEmpty);
-      for (final key in [
-        'ADELE_BACKEND_HOST_ARTIFACT',
-        'ADELE_PLUGIN_INSTALLATION_ROOT',
-        'ADELE_DARTAOTRUNTIME_EXECUTABLE',
-      ]) {
-        expect(configured[key], before[key]);
-      }
-      expect(
-        configured['ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE'],
-        isNot(before['ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE']),
-      );
-      expect(
-        fixture.readStartupArguments(),
-        contains('different-public-client'),
-      );
-      fixture.expectRetained(retained);
-      final credential = File(
-        fixture.environment['ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE']!,
-      )..writeAsStringSync('secret-rotated-credential');
-      fixture.environment['ADELE_OPENAI_CHATGPT_MODEL'] = 'not-a-build-input';
-      expect(await fixture.prepare(), configured);
-      expect(fixture.compilations(), isEmpty);
-      expect(
-        fixture.readStartupArguments(),
-        isNot(contains(credential.readAsStringSync())),
-      );
-      fixture.environment['ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE'] = '';
       expect(await fixture.prepare(), before);
       expect(fixture.compilations(), isEmpty);
+      expect(fixture.toolCompilations(), isEmpty);
+      fixture.expectRetained(retained);
     },
   );
 

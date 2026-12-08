@@ -23,8 +23,9 @@ inference/catalog pairs and supports explicit targeted refresh within one backen
 generation, composing fresh captures with dynamic publication and route retirement.
 Advertisement is not proof of successful authentication.
 [Record apply](#applying-confirmed-record-changes) connects confirmed
-Global Settings mutations to an opted-in backend. Sessions can select a Model Preset
-by stable record ID. Settings sign-in controls and Profiles remain unimplemented.
+Global Settings mutations to an opted-in backend. Sessions select a [Model Preset](#model-presets)
+by stable record ID. The [OpenAI Settings presentation](../../plugins/openai/packages/frontend/README.md#configured-chatgpt-authentication)
+hosts official ChatGPT sign-in for a saved provider. Profiles remain unimplemented.
 The [Agent Configuration plugin](../../plugins/agent_configuration/README.md)
 projects its ordinary global Agent records through a read-only catalog using fresh
 nonsecret observations. Agent selection and execution are separate from that service.
@@ -491,7 +492,8 @@ the write nor confirms that the earlier request caused the observed state.
 
 During [Run model preference capture](execution-model.md#run-model-preferences),
 Model Configuration reads that Session's selection once. A confirmed null
-leaves the direct configuration in effect. For a stored ID, the plugin must
+means no selected model in the normal application, not a request for the first
+available provider. For a stored ID, the plugin must
 observe the exact preset in a fresh authorized catalog. A missing preset in a
 complete observation and an unobserved preset in an incomplete one both fail
 preparation, as do unreadable storage and unusable identifiers. None clear the
@@ -1041,10 +1043,9 @@ An HTTP request already started with a delivered credential may continue; Forget
 cannot retract network authorization already in flight or erase immutable backend
 strings. Existing cancellation/retirement mechanisms remain distinct from that limit.
 Advertisement therefore means an invocable route for a valid record, not a successful
-credential check or externally authenticated account. The independent experimental
-ChatGPT credential-file path and explicit legacy API-key development mode remain
-separate. The direct configuration still explicitly selects ChatGPT; registration
-alone neither selects a provider nor establishes a Session selector UI.
+credential check or externally authenticated account. Neither registration nor
+authentication selects a provider for a Session. The [direct development routes](../../plugins/openai/packages/backend/README.md#direct-development-routes)
+are separate from both configured records and normal desktop startup.
 
 OpenAI's official Sign in with ChatGPT registration is **not** the experimental
 ChatGPT credential or a configuration record. The plugin owns the protocol and
@@ -1642,12 +1643,10 @@ Implemented foundations and current limits:
   configuration routing and operation-scoped execution authority.
 - Normal startup uses a fixed participation policy, attempting discovered valid
   components rather than resolving Profiles.
-- Current provisional provider selection and temporary source-checkout configuration
-  do not implement this architecture; operational details belong in the
-  [application documentation](../../app/README.md#chatgpt-source-checkout-configuration).
+- Normal [desktop model selection](../../app/README.md#model-selection-for-a-session)
+  uses the Session's selected preset, independently of Profile activation.
 
 Not implemented: Profile manager/persistence, profile-aware activation/routing,
-general Session provider/model selection, graphical managed-authentication controls,
 or production workbench-state persistence.
 
 ## Deferred decisions

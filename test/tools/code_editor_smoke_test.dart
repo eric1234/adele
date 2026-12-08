@@ -338,7 +338,6 @@ CODEFORGE_PROBE_COMPLETE
     expect(source, contains("arguments.contains('--workspace-smoke')"));
     expect(source, contains('AdeleApplication('));
     expect(source, contains('mainContentHost: resources.host'));
-    expect(source, contains('readChatGptConfiguration: () => null'));
     expect(source, contains('ADELE_EDITOR_WORKSPACE_READY'));
     expect(
       source,

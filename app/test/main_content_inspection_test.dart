@@ -226,8 +226,6 @@ void main() {
         final controller = SessionExecutionController(
           runtime: f.runtime,
           session: f.session,
-          providerId: ProviderId('test.unavailable'),
-          model: null,
         );
         addTearDown(controller.close);
         var executionBindings = 0;

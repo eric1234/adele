@@ -933,8 +933,10 @@ final class _Fixture {
       owner ??= SessionExecutionController(
         runtime: runtime,
         session: session,
-        providerId: _modelId,
-        model: 'fixture',
+        directModel: RunModelPreference(
+          providerId: _modelId,
+          modelId: 'fixture',
+        ),
       );
 
   SessionFeedbackPresentationSource source({
