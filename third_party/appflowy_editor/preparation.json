@@ -4,12 +4,13 @@
   "version": "6.2.0",
   "archiveUrl": "https://pub.dev/api/archives/appflowy_editor-6.2.0.tar.gz",
   "archiveSha256": "c2367acdd93c7eeefaf6c58e5fed1a1c62cf02b8368102b786b5c6a0d1c583cf",
-  "preparedTreeSha256": "9d39deaa87a5311a487363d4d9a82db2c533610eb3534280f65856bce8f5c0bc",
+  "preparedTreeSha256": "5088f3404644bd83dbca2fb84bf949f8ad8f12c296d20d3da63a750c7bc30be2",
   "patches": [
     "01-remove-unused-device-info.patch",
     "02-compatible-file-picker.patch",
     "03-compatible-image.patch",
     "04-selection-lifecycle.patch",
-    "05-respect-character-shortcut-policy.patch"
+    "05-respect-character-shortcut-policy.patch",
+    "06-bounded-caret-reveal.patch"
   ]
 }

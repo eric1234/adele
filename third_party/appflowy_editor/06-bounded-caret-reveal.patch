@@ -1,0 +1,283 @@
+diff --git a/lib/src/editor/editor_component/service/scroll/auto_scroller.dart b/lib/src/editor/editor_component/service/scroll/auto_scroller.dart
+--- a/lib/src/editor/editor_component/service/scroll/auto_scroller.dart
++++ b/lib/src/editor/editor_component/service/scroll/auto_scroller.dart
+@@ -1,2 +1,3 @@
+ import 'package:appflowy_editor/src/flutter/scrollable_helpers.dart';
++import 'package:flutter/foundation.dart';
+ import 'package:flutter/material.dart' hide EdgeDraggingAutoScroller;
+@@ -63,4 +64,35 @@
+   }
+-
++
++  /// Reveal an editing caret once. Unlike a pointer held at an edge, the caret
++  /// moves with the document; repeatedly chasing a drag target can oscillate.
++  void revealCaret(Offset globalCaret, {required double edgeOffset}) {
++    if (!scrollable.mounted) return;
++    final box = scrollable.context.findRenderObject() as RenderBox?;
++    final position = scrollable.position;
++    if (box == null ||
++        !box.attached ||
++        !box.hasSize ||
++        !position.hasContentDimensions ||
++        !position.hasViewportDimension) {
++      return;
++    }
++    final extent = position.viewportDimension;
++    if (extent <= 0) return;
++
++    // Work in the same logical pixels as the scroll position. If the requested
++    // margins do not fit, there is just one visible coordinate: the center.
++    final caret = box.globalToLocal(globalCaret);
++    final coordinate = position.axis == Axis.vertical ? caret.dy : caret.dx;
++    final margin = (edgeOffset / 2).clamp(0.0, extent / 2);
++    final delta = coordinate - coordinate.clamp(margin, extent - margin);
++    final target = (position.pixels +
++            (axisDirectionIsReversed(position.axisDirection) ? -delta : delta))
++        .clamp(position.minScrollExtent, position.maxScrollExtent);
++    if ((target - position.pixels).abs() > precisionErrorTolerance) {
++      position.jumpTo(target);
++      onScrollViewScrolled?.call();
++    }
++  }
++
+   @override
+   void stopAutoScroll() {
+diff --git a/lib/src/editor/editor_component/service/scroll_service_widget.dart b/lib/src/editor/editor_component/service/scroll_service_widget.dart
+--- a/lib/src/editor/editor_component/service/scroll_service_widget.dart
++++ b/lib/src/editor/editor_component/service/scroll_service_widget.dart
+@@ -3,2 +3,3 @@
+ import 'package:appflowy_editor/src/editor/editor_component/service/scroll/mobile_scroll_service.dart';
++import 'package:appflowy_editor/src/editor/editor_component/service/selection/mobile_selection_service.dart';
+ import 'package:appflowy_editor/src/editor/toolbar/mobile/utils/keyboard_height_observer.dart';
+@@ -36,3 +37,5 @@
+   Selection? lastSelection;
+-
++  int _revealRequest = 0;
++  bool _waitingForKeyboard = false;
++
+   @override
+@@ -45,3 +48,4 @@
+   void dispose() {
+     editorState.selectionNotifier.removeListener(_onSelectionChanged);
++    editorState.autoScroller?.stopAutoScroll();
+     super.dispose();
+@@ -85,96 +89,97 @@
+   void _onSelectionChanged() {
+-    // should auto scroll after the cursor or selection updated.
+-    final selection = editorState.selection;
+-    if (selection == null ||
+-        [SelectionUpdateReason.selectAll]
+-            .contains(editorState.selectionUpdateReason)) {
++    final request = ++_revealRequest;
++    if (editorState.selection == null) {
++      lastSelection = null;
++      editorState.autoScroller?.stopAutoScroll();
+       return;
+     }
+-
++
+     WidgetsBinding.instance.addPostFrameCallback((_) {
+-      final selectionRects = editorState.selectionRects();
+-      if (selectionRects.isEmpty) {
+-        return;
+-      }
+-
+-      Rect targetRect;
+-      AxisDirection? direction;
+-      final dynamic dragMode =
+-          editorState.selectionExtraInfo?['selection_drag_mode'];
+-
+-      // For desktop: if auto-scroller is already scrolling (from drag-to-select),
+-      // don't override it here. The desktop_selection_service handles drag scrolling.
+-      if (PlatformExtension.isDesktopOrWeb &&
+-          (editorState.autoScroller?.scrolling ?? false)) {
+-        return;
+-      }
+-
+-      switch (dragMode?.toString()) {
+-        case 'MobileSelectionDragMode.leftSelectionHandle':
+-          targetRect = selectionRects.first;
+-          direction = AxisDirection.up;
+-          break;
+-        case 'MobileSelectionDragMode.rightSelectionHandle':
+-          targetRect = selectionRects.last;
+-          direction = AxisDirection.down;
+-          break;
+-        default:
+-          targetRect = selectionRects.last;
+-
+-          /// sometimes moving up in a long single node may be not working
+-          /// so we need to special handle this case.
+-          final isInSingleNode = (lastSelection?.isSingle ?? false) &&
+-              lastSelection?.start.path == selection.start.path;
+-          if (selection.isForward && isInSingleNode) {
+-            targetRect = selectionRects.first;
+-          }
+-      }
+-
+-      lastSelection = selection;
+-
+-      final endTouchPoint = targetRect.centerRight;
+-
+-      if (PlatformExtension.isMobile) {
+-        // Determine if this is a drag operation
+-        final bool isDragOperation = dragMode != null &&
+-            (dragMode.toString() ==
+-                    'MobileSelectionDragMode.leftSelectionHandle' ||
+-                dragMode.toString() ==
+-                    'MobileSelectionDragMode.rightSelectionHandle');
+-
+-        // Use animation for drag operations, instant for others
+-        final scrollDuration =
+-            isDragOperation ? const Duration(milliseconds: 2) : Duration.zero;
+-
+-        // soft keyboard
+-        // workaround: wait for the soft keyboard to show up
+-        final keyboardDelay = KeyboardHeightObserver.currentKeyboardHeight == 0
+-            ? const Duration(milliseconds: 250)
+-            : Duration.zero;
+-
+-        Future.delayed(keyboardDelay, () {
+-          if (_forwardKey.currentContext == null) {
+-            return;
+-          }
+-          // Mobile needs to continuously update scroll position/direction during drag
+-          // Don't skip even if already scrolling, because direction may have changed
+-          startAutoScroll(
+-            endTouchPoint,
+-            edgeOffset: editorState.autoScrollEdgeOffset,
+-            direction: direction,
+-            duration: scrollDuration,
+-          );
+-        });
++      if (!mounted || request != _revealRequest) return;
++      if (PlatformExtension.isMobile &&
++          KeyboardHeightObserver.currentKeyboardHeight == 0) {
++        // Wait for layout once, not once per key repeat. Read the live caret.
++        if (_waitingForKeyboard) return;
++        _waitingForKeyboard = true;
++        Future.delayed(
++          const Duration(milliseconds: 250),
++          () {
++            _waitingForKeyboard = false;
++            _revealSelection(_revealRequest);
++          },
++        );
+       } else {
+-        if (_forwardKey.currentContext == null) {
+-          return;
+-        }
+-        startAutoScroll(
+-          endTouchPoint,
+-          edgeOffset: editorState.autoScrollEdgeOffset,
+-          direction: direction,
+-          duration: Duration.zero,
+-        );
++        _revealSelection(request);
+       }
+     });
++  }
++
++  void _revealSelection(int request, {bool locateBlock = true}) {
++    if (!mounted ||
++        request != _revealRequest ||
++        editorState.isDisposed ||
++        editorState.disableAutoScroll ||
++        editorState.selectionUpdateReason == SelectionUpdateReason.selectAll ||
++        editorState.selectionUpdateReason == SelectionUpdateReason.remote) {
++      return;
++    }
++    final selection = editorState.selection;
++    final scroller = editorState.autoScroller;
++    if (selection == null ||
++        scroller == null ||
++        !scroller.scrollable.mounted ||
++        (PlatformExtension.isDesktopOrWeb && scroller.scrolling)) {
++      return; // Do not replace an active desktop drag scroll.
++    }
++
++    final rects = editorState.selectionRects();
++    if (rects.isEmpty) {
++      // The indexed list may not have built the final block of a long paste.
++      // Locate it once by index, then measure the actual caret after layout.
++      final controller = widget.editorScrollController;
++      final path = selection.end.path;
++      if (locateBlock &&
++          selection.isCollapsed &&
++          selection != lastSelection &&
++          path.isNotEmpty &&
++          editorState.getNodeAtPath(path)?.delta != null &&
++          !controller.shrinkWrap &&
++          controller.itemScrollController.isAttached) {
++        controller.itemScrollController.jumpTo(
++          index: path.first + (editorState.showHeader ? 1 : 0),
++        );
++        WidgetsBinding.instance.addPostFrameCallback(
++          (_) => _revealSelection(request, locateBlock: false),
++        );
++      }
++      return;
++    }
++
++    final dragMode = editorState.selectionExtraInfo?[selectionDragModeKey];
++    if (PlatformExtension.isMobile &&
++        (dragMode == MobileSelectionDragMode.cursor ||
++            dragMode == MobileSelectionDragMode.leftSelectionHandle ||
++            dragMode == MobileSelectionDragMode.rightSelectionHandle)) {
++      // In 6.2.0 this service, not the mobile selection service, drives handles.
++      final left = dragMode == MobileSelectionDragMode.leftSelectionHandle;
++      final right = dragMode == MobileSelectionDragMode.rightSelectionHandle;
++      startAutoScroll(
++        (left ? rects.first : rects.last).centerRight,
++        edgeOffset: editorState.autoScrollEdgeOffset,
++        direction:
++            left ? AxisDirection.up : (right ? AxisDirection.down : null),
++        duration: const Duration(milliseconds: 2),
++      );
++      return;
++    }
++    final followStart = selection.isForward &&
++        selection.isSingle &&
++        lastSelection?.isSingle == true &&
++        lastSelection!.start.path.equals(selection.start.path);
++    lastSelection = selection;
++    scroller.stopAutoScroll();
++    scroller.revealCaret(
++      (followStart ? rects.first : rects.last).centerRight,
++      edgeOffset: editorState.autoScrollEdgeOffset,
++    );
+   }
+diff --git a/lib/src/editor/editor_component/service/scroll/editor_scroll_controller.dart b/lib/src/editor/editor_component/service/scroll/editor_scroll_controller.dart
+--- a/lib/src/editor/editor_component/service/scroll/editor_scroll_controller.dart
++++ b/lib/src/editor/editor_component/service/scroll/editor_scroll_controller.dart
+@@ -173,3 +173,9 @@
++      // Earlier blocks have negative pixels after an indexed caret jump.
++      final position = editorState.scrollableState?.position;
++      if (position == null || !position.hasContentDimensions) return;
+       await scrollOffsetController.animateTo(
+-        offset: max(0, offset),
++        offset: offset.clamp(
++          position.minScrollExtent,
++          position.maxScrollExtent,
++        ),
+         duration: duration,
+diff --git a/lib/src/editor/editor_component/service/shortcuts/command/page_up_command.dart b/lib/src/editor/editor_component/service/shortcuts/command/page_up_command.dart
+--- a/lib/src/editor/editor_component/service/shortcuts/command/page_up_command.dart
++++ b/lib/src/editor/editor_component/service/shortcuts/command/page_up_command.dart
+@@ -29,3 +29,3 @@
+   final dy = scrollService.dy;
+-  if (dy <= 0 || scrollHeight == null) {
++  if (dy <= scrollService.minScrollExtent || scrollHeight == null) {
+     return KeyEventResult.ignored;
+diff --git a/lib/src/editor/editor_component/service/shortcuts/command/page_down_command.dart b/lib/src/editor/editor_component/service/shortcuts/command/page_down_command.dart
+--- a/lib/src/editor/editor_component/service/shortcuts/command/page_down_command.dart
++++ b/lib/src/editor/editor_component/service/shortcuts/command/page_down_command.dart
+@@ -1,3 +1 @@
+-import 'dart:math';
+-
+ import 'package:appflowy_editor/appflowy_editor.dart';
+@@ -25,3 +23,3 @@
+   final scrollHeight = scrollService.onePageHeight;
+-  final dy = max(0, scrollService.dy);
++  final dy = scrollService.dy;
+   if (scrollHeight == null) {

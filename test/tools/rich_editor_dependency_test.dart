@@ -449,6 +449,7 @@ Future<void> main() async {
       '03-compatible-image.patch',
       '04-selection-lifecycle.patch',
       '05-respect-character-shortcut-policy.patch',
+      '06-bounded-caret-reveal.patch',
     ]);
     final patch = File(
       'third_party/appflowy_editor/${(config['patches'] as List).first}',

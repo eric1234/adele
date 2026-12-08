@@ -683,6 +683,148 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final route in [
+    'explicit literal',
+    'ordinary',
+    'structured',
+    'hydrate',
+  ]) {
+    testWidgets('bounded Ask instructions caret follow: $route', (
+      tester,
+    ) async {
+      final owner = NativeRichDocumentEditor(
+        markdown: route == 'hydrate' ? askInstructions : '',
+      );
+      Widget field(double height) => host(
+        Center(
+          child: SizedBox(
+            width: 600,
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Instructions (Required)',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+              ),
+              child: SizedBox(height: height, child: owner.buildView()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(field(220));
+      await frames(tester);
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      final state = editor.editorState;
+      const limit = 640;
+      final offsets = <double>[];
+      final movesByAction = <String, int>{};
+      void onMove() {
+        offsets.add(state.scrollableState!.position.pixels);
+        if (offsets.length >= limit) state.autoScroller!.stopAutoScroll();
+      }
+
+      // Duration.zero recurses through microtasks. A frame count/timeout alone
+      // cannot regain control of pump() on the regressed implementation.
+      state.addScrollViewScrolledListener(onMove);
+      Future<void> expectVisibleCaret(String action) async {
+        await frames(tester);
+        final scrollable = state.scrollableState!;
+        final viewport = tester.getRect(find.byWidget(scrollable.widget));
+        final rects = state.selectionRects();
+        final reason =
+            '$action: viewport=$viewport, caret=$rects, '
+            'edge=${state.autoScrollEdgeOffset}, last offsets (newest first) '
+            '${offsets.reversed.take(4).toList()}';
+        expect(offsets.length, lessThan(limit), reason: reason);
+        expect(state.autoScroller!.scrolling, isFalse, reason: reason);
+        expect(rects, hasLength(1), reason: reason);
+        expect(viewport.intersect(rects.single), rects.single, reason: reason);
+        movesByAction[action] = offsets.length;
+        final settled = scrollable.position.pixels;
+        await frames(tester);
+        expect(scrollable.position.pixels, settled, reason: reason);
+        expect(offsets, hasLength(movesByAction[action]!), reason: reason);
+        offsets.clear();
+      }
+
+      try {
+        editor.focusNode!.requestFocus();
+        state.selection = Selection.collapsed(Position(path: [0]));
+        await expectVisibleCaret('focus');
+        final source = route == 'structured'
+            ? '# Ask\n\n$askInstructions'
+            : askInstructions;
+        if (route != 'hydrate') {
+          await Clipboard.setData(ClipboardData(text: source));
+          if (route == 'explicit literal') {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          }
+          await control(tester, LogicalKeyboardKey.keyV);
+          if (route == 'explicit literal') {
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          }
+          expect(owner.revision, 1);
+        }
+        final blocks = state.document.root.children;
+        // Ordinary paste policy may change; explicit literal paste must still
+        // exercise one long multiline paragraph in the same native widget.
+        if (route == 'explicit literal' ||
+            (route == 'ordinary' && blocks.length == 1)) {
+          expect(blocks.single.type, ParagraphBlockKeys.type);
+          expect(blocks.single.delta!.toPlainText(), source);
+        } else {
+          final imported = RichDocumentMarkdown.decode(source);
+          expect(state.document.toJson(), imported.toJson());
+          imported.dispose();
+        }
+        final last = state.document.last!;
+        final end = Selection.collapsed(
+          Position(path: last.path, offset: last.delta!.length),
+        );
+        if (route == 'hydrate') state.selection = end;
+        expect(state.selection, end);
+        await expectVisibleCaret('document end');
+        if (blocks.length == 1) {
+          // In the desktop reproduction, paste reaches the bottom scroll limit;
+          // moving the caret back into the paragraph triggers the oscillation.
+          for (var i = 0; i < 6; i++) {
+            final previous = state.selection!.end.offset;
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+            await expectVisibleCaret('ArrowUp $i');
+            expect(state.selection!.end.offset, lessThan(previous));
+          }
+        }
+        for (final height in [220.0, 140.0]) {
+          await tester.pumpWidget(field(height));
+          final phrase = height == 220
+              ? "Answer the user's question"
+              : 'indirect effects';
+          final node = blocks.singleWhere(
+            (node) => node.delta!.toPlainText().contains(phrase),
+          );
+          final target = node.delta!.toPlainText().indexOf(phrase);
+          state.selection = Selection.collapsed(
+            Position(path: node.path, offset: target),
+          );
+          await expectVisibleCaret('interior $height');
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await expectVisibleCaret('ArrowRight $height');
+          expect(state.selection!.end.offset, target + 1);
+        }
+        // Also reject finite but excessive zero-duration work (450 movements
+        // in one frame on the original paste), without requiring an exact count.
+        expect(
+          movesByAction.values,
+          everyElement(lessThan(32)),
+          reason: '$movesByAction',
+        );
+      } finally {
+        state.removeScrollViewScrolledListener(onMove);
+        await tester.pumpWidget(const SizedBox.shrink());
+        owner.dispose();
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final (name, source, initial, literal, expected) in [
     (
       'structured',

@@ -176,6 +176,15 @@ secretly format literal fenced-code input during IME commits. Default AppFlowy
 shortcuts retain their existing behavior. No version, public API or preparation
 workflow changes are involved.
 
+`06-bounded-caret-reveal.patch` adapts [AppFlowy's caret-revelation fix](https://github.com/AppFlowy-IO/appflowy-editor/commit/647e735fd7d40dc319ac3ed6bed09356ea35297c)
+to the 6.2.0 scroll services. A caret margin as large as the viewport can make
+the drag scroller alternate between opposing edges without yielding a frame.
+Ordinary selection changes now reveal the caret in one clamped movement. If the
+indexed list has not laid out a newly selected caret's block, it locates the
+block once before measuring. Keyboard scrolling uses the resulting signed scroll
+extents. Pointer-driven scrolling remains continuous during drag selection;
+the pinned mobile service still drives its selection handles.
+
 Bootstrap prepares and verifies both editor sources before pub resolution.
 Maintained analysis, tests, and desktop run/build/smoke commands also verify
 AppFlowy before consumers. CI uses those same commands, not a separate setup path.
