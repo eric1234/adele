@@ -59,9 +59,8 @@ Core/runtime owns generic registries, lifecycle, routing, and hosting. Concrete
 behavior belongs to plugins, which cooperate through deliberately public typed
 interfaces rather than dependencies on another plugin's implementation. Production
 `app/lib` does not link concrete plugin packages, including their contracts.
-The temporary provider-selection identity exception is documented in
-[application composition boundaries](dependency-rules.md#application-composition);
-it does not permit plugin imports or implementation dependencies.
+It also does not hardcode a stock model provider ID; see
+[application composition boundaries](dependency-rules.md#application-composition).
 
 An **Extension Point** is broader than a **Capability**: callable Action/Service
 provider resolution is one composition pattern, not the universal shape of UI,
@@ -86,6 +85,11 @@ proposal is not tool execution or authorization: the host resolves and validates
 it against captured tools, composes policy contributions, and obtains any required
 approval before execution. Provider-neutral mechanics keep invocation, proposal, execution,
 outcome, and observation distinct from a provider's protocol details.
+
+For stock Chat, the Session's [Model Preset](profiles-and-configuration.md#model-presets)
+names the configured provider, exact model and optional reasoning effort. The
+host captures the executable provider binding for the Run. With no selected
+preset the desktop has no model; provider registration alone is not selection.
 
 Strategy plugins own their Session semantics, input projection, and sequencing.
 The public orchestration facade exposes the execution operations they need;

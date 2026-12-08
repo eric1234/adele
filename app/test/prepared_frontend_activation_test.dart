@@ -316,7 +316,6 @@ Future<void> delayedCommand() async {
         await tester.pumpWidget(
           AdeleApplication(
             createRuntime: () => runtime,
-            readChatGptConfiguration: () => null,
             configurationRoots: roots,
             bootstrapPlugins: (plugins) =>
                 starting = plugins.start(installationRoot: root.path),

@@ -15,7 +15,7 @@ Future<void> main(List<String> args, Object? bootstrap) async {
     }
   }
   HttpOverrides.global = _Loopback(work, personal);
-  await stock.main(['--chatgpt-only'], bootstrap); // No ambient credentials.
+  await stock.main([], bootstrap);
 }
 
 class _Loopback extends HttpOverrides {

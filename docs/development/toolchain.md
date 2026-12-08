@@ -643,13 +643,13 @@ not the strategy's backend or access to Settings files.
 Chat's and Source Editor's `settings.schema.json` files and the `records.schema.json`
 files for OpenAI, Agent Configuration, and Model Configuration byte-for-byte, referencing them through the
 independent installation-level `settingsSchema` and `recordsSchema` fields. Schema
-metadata is available without backend/frontend activation or authentication; the
-OpenAI record declares an API-key credential slot, not secret values, and does not
-change runtime startup configuration. Global scalar values remain in TOML, not
+metadata is available without backend/frontend activation or authentication. The
+OpenAI types declare manual API-key and managed ChatGPT credential slots, not
+secrets or provider instances. Global scalar values remain in TOML, not
 generated installation artifacts or the startup-argv file. Application startup resolves them from prepared
 declarations for both frontends and backends; changing a user override requires
 application restart, not plugin recompilation. Runtime receives
-`ADELE_PLUGIN_INSTALLATION_ROOT`, the shared runtime/host paths, and the temporary
+`ADELE_PLUGIN_INSTALLATION_ROOT`, the shared runtime/host paths, and the
 generic `ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE`, not per-stock backend or frontend
 artifact defines or source paths. Installed manifests are distinct from the draft
 `adele_plugin.yaml` source/build manifest; stock source layouts are not normalized
@@ -825,11 +825,14 @@ including installation descriptors and copied declaration schemas. Unchanged
 assembly reuses the same host and installation paths.
 
 Startup arguments are separate content-identified JSON under
-`startup/<identity>/entry-*/`. Changing OpenAI's public credential-file reference or
-options can select a new startup JSON path without recompiling components or
-changing an otherwise identical snapshot; credential contents are not fingerprinted
-or copied. Unchanged snapshot and startup inputs keep the generic deployment defines
-stable. Git's prepared helper path is supplied through that same startup JSON.
+`startup/<identity>/entry-*/`. This file maps PluginIds to argument lists. When
+the [Git PTY helper](#git-pty-preparation) is prepared, its list contains
+`--pty-helper=<absolute path to the published helper>`; otherwise the launcher
+adds no Git argument. There is no OpenAI entry. Provider environment variables,
+credential files and model choices are not inputs to startup JSON or its identity.
+Unchanged snapshot and startup inputs keep the generic deployment defines stable.
+Configure [providers and Session Model Presets](../../app/README.md#model-selection-for-a-session)
+in ADELE, not during a checkout build.
 
 There is no desktop `current.json` pointer, automatic garbage collection, installer,
 or runtime caching. Published entries and failed staging are retained. The narrow

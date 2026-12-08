@@ -32,7 +32,29 @@ const openaiRecordType = 'dev.adele.openai.api-key';
 const openaiSiwcType = 'dev.adele.openai.siwc';
 const openaiCatalogId = 'dev.adele.openai.model-catalog';
 const openaiConfigurationService = 'dev.adele.openai.configuration';
-const openaiChatGptId = 'dev.adele.openai.chatgpt-experimental';
+
+/// Author the same record and protected association that Settings would save.
+/// Publishing a configured provider does not itself require a credential.
+Future<RecordView> createOpenaiApiKeyRecord(
+  GlobalSettingsService settings,
+  RecordCredentialService associations, {
+  required String id,
+  required String name,
+  required String endpoint,
+  required String? apiKey,
+}) async {
+  final record = await settings.createRecord(
+    RecordTypeId(openaiRecordType),
+    ConfigurationRecordId(id),
+    {'display-name': name, 'endpoint': endpoint},
+  );
+  if (apiKey == null) return record;
+  return (await associations.attach(
+    record,
+    RecordCredentialSlotId('api-key'),
+    CredentialSecret(apiKey),
+  )).record;
+}
 
 /// A fresh host and stock OpenAI backend per suite. Each suite compiles its
 /// own independent observer or consumer alongside them.
@@ -616,21 +638,16 @@ final class OpenaiProviderFixture {
       final endpointOrigin = id == 'personal'
           ? personalOrigin ?? origin
           : origin;
-      final record = await settings.createRecord(
-        RecordTypeId(openaiRecordType),
-        ConfigurationRecordId('$id-openai'),
-        {
-          'display-name': id == 'work' ? 'OpenAI Work' : 'OpenAI Personal',
-          'endpoint': id == 'work' && workEndpoint != null
-              ? workEndpoint
-              : '$endpointOrigin/$id/responses',
-        },
+      records[id] = await createOpenaiApiKeyRecord(
+        settings,
+        associations,
+        id: '$id-openai',
+        name: id == 'work' ? 'OpenAI Work' : 'OpenAI Personal',
+        endpoint: id == 'work' && workEndpoint != null
+            ? workEndpoint
+            : '$endpointOrigin/$id/responses',
+        apiKey: 'test-$id-key',
       );
-      records[id] = (await associations.attach(
-        record,
-        RecordCredentialSlotId('api-key'),
-        CredentialSecret('test-$id-key'),
-      )).record;
       references[id] = storage.values.entries
           .singleWhere(
             (entry) =>
@@ -727,7 +744,6 @@ final class OpenaiProviderFixture {
                 return owner;
               },
           configurationRoots: roots,
-          readChatGptConfiguration: () => null,
           bootstrapPlugins: (plugins) {
             if (gates.isNotEmpty) {
               plugins.configureCredentialAssociations(() => reader);

@@ -1102,7 +1102,6 @@ void main() {
         expect(startupArguments.path, contains('/startup/'));
         expect(startupArguments.parent.path, isNot(host.parent.path));
         expect(jsonDecode(startupArguments.readAsStringSync()), {
-          'dev.adele.openai': ['--chatgpt-only'],
           'dev.adele.plugin.git': fixture.gitStartupArguments(),
         });
         expect(
@@ -2005,163 +2004,45 @@ void main() {
     );
   });
 
-  for (final explicitClient in [false, true]) {
+  for (final command in ['run', 'build']) {
     test(
-      'writes only public OpenAI startup config, explicit client=$explicitClient',
+      '$command ignores inherited OpenAI configuration in stock preparation',
       () async {
-        final credentials = File('${fixture.root.path}/credentials.json')
-          ..writeAsStringSync(
-            jsonEncode({
-              'accessToken': 'secret-access-token',
-              'refreshToken': 'secret-refresh-token',
-            }),
-          );
+        const marker = 'legacy-openai-canary';
+        final credentials = File('${fixture.root.path}/$marker.json')
+          ..writeAsStringSync(jsonEncode({'refreshToken': '$marker-token'}));
         fixture.environment.addAll({
+          'OPENAI_API_KEY': '$marker-key',
+          'ADELE_OPENAI_ENDPOINT': 'https://$marker.example/api',
           'ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE': credentials.path,
-          'ADELE_OPENAI_CHATGPT_CLIENT_ID': explicitClient
-              ? 'public-client'
-              : '  ',
-          'ADELE_OPENAI_CHATGPT_INSTANCE_ID': 'work-instance',
-          'ADELE_OPENAI_CHATGPT_OAUTH_ISSUER': 'https://issuer.example.com',
-          'ADELE_OPENAI_CHATGPT_REDIRECT_URI': 'http://localhost:1455/callback',
-          'ADELE_OPENAI_CHATGPT_ENDPOINT':
-              'https://model.example.com/responses',
-          'ADELE_OPENAI_CHATGPT_MODEL': 'app-model-not-backend-config',
-          'ADELE_OPENAI_CHATGPT_ACCESS_TOKEN': 'secret-env-access-token',
-          'ADELE_OPENAI_CHATGPT_REFRESH_TOKEN': 'secret-env-refresh-token',
-          'OPENAI_API_KEY': 'secret-api-key',
+          'ADELE_OPENAI_CHATGPT_CLIENT_ID': '$marker-client',
+          'ADELE_OPENAI_CHATGPT_EXPERIMENTAL_CODEX_CLIENT': '1',
+          'ADELE_OPENAI_CHATGPT_INSTANCE_ID': '$marker-instance',
+          'ADELE_OPENAI_CHATGPT_OAUTH_ISSUER': 'https://$marker.example',
+          'ADELE_OPENAI_CHATGPT_REDIRECT_URI': 'http://localhost:1455/$marker',
+          'ADELE_OPENAI_CHATGPT_ENDPOINT': 'https://$marker.example/responses',
+          'ADELE_OPENAI_CHATGPT_MODEL': '$marker-model',
+          'ADELE_OPENAI_CHATGPT_ACCESS_TOKEN': '$marker-access',
+          'ADELE_OPENAI_CHATGPT_REFRESH_TOKEN': '$marker-refresh',
         });
-        final result = await fixture.invoke(['run', 'linux']);
+        final result = await fixture.invoke([command, 'linux']);
         expect(result.exitCode, 0, reason: result.stderr.toString());
-        final serialized = fixture.readStartupArguments();
-        final arguments = jsonDecode(serialized) as Map<String, Object?>;
-        expect(arguments.keys, ['dev.adele.openai', 'dev.adele.plugin.git']);
-        expect(
-          arguments['dev.adele.plugin.git'],
-          fixture.gitStartupArguments(),
-        );
-        final openai = (arguments['dev.adele.openai']! as List<Object?>)
-            .cast<String>();
-        expect(openai, hasLength(2));
-        expect(openai.first, '--chatgpt-only');
-        expect(jsonDecode(openai.last), {
-          'credentialFile': credentials.path,
-          if (explicitClient)
-            'clientId': 'public-client'
-          else
-            'experimentalCodexClient': true,
-          'instanceId': 'work-instance',
-          'issuer': 'https://issuer.example.com',
-          'redirectUri': 'http://localhost:1455/callback',
-          'endpoint': 'https://model.example.com/responses',
+        expect(jsonDecode(fixture.readStartupArguments()), {
+          'dev.adele.plugin.git': fixture.gitStartupArguments(),
         });
-        for (final forbidden in ['secret-', 'app-model-not-backend-config']) {
-          expect(serialized, isNot(contains(forbidden)));
-          expect(
-            fixture.launchArguments.readAsStringSync(),
-            isNot(contains(forbidden)),
-          );
-        }
-        final output = Directory(
-          '${fixture.root.path}/.dart_tool/adele/desktop-plugins',
-        );
-        final manifests = output
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where(
-              (file) => file.path.endsWith('adele_plugin.installation.json'),
-            );
-        expect(manifests, hasLength(stockInstallationDirectories.length));
-        for (final manifest in manifests) {
-          for (final forbidden in [
-            'secret-',
-            credentials.path,
-            'public-client',
-            'work-instance',
-            'issuer.example.com',
-            'localhost:1455',
-            'model.example.com',
-            'app-model-not-backend-config',
-            '--chatgpt-only',
-          ]) {
-            expect(manifest.readAsStringSync(), isNot(contains(forbidden)));
-            expect(result.stdout, isNot(contains(forbidden)));
-            expect(result.stderr, isNot(contains(forbidden)));
-            expect(
-              fixture.launchArguments.readAsStringSync(),
-              isNot(contains(forbidden)),
-            );
-          }
+        for (final output in [
+          fixture.launchArguments.readAsStringSync(),
+          result.stdout.toString(),
+          result.stderr.toString(),
+          for (final file in fixture.publishedFiles())
+            if (file.path.endsWith('.json')) file.readAsStringSync(),
+        ]) {
+          expect(output, isNot(contains(marker)));
+          expect(output, isNot(contains('--chatgpt-only')));
         }
       },
     );
   }
-
-  test(
-    'credential references need not exist and blank public overrides are omitted',
-    () async {
-      final credentialPath = '${fixture.root.path}/not-created.json';
-      fixture.environment['ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE'] =
-          credentialPath;
-      fixture.environment['ADELE_OPENAI_CHATGPT_INSTANCE_ID'] = '  ';
-      fixture.environment['ADELE_OPENAI_CHATGPT_OAUTH_ISSUER'] = '  ';
-      final result = await fixture.invoke(['build', 'linux']);
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-      final serialized = fixture.readStartupArguments();
-      expect(jsonDecode(serialized), {
-        'dev.adele.plugin.git': fixture.gitStartupArguments(),
-        'dev.adele.openai': [
-          '--chatgpt-only',
-          jsonEncode({
-            'credentialFile': credentialPath,
-            'experimentalCodexClient': true,
-          }),
-        ],
-      });
-      expect(File(credentialPath).existsSync(), isFalse);
-    },
-  );
-
-  test(
-    'without credentials OpenAI stays chatgpt-only and ignores other config',
-    () async {
-      fixture.environment.addAll({
-        'ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE': '  ',
-        'ADELE_OPENAI_CHATGPT_CLIENT_ID': 'unused-client',
-        'ADELE_OPENAI_CHATGPT_OAUTH_ISSUER': 'https://[invalid',
-        'OPENAI_API_KEY': 'must-not-enable-api-key-context',
-      });
-      final result = await fixture.invoke(['run', 'linux']);
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-      final serialized = fixture.readStartupArguments();
-      expect(jsonDecode(serialized), {
-        'dev.adele.openai': ['--chatgpt-only'],
-        'dev.adele.plugin.git': fixture.gitStartupArguments(),
-      });
-    },
-  );
-
-  test(
-    'invalid public URI is forwarded for backend-local validation',
-    () async {
-      fixture.environment.addAll({
-        'ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE': '/not-read.json',
-        'ADELE_OPENAI_CHATGPT_OAUTH_ISSUER': 'https://[invalid-private-value',
-      });
-      final result = await fixture.invoke(['run', 'linux']);
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-      final arguments =
-          jsonDecode(fixture.readStartupArguments()) as Map<String, dynamic>;
-      final openai = arguments['dev.adele.openai'] as List<dynamic>;
-      expect(jsonDecode(openai[1] as String), {
-        'credentialFile': '/not-read.json',
-        'experimentalCodexClient': true,
-        'issuer': 'https://[invalid-private-value',
-      });
-      expect(result.stderr, isNot(contains('invalid-private-value')));
-      expect(fixture.launchArguments.existsSync(), isTrue);
-    },
-  );
 
   for (final declaration in [
     (kind: 'settings', source: 'chat_strategy', installation: 'chat-strategy'),

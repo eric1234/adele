@@ -4,7 +4,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/remote_inference_context_host.dart';
@@ -21,9 +20,8 @@ import '../support/selection_sessions.dart';
 
 const _sourcePlugin = 'test.preference.source';
 const _extensionId = 'test.preference.registration';
-const _direct = 'test.model.direct';
+const _alternate = 'test.model.alternate';
 const _selected = 'test.model.selected';
-const _directModel = 'launch-default';
 const _bound = Duration(seconds: 10);
 const _first = {
   'providerId': _selected,
@@ -31,7 +29,7 @@ const _first = {
   'reasoningEffort': 'high',
 };
 const _edited = {
-  'providerId': _direct,
+  'providerId': _alternate,
   'modelId': 'Different/Model',
   'reasoningEffort': 'none',
 };
@@ -173,14 +171,10 @@ void main() {
     final graph = await createSelectionSessions(runtime, project, _strategyId);
     providers = await activate('test.preference.models', 'probe', [
       jsonEncode({
-        'providers': [_direct, _selected],
+        'providers': [_alternate, _selected],
       }),
     ]);
-    final owners = SessionExecutionOwners(
-      runtime: runtime,
-      providerId: ProviderId(_direct),
-      model: _directModel,
-    );
+    final owners = SessionExecutionOwners(runtime: runtime);
     addTearDown(owners.close);
     owner = owners.getOrCreate(graph.session);
   });
@@ -194,7 +188,7 @@ void main() {
   }
 
   test(
-    'one remote capture fixes both model turns; later Runs use the edit or direct fallback on abstention',
+    'one remote capture fixes both model turns; later Runs use the edit or fail on abstention',
     () async {
       final orchestration = await strategy(holdTurn: true);
       final preferences = await source();
@@ -228,24 +222,20 @@ void main() {
 
       final changedRun = await completeRun();
       await _control(preferences, 'setPreference');
-      final directRun = await completeRun();
-      expect({firstRun, changedRun, directRun}, hasLength(3));
+      final unselected = await owner.startRun();
+      await owner.activeRunFuture?.timeout(_bound);
+      expect(owner.stateForRun(unselected), RunState.failed);
+      expect(owner.failureMessage, contains('Model Preset'));
+      expect({firstRun, changedRun, unselected}, hasLength(3));
       expect(await _control(preferences, 'requests'), [
-        for (final id in [firstRun, changedRun, directRun])
+        for (final id in [firstRun, changedRun, unselected])
           _capture(owner.session, id),
       ]);
-      const direct = {
-        'providerId': _direct,
-        'modelId': _directModel,
-        'reasoningEffort': null,
-      };
       expect(await _control(providers, 'requests'), [
         _first,
         _first,
         _edited,
         _edited,
-        direct,
-        direct,
       ]);
     },
   );

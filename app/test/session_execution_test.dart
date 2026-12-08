@@ -38,6 +38,10 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 final _strategyId = OrchestrationStrategyId('dev.adele.test.execution');
 final _providerId = ProviderId('dev.adele.test.execution-model');
+final _fixtureModel = RunModelPreference(
+  providerId: _providerId,
+  modelId: 'fixture-model',
+);
 final _effectToolId = ToolId('dev.adele.test.effect');
 
 Iterable<ExecutionEvent> _events(AgentRun run) =>
@@ -89,6 +93,7 @@ void main() {
     () async {
       await requireApprovalFor(_effectToolId);
       fixture.materialization = Completer<void>();
+      fixture.selectModel();
       final controller = fixture.owners().getOrCreate(fixture.session);
       final expected = fixture.runtime.lifecycle.resolveSessionStrategy(
         fixture.session.id,
@@ -336,7 +341,8 @@ void main() {
   test(
     'feedback state notification does not require model or materialization',
     () async {
-      final controller = fixture.controller(model: null);
+      final owners = fixture.owners();
+      final controller = owners.getOrCreate(fixture.session);
       final feedback = receipt();
       final before = controller.sessionStateRevision;
       var notifications = 0;
@@ -351,7 +357,7 @@ void main() {
       expect(controller.feedbackRunFor(feedback), isNull);
       expect(fixture.ids.values, isEmpty);
       expect(fixture.executions, isEmpty);
-      await controller.close();
+      await owners.close();
       controller.notifySessionStateChanged();
       expect(controller.sessionStateRevision, before + 1);
     },
@@ -392,6 +398,7 @@ void main() {
     'Session routing identity survives Runs while affinity state resets',
     () async {
       await requireApprovalFor(_effectToolId);
+      fixture.selectModel();
       final owners = fixture.owners();
       final controller = owners.getOrCreate(fixture.session);
       String? routingId;
@@ -565,7 +572,7 @@ void main() {
       ('failed', 'could not read'),
       ('missing provider', 'not registered'),
       ('unavailable endpoint', 'endpoint is unavailable'),
-      ('null without direct model', 'direct model configuration'),
+      ('null without direct model', 'Select a Model Preset'),
     ]) {
       test(
         '$problem fails preparation without substituting a provider',
@@ -596,11 +603,10 @@ void main() {
 
           registerSource(capture);
           if (problem == 'conflict') registerSource(capture, name: 'another');
-          final controller = fixture.controller(
-            model: problem == 'null without direct model'
-                ? null
-                : 'fixture-model',
-          );
+          // Even a usable direct model cannot mask a broken contribution.
+          final controller = problem == 'null without direct model'
+              ? fixture.owners().getOrCreate(fixture.session)
+              : fixture.controller();
           final id = await controller.startRun(expectedFeedback: receipt());
           await controller.feedbackRunFor(receipt())!.preparationSettled;
           expectFailedPreparation(controller);
@@ -744,10 +750,7 @@ void main() {
         }
 
         final source = registerSource(capture);
-        final controller = fixture.controller(
-          model: null,
-          configurationUnavailableReason: 'No direct configuration.',
-        );
+        final controller = fixture.owners().getOrCreate(fixture.session);
         expect(controller.canStart, isTrue);
         expect(captures, isEmpty); // Availability reads do not call the source.
         final firstRun = await controller.startRun();
@@ -913,8 +916,6 @@ Widget build(String handle) => buildSessionActivity(handle);
       final foreignController = SessionExecutionController(
         runtime: fixture.runtime,
         session: foreignSession,
-        providerId: _providerId,
-        model: 'fixture',
       );
       addTearDown(foreignController.close);
       final foreignView = SessionExecutionPresentationSource(
@@ -1147,6 +1148,7 @@ Widget build(String handle) => buildSessionActivity(handle);
       var notifications = 0;
       var activityNotifications = 0;
       var ownerNotifications = 0;
+      fixture.selectModel();
       final owners = fixture.owners()..addListener(() => ownerNotifications++);
       final controller = owners.getOrCreate(fixture.session)
         ..addListener(() => notifications++);
@@ -1433,8 +1435,7 @@ Widget build(String handle) => buildSessionActivity(handle);
       final controller = SessionExecutionController(
         runtime: fixture.runtime,
         session: fixture.session,
-        providerId: _providerId,
-        model: 'fixture-model',
+        directModel: _fixtureModel,
         runIds: fixture.ids,
         onActivityChanged: () => throw StateError('Fixture observer failure'),
       );
@@ -2949,15 +2950,24 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     },
   );
 
-  for (final model in <String?>[null, ' \t ']) {
-    test('missing model rejects work before Run allocation ($model)', () async {
-      final controller = fixture.controller(model: model);
-      expect(controller.unavailableReason, contains('no model'));
+  test(
+    'a registered provider alone does not select a model for a Session',
+    () async {
+      final controller = fixture.owners().getOrCreate(fixture.session);
+      expect(controller.canStart, isFalse);
+      expect(controller.unavailableReason, contains('Select a Model Preset'));
       await expectLater(controller.startRun(), throwsStateError);
       expect(fixture.ids.values, isEmpty);
+      expect(controller.latestRunId, isNull);
+      expect(controller.sessionStateRevision, 0);
+      expect(fixture.materializing.isCompleted, isFalse);
       expect(fixture.model.calls, isEmpty);
-    });
-  }
+      expect(
+        fixture.runtime.lifecycle.hasSessionExecution(fixture.session),
+        isFalse,
+      );
+    },
+  );
 
   test(
     'close abandons waiting approval without resolution or notifications',
@@ -3123,6 +3133,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
         final gate = Completer<void>();
         if (preparation == 'tools') fixture.tool.materializeGate = gate;
         if (preparation == 'strategy') fixture.materialization = gate;
+        fixture.selectModel();
         final owners = fixture.owners();
         final controller = owners.getOrCreate(fixture.session);
         expect(owners.hasActiveWork, isFalse);
@@ -3166,6 +3177,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     'application exit deadline fences every retained owner despite hanging provider cancellation',
     () async {
       await requireApprovalFor(_effectToolId);
+      fixture.selectModel();
       final owners = fixture.owners();
       owners.getOrCreate(fixture.session); // An idle presented Session.
       final waiting = owners.getOrCreate(fixture.anotherSession());
@@ -3291,44 +3303,29 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     },
   );
 
-  test(
-    'owners forward explicit Run IDs and unavailable configuration',
-    () async {
-      final ids = _RunIds();
-      final owners = fixture.owners(runIds: ids);
-      final first = owners.getOrCreate(fixture.session);
-      final second = owners.getOrCreate(fixture.anotherSession());
-      await first.startRun();
-      final startingA = first.activeRunFuture!;
-      await second.startRun();
-      final startingB = second.activeRunFuture!;
-      (await fixture.model.callFor(second.session)).settle();
-      await startingB;
-      (await fixture.model.callFor(first.session)).settle();
-      await startingA;
-      expect(ids.values, [RunId('execution-1'), RunId('execution-2')]);
-      expect(fixture.ids.values, isEmpty);
-
-      final unavailable = SessionExecutionOwners(
-        runtime: fixture.runtime,
-        providerId: _providerId,
-        model: 'fixture-model',
-        configurationUnavailableReason: 'Test configuration unavailable',
-      );
-      fixture.ownerCollections.add(unavailable);
-      final disabled = unavailable.getOrCreate(fixture.session);
-      expect(disabled.unavailableReason, 'Test configuration unavailable');
-      await expectLater(disabled.startRun(), throwsStateError);
-      expect(disabled.latestRunId, isNull);
-      expect(disabled.sessionStateRevision, 0);
-      expect(fixture.ids.values, isEmpty);
-    },
-  );
+  test('owners forward explicit Run IDs with a contributed model', () async {
+    final ids = _RunIds();
+    fixture.selectModel();
+    final owners = fixture.owners(runIds: ids);
+    final first = owners.getOrCreate(fixture.session);
+    final second = owners.getOrCreate(fixture.anotherSession());
+    await first.startRun();
+    final startingA = first.activeRunFuture!;
+    await second.startRun();
+    final startingB = second.activeRunFuture!;
+    (await fixture.model.callFor(second.session)).settle();
+    await startingB;
+    (await fixture.model.callFor(first.session)).settle();
+    await startingA;
+    expect(ids.values, [RunId('execution-1'), RunId('execution-2')]);
+    expect(fixture.ids.values, isEmpty);
+  });
 
   test(
     'two owners progress independently through preparation, approval and settlement',
     () async {
       await requireApprovalFor(_effectToolId);
+      fixture.selectModel();
       final owners = fixture.owners();
       final a = fixture.session;
       final b = fixture.anotherSession();
@@ -3511,6 +3508,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     'refresh observes provider retirement without replacing a waiting binding',
     () async {
       await requireApprovalFor(_effectToolId);
+      fixture.selectModel();
       final owners = fixture.owners();
       final a = fixture.session;
       final b = fixture.anotherSession();
@@ -3532,14 +3530,16 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
       owners.refresh();
       expect(notifications, 0);
       expect(first.unavailableReason, contains('provider'));
-      expect(second.unavailableReason, contains('provider'));
+      // Unlike a waiting Run's exact binding, an idle Session's preference is
+      // read only during preparation, not as a side effect of refresh.
+      expect(second.unavailableReason, isNull);
       await Future<void>.delayed(Duration.zero);
       expect(notifications, 1);
       final replacement = _ModelChannel();
       fixture.modelRegistration = fixture.registerModel(replacement);
       owners.refresh();
       await Future<void>.delayed(Duration.zero);
-      expect(notifications, 2);
+      expect(notifications, 1);
       expect(first.unavailableReason, contains('provider'));
       expect(second.unavailableReason, isNull);
       expect(first.pendingApproval, same(approval));
@@ -3557,6 +3557,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     'close fences all owners before draining and waits for siblings after cleanup failure',
     () async {
       await requireApprovalFor(_effectToolId);
+      fixture.selectModel();
       final owners = fixture.owners();
       final a = fixture.session;
       final b = fixture.anotherSession();
@@ -3656,6 +3657,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
   );
 
   test('failed terminal release fences only that retained owner', () async {
+    fixture.selectModel();
     final owners = fixture.owners();
     final a = fixture.session;
     final b = fixture.anotherSession();
@@ -3778,13 +3780,19 @@ final class _Fixture {
   _SessionGates gatesFor(Session session) =>
       sessionGates.putIfAbsent(session.id, _SessionGates.new);
 
-  SessionExecutionOwners owners({RunIdSource? runIds}) {
-    final owners = SessionExecutionOwners(
-      runtime: runtime,
-      providerId: _providerId,
-      model: 'fixture-model',
-      runIds: runIds,
+  void selectModel() {
+    final registration = runtime.extensions.register(
+      point: runModelPreferencesExtensionPoint,
+      id: ExtensionId('dev.adele.test.execution.preference'),
+      value: RunModelPreferenceContribution(
+        captureRun: (_, _) async => _fixtureModel,
+      ),
     );
+    addTearDown(registration.close);
+  }
+
+  SessionExecutionOwners owners({RunIdSource? runIds}) {
+    final owners = SessionExecutionOwners(runtime: runtime, runIds: runIds);
     ownerCollections.add(owners);
     return owners;
   }
@@ -3883,8 +3891,6 @@ final class _Fixture {
   SessionExecutionController controller({
     Session? session,
     bool pinStrategy = true,
-    String? model = 'fixture-model',
-    String? configurationUnavailableReason,
     RunIdSource? runIds,
     VoidCallback? onChanged,
   }) {
@@ -3895,9 +3901,7 @@ final class _Fixture {
       strategy: pinStrategy
           ? runtime.lifecycle.resolveSessionStrategy(session.id)
           : null,
-      providerId: _providerId,
-      model: model,
-      configurationUnavailableReason: configurationUnavailableReason,
+      directModel: _fixtureModel,
       runIds: runIds,
       onChanged: onChanged,
     );

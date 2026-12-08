@@ -20,7 +20,6 @@ import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
 import 'package:adele_desktop/frontend/prepared_session_services.dart';
 import 'package:adele_desktop/frontend/prepared_task_browser_host.dart';
 import 'package:adele_desktop/frontend/window_task_browser_source.dart';
-import 'package:adele_desktop/plugins/temporary_chatgpt_selection.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/commands/command_palette.dart';
 import 'package:adele_desktop/ui/commands/command_palette_shortcut.dart';
@@ -55,7 +54,6 @@ final class AdeleApplication extends StatefulWidget {
     this.createCredentials = createNativeCredentialService,
     this.createCredentialAssociations = RecordCredentialService.new,
     this.bootstrapPlugins,
-    this.readChatGptConfiguration = StockChatGptConfiguration.fromEnvironment,
     this.runIds,
     this.mainContentHost,
     this.configurationRoots,
@@ -79,7 +77,6 @@ final class AdeleApplication extends StatefulWidget {
   createCredentialAssociations;
 
   final Future<void> Function(ApplicationPluginBootstrap)? bootstrapPlugins;
-  final StockChatGptConfiguration? Function() readChatGptConfiguration;
   final RunIdSource? runIds;
 
   /// One location for startup configuration and fresh Global Settings edits.
@@ -126,8 +123,6 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
   String? _projectError;
   bool _creatingTask = false;
   Future<TaskCreationResult>? _taskCreation;
-  StockChatGptConfiguration? _chatGptConfiguration;
-  bool _modelConfigurationFailed = false;
   SessionExecutionController? _execution;
   late final SessionExecutionOwners _executions;
   Object? _workbench;
@@ -266,21 +261,9 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
     _sessionContext.context.observe(
       (snapshot) => _inspection.presentSession(snapshot.session),
     );
-    try {
-      _chatGptConfiguration = widget.readChatGptConfiguration();
-    } on Object {
-      _modelConfigurationFailed = true;
-    }
     _executions = SessionExecutionOwners(
       runtime: _runtime,
-      providerId: stockChatGptProviderId,
-      model: _chatGptConfiguration?.model,
       runIds: widget.runIds,
-      configurationUnavailableReason: _modelConfigurationFailed
-          ? 'Model configuration is invalid. Execution is unavailable.'
-          : _chatGptConfiguration == null
-          ? 'Model selection is not configured.'
-          : null,
     );
     _pluginSubscription = _runtime.plugins.changes.listen((state) {
       debugPrint('ADELE backend plugins: ${state.name}');

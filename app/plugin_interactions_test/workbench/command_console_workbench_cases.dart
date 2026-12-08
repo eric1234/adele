@@ -55,7 +55,7 @@ final class PreparedCommandConsoleProduct extends PreparedNormalProduct {
       workingDirectory: repositoryRoot,
       entrypoint: 'app/test/fixtures/command_output_process.dart',
       artifact: commandProcess,
-      stage: 'normal-chatgpt-command-process',
+      stage: 'normal-workbench-command-process',
     );
   }
 
@@ -164,11 +164,7 @@ void registerCommandConsoleWorkbenchCases(
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          final body =
-              jsonDecode(await utf8.decoder.bind(request).join())
-                  as Map<String, Object?>;
+          final body = await readWorkbenchModelRequest(request);
           final input = (body['input']! as List<Object?>)
               .cast<Map<String, Object?>>();
           final users = input.where((item) => item['role'] == 'user').toList();
@@ -235,7 +231,7 @@ void registerCommandConsoleWorkbenchCases(
             'type': 'response.completed',
             'response': {
               'id': '$label-${results.length}',
-              'model': 'gpt-6-astra',
+              'model': workbenchModel,
             },
           });
         } on Object catch (error, stack) {
@@ -250,7 +246,14 @@ void registerCommandConsoleWorkbenchCases(
         await processSubscription.cancel();
         await processServer.close();
       });
-      await fixture.launch(tester, prepared, endpoint: server);
+      await fixture.launch(
+        tester,
+        prepared,
+        modelPreference: await fixture.prepareOpenAiModel(
+          prepared.root,
+          server,
+        ),
+      );
       expect(find.byType(MainContentHost), findsNothing);
       // Registered after launch so failed assertions unblock owned Run drainage
       // before application/backend teardown. Socket EOF also releases an as-yet
@@ -849,11 +852,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          final body =
-              jsonDecode(await utf8.decoder.bind(request).join())
-                  as Map<String, Object?>;
+          final body = await readWorkbenchModelRequest(request);
           outbound.add(body);
           final tools = (body['tools']! as List<Object?>)
               .cast<Map<String, Object?>>();
@@ -972,7 +971,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
             'type': 'response.completed',
             'response': {
               'id': 's2b-${outbound.length}',
-              'model': 'gpt-6-astra',
+              'model': workbenchModel,
             },
           });
         } on Object catch (error, stack) {
@@ -991,7 +990,10 @@ printf '%s\n' 'S2B_SHELL_DONE'
         tester,
         prepared,
         dartaotruntimeExecutable: await fixture.isolatedRuntime(prepared),
-        endpoint: server,
+        modelPreference: await fixture.prepareOpenAiModel(
+          prepared.root,
+          server,
+        ),
       );
       addTearDown(() async {
         for (final child in children) {
@@ -1370,11 +1372,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          final body =
-              jsonDecode(await utf8.decoder.bind(request).join())
-                  as Map<String, Object?>;
+          final body = await readWorkbenchModelRequest(request);
           outbound.add(body);
           request.response.headers.contentType = ContentType(
             'text',
@@ -1414,7 +1412,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
             'type': 'response.completed',
             'response': {
               'id': 't3b-${outbound.length}',
-              'model': 'gpt-6-astra',
+              'model': workbenchModel,
             },
           });
         } on Object catch (error, stack) {
@@ -1434,7 +1432,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         prepared,
         root: root,
         dartaotruntimeExecutable: await fixture.isolatedRuntime(prepared),
-        endpoint: server,
+        modelPreference: await fixture.prepareOpenAiModel(root, server),
         startupArguments: {
           gitPluginId: ['--pty-helper=${helper.path}'],
         },
@@ -2122,6 +2120,9 @@ printf '%s\n' 'S2B_SHELL_DONE'
         prepared,
         root: freshRoot,
         usingRuntime: fresh,
+        usingConfigurationRoots: NormalProductFixture.storageRootsIn(
+          freshRootParent,
+        ),
         usingRunIds: ids,
       );
       expect(

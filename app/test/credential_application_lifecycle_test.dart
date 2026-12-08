@@ -45,7 +45,6 @@ void main() {
                 return credentials;
               },
               configurationRoots: roots,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (plugins) => starting = plugins.start(
                 installationRoot: installations.path,
               ),
@@ -72,7 +71,6 @@ void main() {
               createCredentials: () =>
                   throw StateError('Credential owner must not be replaced.'),
               configurationRoots: roots,
-              readChatGptConfiguration: () => null,
             ),
           );
           expect(constructions, 1);

@@ -66,12 +66,7 @@ void registerStartupWorkbenchCases(PreparedNormalProduct prepared) {
         await manifest.writeAsString(jsonEncode(json));
       }
       try {
-        await fixture.launch(
-          tester,
-          prepared,
-          root: root,
-          configureModel: false,
-        );
+        await fixture.launch(tester, prepared, root: root);
         final extensions = fixture.runtime.extensions;
         expect(fixture.runtime.plugins.catalog!.issues, isEmpty);
         expect(

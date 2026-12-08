@@ -435,8 +435,8 @@ retained controller. Core Session creation uses executable orchestration
 registrations independently of that UI, and execution retains its exact binding.
 Generic core owns model/tools/policy, approvals, activity evidence, and Inspection, not
 canonical Chat history. Normal app code has no Chat imports or static activation;
-backend and frontend startup remain independent with no fallback. General
-provider/model configuration is still deferred; temporary app selection remains.
+backend and frontend startup remain independent with no fallback. Chat does not
+choose a default provider; see [Run model preferences](../architecture/execution-model.md#run-model-preferences).
 
 Chat directly contributes its Main Content pane and chooses placement of the
 publicly bridged native execution controls without owning their policy or approval

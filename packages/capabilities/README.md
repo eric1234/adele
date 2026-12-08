@@ -84,8 +84,8 @@ host-owned; future user/Profile/Project preferences belong to
 [profiles and configuration](../../docs/architecture/profiles-and-configuration.md).
 
 A single plugin runtime may expose several configured instances of one
-capability. The OpenAI plugin proves this with separately routed API-key and
-experimental ChatGPT model-provider contexts in one generation; other examples
+capability. The [configured OpenAI providers](../../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
+use separately routed API-key and official ChatGPT model-provider contexts in one generation; other examples
 include accounts, clusters, connections, endpoints, MCP servers, and devices.
 These are not extra plugin installations or backend copies.
 

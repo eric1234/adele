@@ -52,11 +52,9 @@ final class SessionExecutionController extends ChangeNotifier {
   SessionExecutionController({
     required AdeleRuntime runtime,
     required this.session,
-    required this.providerId,
-    required this.model,
+    this.directModel,
     this.strategy,
     RunIdSource? runIds,
-    this.configurationUnavailableReason,
     this.onChanged,
     this.onActivityChanged,
   }) : _runtime = runtime,
@@ -71,15 +69,16 @@ final class SessionExecutionController extends ChangeNotifier {
 
   final AdeleRuntime _runtime;
   final Session session;
-  final ProviderId providerId;
-  final String? model;
+
+  /// Optional explicit native selection when no contributor expresses a
+  /// preference. Normal application composition supplies no direct model.
+  final RunModelPreference? directModel;
   final ResolvedOrchestrationStrategy? strategy;
   final RunIdSource _runIds;
   // Reuse only an opaque routing ID, and only across compatible Run routes.
   (ProviderBinding, String, ModelProviderRoutingAffinity)? _lastRoute;
   final ApplicationExitExecutionFence _applicationExitFence =
       ApplicationExitExecutionFence();
-  final String? configurationUnavailableReason;
   final VoidCallback? onChanged;
   final VoidCallback? onActivityChanged;
   final ValueNotifier<int> _activityChanges = ValueNotifier(0);
@@ -219,11 +218,8 @@ final class SessionExecutionController extends ChangeNotifier {
         _runtime.runModelPreferences.resolve() == null,
   );
 
-  String? get _directConfigurationIssue =>
-      configurationUnavailableReason ??
-      (model == null || model!.trim().isEmpty
-          ? 'Model execution is unavailable: no model is configured.'
-          : null);
+  static const _selectModelPreset =
+      'Select a Model Preset for this Session before starting a Run.';
 
   String? _unavailableReason({required bool checkDirect}) {
     if (_closed) return 'Model execution is unavailable: window is closing.';
@@ -231,9 +227,7 @@ final class SessionExecutionController extends ChangeNotifier {
       return 'Session execution is unavailable: its previous execution could '
           'not be released.';
     }
-    if (checkDirect && _directConfigurationIssue != null) {
-      return _directConfigurationIssue;
-    }
+    if (checkDirect && directModel == null) return _selectModelPreset;
     try {
       if (!_running &&
           !_advancing &&
@@ -250,9 +244,7 @@ final class SessionExecutionController extends ChangeNotifier {
     }
     try {
       if (checkDirect) {
-        _runtime.registry
-            .resolveExact(modelProviderCapability, providerId)
-            .streamChannel;
+        _resolveProvider(directModel!);
       } else if (_running || _advancing) {
         _capturedProvider?.streamChannel;
       }
@@ -385,7 +377,10 @@ final class SessionExecutionController extends ChangeNotifier {
     }
     _capturedStrategy = selectedStrategy;
     _capturedProvider = preference == null
-        ? _runtime.registry.resolveExact(modelProviderCapability, providerId)
+        ? _runtime.registry.resolveExact(
+            modelProviderCapability,
+            directModel!.providerId,
+          )
         : null;
     final releasePreparation = _runtime.lifecycle.retainSessionExecution(
       session,
@@ -442,13 +437,10 @@ final class SessionExecutionController extends ChangeNotifier {
     return true;
   }
 
-  ProviderBinding _resolvePreferredProvider(RunModelPreference? selection) {
-    if (selection == null && _directConfigurationIssue != null) {
-      throw const InvalidRunOperation('No usable direct model configuration.');
-    }
+  ProviderBinding _resolveProvider(RunModelPreference selection) {
     final binding = _runtime.registry.resolveExact(
       modelProviderCapability,
-      selection?.providerId ?? providerId,
+      selection.providerId,
     );
     if (binding.provider.serviceId != modelProviderServiceId) {
       throw ProviderEndpointUnavailable(binding.provider.id);
@@ -463,9 +455,9 @@ final class SessionExecutionController extends ChangeNotifier {
     return binding;
   }
 
-  ModelProviderCapabilityAdapter _runAdapter(RunModelPreference? selection) {
+  ModelProviderCapabilityAdapter _runAdapter(RunModelPreference selection) {
     final binding = _capturedProvider!;
-    final selectedModel = selection?.modelId ?? model!;
+    final selectedModel = selection.modelId;
     final previous = _lastRoute;
     final affinity =
         previous != null &&
@@ -477,7 +469,7 @@ final class SessionExecutionController extends ChangeNotifier {
     return ModelProviderCapabilityAdapter(
       binding,
       selectedModel: selectedModel,
-      reasoningEffort: selection?.reasoningEffort,
+      reasoningEffort: selection.reasoningEffort,
       routingAffinity: affinity,
     );
   }
@@ -498,14 +490,19 @@ final class SessionExecutionController extends ChangeNotifier {
         await _ownedExecution?.close();
         _ownedExecution = null;
         _applicationExitFence.throwIfInterrupted();
-        RunModelPreference? selection;
+        RunModelPreference? captured;
         if (preference != null) {
           if (_closed) throw StateError('Session execution owner is closed.');
-          selection = await preference.captureRun(session, runId!);
+          captured = await preference.captureRun(session, runId!);
           _applicationExitFence.throwIfInterrupted();
           if (_closed) throw StateError('Session execution owner is closed.');
-          _capturedProvider = _resolvePreferredProvider(selection);
         }
+        final selection = captured ?? directModel;
+        if (selection == null) {
+          throw const InvalidRunOperation(_selectModelPreset);
+        }
+        // With no contributor, admission already pinned the direct binding.
+        if (preference != null) _capturedProvider = _resolveProvider(selection);
         final adapter = _runAdapter(selection);
         final tools = await buildModelToolCatalogForSession(
           sessionId: session.id,

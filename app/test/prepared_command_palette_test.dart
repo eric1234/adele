@@ -120,7 +120,6 @@ int malformed() => 42;
           await tester.pumpWidget(
             AdeleApplication(
               createRuntime: () => runtime,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (plugins) => starting = plugins.start(
                 installationRoot: root.path,
                 dartaotruntimeExecutable: '${root.path}/missing-runtime',
@@ -224,7 +223,6 @@ int malformed() => 42;
           await tester.pumpWidget(
             AdeleApplication(
               createRuntime: () => runtime,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (_) async {},
             ),
           );

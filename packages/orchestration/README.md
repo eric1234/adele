@@ -500,8 +500,10 @@ authorize inference.
 
 `RunModelPreferenceResolver.resolve()` snapshots participation synchronously.
 Its `captureExpected` hook lets hosts check known backend origins even when
-discovery returns no registration. Only absence or an explicit null opinion
-permits the host's direct-model path. An ambiguous or unavailable snapshot fails
+discovery returns no registration. No expected or live source, or an explicit
+null opinion, leaves normal desktop execution without a model. Only in those
+cases may a standalone host use a direct model configuration it was explicitly
+given. An ambiguous or unavailable snapshot fails
 during Run preparation without running a contributor. A single registration
 is checked before and after its asynchronous capture, never replaced. A
 successful capture is immutable data; continuations do not consult the source.

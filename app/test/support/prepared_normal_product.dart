@@ -3,14 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
+import 'package:adele_desktop/core/credential_service.dart';
+import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/run_id_source.dart';
 import 'package:adele_desktop/editor/native_rich_document_editor.dart';
 import 'package:adele_desktop/frontend/prepared_main_content_host.dart';
-import 'package:adele_desktop/plugins/temporary_chatgpt_selection.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/execution/run_execution_status.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
@@ -40,13 +42,20 @@ import '../../tool/task_browser_frontend_compiler.dart';
 import '../../tool/tool_inspection_frontend_compiler.dart';
 import 'backend_test_sdk.dart';
 import 'git_worktree_fixture.dart';
+import 'openai_provider_fixture.dart'
+    show ProviderStorage, createOpenaiApiKeyRecord, openaiId, openaiRecordType;
 
 const _agentsMdPluginId = 'dev.adele.plugin.agents-md';
 const searchPluginId = 'dev.adele.plugin.search-tools';
 const filesystemPluginId = 'dev.adele.plugin.filesystem-tools';
 const commandPluginId = 'dev.adele.plugin.command-tools';
 const _policyPluginId = 'dev.adele.plugin.conservative-tool-policy';
-const openAiPluginId = 'dev.adele.openai';
+const openAiPluginId = openaiId;
+const _workbenchRecordId = 'workbench-openai';
+const workbenchProviderId = '$openaiRecordType.$_workbenchRecordId';
+const workbenchModel = 'gpt-5.5';
+const workbenchApiKey = 'test-workbench-key';
+const _responsesPath = '/v1/responses';
 const chatPluginId = 'dev.adele.plugin.chat-strategy';
 const _localDirectoryProjectPluginId =
     'dev.adele.plugin.local-directory-project';
@@ -115,7 +124,7 @@ class PreparedNormalProduct extends PreparedApplication {
   }();
 
   Future<void> prepare() async {
-    await createInstallationRoot('adele-normal-chatgpt-aot-');
+    await createInstallationRoot('adele-normal-workbench-aot-');
     const entrypoints = {
       gitPluginId: 'plugins/git/packages/backend/bin/git_backend.dart',
       _agentsMdPluginId:
@@ -235,7 +244,7 @@ class PreparedNormalProduct extends PreparedApplication {
       workingDirectory: repositoryRoot,
       entrypoint: 'packages/plugin_backend_host/bin/adele_backend_host.dart',
       artifact: host,
-      stage: 'normal-chatgpt-host',
+      stage: 'normal-workbench-host',
     );
     for (final entry in entrypoints.entries) {
       await compileAotSnapshot(
@@ -243,7 +252,7 @@ class PreparedNormalProduct extends PreparedApplication {
         workingDirectory: repositoryRoot,
         entrypoint: entry.value,
         artifact: backend(entry.key),
-        stage: 'normal-chatgpt-${entry.key}',
+        stage: 'normal-workbench-${entry.key}',
       );
     }
   }
@@ -366,21 +375,27 @@ final class NormalProductFixture {
   NormalProductFixture._(this.directory, this.source);
   final Directory directory;
   final Directory source;
-  final runtime = NativeAdeleRuntime(
+  late final runtime = NativeAdeleRuntime(
     ids: MonotonicProductIdSource(seed: 'f3g-product'),
+    localStateRoot: () => configurationRoots.localStateRoot,
   );
   final runIds = NormalRunIds();
-  late final configurationRoots = PlatformStorageRoots(
-    operatingSystem: Platform.operatingSystem,
-    configurationRoot: '${directory.path}/config',
-    localStateRoot: '${directory.path}/state',
-    localDataRoot: '${directory.path}/data',
-    cacheRoot: '${directory.path}/cache',
-  );
+  final modelCaptures = <(SessionId, RunId)>[];
+  final _storage = ProviderStorage();
+  late final configurationRoots = storageRootsIn(directory);
+
+  static PlatformStorageRoots storageRootsIn(Directory directory) =>
+      PlatformStorageRoots(
+        operatingSystem: Platform.operatingSystem,
+        configurationRoot: '${directory.path}/config',
+        localStateRoot: '${directory.path}/state',
+        localDataRoot: '${directory.path}/data',
+        cacheRoot: '${directory.path}/cache',
+      );
 
   static Future<NormalProductFixture> create() async {
     final directory = await Directory.systemTemp.createTemp(
-      'adele-normal-chatgpt-run-',
+      'adele-normal-workbench-run-',
     );
     addTearDown(() => directory.delete(recursive: true));
     final source = Directory('${directory.path}/project');
@@ -401,16 +416,56 @@ final class NormalProductFixture {
   RunExecutionStatus status(WidgetTester tester) =>
       tester.widget<RunExecutionStatus>(find.byType(RunExecutionStatus));
 
+  /// Seed a disposable configured record before the application captures its
+  /// own startup view. Only the protected storage survives across owners.
+  Future<RunModelPreference> prepareOpenAiModel(
+    Directory installations,
+    HttpServer endpoint, {
+    bool attachCredential = true,
+  }) async {
+    final catalog = await PreparedPluginCatalog.discover(installations.path);
+    expect(catalog.issues, isEmpty);
+    final settings = GlobalSettingsService(
+      catalog: catalog.settings,
+      records: catalog.records,
+      roots: configurationRoots,
+    );
+    final credentials = CredentialService(_storage);
+    final associations = RecordCredentialService(
+      settings: settings,
+      credentials: credentials,
+    );
+    try {
+      await createOpenaiApiKeyRecord(
+        settings,
+        associations,
+        id: _workbenchRecordId,
+        name: 'Workbench OpenAI',
+        endpoint:
+            'http://${endpoint.address.address}:${endpoint.port}$_responsesPath',
+        apiKey: attachCredential ? workbenchApiKey : null,
+      );
+      return RunModelPreference(
+        providerId: ProviderId(workbenchProviderId),
+        modelId: workbenchModel,
+      );
+    } finally {
+      await associations.close();
+      await settings.close();
+      await credentials.close();
+    }
+  }
+
   Future<void> launch(
     WidgetTester tester,
     PreparedApplication prepared, {
     Directory? root,
     String? dartaotruntimeExecutable,
-    HttpServer? endpoint,
+    RunModelPreference? modelPreference,
+    PlatformStorageRoots? usingConfigurationRoots,
     NativeAdeleRuntime? usingRuntime,
     RunIdSource? usingRunIds,
     PreparedMainContentHost? mainContentHost,
-    bool configureModel = true,
     Duration exitTimeout = const Duration(seconds: 30),
     Duration exitPreflightThreshold = const Duration(seconds: 5),
     Map<String, List<String>> startupArguments = const {},
@@ -425,46 +480,26 @@ final class NormalProductFixture {
     final picker = _DirectoryPicker(source.path);
     FileSelectorPlatform.instance = picker;
     addTearDown(() => FileSelectorPlatform.instance = previousPicker);
-    final startup = <String, List<String>>{...startupArguments};
-    if (endpoint != null) {
-      final credentials = File('${directory.path}/credentials.json');
-      await credentials.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'instances': {
-            'fixture': {
-              'revision': 1,
-              'credential': {
-                'idToken': _idToken('f3g-fixture-account'),
-                'accessToken': 'f3g-fake-access-token',
-                'refreshToken': 'f3g-fake-refresh-never-used',
-                'accountId': 'f3g-fixture-account',
-                'fedRamp': false,
-              },
-            },
+    if (modelPreference != null) {
+      final binding = runtime.extensions.register(
+        point: runModelPreferencesExtensionPoint,
+        id: ExtensionId('test.workbench.run-model'),
+        value: RunModelPreferenceContribution(
+          captureRun: (session, run) async {
+            modelCaptures.add((session.id, run));
+            return modelPreference;
           },
-        }),
+        ),
       );
-      startup[openAiPluginId] = [
-        '--chatgpt-only',
-        jsonEncode({
-          'credentialFile': credentials.path,
-          'clientId': 'fixture',
-          'instanceId': 'fixture',
-          'issuer': 'http://${endpoint.address.address}:${endpoint.port}',
-          'endpoint':
-              'http://${endpoint.address.address}:${endpoint.port}/backend-api/codex/responses',
-        }),
-      ];
+      addTearDown(binding.close);
     }
+    final callsBeforeStartup = List.of(_storage.calls);
     late Future<void> starting;
     await tester.pumpWidget(
       AdeleApplication(
         createRuntime: () => runtime,
-        configurationRoots: configurationRoots,
-        readChatGptConfiguration: () => configureModel
-            ? const StockChatGptConfiguration(model: 'gpt-6-astra')
-            : null,
+        configurationRoots: usingConfigurationRoots ?? configurationRoots,
+        createCredentials: () => CredentialService(_storage),
         runIds: usingRunIds ?? runIds,
         mainContentHost: mainContentHost,
         exitTimeout: exitTimeout,
@@ -473,7 +508,7 @@ final class NormalProductFixture {
           runtime,
           installationRoot: root,
           dartaotruntimeExecutable: dartaotruntimeExecutable,
-          startupArguments: startup,
+          startupArguments: startupArguments,
         ),
       ),
     );
@@ -483,6 +518,11 @@ final class NormalProductFixture {
     });
     await starting;
     await prepared.verifyStartup(tester, runtime);
+    expect(
+      _storage.calls,
+      callsBeforeStartup,
+      reason: 'Startup needs no protected access.',
+    );
     expect(picker.calls, 0);
     if (usingRunIds == null) expect(runIds.values, isEmpty);
   }
@@ -700,12 +740,27 @@ Future<void> breadcrumb(WidgetTester tester, String key) async {
   await tester.pump();
 }
 
-String _idToken(String accountId) {
-  String encode(Object value) =>
-      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
-  return '${encode({'alg': 'none'})}.${encode({
-    'https://api.openai.com/auth': {'chatgpt_account_id': accountId},
-  })}.';
+/// Observe the actual stock provider's wire request, before any scripted reply.
+Future<Map<String, Object?>> readWorkbenchModelRequest(
+  HttpRequest request,
+) async {
+  expect(request.method, 'POST');
+  expect(request.uri.path, _responsesPath);
+  expect(
+    request.headers.value(HttpHeaders.authorizationHeader),
+    'Bearer $workbenchApiKey',
+  );
+  expect(request.headers.value(HttpHeaders.acceptHeader), 'text/event-stream');
+  expect(request.headers.value('ChatGPT-Account-ID'), isNull);
+  expect(request.headers.value('session-id'), isNull);
+  expect(request.headers.value('x-codex-turn-state'), isNull);
+  final body =
+      jsonDecode(await utf8.decoder.bind(request).join())
+          as Map<String, Object?>;
+  expect(body['model'], workbenchModel);
+  expect(body['stream'], isTrue);
+  expect(body['store'], isFalse);
+  return body;
 }
 
 Future<void> expectActiveWorkExitConfirmation(WidgetTester tester) async {

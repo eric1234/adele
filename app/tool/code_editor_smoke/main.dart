@@ -225,8 +225,6 @@ Future<void> _workspace(
         key: root,
         createRuntime: () => runtime,
         mainContentHost: resources.host,
-        // This development route never needs or starts paid model execution.
-        readChatGptConfiguration: () => null,
       ),
     );
     await _until(
@@ -315,8 +313,8 @@ Future<void> _workspace(
     ).map((element) => element.widget).whereType<rich.AppFlowyEditor>().single;
     final composerState = composerNative.editorState;
     _require(
-      composerOwner.snapshot()['markdown'] == '' && !composerState.editable,
-      'Provider-free Chat should retain an empty disabled rich editor.',
+      composerOwner.snapshot()['markdown'] == '' && composerState.editable,
+      'Chat should accept a draft before a Model Preset is selected.',
     );
     bool chatRetained() =>
         host.mounted &&
@@ -545,8 +543,9 @@ Future<void> _workspace(
     _require(
       !identical(restoredComposer, composerOwner) &&
           restoredComposer.snapshot()['markdown'] == '' &&
-          restoredComposer.snapshot()['editingEnabled'] == false,
-      'Provider-free Chat did not restore into a fresh disabled owner.',
+          restoredComposer.editingEnabled &&
+          runtime.store.runsForSession(session.id).isEmpty,
+      'Chat did not restore a fresh editable draft without starting a Run.',
     );
     await _frames();
     await _key(

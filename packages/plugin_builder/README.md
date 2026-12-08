@@ -201,23 +201,18 @@ are unsupported. The installed manifest uses version 1. See the
 
 The separate startup file under
 `.dart_tool/adele/desktop-plugins/startup/<identity>/entry-*/` is a JSON object
-mapping PluginId to `List<String>` argv. The launcher derives OpenAI's credential-file reference and
-public OAuth/endpoint options from its environment, never token contents. It always
-writes `--chatgpt-only` for OpenAI, adding a second JSON-string argument only when
-configured. With no configuration the backend starts with zero capabilities; it
-does not inherit an API-key exposure. Independently, normal bootstrap always sets
-`startupArgumentsOnly: true`, forwarded through the shared host to backend startup.
-OpenAI then disables environment fallback even for empty argv or an absent
-configuration document; root-only normal activation cannot inherit an API-key
-exposure even without this launcher map. Direct callers keep the default `false`
-and their existing environment configuration path. This is temporary deployment
-metadata, not general settings/profile/credential infrastructure. The application forwards argv
-generically without interpreting OpenAI fields. The app reads only the model default/override,
-without a credential-presence gate; provider availability comes from the active
-registry. This does not implement general provider/model configuration. See
-[`app/README.md`](../../app/README.md#chatgpt-source-checkout-configuration).
-The defines carry deployment locations, not tokens or model values. This temporary
-seam is intended to disappear with general plugin configuration/profiles.
+mapping PluginId to `List<String>` argv. When a native Git PTY helper is prepared,
+`dev.adele.plugin.git` receives `--pty-helper=<absolute path to installations/git/pty-helper>`
+for that published snapshot. Without the helper, the launcher adds no Git entry.
+Preparation adds no OpenAI entry and does not translate provider environment
+variables into deployment metadata. The defines carry locations, not credentials
+or model choices.
+
+Normal bootstrap forwards the map with [`startupArgumentsOnly: true`](../plugin_runtime/README.md#startup-arguments),
+including when the file or an entry is absent. OpenAI then consumes configured
+records and explicit credential grants, not inherited environment credentials.
+See [desktop model selection](../../app/README.md#model-selection-for-a-session)
+for the runtime workflow; preparing artifacts does not select a model.
 
 On a component cache miss, frontend preparation invokes
 `app/tool/compile_chat_frontend.dart` from `app/`

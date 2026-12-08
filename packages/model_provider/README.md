@@ -114,7 +114,8 @@ The stock [OpenAI backend](../../plugins/openai/packages/backend/README.md#confi
 implements this contract for record-backed API-key and ChatGPT instances, associating
 each catalog with its own configured inference provider. Its endpoint policy,
 credential/HTTP lifecycle, safe failures and metadata limitations are provider-owned;
-legacy environment-key and experimental ChatGPT routes remain inference-only.
+its [direct development routes](../../plugins/openai/packages/backend/README.md#direct-development-routes)
+remain inference-only and are not part of normal desktop configuration.
 
 ## Validation
 

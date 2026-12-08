@@ -985,19 +985,28 @@ test ! -e ../.adele/dependencies/code_forge-native
 
 ### Stock OpenAI activation checks
 
-Use `adele_desktop` for the app's [temporary provider/model selection](../../app/README.md#chatgpt-source-checkout-configuration).
-The app selects `dev.adele.openai.chatgpt-experimental` and snapshots the requested
-model or `gpt-6-astra`; neither choice starts OpenAI or establishes its availability.
-Use `openai_model_provider_backend` for the [stock and legacy environment activation cases](../../plugins/openai/packages/backend/README.md#validation-scope),
-which exercise the advertised bindings without a live account. The selection and
-advertisement tests independently assert the same stock ChatGPT ID: neither
-package needs to import the other's implementation. The [plain-Dart backend target](toolchain.md#local-plugin-compilation)
-does not need the desktop's native prerequisites.
+Test [desktop model selection](../../app/README.md#model-selection-for-a-session)
+separately from backend advertisement. Use `adele_desktop` for Run admission,
+missing selection, and preference capture without fallback; use the [Model
+Preset suite](#model-preset-selection) for stock selection and clearing. An
+advertised configured provider alone must not make a Run use it.
+
+The Linux launcher tests inject synthetic legacy environment values. Check
+that run/build still publish only the prepared Git helper argument, without
+OpenAI startup metadata, and that changing those environment inputs does not
+change deployment paths.
+
+The [direct backend activation suite](../../plugins/openai/packages/backend/README.md#validation-scope)
+in `openai_model_provider_backend` still exercises explicit experimental argv
+and legacy environment modes. It is not a desktop setup procedure. The
+[plain-Dart backend target](toolchain.md#local-plugin-compilation) needs neither
+a live account nor the desktop's native prerequisites.
 
 After bootstrap with the pinned SDK, run from the repository root:
 
 ```sh
-(cd app && flutter test --no-pub --concurrency 1 test/plugins/stock_openai_test.dart)
+dart test test/tools/stock_installation_publication_test.dart test/tools/desktop_identity_invalidation_test.dart
+(cd app && flutter test --no-pub --concurrency 1 test/session_execution_test.dart test/core/remote_run_model_preference_integration_test.dart)
 (cd plugins/openai/packages/backend && dart test test/stock_openai_activation_test.dart)
 ```
 
@@ -1051,7 +1060,7 @@ establish a bound on OS unlock prompts.
 
 The [desktop startup and Settings suite](../../app/test/core/openai_record_startup_integration_test.dart)
 in `adele_desktop` checks stock advertisements alongside nonsecret startup
-projection, with and without experimental ChatGPT configured. For official
+projection and record-backed startup. For official
 ChatGPT it uses the managed SIWC fixture to establish synthetic durable state,
 then starts the stock entrypoint on a fresh generation. A **test-only** HTTP
 override routes its fixed catalog and Responses destinations to loopback; no
@@ -1101,7 +1110,8 @@ flutter test --no-pub --concurrency 1 test/core/backend_credential_integration_t
 Keep the existing experimental ChatGPT authorization regressions and generic runtime
 generation/registry checks. `app/test/session_execution_test.dart` owns explicit
 selected-provider failure without fallback and retained bindings across retirement;
-new configured providers do not override the [temporary selection](#stock-openai-activation-checks).
+newly registered providers do not override a Run's captured binding or select a
+model for a Session that has none.
 Use deterministic storage and loopback HTTP
 for record apply; applying or refreshing configured registrations should not
 authenticate with OpenAI. Keep explicit model catalog HTTP requests on loopback.
@@ -1369,7 +1379,7 @@ The three deterministic suites in [`plugin_interactions_test/agent/`](../../app/
 exercise real plugin backends without a live account:
 
 - [`environment_read_agent_integration_test.dart`](../../app/plugin_interactions_test/agent/environment_read_agent_integration_test.dart) uses deterministic model fixtures to search, read, mutate and validate source in isolated Git Task worktrees. Its prepared AGENTS.md and tool-registration case starts no model provider.
-- [`openai_provider_integration_test.dart`](../../app/plugin_interactions_test/agent/openai_provider_integration_test.dart) pairs stock OpenAI and Chat with a loopback Responses server: sequential approvals and continuation with Resource Inspector, then search/read against Git-backed source.
+- [`openai_provider_integration_test.dart`](../../app/plugin_interactions_test/agent/openai_provider_integration_test.dart) pairs stock OpenAI and Chat with a loopback Responses server: sequential approvals and continuation with Resource Inspector, then search/read against Git-backed source. Its test host activates the direct API-key development route, not a desktop provider record.
 - [`phase_iv_agent_integration_test.dart`](../../app/plugin_interactions_test/agent/phase_iv_agent_integration_test.dart) drives Chat with the scripted AOT model and the basic/alternate Resource Inspectors to check binding selection and tool outcomes.
 
 Under [`agent/support/`](../../app/plugin_interactions_test/agent/support/), the Chat
@@ -2549,8 +2559,9 @@ edit and read the real AppFlowy document.
 One case holds successive draft writes: leaving must wait for the latest write,
 and reopening the Session must restore its exact draft. The other rejects the
 latest write: the window and Console keep the same Session selected, the composer
-keeps the edit, and retrying navigation saves it. Neither case submits a message
-or starts a Run.
+keeps the edit, and retrying navigation saves it. The configured provider and
+explicit Run preference let the suite check editor availability; neither case
+submits a message, runs inference or needs a provider credential.
 
 On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#temporary-integrated-pin)
 and put its `bin/` on `PATH` so Flutter and the bundled Dart compiler match the
@@ -2577,8 +2588,12 @@ The [normal product workbench suite](../../app/plugin_interactions_test/workbenc
 is one entrypoint in `adele_plugin_interactions`. The [Command/Console](../../app/plugin_interactions_test/workbench/command_console_workbench_cases.dart),
 [Chat execution](../../app/plugin_interactions_test/workbench/chat_execution_workbench_cases.dart) and
 [Chat configuration](../../app/plugin_interactions_test/workbench/chat_configuration_workbench_cases.dart)
-registration libraries use that file's prepared catalog. Run the entrypoint,
-not an individual library, for these interactions:
+registration libraries use that file's prepared catalog. Cases that need inference
+use a configured **OpenAI API** record, a synthetic key in protected test storage,
+and an explicit provider-neutral Run preference. The real backend sends requests
+to loopback. This tests workbench execution, not stock Model Preset selection or
+ChatGPT sign-in; those have [separate integration coverage](#configured-chatgpt-execution).
+Run the entrypoint, not an individual library, for these interactions:
 
 | Cases | What distinguishes the interaction |
 | --- | --- |
@@ -2586,7 +2601,7 @@ not an individual library, for these interactions:
 | Chat components (4) | A missing or corrupt Chat backend or frontend leaves the other stock backends and presenters available, with no native Chat fallback. |
 | Retained Session (3) | The stock Task Browser reopens the original Session with an independent editor, an unavailable Chat backend, or no panes. Opening it allocates no IDs, does not materialize its Environment and starts no Run. |
 | Tool startup (3) | Failed startup of Search, Filesystem or Command leaves Chat and the other stock tools active. |
-| Source without Chat (1) | Chat is removed and model configuration disabled. Stock Source edits native documents in real Git worktrees; their identities, undo and contents survive Session navigation within an Environment, while saves and external revision conflicts stay scoped to the right worktree. No Run is created. |
+| Source without Chat (1) | Without Chat or a selected model, stock Source edits native documents in real Git worktrees; their identities, undo and contents survive Session navigation within an Environment, while saves and external revision conflicts stay scoped to the right worktree. No Run is created. |
 | Source and Review exit (1) | A dirty hidden Source document vetoes exit. On another attempt Source accepts but an independent **synthetic Review** contribution vetoes. Settings drafts, editor ownership and the original Chat Run survive; releasing the held OpenAI loopback response completes that Run. The case also reopens the Session without an Environment provider. Review is not the stock Diff Viewer. |
 | Catalog panes (2 variants) | Synthetic Main Content panes exercise native edit/undo alongside the real Chat draft and OpenAI request. In the cleanup-failure variant, navigation still completes, old pane handles are revoked and reopening the same Session creates fresh panes. Both variants check one request, the original Run and its exact Chat history. |
 | [Hidden Session shutdown](../../app/plugin_interactions_test/workbench/shutdown_workbench_cases.dart) (5 variants) | With another Session selected, cooperative exit drains accepted Chat/OpenAI work after frontend retirement, forced exit reaches its deadline without inventing an outcome, or Keep Working lets the same Run complete. Disposal and confirmed exit each abandon a waiting approval without executing `run_command`. |
@@ -2594,7 +2609,7 @@ not an individual library, for these interactions:
 | Raw shell and direct argv (S2b) | A Chat Run through loopback OpenAI executes the exact quoted pipeline in the Git worktree only after approval, then searches its Command capture. Direct argv stays literal; denying a later shell proposal prevents its side effect. |
 | Warm output tabs and cold history (T3b) | Stock Command Inspection and Console readers show live foreground output. A hidden reader advances while a real Terminal is selected; reopening the Project without Git reconstructs historical output without restoring an Environment or rerunning the command. |
 | Real Terminal (T2) | The palette and `+` menu open independent Git PTY shells without a Run. Native input, geometry, hidden output, navigation, exit confirmation and PID cleanup are checked with actual shells, not just Console tab state. |
-| Execution and replay (F3g: Allow once / Deny) | Stock Chat runs through OpenAI against loopback Responses. Across separate patch and command approvals the cases compare serialized input prefixes, complete tool definitions, native reasoning replay and Session affinity headers. Only the Task worktree is patched; the command output distinguishes execution from denial. After exit, browsing retained Sessions by ID restores their own drafts, history and inspectable activity without allocating IDs, materializing Environments or sending another request. |
+| Execution and replay (F3g: Allow once / Deny) | Stock Chat captures one model preference per Run across independent Sessions. Across separate patch and command approvals, the loopback requests carry the selected model, exact input prefixes, complete tool definitions, native reasoning replay and tool outcomes. Only the Task worktree is patched; the command output distinguishes execution from denial. After exit, browsing retained Sessions by ID restores their own drafts, history and inspectable activity without allocating IDs, materializing Environments or sending another request. |
 | Interrupted activity | A real read finishes before a command waits for approval. Reopening the Project shows its committed, unsealed activity in Inspection, not a terminal outcome or actionable approval. The stale callback cannot run the command; a fresh Run sends semantic history, not the old tool or private reasoning replay. |
 | Agent instructions | The compiled Agent selector changes the Project-backed selection while a Chat Run awaits approval. The next OpenAI request retains the captured Agent Markdown but sees fresh worktree `AGENTS.md`. Later Runs use the current selection and definition; deleting the selected Agent makes the next attempt fail before strategy materialization or HTTP. |
 | Rich Markdown and Agent selection | A Settings-created Agent keeps its ID and selection through rename. Its selector mounts beside a synthetic accessory. An AppFlowy edit to a restored fenced-code draft survives departure/return; the selected Agent instructions and exact edited user input reach OpenAI separately in one Run. |
@@ -2729,14 +2744,14 @@ commands](#maintained-test-targets); `--ci` keeps one Flutter worker per target.
 ### Focused normal Git Task and startup checks
 
 Each suite compiles the actual shared host and stock Git and OpenAI backends to
-AOT. Each case gets fresh installations and a runtime; teardown checks that the
-loopback server received no OAuth or model requests and no credential file was
-created. Choose by the behavior that must hold:
+AOT. Each case gets fresh installations and a runtime; establishing Git Tasks
+and advertising a record-backed provider need neither a credential nor provider
+HTTP. Choose by the behavior that must hold:
 
 | Maintained target | What the suite checks |
 | --- | --- |
 | `git_desktop_tests` | [Git Task establishment and buffered processes](../../plugins/git/packages/desktop_tests/test/normal_task_git_integration_test.dart): clean and dirty nested sources produce isolated, anchored Task worktrees; a non-Git source publishes no Task or Environment. Native buffered operations select the exact worktree for each of two Tasks without granting process access to another backend. Both backends activate, but Git supplies the Environment. |
-| `adele_plugin_interactions` | [Git/OpenAI startup](../../app/plugin_interactions_test/startup/git_openai_startup_interaction_test.dart): absent configuration (including root-only startup) leaves OpenAI active without a model; invalid configuration fails only OpenAI. Stopping configured OpenAI leaves the shared host, exact Git binding, materialization and Session authority intact for continued use and further Task creation. |
+| `adele_plugin_interactions` | [Git/OpenAI startup](../../app/plugin_interactions_test/startup/git_openai_startup_interaction_test.dart): an empty Providers collection leaves OpenAI active without an inference/catalog pair. Distinguish an invalid record from a failed backend: a bad record must not remove a valid sibling, and OpenAI startup failure must not stop Git. Stopping configured OpenAI leaves the shared host, exact Git binding, materialization and Session authority intact for continued use and further Task creation. |
 | `adele_desktop` | [Application startup and shutdown](../../app/test/core/normal_task_git_integration_test.dart): missing host or malformed startup arguments fail globally; installation failures and registration collisions stay local. Shared-host loss invalidates all bindings; close retires bindings before connections and host, drains acquired backends during startup, and skips later installations. |
 
 After bootstrap, use the pinned `FLUTTER_ROOT`, its matching Dart AOT runtime,
@@ -2851,7 +2866,9 @@ Directory and Chat installations, without the ordinary Git-backed Session setup.
 
 The [Chat/OpenAI interaction](../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
 in `adele_plugin_interactions` uses the stock OpenAI backend against loopback
-Responses SSE. After one approved worktree read, the continuation ends at EOF.
+Responses SSE. Its test host supplies the experimental credential-file route
+explicitly; this is retry coverage, not normal desktop configuration. After one
+approved worktree read, the continuation ends at EOF.
 The retry must send the same request bytes without another tool execution, policy
 evaluation, history read or context capture. Each suite compiles its own host,
 Local Directory, Git and Chat AOT artifacts; only the interaction compiles OpenAI.
@@ -3181,7 +3198,9 @@ and the separate normal Source workflow below.
 For automated profile coverage, `dart tools/adele.dart editor-smoke linux
 --workspace` runs the existing editor positive/negative checks and an additional
 `--workspace-smoke` subprocess over a temporary Git Project, normal application
-navigation, and pane operations. It also exercises stock Source Open, explicit
+navigation, and pane operations. Its disposable configuration has no provider or
+selected preset; it exercises the Chat draft without starting a Run. It also
+exercises stock Source Open, explicit
 Save into the captured Environment, retention/undo across Task Browser departure,
 and Close, emitting `ADELE_SOURCE_WORKSPACE_COMPLETE`. This is not human
 keyboard/IME evidence. Neither
@@ -3262,12 +3281,13 @@ environment variables or disable live calls.
 | [`chatgpt_source_coding_live_test.dart`](../../app/plugin_interactions_test/agent/live/chatgpt_source_coding_live_test.dart) | `ADELE_OPENAI_CHATGPT_LIVE_TEST` | ChatGPT; search/read and continuation. |
 | ChatGPT case in [`openai_source_validation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_CHATGPT_SOURCE_VALIDATION_LIVE_TEST` | ChatGPT; read/patch/direct-argv validation. |
 
-The app API-key cases require nonblank `OPENAI_API_KEY` and
+These are direct backend development routes, not normal desktop provider setup.
+The API-key cases require nonblank `OPENAI_API_KEY` and
 `ADELE_OPENAI_TEST_MODEL`. They explicitly use the public Responses endpoint,
 overriding inherited `ADELE_OPENAI_ENDPOINT`. App ChatGPT cases require
 `ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE` and use `ADELE_OPENAI_CHATGPT_TEST_MODEL`
-(missing/blank defaults to `gpt-6-astra`), not the normal desktop's
-`ADELE_OPENAI_CHATGPT_MODEL`. Credential/OAuth/endpoint semantics belong to the
+(missing/blank defaults to `gpt-6-astra`). The normal desktop does not read
+these variables or choose a model at launch. Credential/OAuth/endpoint semantics belong to the
 [OpenAI backend](../../plugins/openai/packages/backend/README.md) and its
 [startup configuration](../../plugins/openai/packages/backend/bin/openai_model_provider_backend.dart).
 

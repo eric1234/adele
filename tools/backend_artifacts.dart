@@ -112,7 +112,6 @@ Future<Map<String, Object>> desktopPreparationToolStats(Directory root) =>
 Future<List<String>> prepareDesktopPluginDefines({
   required Directory repositoryRoot,
   required String flutterExecutable,
-  Map<String, String>? environment,
   Map<String, Object>? initialToolStats,
   bool incrementalContracts = false,
 }) => timeBuildStage(
@@ -122,7 +121,6 @@ Future<List<String>> prepareDesktopPluginDefines({
     (cache) => _prepareDesktopPlugins(
       repositoryRoot: repositoryRoot,
       flutterExecutable: flutterExecutable,
-      environment: environment,
       cache: cache,
       initialToolStats: initialToolStats,
       incrementalContracts: incrementalContracts,
@@ -133,16 +131,12 @@ Future<List<String>> prepareDesktopPluginDefines({
 Future<List<String>> _prepareDesktopPlugins({
   required Directory repositoryRoot,
   required String flutterExecutable,
-  required Map<String, String>? environment,
   required DesktopArtifactCache cache,
   required Map<String, Object>? initialToolStats,
   required bool incrementalContracts,
 }) async {
   final toolStats =
       initialToolStats ?? await desktopPreparationToolStats(repositoryRoot);
-  final startupArguments = _stockStartupArguments(
-    environment ?? Platform.environment,
-  );
   final sdkTimer = Stopwatch()..start();
   final ProcessResult machine = await Process.run(
     flutterExecutable,
@@ -611,12 +605,12 @@ Future<List<String>> _prepareDesktopPlugins({
   final publishedInstallations = Directory.fromUri(
     published.uri.resolve('installations/'),
   );
-  if (nativeIdentity != null) {
-    startupArguments['dev.adele.plugin.git'] = [
-      '--pty-helper=${File.fromUri(publishedInstallations.uri.resolve('git/pty-helper')).path}',
-    ];
-  }
-  final argumentsFile = await cache.startupArguments(startupArguments);
+  final argumentsFile = await cache.startupArguments({
+    if (nativeIdentity != null)
+      'dev.adele.plugin.git': [
+        '--pty-helper=${File.fromUri(publishedInstallations.uri.resolve('git/pty-helper')).path}',
+      ],
+  });
   reportBuildTiming('installation-assembly', assemblyTimer);
   return <String>[
     '--dart-define=ADELE_DARTAOTRUNTIME_EXECUTABLE=${runtime.path}',
@@ -693,39 +687,4 @@ Future<void> publishStockPluginInstallation({
       },
     }),
   );
-}
-
-// Temporary until general plugin configuration exists. Forward public references
-// only; the backend owns validation and credential loading, not the launcher.
-Map<String, List<String>> _stockStartupArguments(
-  Map<String, String> environment,
-) {
-  String? configured(String suffix) {
-    final value = environment['ADELE_OPENAI_CHATGPT_$suffix'];
-    return value == null || value.trim().isEmpty ? null : value;
-  }
-
-  final credentialFile = configured('CREDENTIAL_FILE');
-  final clientId = configured('CLIENT_ID');
-  return <String, List<String>>{
-    'dev.adele.openai': <String>[
-      '--chatgpt-only',
-      if (credentialFile != null)
-        jsonEncode(<String, Object?>{
-          'credentialFile': credentialFile,
-          if (clientId != null)
-            'clientId': clientId
-          else
-            'experimentalCodexClient': true,
-          if (configured('INSTANCE_ID') case final String instanceId)
-            'instanceId': instanceId,
-          if (configured('OAUTH_ISSUER') case final String issuer)
-            'issuer': issuer,
-          if (configured('REDIRECT_URI') case final String redirectUri)
-            'redirectUri': redirectUri,
-          if (configured('ENDPOINT') case final String endpoint)
-            'endpoint': endpoint,
-        }),
-    ],
-  };
 }

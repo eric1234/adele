@@ -1136,7 +1136,6 @@ void main() {
           AdeleApplication(
             createRuntime: () => runtime,
             bootstrapPlugins: (_) async {},
-            readChatGptConfiguration: () => null,
           ),
         );
         if (gracefulExit) {
@@ -1198,7 +1197,6 @@ void main() {
             createRuntime: () => runtime,
             createCredentials: () => credentials,
             bootstrapPlugins: (_) async {},
-            readChatGptConfiguration: () => null,
             exitTimeout: const Duration(milliseconds: 100),
           ),
         );

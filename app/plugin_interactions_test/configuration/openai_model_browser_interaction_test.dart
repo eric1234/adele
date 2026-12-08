@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
 import 'package:adele_desktop/ui/settings/record_field_editor_host.dart';
@@ -499,8 +498,6 @@ void main() {
         final owner = SessionExecutionController(
           runtime: second,
           session: second.store.session(id)!,
-          providerId: ProviderId('test.browser.no-fallback'),
-          model: 'not-selected',
         );
         Future<RunId> advance(RunState expected) async {
           final run = await owner.startRun();

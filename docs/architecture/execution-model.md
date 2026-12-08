@@ -594,11 +594,15 @@ effort is distinct from an explicit `none`.
 
 Admission pins the strategy and preference registration and reserves the Run ID
 and Session execution ownership synchronously. Only then does preparation call
-the contributor. No expected or live registrations, or an explicit null answer, use the existing
-direct configuration. With no contributor the direct provider binding is still
-captured at admission; a contributor does not need a working direct configuration
-to supply its own. Ambiguity, a missing expected registration, a failed read,
-malformed identifiers, a missing provider, or an unavailable endpoint are failures,
+the contributor. In the normal desktop, neither absence of a preference source
+nor its explicit null answer selects a model. A Session can exist in that state;
+to execute, select a [Model Preset](profiles-and-configuration.md#model-presets).
+A standalone native controller may instead be given an explicit provider-neutral
+configuration for use when no source is expected and none is present, or when a source
+returns null. With no source it captures that binding at admission. Normal
+application composition supplies no such configuration. Ambiguity, a missing
+expected registration, a failed read, malformed identifiers, a missing provider,
+or an unavailable endpoint are failures,
 not permission to select a different model. Preference failure precedes strategy
 materialization, including for feedback-associated Runs.
 

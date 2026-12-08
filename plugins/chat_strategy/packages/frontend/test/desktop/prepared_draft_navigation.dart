@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
-import 'package:adele_desktop/plugins/temporary_chatgpt_selection.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -24,7 +23,7 @@ const _backends = {
   gitPluginId: 'plugins/git/packages/backend/bin/git_backend.dart',
   _project:
       'plugins/local_directory_project/packages/backend/bin/local_directory_project_backend.dart',
-  // Enable Send through the real provider registration, without starting a Run.
+  // The editor and Send need a usable model configuration, but no Run starts.
   openAiPluginId:
       'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
   chatPluginId: 'app/test/support/gated_chat_backend.dart',
@@ -113,8 +112,10 @@ final class PreparedDraftNavigation extends PreparedApplication {
       );
     }
     expect(
-      runtime.registry.providersFor(modelProviderCapability).map((p) => p.id),
-      contains(stockChatGptProviderId),
+      runtime.registry
+          .providersFor(modelProviderCapability)
+          .map((p) => p.id.value),
+      [workbenchProviderId],
     );
     final extensions = runtime.extensions;
     expect(

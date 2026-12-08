@@ -63,15 +63,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             ? 'Patched the Task file and git diff --check exited with code 0.'
             : 'Patched the Task file. The validation command was denied and did not run.';
         final outbound = <Map<String, Object?>>[];
-        final affinityHeaders = <({String id, String? state})>[];
         final endpointFailures = <(Object, StackTrace)>[];
-        const safetyBuffering = <String, Object?>{
-          'use_cases': ['f3g-private-metadata-use-case'],
-          'reasons': ['f3g-private-metadata-reason'],
-          'retry_model': 'f3g-private-metadata-model',
-          'account_id': 'f3g-private-metadata-account',
-          'headers': {'x-codex-turn-state': 'f3g-private-metadata-token'},
-        };
+        const privateMetadata = {'fixture': 'f3g-private-metadata-not-output'};
         void expectSameJson(String label, Object? previous, Object? next) {
           final previousJson = jsonEncode(previous);
           final nextJson = jsonEncode(next);
@@ -104,51 +97,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final subscription = server.listen((request) async {
           try {
-            expect(request.method, 'POST');
-            expect(request.uri.path, '/backend-api/codex/responses');
-            expect(
-              request.headers.value(HttpHeaders.authorizationHeader),
-              'Bearer f3g-fake-access-token',
-            );
-            expect(
-              request.headers.value('ChatGPT-Account-ID'),
-              'f3g-fixture-account',
-            );
-            final body =
-                jsonDecode(await utf8.decoder.bind(request).join())
-                    as Map<String, Object?>;
+            final body = await readWorkbenchModelRequest(request);
             outbound.add(body);
-            final affinityId = request.headers.value('session-id');
-            expect(
-              affinityId,
-              matches(
-                r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
-              ),
-            );
-            final affinityState = request.headers.value('x-codex-turn-state');
-            affinityHeaders.add((id: affinityId!, state: affinityState));
-            if (outbound.length == 3 || outbound.length == 4) {
-              expect(affinityId, affinityHeaders[1].id);
-              expect(affinityState, 'f3g-turn-state-2');
-            } else if (outbound.length == 2) {
-              // The next Run keeps Session routing, but not the previous token.
-              expect(affinityId, affinityHeaders[0].id);
-              expect(affinityState, isNull);
-            } else {
-              // Other live Sessions have independent routing identities.
-              expect(affinityState, isNull);
-              expect(
-                affinityHeaders
-                    .take(affinityHeaders.length - 1)
-                    .map((headers) => headers.id),
-                isNot(contains(affinityId)),
-              );
-            }
-            // A different later response token must not rotate the first token.
-            request.response.headers.set(
-              'x-codex-turn-state',
-              'f3g-turn-state-${outbound.length}',
-            );
             expect(body.containsKey('prompt_cache_key'), isFalse);
             expect(body.containsKey('affinity'), isFalse);
             if (outbound.length >= 3 && outbound.length <= 4) {
@@ -182,7 +132,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                 input.take(previousInput.length).toList(),
               );
             }
-            expect(body['model'], 'gpt-6-astra');
+            expect(body['reasoning'], {'summary': 'auto'});
+            expect(body['include'], ['reasoning.encrypted_content']);
             expect(body['instructions'], contains(agentsText));
             expect(body['instructions'], isNot(contains(_projectAgentsText)));
             final tools = (body['tools']! as List<Object?>)
@@ -217,11 +168,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             );
             writeResponseEvent(request.response, {
               'type': 'response.created',
-              'safety_buffering': false,
-            });
-            writeResponseEvent(request.response, {
-              'type': 'response.metadata',
-              'safety_buffering': safetyBuffering,
+              'response': {'metadata': privateMetadata},
             });
             switch (outbound.length) {
               case 1:
@@ -290,8 +237,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                 writeResponseOutput(request.response, _reasoningItem());
                 writeResponseEvent(request.response, {
                   'type': 'response.metadata',
-                  'safety_buffering': null,
-                  'metadata': {'type': 'safety_buffering', ...safetyBuffering},
+                  'metadata': privateMetadata,
                 });
                 writeResponseOutput(
                   request.response,
@@ -382,28 +328,11 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                 fail('Unexpected model invocation ${outbound.length}.');
             }
             writeResponseEvent(request.response, {
-              'type': 'response.metadata',
-              'headers': {
-                'x-codex-turn-state': 'f3g-private-metadata-token',
-                'ChatGPT-Account-ID': 'f3g-private-metadata-account',
-              },
-              'metadata': {
-                'type': 'safety_buffering',
-                ...safetyBuffering,
-                'openai_verification_recommendation': [
-                  'trusted_access_for_cyber',
-                ],
-                'openai_chatgpt_moderation_metadata': {
-                  'presentation': 'inline',
-                },
-              },
-            });
-            writeResponseEvent(request.response, {
               'type': 'response.completed',
-              'safety_buffering': safetyBuffering,
               'response': {
                 'id': 'f3g-${outbound.length}',
-                'model': 'gpt-6-astra',
+                'model': workbenchModel,
+                'metadata': privateMetadata,
               },
             });
           } on Object catch (error, stack) {
@@ -420,7 +349,14 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           await subscription.cancel();
         });
 
-        await fixture.launch(tester, prepared, endpoint: server);
+        await fixture.launch(
+          tester,
+          prepared,
+          modelPreference: await fixture.prepareOpenAiModel(
+            prepared.root,
+            server,
+          ),
+        );
         // Release the endpoint before application teardown drains an accepted Run,
         // including when an assertion fails during the held final inference.
         addTearDown(() {
@@ -773,11 +709,9 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           expect(model.metadata!.providerNativeState, isNull);
         }
         final evidence = _activityEvidence(retainedActivity).toString();
-        for (final headers in affinityHeaders) {
-          expect(evidence.contains(headers.id), isFalse);
-        }
-        expect(evidence.contains('f3g-turn-state-'), isFalse);
+        expect(evidence, isNot(contains(workbenchApiKey)));
         expect(evidence.contains('f3g-private-metadata-'), isFalse);
+        expect(jsonEncode(outbound), isNot(contains(workbenchApiKey)));
         expect(jsonEncode(outbound), isNot(contains('f3g-private-metadata-')));
         expect(retainedActivity.tools.map((tool) => tool.alias), [
           'read_file',
@@ -903,17 +837,13 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         );
         expect(fixture.runIds.values, hasLength(4));
         expect(outbound, hasLength(6));
-        expect(
-          affinityHeaders.map((headers) => headers.id).toSet(),
-          hasLength(3),
-        );
-        expect(affinityHeaders.map((headers) => headers.state), [
-          null,
-          null,
-          'f3g-turn-state-2',
-          'f3g-turn-state-2',
-          null,
-          null,
+        // The two approval continuations used the second Run's capture;
+        // sibling Sessions made independent model selections for their Runs.
+        expect(fixture.modelCaptures, [
+          (session.id, fixture.runIds.values[0]),
+          (session.id, fixture.runIds.values[1]),
+          (sibling.id, fixture.runIds.values[2]),
+          (otherSession.id, fixture.runIds.values[3]),
         ]);
         rethrowEndpointFailure(endpointFailures);
         expect(
@@ -938,7 +868,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await tester.pumpWidget(const SizedBox.shrink());
 
         // Reopen through the actual application and prepared Project selector.
-        // No credentials are supplied; browsing cannot create execution authority.
+        // Empty global configuration: browsing cannot create execution authority.
         final ids = NoReopenIds();
         final fresh = NativeAdeleRuntime(ids: ids, runIds: ids);
         addTearDown(fresh.close);
@@ -947,6 +877,9 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           prepared,
           usingRuntime: fresh,
           usingRunIds: ids,
+          usingConfigurationRoots: NormalProductFixture.storageRootsIn(
+            Directory('${fixture.directory.path}/empty'),
+          ),
         );
         expect(fresh.registry.providersFor(modelProviderCapability), isEmpty);
         expect(fresh.store.session(session.id), isNull);
@@ -1245,11 +1178,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
-          expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
-          final body =
-              jsonDecode(await utf8.decoder.bind(request).join())
-                  as Map<String, Object?>;
+          final body = await readWorkbenchModelRequest(request);
           outbound.add(body);
           request.response.headers.contentType = ContentType(
             'text',
@@ -1322,7 +1251,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             'type': 'response.completed',
             'response': {
               'id': 'interrupted-ui-${outbound.length}',
-              'model': 'gpt-6-astra',
+              'model': workbenchModel,
             },
           });
         } on Object catch (error, stack) {
@@ -1355,7 +1284,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
       final runtime = fixture.runtime;
       NativeAdeleRuntime? fresh;
       try {
-        await fixture.launch(tester, prepared, endpoint: server);
+        final model = await fixture.prepareOpenAiModel(prepared.root, server);
+        await fixture.launch(tester, prepared, modelPreference: model);
         await fixture.openTask(tester);
         final project = fixture.shell(tester).project!;
         final task = fixture.shell(tester).task!;
@@ -1440,7 +1370,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await fixture.launch(
           tester,
           prepared,
-          endpoint: server,
+          modelPreference: model,
           usingRuntime: reopened,
           usingRunIds: fixture.runIds,
         );
@@ -1750,6 +1680,8 @@ void _expectNoSecrets(WidgetTester tester) {
       .join('\n');
   expect(rendered, isNot(contains(_encrypted)));
   expect(rendered, isNot(contains(_privateReasoning)));
+  expect(rendered, isNot(contains(workbenchApiKey)));
+  expect(rendered, isNot(contains('f3g-private-metadata-')));
   expect(find.text('Frontend unavailable.'), findsNothing);
 }
 

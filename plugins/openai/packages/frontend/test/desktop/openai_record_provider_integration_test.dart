@@ -18,6 +18,10 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 import '../../../../../../app/test/support/openai_provider_fixture.dart';
 
 const _catalogConsumer = 'test.openai.catalog-consumer';
+const _chatId = 'subscription-chat';
+const _chatName = 'Subscription Chat';
+const _chatInference = '$openaiSiwcType.$_chatId';
+const _chatCatalog = '$openaiSiwcType.model-catalog.$_chatId';
 
 void main() {
   final prepared = PreparedOpenaiProvider(
@@ -41,7 +45,13 @@ void main() {
           ? (root) => _installCatalogConsumer(root, consumerArtifact)
           : null,
     );
-    if (chatGpt) await fixture.configureChatGpt();
+    if (chatGpt) {
+      await fixture.settings.createRecord(
+        RecordTypeId(openaiSiwcType),
+        ConfigurationRecordId(_chatId),
+        {'display-name': _chatName},
+      );
+    }
     return fixture;
   }
 
@@ -307,7 +317,7 @@ void main() {
       await fixture.start();
       final connection = fixture.connection;
       final exposures = connection.capabilityExposures;
-      expect(exposures, hasLength(chatGpt ? 5 : 4));
+      expect(exposures, hasLength(chatGpt ? 6 : 4));
       expect(
         exposures
             .where((entry) => entry.providerId.startsWith('$openaiRecordType.'))
@@ -315,12 +325,26 @@ void main() {
         ['$openaiRecordType.personal-openai', '$openaiRecordType.work-openai'],
       );
       final contexts = configuredContexts(connection);
-      expect(exposures.map((entry) => entry.configurationContext).toSet(), {
-        ...contexts.values,
-        if (chatGpt) 'chatgpt-experimental',
-      });
+      final chat = chatGpt ? fixture.captureSiwc(_chatId) : null;
+      if (chat != null) {
+        final context = exposures
+            .where(
+              (e) =>
+                  e.providerId == _chatInference ||
+                  e.providerId == _chatCatalog,
+            )
+            .map((e) => e.configurationContext)
+            .toSet()
+            .single;
+        expect(context, matches(RegExp(r'^dynamic:[0-9]+$')));
+        expect(contexts.values, isNot(contains(context)));
+        expect(chat.inference.provider.displayName, _chatName);
+        expect(chat.catalog.provider.displayName, _chatName);
+      }
       expect(fixture.bootstrap.backends, hasLength(1));
       expect(fixture.storage.calls, isEmpty);
+      expect(fixture.localStateLookups, 0);
+      expect(fixture.requests, isEmpty);
       expectProviderRedacted(exposures.map((entry) => entry.toMap()));
 
       // Creating the generated invocation does not perform a credential read.
@@ -371,18 +395,7 @@ void main() {
           ),
         );
       }
-      if (chatGpt) {
-        expectProviderCompleted(
-          await fixture.invokeChatGpt().toList(),
-          '/chatgpt/responses',
-        );
-        expect(
-          fixture.requests.last['authorization'] == 'Bearer test-chatgpt-token',
-          isTrue,
-        );
-        expect(fixture.requests.last['account'], 'test-chatgpt-account');
-        expect(fixture.storage.calls, ['read', 'read']);
-      }
+      if (chat != null) await fixture.expectUnassociatedChat(chat);
       expectProviderCompleted(
         await fixture.invoke('work').toList(),
         '/work/responses',
@@ -401,15 +414,19 @@ void main() {
     final fixture = await prepareProviders(chatGpt: true, consumeCatalog: true);
     await fixture.start();
     final connection = fixture.connection;
-    expect(connection.capabilityExposures, hasLength(5));
+    expect(connection.capabilityExposures, hasLength(6));
     expectCatalogAssociations(fixture.bootstrap, fixture.registry);
     expect(await fixture.catalogCall('discover', _catalogQuery), {
       'ok': true,
-      'providers': [_catalogProvider('personal'), _catalogProvider('work')],
+      'providers': [
+        _catalogProvider('personal'),
+        _catalogProvider('work'),
+        _chatCatalogProvider,
+      ],
     });
     for (final id in [
       openaiRecordType,
-      openaiChatGptId,
+      _chatInference,
       '$openaiCatalogId.absent',
     ]) {
       expect(
@@ -423,6 +440,14 @@ void main() {
     for (final id in ['work', 'personal']) {
       await fixture.selectCatalog(id);
     }
+    expect(
+      await fixture.catalogCall('resolve', {
+        ..._catalogQuery,
+        'providerId': _chatCatalog,
+        'slot': _chatId,
+      }),
+      {'ok': true, 'provider': _chatCatalogProvider, 'requestOnly': true},
+    );
     expect(fixture.storage.calls, isEmpty);
     expect(fixture.requests, isEmpty);
 
@@ -523,12 +548,11 @@ void main() {
       await fixture.listModels('personal'),
       _catalogSnapshot(['personal-model']),
     );
-    expectProviderCompleted(
-      await fixture.invokeChatGpt().toList(),
-      '/chatgpt/responses',
-    );
-    expect(fixture.requests.last['authorization'], 'Bearer test-chatgpt-token');
-    expect(fixture.requests.last['account'], 'test-chatgpt-account');
+    final calls = List.of(fixture.storage.calls);
+    final requests = fixture.requests.length;
+    _expectCatalogFailure(await fixture.listModels(_chatId), 'unavailable');
+    expect(fixture.storage.calls, calls);
+    expect(fixture.requests, hasLength(requests));
     expect(fixture.connection, same(connection));
   });
 
@@ -543,7 +567,9 @@ void main() {
       final original = fixture.storage.values.remove(workReference)!;
       // A missing local key at fresh startup still advertises an independent route.
       await fixture.start();
-      expect(fixture.connection.capabilityExposures, hasLength(5));
+      expect(fixture.connection.capabilityExposures, hasLength(6));
+      final personal = fixture.capture('personal');
+      final chat = fixture.captureSiwc(_chatId);
       await fixture.selectCatalog('work');
       expect(fixture.storage.calls, isEmpty);
       Future<void> expectCredentialFailure(String code) async {
@@ -559,10 +585,7 @@ void main() {
         await fixture.invoke('personal').toList(),
         '/personal/responses',
       );
-      expectProviderCompleted(
-        await fixture.invokeChatGpt().toList(),
-        '/chatgpt/responses',
-      );
+      await fixture.expectUnassociatedChat(chat);
 
       fixture.storage.values[workReference] = 'invalid-protected-test-work-key';
       await expectCredentialFailure('invalid_binding');
@@ -597,14 +620,15 @@ void main() {
         fixture.requests.where((entry) => entry['path'] == '/work/models'),
         isEmpty,
       );
-      expectProviderCompleted(
-        await fixture.invoke('personal').toList(),
-        '/personal/responses',
+      personal.expectSame(fixture.capture('personal'));
+      await fixture.expectRoutes(
+        personal,
+        'personal',
+        'test-personal-key',
+        fixture.reference('personal'),
       );
-      expectProviderCompleted(
-        await fixture.invokeChatGpt().toList(),
-        '/chatgpt/responses',
-      );
+      chat.expectSame(fixture.captureSiwc(_chatId));
+      await fixture.expectUnassociatedChat(chat);
     },
   );
 
@@ -862,10 +886,7 @@ void main() {
       await fixture.start();
       final work = fixture.capture('work');
       final personal = fixture.capture('personal');
-      final chatGpt = fixture.registry.resolve(
-        modelProviderCapability,
-        providerId: ProviderId(openaiChatGptId),
-      );
+      final chat = fixture.captureSiwc(_chatId);
       var third = await fixture.settings.createRecord(
         RecordTypeId(openaiRecordType),
         ConfigurationRecordId('third-openai'),
@@ -893,7 +914,11 @@ void main() {
       );
       expect(await fixture.catalogCall('discover', _catalogQuery), {
         'ok': true,
-        'providers': [_catalogProvider('personal'), _catalogProvider('work')],
+        'providers': [
+          _catalogProvider('personal'),
+          _catalogProvider('work'),
+          _chatCatalogProvider,
+        ],
       });
       fixture.storage.calls.clear();
       fixture.storage.readReferences.clear();
@@ -907,7 +932,7 @@ void main() {
       );
       expect(
         fixture.registry.providersFor(modelCatalogCapability),
-        hasLength(3),
+        hasLength(4),
       );
       expectCatalogAssociations(
         fixture.bootstrap,
@@ -920,19 +945,12 @@ void main() {
           _catalogProvider('personal'),
           _catalogProvider('third', displayName: 'Third OpenAI'),
           _catalogProvider('work'),
+          _chatCatalogProvider,
         ],
       });
       work.expectSame(fixture.capture('work'));
       personal.expectSame(fixture.capture('personal'));
-      expect(
-        chatGpt.isSameRegistration(
-          fixture.registry.resolve(
-            modelProviderCapability,
-            providerId: ProviderId(openaiChatGptId),
-          ),
-        ),
-        isTrue,
-      );
+      chat.expectSame(fixture.captureSiwc(_chatId));
       await fixture.selectCatalog('third');
       expect(fixture.storage.calls, isEmpty);
       expect(fixture.requests, isEmpty);
@@ -958,11 +976,7 @@ void main() {
     await fixture.start();
     final old = fixture.capture('work');
     final personal = fixture.capture('personal');
-    final chatGpt = fixture.registry.resolve(
-      modelProviderCapability,
-      providerId: ProviderId(openaiChatGptId),
-    );
-    final chatGptClient = ModelProviderServiceClient(chatGpt.streamChannel);
+    final chat = fixture.captureSiwc(_chatId);
     await fixture.selectCatalog('work', slot: 'old-work');
     await fixture.selectCatalog('personal');
     fixture.records['work'] = await fixture.settings
@@ -992,6 +1006,7 @@ void main() {
       'providers': [
         _catalogProvider('personal'),
         _catalogProvider('work', displayName: 'Renamed Work'),
+        _chatCatalogProvider,
       ],
     });
     await fixture.selectCatalog('work');
@@ -1028,21 +1043,8 @@ void main() {
       _catalogSnapshot(['personal-model']),
     );
     expect(fixture.requests.last['authorization'], 'Bearer test-personal-key');
-    expect(
-      chatGpt.isSameRegistration(
-        fixture.registry.resolve(
-          modelProviderCapability,
-          providerId: ProviderId(openaiChatGptId),
-        ),
-      ),
-      isTrue,
-    );
-    expectProviderCompleted(
-      await chatGptClient.invoke(providerRequest('same-model')).toList(),
-      '/chatgpt/responses',
-    );
-    expect(fixture.requests.last['authorization'], 'Bearer test-chatgpt-token');
-    expect(fixture.requests.last['account'], 'test-chatgpt-account');
+    chat.expectSame(fixture.captureSiwc(_chatId));
+    await fixture.expectUnassociatedChat(chat);
     expect(fixture.storage.readReferences, [
       fixture.reference('work'),
       fixture.reference('work'),
@@ -1358,10 +1360,7 @@ void main() {
     final fixture = await prepareProviders(chatGpt: true, consumeCatalog: true);
     await fixture.start();
     final personal = fixture.capture('personal');
-    final chatGpt = fixture.registry.resolve(
-      modelProviderCapability,
-      providerId: ProviderId(openaiChatGptId),
-    );
+    final chat = fixture.captureSiwc(_chatId);
     var previous = fixture.capture('work');
     final reference = fixture.reference('work');
     final bytes = await fixture.workFile.readAsBytes();
@@ -1379,15 +1378,7 @@ void main() {
       previous.expectReplacement(current);
       await previous.expectRetired(fixture);
       personal.expectSame(fixture.capture('personal'));
-      expect(
-        chatGpt.isSameRegistration(
-          fixture.registry.resolve(
-            modelProviderCapability,
-            providerId: ProviderId(openaiChatGptId),
-          ),
-        ),
-        isTrue,
-      );
+      chat.expectSame(fixture.captureSiwc(_chatId));
       expectCatalogAssociations(fixture.bootstrap, fixture.registry);
       await fixture.selectCatalog('work');
       expectProviderCompleted(
@@ -1414,16 +1405,18 @@ void main() {
       );
       expect(
         fixture.registry.providersFor(modelCatalogCapability),
-        hasLength(2),
+        hasLength(3),
       );
       previous = current;
     }
     expect(fixture.requests, hasLength(24));
-    expectProviderCompleted(
-      await fixture.invokeChatGpt().toList(),
-      '/chatgpt/responses',
+    await fixture.expectUnassociatedChat(chat);
+    await fixture.expectRoutes(
+      personal,
+      'personal',
+      'test-personal-key',
+      fixture.reference('personal'),
     );
-    expect(fixture.requests.last['authorization'], 'Bearer test-chatgpt-token');
   });
 
   test('invalid explicit refresh selectors and endpoints fail safely without '
@@ -1566,7 +1559,8 @@ void main() {
         unorderedEquals([
           '$openaiRecordType.personal-openai',
           '$openaiCatalogId.personal-openai',
-          openaiChatGptId,
+          _chatInference,
+          _chatCatalog,
         ]),
       );
       expect(
@@ -1574,15 +1568,15 @@ void main() {
         throwsA(isA<ProviderUnavailable>()),
       );
       expect(fixture.storage.calls, isEmpty);
-      expectProviderCompleted(
-        await fixture.invoke('personal').toList(),
-        '/personal/responses',
+      expect(fixture.requests, isEmpty);
+      expect(fixture.localStateLookups, 0);
+      await fixture.expectUnassociatedChat(fixture.captureSiwc(_chatId));
+      await fixture.expectRoutes(
+        fixture.capture('personal'),
+        'personal',
+        'test-personal-key',
+        fixture.reference('personal'),
       );
-      expectProviderCompleted(
-        await fixture.invokeChatGpt().toList(),
-        '/chatgpt/responses',
-      );
-      expect(fixture.storage.readReferences, [fixture.reference('personal')]);
     },
   );
 
@@ -1695,43 +1689,6 @@ extension on OpenaiProviderFixture {
       )
       .connection!;
 
-  Future<void> configureChatGpt() async {
-    final credentialFile = File('${directory.path}/chatgpt.json');
-    String encode(Object value) =>
-        base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
-    final idToken =
-        '${encode({'alg': 'none'})}.${encode({
-          'https://api.openai.com/auth': {'chatgpt_account_id': 'test-chatgpt-account'},
-        })}.';
-    await credentialFile.writeAsString(
-      jsonEncode({
-        'version': 1,
-        'instances': {
-          'configured-integration': {
-            'revision': 1,
-            'credential': {
-              'idToken': idToken,
-              'accessToken': 'test-chatgpt-token',
-              'refreshToken': 'test-chatgpt-refresh',
-              'accountId': 'test-chatgpt-account',
-              'fedRamp': false,
-            },
-          },
-        },
-      }),
-    );
-    startupArguments[openaiId] = [
-      '--chatgpt-only',
-      jsonEncode({
-        'credentialFile': credentialFile.path,
-        'clientId': 'test-public-client',
-        'instanceId': 'configured-integration',
-        'issuer': origin,
-        'endpoint': '$origin/chatgpt/responses',
-      }),
-    ];
-  }
-
   Future<Map<String, Object?>> catalogCall(
     String method, [
     Map<String, Object?> payload = const {},
@@ -1781,14 +1738,22 @@ extension on OpenaiProviderFixture {
     '$id-openai',
   ).invoke(providerRequest(model, reasoningEffort: reasoningEffort));
 
-  Stream<ModelProviderEvent> invokeChatGpt() => ModelProviderServiceClient(
-    registry
-        .resolve(
-          modelProviderCapability,
-          providerId: ProviderId(openaiChatGptId),
-        )
-        .streamChannel,
-  ).invoke(providerRequest('same-model'));
+  Future<void> expectUnassociatedChat(ConfiguredBinding chat) async {
+    final before = requests.length;
+    final vault = List.of(storage.calls);
+    final events = await chat.inferenceClient
+        .invoke(providerRequest('same-model'))
+        .toList();
+    expect(events.single.terminal!.failure!.providerCode, 'siwc_notConfigured');
+    await expectLater(
+      chat.catalogClient.listModels(),
+      throwsA(
+        isA<ModelCatalogFailure>().having((e) => e.code, 'code', 'unavailable'),
+      ),
+    );
+    expect(storage.calls, vault);
+    expect(requests, hasLength(before));
+  }
 
   Future<void> expectFailure(
     String code, {
@@ -1828,6 +1793,15 @@ Map<String, Object?> _catalogProvider(String id, {String? displayName}) => {
   'pluginId': openaiId,
   'displayName':
       displayName ?? (id == 'work' ? 'OpenAI Work' : 'OpenAI Personal'),
+  'serviceId': modelCatalogServiceId,
+};
+
+final _chatCatalogProvider = {
+  'capabilityId': modelCatalogCapability.id.value,
+  'majorVersion': modelCatalogCapability.majorVersion,
+  'providerId': _chatCatalog,
+  'pluginId': openaiId,
+  'displayName': _chatName,
   'serviceId': modelCatalogServiceId,
 };
 

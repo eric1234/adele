@@ -5,7 +5,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
@@ -1234,8 +1233,6 @@ void main() {
         final controller = SessionExecutionController(
           runtime: reopened,
           session: session,
-          providerId: ProviderId('test.unused-model'),
-          model: 'deterministic',
         );
         addTearDown(controller.close);
         expect(controller.currentRun, isNull);

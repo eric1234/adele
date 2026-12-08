@@ -205,6 +205,42 @@ void main() {
     heldCaptures: 1,
   );
 
+  test(
+    'stock SIWC-only startup publishes one pair without authentication',
+    () async {
+      final fixture = await prepared.prepareFixture();
+      for (final record in fixture.records.values) {
+        final detached = await fixture.associations.forget(
+          record,
+          RecordCredentialSlotId('api-key'),
+        );
+        await fixture.settings.deleteRecord(detached.record);
+      }
+      const id = 'subscription-chat';
+      await fixture.settings.createRecord(
+        RecordTypeId(openaiSiwcType),
+        ConfigurationRecordId(id),
+        {'display-name': 'Subscription Chat'},
+      );
+      expect(fixture.storage.values, isEmpty);
+      fixture.storage.clearCalls();
+      await fixture.start();
+      final chat = fixture.captureSiwc(id);
+      expect(
+        fixture.connection.capabilityExposures.map((e) => e.providerId),
+        unorderedEquals([
+          '$openaiSiwcType.$id',
+          '$openaiSiwcType.model-catalog.$id',
+        ]),
+      );
+      expect(chat.inference.provider.displayName, 'Subscription Chat');
+      expect(chat.catalog.provider.displayName, 'Subscription Chat');
+      expect(fixture.localStateLookups, 0);
+      expect(fixture.storage.calls, isEmpty);
+      expect(fixture.requests, isEmpty);
+    },
+  );
+
   test('stock SIWC startup shares one quota-counted managed capture', () async {
     final fixture = await prepared.prepareFixture();
     final ids = List.generate(
@@ -376,7 +412,10 @@ void main() {
       // Same installation, records and protected storage. The controller dies
       // with its host. No authority or in-memory authentication crosses this gap.
       await stock.copy(executable);
-      fixture.startupArguments[openaiId] = ['${peer.port}'];
+      fixture.startupArguments[openaiId] = [
+        '${peer.port}',
+        '${fixture.server.port}',
+      ];
       fixture.storage.clearCalls();
       await fixture.start();
       final connection = fixture.connection;
@@ -393,10 +432,12 @@ void main() {
       expect(fixture.storage.calls, isEmpty);
       expect(peer.requests, requestsAfterSeed);
       expect(fixture.requests, isEmpty);
+      expectDurable();
 
       Future<void> consume(ConfiguredBinding binding) async {
         fixture.storage.clearCalls();
         final lists = peer.models.length, calls = peer.responses.length;
+        final apiRequests = fixture.requests.length;
         final model =
             (await binding.catalogClient.listModels()).models.single.modelId;
         expect(model, 'fixture-model');
@@ -420,6 +461,7 @@ void main() {
         expect(peer.models.skip(lists), [1]);
         expect(peer.responses.skip(calls), [1]);
         expect(fixture.storage.readReferences.toSet(), {references[active]});
+        expect(fixture.requests, hasLength(apiRequests));
       }
 
       await consume(old);
@@ -461,10 +503,12 @@ void main() {
       );
       api.expectSame(fixture.capture('work'));
       old.expectSame(fixture.captureSiwc(active));
-      final record = (await fixture.settings.loadRecords(
+      final records = (await fixture.settings.loadRecords(
         RecordCollectionId('providers'),
-      )).records.singleWhere((e) => e.id.value == active);
-      await fixture.settings.updateRecord(record, {
+      )).records;
+      RecordView saved(String id) =>
+          records.singleWhere((e) => e.id.value == id);
+      await fixture.settings.updateRecord(saved(active), {
         'display-name': 'Renamed Chat',
       });
       final lookups = fixture.localStateLookups;
@@ -485,7 +529,43 @@ void main() {
       await consume(fresh);
       expectDurable();
 
+      // An unrelated API-key apply cannot retire the authenticated SIWC pair,
+      // switch its account, or require a new browser authorization.
+      final apiRequestsOnly = peer.requests;
+      await fixture.expectRoutes(
+        api,
+        'work',
+        'test-work-key',
+        fixture.reference('work'),
+      );
+      final work = saved('work-openai');
+      await fixture.settings.updateRecord(work, {
+        ...work.values,
+        'display-name': 'Renamed Work',
+      });
+      expect(await fixture.refresh(), refreshResult('applied', 'replaced'));
+      final freshApi = fixture.capture('work');
+      api.expectReplacement(freshApi);
+      await api.expectRetired(fixture);
+      expect(freshApi.inference.provider.displayName, 'Renamed Work');
+      expect(freshApi.catalog.provider.displayName, 'Renamed Work');
+      fresh.expectSame(fixture.captureSiwc(active));
+      await fixture.expectRoutes(
+        freshApi,
+        'work',
+        'test-work-key',
+        fixture.reference('work'),
+      );
+      expect(peer.requests, apiRequestsOnly);
+      await consume(fresh);
+      expectDurable();
+
+      await fixture.settings.updateRecord(saved('personal-openai'), {
+        'display-name': 'Invalid Personal',
+        'endpoint': 'http://public.example.invalid/private',
+      });
       final beforeRestart = peer.requests;
+      final apiRequestsBeforeRestart = fixture.requests.length;
       final lookupsBeforeRestart = fixture.localStateLookups;
       await fixture.restart();
       expect(connection.isClosed, true);
@@ -493,7 +573,25 @@ void main() {
       fresh.expectReplacement(reconstructed);
       expect(fixture.storage.calls, isEmpty);
       expect(peer.requests, beforeRestart);
+      expect(fixture.requests, hasLength(apiRequestsBeforeRestart));
       expect(fixture.localStateLookups, lookupsBeforeRestart);
+      expect(
+        fixture.connection.capabilityExposures.map((e) => e.providerId),
+        unorderedEquals([
+          '$openaiRecordType.work-openai',
+          '$openaiCatalogId.work-openai',
+          for (final id in ids) ...[
+            '$openaiSiwcType.$id',
+            '$openaiSiwcType.model-catalog.$id',
+          ],
+        ]),
+      );
+      await fixture.expectRoutes(
+        fixture.capture('work'),
+        'work',
+        'test-work-key',
+        fixture.reference('work'),
+      );
       await consume(reconstructed);
       final vaultCalls = List.of(fixture.storage.calls);
       final requests = peer.requests;
@@ -505,7 +603,7 @@ void main() {
   );
 
   for (final chatGptConfigured in [false, true]) {
-    test('stock OpenAI AOT advertises records without reading API keys '
+    test('stock OpenAI AOT advertises configured pairs without credential access '
         '(ChatGPT configured: $chatGptConfigured)', () async {
       final temporary = await Directory.systemTemp.createTemp(
         'adele-openai-record-startup-',
@@ -587,6 +685,16 @@ void main() {
         records[id] = attached.record;
       }
       expect(storage.values, hasLength(2));
+      const chatId = 'subscription-chat';
+      const chatInference = '$openaiSiwcType.$chatId';
+      const chatCatalog = '$openaiSiwcType.model-catalog.$chatId';
+      if (chatGptConfigured) {
+        await settings.createRecord(
+          RecordTypeId(openaiSiwcType),
+          ConfigurationRecordId(chatId),
+          {'display-name': 'Subscription Chat'},
+        );
+      }
       File accountFile(String stem) =>
           File('${settings.collectionPath(definition.collection)}/$stem.toml');
       final personalFile = accountFile('personal');
@@ -619,6 +727,13 @@ void main() {
         installation,
       );
       final expectedRecords = <Map<String, Object?>>[
+        if (chatGptConfigured)
+          {
+            'collection': 'providers',
+            'type': openaiSiwcType,
+            'id': chatId,
+            'values': {'display-name': 'Subscription Chat'},
+          },
         {
           'collection': 'providers',
           'type': openaiRecordType,
@@ -683,26 +798,10 @@ void main() {
         await backendAssociations?.close();
         await reader?.close();
       });
-      final chatGptFile = File(
-        '${temporary.path}/absent-chatgpt-credentials.json',
-      );
       await bootstrap.start(
         installationRoot: installationRoot.path,
         dartaotruntimeExecutable: prepared.runtime,
         hostArtifactPath: prepared.host.path,
-        startupArguments: {
-          if (chatGptConfigured)
-            openaiId: [
-              '--chatgpt-only',
-              jsonEncode({
-                'credentialFile': chatGptFile.path,
-                'clientId': 'test-only-public-client',
-                'instanceId': 'record-startup-test',
-                'issuer': 'https://oauth.example.invalid',
-                'endpoint': 'https://chatgpt.example.invalid/responses',
-              }),
-            ],
-        },
       );
       expect(loads, 1);
       expect(bootstrap.state, ApplicationPluginState.ready);
@@ -714,66 +813,84 @@ void main() {
       );
       expect(startupRecords.records, projected.records);
       final connection = backend.connection!;
-      final contexts = configuredContexts(connection);
       expect(connection.extensionExposures, isEmpty);
-      expect(
-        connection.capabilityExposures.map((entry) => entry.toMap()),
-        unorderedEquals([
-          for (final id in ['personal', 'work'])
-            {
-              'providerId': '$openaiRecordType.$id-openai',
-              'capabilityId': modelProviderCapability.id.value,
-              'capabilityMajorVersion': modelProviderCapability.majorVersion,
-              'serviceId': modelProviderServiceId,
-              'displayName': id == 'work' ? 'Work Renamed' : 'Personal',
-              'configurationContext': contexts[id],
-              'rank': 0,
-            },
-          for (final id in ['personal', 'work'])
-            {
-              'providerId': '$openaiCatalogId.$id-openai',
-              'capabilityId': modelCatalogCapability.id.value,
-              'capabilityMajorVersion': modelCatalogCapability.majorVersion,
-              'serviceId': modelCatalogServiceId,
-              'displayName': id == 'work' ? 'Work Renamed' : 'Personal',
-              'configurationContext': contexts[id],
-              'rank': 0,
-              'association': {
-                'capabilityId': modelProviderCapability.id.value,
-                'capabilityMajorVersion': modelProviderCapability.majorVersion,
-                'providerId': '$openaiRecordType.$id-openai',
-              },
-            },
-          if (chatGptConfigured)
-            {
-              'providerId': openaiChatGptId,
-              'capabilityId': modelProviderCapability.id.value,
-              'capabilityMajorVersion': modelProviderCapability.majorVersion,
-              'serviceId': modelProviderServiceId,
-              'displayName': 'Experimental ChatGPT',
-              'configurationContext': 'chatgpt-experimental',
-              'rank': 0,
-            },
-        ]),
-      );
+      final pairs = [
+        (
+          '$openaiRecordType.personal-openai',
+          '$openaiCatalogId.personal-openai',
+          'Personal',
+        ),
+        (
+          '$openaiRecordType.work-openai',
+          '$openaiCatalogId.work-openai',
+          'Work Renamed',
+        ),
+        if (chatGptConfigured)
+          (chatInference, chatCatalog, 'Subscription Chat'),
+      ];
       expect(
         registry
             .providersFor(modelProviderCapability)
             .map((entry) => entry.id.value),
-        unorderedEquals([
-          '$openaiRecordType.personal-openai',
-          '$openaiRecordType.work-openai',
-          if (chatGptConfigured) openaiChatGptId,
-        ]),
+        pairs.map((pair) => pair.$1),
       );
       expect(
         registry
             .providersFor(modelCatalogCapability)
             .map((entry) => entry.id.value),
-        ['$openaiCatalogId.personal-openai', '$openaiCatalogId.work-openai'],
+        pairs.map((pair) => pair.$2),
       );
-      expectCatalogAssociations(bootstrap, registry);
-      expect(await chatGptFile.exists(), isFalse);
+      final exposures = connection.capabilityExposures;
+      expect(exposures, hasLength(2 * pairs.length));
+      final contexts = <String>{};
+      for (final (inferenceId, catalogId, name) in pairs) {
+        final inference = exposures.singleWhere(
+          (e) => e.providerId == inferenceId,
+        );
+        final catalog = exposures.singleWhere((e) => e.providerId == catalogId);
+        final context = inference.configurationContext;
+        expect(context, matches(RegExp(r'^dynamic:[0-9]+$')));
+        expect(contexts.add(context), isTrue);
+        final common = {
+          'displayName': name,
+          'configurationContext': context,
+          'rank': 0,
+        };
+        final target = {
+          'providerId': inferenceId,
+          'capabilityId': modelProviderCapability.id.value,
+          'capabilityMajorVersion': modelProviderCapability.majorVersion,
+        };
+        expect(inference.toMap(), {
+          ...common,
+          ...target,
+          'serviceId': modelProviderServiceId,
+        });
+        expect(catalog.toMap(), {
+          ...common,
+          'providerId': catalogId,
+          'capabilityId': modelCatalogCapability.id.value,
+          'capabilityMajorVersion': modelCatalogCapability.majorVersion,
+          'serviceId': modelCatalogServiceId,
+          'association': target,
+        });
+        final binding = registry.resolve(
+          modelProviderCapability,
+          providerId: ProviderId(inferenceId),
+        );
+        final associated = backend.resolveAssociatedProvider(
+          modelCatalogCapability,
+          associatedWith: binding,
+        );
+        expect(associated.provider.id.value, catalogId);
+        expect(bootstrap.backendForProvider(binding), same(backend));
+        expect(bootstrap.backendForProvider(associated), same(backend));
+        expect(backend.associationFor(binding), isNull);
+        expect(
+          backend.associationFor(associated)!.isSameRegistration(binding),
+          isTrue,
+        );
+      }
       expect(storage.calls, isEmpty);
 
       // Exact decoded contents are observed in an independent generic fixture,
@@ -870,14 +987,17 @@ void main() {
       expect(
         snapshot['records'],
         unorderedEquals([
-          expectedRecords.first,
-          {
-            ...expectedRecords.last,
-            'values': {
-              ...expectedRecords.last['values']! as Map,
-              'display-name': 'Work After Startup',
-            },
-          },
+          for (final record in expectedRecords)
+            if (record['id'] == 'work-openai')
+              {
+                ...record,
+                'values': {
+                  ...record['values']! as Map,
+                  'display-name': 'Work After Startup',
+                },
+              }
+            else
+              record,
         ]),
       );
       for (final id in ['work', 'personal']) {

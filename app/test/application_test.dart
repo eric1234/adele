@@ -88,7 +88,6 @@ void main() {
                   return owner;
                 },
             configurationRoots: roots,
-            readChatGptConfiguration: () => null,
             bootstrapPlugins: (plugins) => starting = plugins.start(
               installationRoot: '${directory.path}/installed',
               dartaotruntimeExecutable: '${directory.path}/absent-runtime',
@@ -443,7 +442,6 @@ void main() {
           AdeleApplication(
             createRuntime: () => runtime,
             configurationRoots: roots,
-            readChatGptConfiguration: () => null,
             bootstrapPlugins: (plugins) => starting = plugins.start(
               installationRoot: '${directory.path}/installed',
               dartaotruntimeExecutable: '${directory.path}/absent-runtime',
@@ -798,7 +796,6 @@ void main() {
           AdeleApplication(
             createRuntime: () => runtime,
             configurationRoots: roots,
-            readChatGptConfiguration: () => null,
             bootstrapPlugins: (plugins) => starting = plugins.start(
               installationRoot: '${directory.path}/installed',
               dartaotruntimeExecutable: '${directory.path}/absent-runtime',
@@ -1243,7 +1240,6 @@ void main() {
             AdeleApplication(
               createRuntime: () => runtime,
               configurationRoots: roots,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (plugins) => starting = plugins.start(
                 installationRoot: '${directory.path}/installed',
               ),
@@ -1489,7 +1485,6 @@ void main() {
             AdeleApplication(
               createRuntime: () => runtime,
               configurationRoots: roots,
-              readChatGptConfiguration: () => null,
               bootstrapPlugins: (plugins) => starting = plugins.start(
                 installationRoot: '${directory.path}/installed',
               ),
@@ -2252,6 +2247,9 @@ void inspect(String sessionId) {
       );
       expect(runtime.store.sessionsForTask(task.id), [same(presented.single)]);
       final sessionA = presented.single;
+      // Session creation and presentation do not require a model selection.
+      expect(runtime.runModelPreferences.resolve(), isNull);
+      expect(runtime.store.runsForSession(sessionA.id), isEmpty);
       expect(
         tester.widget<MainContentHost>(find.byType(MainContentHost)).session,
         same(sessionA),

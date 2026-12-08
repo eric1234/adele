@@ -9,13 +9,13 @@ Responses. The experimental route is interoperability support, not the documente
 third-party SIWC contract.
 
 Normal stock composition exposes associated inference/catalog pairs for configured
-**OpenAI API** and **ChatGPT** records alongside the separate experimental context.
-Without a contributed Run model preference, the app selects experimental ChatGPT
-explicitly. The backend owns OpenAI protocol/authentication behavior,
-while the host owns record credential authorization and OS storage.
-See [app configuration](../../../../app/README.md#chatgpt-source-checkout-configuration)
-and [ADR 0028](../../../../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
-for startup/auth ownership and limitations.
+**OpenAI API** and **ChatGPT** records. With no provider records the backend can
+start and accept later record changes without advertising a pair. Advertisement
+does not read a secret, open a browser or authenticate. The backend owns OpenAI
+protocol and authentication; the host authorizes record credential access and owns
+OS storage. See [desktop model selection](../../../../app/README.md#model-selection-for-a-session)
+for how a Session selects one of these providers. The [direct development routes](#direct-development-routes)
+are not desktop defaults.
 
 ## Sign in with ChatGPT development command
 
@@ -784,14 +784,37 @@ credential reads fail stale rather than retarget the route. Already-started HTTP
 continue with a delivered key. Forget does not retract network authorization already
 in flight, and dropping Dart strings is not a zeroization guarantee.
 
-The legacy explicit development `OPENAI_API_KEY` / `ADELE_OPENAI_ENDPOINT` mode keeps
-`dev.adele.openai.api-key` in the default context. Experimental ChatGPT keeps
-`dev.adele.openai.chatgpt-experimental` in `chatgpt-experimental`, with its independent
-credential-file/OAuth flow. Neither is a fallback for configured records, and records
-cannot override their credentials or routes. `startupArgumentsOnly` continues to
-suppress inherited environment configuration; `--chatgpt-only` constrains that legacy
-startup path, not independently delivered records. The app's explicit ChatGPT
-selection and the registry's provisional default rank/ID ordering are unchanged.
+## Direct development routes
+
+Direct backend callers and gated tests can still activate two inference-only
+routes. Neither supplies a configured provider's missing credentials or model:
+
+- `OPENAI_API_KEY` and optional `ADELE_OPENAI_ENDPOINT` configure the direct
+  `dev.adele.openai.api-key` provider in the default context.
+- The experimental `dev.adele.openai.chatgpt-experimental` provider uses its own
+  `chatgpt-experimental` context and credential file, not the official SIWC
+  registration. For direct environment startup, `ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE`
+  names that file; use an absolute path. Select a public OAuth client with
+  `ADELE_OPENAI_CHATGPT_CLIENT_ID` or opt in explicitly with
+  `ADELE_OPENAI_CHATGPT_EXPERIMENTAL_CODEX_CLIENT=1`. `ADELE_OPENAI_CHATGPT_INSTANCE_ID`
+  defaults to `development-chatgpt`. Optional overrides for this route are
+  `ADELE_OPENAI_CHATGPT_OAUTH_ISSUER`, `ADELE_OPENAI_CHATGPT_REDIRECT_URI`
+  and `ADELE_OPENAI_CHATGPT_ENDPOINT`.
+
+The standalone [experimental command](bin/openai_chatgpt_development.dart) supports
+`login`, `test` and `logout`. After bootstrap, for example, run `dart run
+plugins/openai/packages/backend/bin/openai_chatgpt_development.dart login` from
+the repository root using a development credential file. The command warns if it
+uses the experimental client; it cannot sign in a saved **ChatGPT** record. See
+[ADR 0028](../../../../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
+for the interoperability limits.
+
+Normal desktop preparation supplies **no OpenAI argv**. Normal bootstrap sets
+`startupArgumentsOnly: true`, so even empty argv cannot activate these routes
+from the process environment. Direct test hosts may explicitly pass `--chatgpt-only`
+and a JSON argument with a credential-file reference and public options. With
+the flag alone there is no legacy provider; the flag does not suppress separately
+delivered configured records. A file reference is not proof of usable credentials.
 
 ## Explicit Configured Refresh
 
@@ -1171,7 +1194,7 @@ for ChatGPT. It does not establish every account/model/effort combination, a sta
 third-party contract, or live-provider acceptance. ADELE does not copy Codex's
 default selection, effort normalization, Responses Lite, or workflow policies.
 
-**ADELE advertises inference only for `dev.adele.openai.chatgpt-experimental`.**
+**The experimental development provider advertises inference, not a catalog.**
 The [backend entrypoint](bin/openai_model_provider_backend.dart) registers no
 associated Model Catalog for this context. A preset can still name a model and
 leave effort unset or specify it manually. Absence of a catalog means unknown
@@ -1479,8 +1502,9 @@ real Secret Service tests.
 
 The [Git/OpenAI startup interaction](../../../../app/plugin_interactions_test/startup/git_openai_startup_interaction_test.dart)
 in `adele_plugin_interactions` starts both stock backends in the shared host.
-With no configuration OpenAI stays active without advertising a model; invalid
-configuration fails only OpenAI. Stopping configured OpenAI preserves the exact
+With no provider records OpenAI stays active without advertising a model. An
+invalid record is not a backend startup failure; neither a missing model nor a
+failed OpenAI backend prevents Git Task creation. Stopping OpenAI preserves the exact
 Git binding, existing Session authority and ability to create another Task.
 This tests startup independence, not inference or OAuth. See the [focused command and prerequisites](../../../../docs/development/testing.md#focused-normal-git-task-and-startup-checks).
 
@@ -1505,14 +1529,15 @@ Metadata fixtures cover both profiles before/between/after output, inactive and
 valid active safety-buffering forms, explicit terminals and premature EOF,
 malformed safety and unknown typed payloads, and unchanged strict output validation
 and replay. The workbench F3g cases inject safety-buffering metadata and check
-that it does not enter requests or retained activity. They also check that the
-first turn-state header survives continuations but not a new Run, while routing
-IDs distinguish Sessions.
+that it does not enter requests or retained activity. The configured API-key
+workbench fixture checks that experimental account and turn-state headers are
+absent; their behavior on the experimental route belongs to direct backend tests.
 
 Local fake endpoints and temporary fake credentials require no live account or
 API key. Existing opt-in live smokes remain separate and do not establish summary
 support. Generated transport and app adapter tests cover safe-payload mapping,
 the required nullable key, and raw-only replay. Hidden chain-of-thought and
-encrypted reasoning are never user-presented. Reasoning deltas, compaction UI,
-Session provider/model selection UI, and broader Source/Diff/Console,
-terminal/PTY/full-output presentation remain deferred.
+encrypted reasoning are never user-presented. Reasoning deltas and compaction UI
+remain deferred. Normal Session model selection belongs to
+[Model Configuration](../../../model_configuration/README.md#choosing-a-model-preset),
+not to OpenAI's activity presentation.

@@ -153,19 +153,20 @@ void main() {
       expect(recovered.session, same(restored));
       expect(recovered.status, RecoveredRunStatus.interrupted);
       expect(recovered.terminalRecord, isNull);
+      final providerId = ProviderId('fixture.model');
       final controller = SessionExecutionController(
         runtime: runtime,
         session: restored,
-        providerId: ProviderId('missing.model'),
-        model: 'fixture',
+        directModel: RunModelPreference(
+          providerId: providerId,
+          modelId: 'fixture',
+        ),
         runIds: _RepeatedRunId(runId),
       );
       addTearDown(controller.close);
       final otherController = SessionExecutionController(
         runtime: runtime,
         session: runtime.store.session(foreign.id)!,
-        providerId: ProviderId('missing.model'),
-        model: null,
       );
       addTearDown(otherController.close);
       expect(
@@ -176,8 +177,6 @@ void main() {
             taskId: restored.taskId,
             strategyId: restored.strategyId,
           ),
-          providerId: controller.providerId,
-          model: null,
         ),
         throwsArgumentError,
       );
@@ -285,7 +284,7 @@ void main() {
       addTearDown(freshStrategy.close);
       final freshProvider = runtime.registry.register(
         provider: ProviderDescriptor(
-          id: controller.providerId,
+          id: providerId,
           capability: modelProviderCapability,
           pluginId: 'dev.fixture',
           displayName: 'Model',
@@ -439,8 +438,6 @@ void main() {
       final controller = SessionExecutionController(
         runtime: runtime,
         session: session,
-        providerId: ProviderId('missing.model'),
-        model: null,
       );
       final inspection = WindowInspection()..presentSession(session);
       addTearDown(inspection.dispose);
@@ -636,8 +633,10 @@ void main() {
       final controller = SessionExecutionController(
         runtime: runtime,
         session: session,
-        providerId: providerId,
-        model: 'fixture',
+        directModel: RunModelPreference(
+          providerId: providerId,
+          modelId: 'fixture',
+        ),
       );
       final source = SessionExecutionPresentationSource(
         controller: controller,
@@ -658,8 +657,10 @@ void main() {
       final foreignController = SessionExecutionController(
         runtime: runtime,
         session: foreignSession,
-        providerId: providerId,
-        model: 'fixture',
+        directModel: RunModelPreference(
+          providerId: providerId,
+          modelId: 'fixture',
+        ),
       );
       final foreign = SessionExecutionPresentationSource(
         controller: foreignController,
@@ -791,8 +792,10 @@ void main() {
     final controller = SessionExecutionController(
       runtime: runtime,
       session: session,
-      providerId: providerId,
-      model: 'fixture',
+      directModel: RunModelPreference(
+        providerId: providerId,
+        modelId: 'fixture',
+      ),
     );
     final targets = <InspectionTarget>[];
     var active = true;

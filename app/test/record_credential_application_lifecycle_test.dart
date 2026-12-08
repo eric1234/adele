@@ -501,7 +501,6 @@ final class _ApplicationFixture {
             },
         mainContentHost: mainContentHost,
         configurationRoots: roots,
-        readChatGptConfiguration: () => null,
         bootstrapPlugins: (plugins) => starting = start.future.then(
           (_) => plugins.start(installationRoot: '${root.path}/installed'),
         ),
@@ -525,7 +524,6 @@ final class _ApplicationFixture {
             ({required settings, required credentials}) =>
                 throw StateError('Factory must be selected at mount.'),
         configurationRoots: roots,
-        readChatGptConfiguration: () => null,
       ),
     );
     start.complete();
