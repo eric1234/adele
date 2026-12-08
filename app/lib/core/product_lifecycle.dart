@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_environment/adele_environment.dart';
@@ -8,8 +10,11 @@ import 'package:adele_project_storage/adele_project_storage.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'execution_evidence.dart';
+import 'presentation_preference_key.dart';
 import 'project_database.dart';
 import 'resource_cleanup.dart';
+
+part 'session_presentation_preferences.dart';
 
 typedef EnvironmentProviderForBinding =
     EnvironmentProvider Function(ProviderBinding binding);
@@ -632,6 +637,7 @@ final class ProductLifecycleCoordinator {
 
   final InMemoryProductStore store;
   late final EnvironmentRuntime environmentRuntime;
+  late final presentationPreferences = SessionPresentationPreferences._(this);
   final OrchestrationStrategyResolver strategyResolver;
   final ProductIdSource _ids;
   final CapabilityRegistry _registry;
@@ -935,6 +941,7 @@ final class ProductLifecycleCoordinator {
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
+    presentationPreferences._close();
     await Future.wait([
       for (final opening in _projectOpens.toList())
         opening.then<void>((_) {}, onError: (Object _, StackTrace _) {}),

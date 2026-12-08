@@ -83,6 +83,7 @@ void main() {
         [
           {'owner_id': 'dev.adele.execution', 'version': 1},
           {'owner_id': gitPluginId, 'version': 1},
+          {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
           {'owner_id': 'dev.adele.product', 'version': 1},
         ],
       );

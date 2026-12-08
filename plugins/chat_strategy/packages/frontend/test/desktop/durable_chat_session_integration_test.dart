@@ -2889,6 +2889,7 @@ void _expectSchema(Database database) {
       {'owner_id': 'dev.adele.execution', 'version': 1},
       {'owner_id': chatPluginId, 'version': 1},
       {'owner_id': gitPluginId, 'version': 1},
+      {'owner_id': 'dev.adele.presentation-preferences', 'version': 1},
       {'owner_id': 'dev.adele.product', 'version': 1},
     ],
   );
@@ -2912,6 +2913,7 @@ void _expectSchema(Database database) {
       'adele_execution_tool_invocations',
       'adele_execution_tool_changes',
       'adele_execution_rejected_proposals',
+      'adele_presentation_preferences',
       'adele_chat_sessions',
       'adele_chat_entries',
       'adele_chat_feedback_submissions',

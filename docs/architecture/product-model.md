@@ -127,6 +127,13 @@ The separate `dev.adele.execution` version-1 schema stores public execution acti
 without adding evidence fields or orchestration dependencies to product values.
 Its relational model belongs to [execution history](execution-model.md#terminal-execution-history).
 
+The separate `dev.adele.presentation-preferences` version-1 owner stores
+[remembered Session presentation preferences](profiles-and-configuration.md#session-presentation-preferences)
+in `adele_presentation_preferences`. Its primary key is the Session foreign
+key, consumer's semantic owner ID and local preference key. Its only other
+column is an integer constrained to 0 or 1. Like the product and execution
+owners, this schema owner is reserved against plugin initialization.
+
 Roles are strings (`primary`, `additional`), not enum ordinals. A partial unique
 index on Environment `task_id` where `role = 'primary'` prevents multiple primary
 Environments. Only finalized, non-null provider state is stored, as JSON object

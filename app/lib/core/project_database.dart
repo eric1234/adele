@@ -12,6 +12,16 @@ import 'package:sqlite3/sqlite3.dart' hide Session;
 
 import 'execution_evidence.dart';
 import 'execution_evidence_schema.dart';
+import 'presentation_preference_key.dart';
+
+const _preferenceOwner = 'dev.adele.presentation-preferences';
+const _preferenceSchema = '''CREATE TABLE adele_presentation_preferences (
+  session_id TEXT NOT NULL REFERENCES adele_product_sessions(id),
+  owner_id TEXT NOT NULL,
+  preference_key TEXT NOT NULL,
+  value INTEGER NOT NULL CHECK (value IN (0, 1)),
+  PRIMARY KEY (session_id, owner_id, preference_key)
+)''';
 
 /// Private application persistence for one Project. The connection stays here.
 final class ProjectDatabase {
@@ -158,6 +168,23 @@ final class ProjectDatabase {
         migrations: [(database) => database.execute(executionEvidenceSchema)],
       );
       validateExecutionEvidenceSchema(database);
+      MigrationCoordinator(database).migrate(
+        ownerId: _preferenceOwner,
+        migrations: [(database) => database.execute(_preferenceSchema)],
+      );
+      // A version row alone does not establish this host-owned table's constraints.
+      final schema = database.select(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'adele_presentation_preferences'",
+      );
+      String normalized(String sql) =>
+          sql.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+      if (schema.isEmpty ||
+          normalized(_text(schema.single, 'sql')) !=
+              normalized(_preferenceSchema)) {
+        throw const FormatException(
+          'Unsupported presentation preference schema.',
+        );
+      }
       return ProjectDatabase._(
         database,
         path,
@@ -487,6 +514,45 @@ final class ProjectDatabase {
     });
   }
 
+  bool? readBooleanPreference(
+    SessionId sessionId,
+    PresentationPreferenceKey key,
+  ) {
+    _requireOpen();
+    final rows = _database.select(
+      'SELECT value FROM adele_presentation_preferences '
+      'WHERE session_id = ? AND owner_id = ? AND preference_key = ?',
+      [sessionId.value, key.owner, key.key],
+    );
+    if (rows.isEmpty) return null;
+    final value = rows.single['value'];
+    if (value is int && (value == 0 || value == 1)) return value == 1;
+    throw const FormatException('Invalid stored Boolean preference.');
+  }
+
+  /// Returns true only after a change commits. Never repair malformed data.
+  bool writeBooleanPreference(
+    SessionId sessionId,
+    PresentationPreferenceKey key,
+    bool value,
+  ) {
+    _requireOpen();
+    _backingPath(_root, _relativePath);
+    return _transaction(_database, () {
+      if (readBooleanPreference(sessionId, key) == value) return false;
+      _database.execute(
+        'INSERT INTO adele_presentation_preferences '
+        '(session_id, owner_id, preference_key, value) VALUES (?, ?, ?, ?) '
+        'ON CONFLICT (session_id, owner_id, preference_key) DO UPDATE SET value = excluded.value',
+        [sessionId.value, key.owner, key.key, value ? 1 : 0],
+      );
+      if (_database.updatedRows != 1) {
+        throw StateError('Preference was not written.');
+      }
+      return true;
+    });
+  }
+
   /// The calling host service supplies the connection-owned PluginId as owner.
   void ensurePluginSchema(
     String ownerId,
@@ -494,7 +560,11 @@ final class ProjectDatabase {
     bool definitionsOnly = false,
   }) {
     _requireOpen();
-    if (ownerId == 'dev.adele.product' || ownerId == 'dev.adele.execution') {
+    if (const {
+      'dev.adele.product',
+      'dev.adele.execution',
+      _preferenceOwner,
+    }.contains(ownerId)) {
       throw ArgumentError.value(
         ownerId,
         'ownerId',
@@ -693,6 +763,7 @@ void _validateInitialInsert(RelationalStatement operation) {
   final table = match.group(1)!.toLowerCase();
   if (table.startsWith('adele_product_') ||
       table.startsWith('adele_execution_') ||
+      table == 'adele_presentation_preferences' ||
       table == 'adele_schema_versions' ||
       table.startsWith('sqlite_')) {
     throw ArgumentError('Initial inserts cannot target core or SQLite tables.');
