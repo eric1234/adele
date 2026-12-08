@@ -83,6 +83,13 @@ Future<void> control(WidgetTester tester, LogicalKeyboardKey key) async {
   await frames(tester);
 }
 
+Future<void> pasteLiterally(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await control(tester, LogicalKeyboardKey.keyV);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await frames(tester);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   String? clipboard;
@@ -838,14 +845,14 @@ void main() {
       markdownIdentifierPrompt,
       '',
       false,
-      literalIdentifierMarkdown,
+      markdownIdentifierPrompt,
     ),
     (
       'explicit literal',
-      '# Task\n\n$markdownIdentifierPrompt',
+      markdownIdentifierPrompt,
       '',
       true,
-      '\\# Task&#10;\n$literalIdentifierMarkdown',
+      literalIdentifierMarkdown,
     ),
     (
       'existing text',
@@ -869,21 +876,23 @@ void main() {
       );
       await frames(tester);
       await Clipboard.setData(ClipboardData(text: source));
-      if (literal) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await control(tester, LogicalKeyboardKey.keyV);
-      if (literal) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-      await frames(tester);
+      if (literal) {
+        await pasteLiterally(tester);
+      } else {
+        await control(tester, LogicalKeyboardKey.keyV);
+      }
       final blocks = state.document.root.children;
-      if (name == 'structured') {
+      if (!literal && initial.isEmpty) {
+        final first = name == 'structured' ? 1 : 0;
         expect(blocks.map((node) => node.type), [
-          'heading',
+          if (first == 1) 'heading',
           'paragraph',
           'heading',
           'paragraph',
           'code_block',
         ]);
         expect(
-          blocks[1].delta,
+          blocks[first].delta,
           Delta()
             ..insert('Inspect ')
             ..insert('read_file', attributes: {'code': true})
@@ -891,25 +900,27 @@ void main() {
             ..insert('stream_transport', attributes: {'code': true})
             ..insert(' with file_name.'),
         );
+        expect(blocks[first + 1].attributes['level'], 2);
+        expect(blocks[first + 1].delta, Delta()..insert('Recovery'));
         expect(
-          blocks[3].delta,
+          blocks[first + 2].delta,
           Delta()..insert(
             'Recover from the current Git worktree...',
             attributes: {'bold': true},
           ),
         );
+        expect(blocks.last.attributes['language'], 'sh');
         expect(
-          blocks[4].delta,
+          blocks.last.delta,
           Delta()..insert('read_file --mode stream_transport'),
         );
       } else {
         expect(blocks.single.type, 'paragraph');
         expect(blocks.single.delta, Delta()..insert('$initial$source'));
       }
-      expect(owner.snapshot()['markdown'], expected);
-      final restored = RichDocumentMarkdown.decode(expected);
-      expect(restored.toJson(), state.document.toJson());
-      restored.dispose();
+      final markdown = owner.snapshot()['markdown']! as String;
+      expect(markdown, expected);
+      final pasted = state.document.toJson();
       if (name == 'structured') {
         state.selection = Selection.collapsed(Position(path: [0], offset: 4));
         await frames(tester);
@@ -919,7 +930,27 @@ void main() {
           '# Task updated_file\n\n$markdownIdentifierPrompt',
         );
       }
+      if (name == 'prose-first') {
+        await control(tester, LogicalKeyboardKey.keyZ);
+        expect(owner.snapshot()['markdown'], '');
+        await control(tester, LogicalKeyboardKey.keyY);
+        expect(state.document.toJson(), pasted);
+        expect(owner.snapshot()['markdown'], markdown);
+      }
       owner.dispose();
+      await frames(tester);
+      final reopened = NativeRichDocumentEditor(markdown: markdown);
+      await tester.pumpWidget(host(reopened.buildView()));
+      await frames(tester);
+      expect(
+        tester
+            .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+            .editorState
+            .document
+            .toJson(),
+        pasted,
+      );
+      reopened.dispose();
       await frames(tester);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(), isNull);
@@ -1007,7 +1038,63 @@ void main() {
     },
   );
 
-  testWidgets('plain multiline clipboard preserves whitespace and backticks', (
+  for (final (name, source, paragraphs) in [
+    (
+      'plain prose',
+      'Keep this sentence.',
+      [Delta()..insert('Keep this sentence.')],
+    ),
+    (
+      'multiple paragraphs',
+      'First paragraph.\n\nSecond paragraph.',
+      [
+        Delta()..insert('First paragraph.'),
+        Delta()..insert('Second paragraph.'),
+      ],
+    ),
+    (
+      'inline marks',
+      'Use **bold**, *italic*, `code` and [link](https://example.invalid).',
+      [
+        Delta()
+          ..insert('Use ')
+          ..insert('bold', attributes: {'bold': true})
+          ..insert(', ')
+          ..insert('italic', attributes: {'italic': true})
+          ..insert(', ')
+          ..insert('code', attributes: {'code': true})
+          ..insert(' and ')
+          ..insert('link', attributes: {'href': 'https://example.invalid'})
+          ..insert('.'),
+      ],
+    ),
+  ]) {
+    testWidgets('ordinary paste imports $name into an empty paragraph', (
+      tester,
+    ) async {
+      final owner = NativeRichDocumentEditor(markdown: '');
+      await tester.pumpWidget(host(owner.buildView()));
+      await frames(tester);
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      editor.focusNode!.requestFocus();
+      editor.editorState.selection = Selection.collapsed(Position(path: [0]));
+      await frames(tester);
+      await Clipboard.setData(ClipboardData(text: source));
+      await control(tester, LogicalKeyboardKey.keyV);
+      final blocks = editor.editorState.document.root.children;
+      expect(
+        blocks.map((block) => block.type),
+        everyElement(ParagraphBlockKeys.type),
+      );
+      expect(blocks.map((block) => block.delta), paragraphs);
+      owner.dispose();
+      await frames(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('explicit literal paste preserves whitespace and backticks', (
     tester,
   ) async {
     const pasted = '\n  first  \n`identifier()`\n\n\tlast\t \n\n';
@@ -1021,7 +1108,7 @@ void main() {
     await Clipboard.setData(
       ClipboardData(text: pasted.replaceAll('\n', '\r\n')),
     );
-    await control(tester, LogicalKeyboardKey.keyV);
+    await pasteLiterally(tester);
     final node = editor.editorState.document.root.children.single;
     expect(node.type, ParagraphBlockKeys.type);
     expect(node.delta!.toPlainText(), pasted);
@@ -1039,40 +1126,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'replacement paste is literal and one undo retains list children',
-    (tester) async {
-      final owner = NativeRichDocumentEditor(
-        markdown: '- before after\n  - child',
-      );
+  for (final (target, initial) in [
+    ('paragraph', 'before after'),
+    ('heading', '## before after'),
+    ('parent list item', '- before after\n  - child'),
+  ]) {
+    testWidgets('replacement paste within a $target is literal and undoable', (
+      tester,
+    ) async {
+      final owner = NativeRichDocumentEditor(markdown: initial);
       await tester.pumpWidget(host(owner.buildView()));
       await frames(tester);
       final state = await select(tester, 'before after', start: 3, end: 9);
       final node = state.document.root.children.single;
-      final child = node.children.single;
+      final children = node.children.toList();
       const pasted = '# not a heading\n`literal`\n\n**not bold**\n';
       await Clipboard.setData(const ClipboardData(text: pasted));
       await control(tester, LogicalKeyboardKey.keyV);
       expect(owner.revision, 1);
-      expect(node.delta!.toPlainText(), 'bef${pasted}ter');
-      expect(node.children.single, same(child));
+      expect(state.document.root.children.single, same(node));
+      expect(node.delta, Delta()..insert('bef${pasted}ter'));
+      expect(node.children, orderedEquals(children));
       final restored = RichDocumentMarkdown.decode(
         owner.snapshot()['markdown']! as String,
       );
       expect(restored.toJson(), state.document.toJson());
       restored.dispose();
       await control(tester, LogicalKeyboardKey.keyZ);
-      expect(node.delta!.toPlainText(), 'before after');
-      expect(node.children.single, same(child));
+      expect(owner.snapshot()['markdown'], initial);
+      expect(node.children, orderedEquals(children));
       await control(tester, LogicalKeyboardKey.keyY);
       expect(node.delta!.toPlainText(), 'bef${pasted}ter');
-      expect(node.children.single, same(child));
+      expect(node.children, orderedEquals(children));
       owner.dispose();
       await frames(tester);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(), isNull);
-    },
-  );
+    });
+  }
 
   testWidgets(
     'unsafe Markdown paste rejects before mutation with literal recovery',
@@ -1093,33 +1184,43 @@ void main() {
       state.selection = Selection.collapsed(Position(path: [0]));
       await frames(tester);
       final selection = state.selection;
-      for (final text in [
-        '# Heading\n\n![image](image.png)',
-        '# Heading\n\n```sh\nunclosed',
-        '# Heading\n\n- parent\n\n    ```sh\n    nested\n    ```',
+      final document = state.document.toJson();
+      final snapshot = owner.snapshot();
+      var notices = 0;
+      owner.addListener(() => notices++);
+      const withImage =
+          'Start with prose.\n\n![image](image.png)\n\n`literal`\n';
+      for (final (text, reason) in [
+        ('# Heading\n\n```sh\nunclosed', 'Unclosed fenced code block.'),
+        (
+          '- parent\n\n    ```sh\n    nested\n    ```',
+          'Nested code blocks are not supported.',
+        ),
+        (withImage, 'Unsupported Markdown attributes.'),
       ]) {
         await Clipboard.setData(ClipboardData(text: text));
         await control(tester, LogicalKeyboardKey.keyV);
-        expect(find.textContaining('Paste rejected:'), findsOneWidget);
+        expect(find.textContaining('Paste rejected: $reason'), findsOneWidget);
         expect(find.textContaining('Ctrl/Cmd+Shift+V'), findsOneWidget);
-        expect(owner.snapshot()['markdown'], '');
-        expect(owner.revision, 0);
+        expect(state.document.toJson(), document);
+        expect(owner.snapshot(), snapshot);
+        expect(notices, 0);
         expect(state.selection, selection);
         expect(state.undoManager.undoStack.isEmpty, isTrue);
+        expect(clipboard, text);
       }
-      const text = '# Heading\n\n![image](image.png)\n\n`literal`\n';
-      await Clipboard.setData(const ClipboardData(text: text));
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await control(tester, LogicalKeyboardKey.keyV);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-      await frames(tester);
+      // Retry the rejected payload without replacing the clipboard.
+      await pasteLiterally(tester);
       expect(find.textContaining('Paste rejected:'), findsNothing);
       expect(state.document.root.children.single.type, ParagraphBlockKeys.type);
-      expect(state.document.root.children.single.delta!.toPlainText(), text);
+      expect(
+        state.document.root.children.single.delta,
+        Delta()..insert(withImage),
+      );
       final decoded = RichDocumentMarkdown.decode(
         owner.snapshot()['markdown']! as String,
       );
-      expect(decoded.first!.delta!.toPlainText(), text);
+      expect(decoded.toJson(), state.document.toJson());
       decoded.dispose();
       await control(tester, LogicalKeyboardKey.keyZ);
       expect(owner.snapshot()['markdown'], '');
@@ -1148,7 +1249,10 @@ void main() {
       await frames(tester);
       await Clipboard.setData(const ClipboardData(text: 'bad\rcarriage'));
       await control(tester, LogicalKeyboardKey.keyV);
-      expect(find.textContaining('Paste rejected:'), findsOneWidget);
+      expect(
+        find.textContaining('Code text requires LF line endings.'),
+        findsOneWidget,
+      );
       expect(owner.snapshot(), snapshot);
       expect(state.undoManager.undoStack.last, same(history));
       await control(tester, LogicalKeyboardKey.keyZ);
@@ -1294,16 +1398,24 @@ void main() {
       editor.focusNode!.requestFocus();
       state.selection = Selection.collapsed(Position(path: [0]));
       await frames(tester);
-      await Clipboard.setData(
-        const ClipboardData(text: '# First\n\n- parent\n  - child'),
-      );
+      const first = 'First paragraph.\n\n## Steps\n\n- parent\n  1. child';
+      await Clipboard.setData(const ClipboardData(text: first));
       await control(tester, LogicalKeyboardKey.keyV);
-      final first = owner.snapshot()['markdown'];
+      final blocks = state.document.root.children;
+      expect(blocks.map((node) => node.type), [
+        ParagraphBlockKeys.type,
+        HeadingBlockKeys.type,
+        BulletedListBlockKeys.type,
+      ]);
+      final child = blocks.last.children.single;
+      expect(child.type, NumberedListBlockKeys.type);
+      expect(child.delta, Delta()..insert('child'));
+      expect(owner.snapshot()['markdown'], first);
       await control(tester, LogicalKeyboardKey.keyZ);
       expect(owner.snapshot()['markdown'], '');
       final redo = state.undoManager.redoStack.last;
       await Clipboard.setData(
-        const ClipboardData(text: '![unsupported](image.png)'),
+        const ClipboardData(text: 'Before\n\n![unsupported](image.png)'),
       );
       await control(tester, LogicalKeyboardKey.keyV);
       expect(state.undoManager.redoStack.last, same(redo));

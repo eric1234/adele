@@ -994,7 +994,7 @@ void main() {
 
   for (final proseFirst in [false, true]) {
     testWidgets(
-      'compiled Chat ${proseFirst ? 'pastes a prose-first identifier prompt literally' : 'imports a full clipboard Markdown prompt'} and submits it once',
+      'compiled Chat imports a ${proseFirst ? 'prose-first identifier' : 'heading-first'} Markdown prompt and submits it once',
       (tester) async {
         final saved = Completer<void>();
         source.saveGate = saved;
@@ -1010,17 +1010,44 @@ void main() {
         await _select(tester, Selection.collapsed(Position(path: [0])));
         await _pasteClipboard(
           tester,
-          proseFirst ? markdownIdentifierPrompt : markdownPasteFixture,
+          proseFirst
+              ? markdownIdentifierPrompt
+                    .replaceAll('**', '__')
+                    .replaceAll('\n', '\r\n')
+              : markdownPasteFixture,
         );
 
         final blocks = state.document.root.children;
         if (proseFirst) {
-          expect(blocks, hasLength(1));
-          expect(blocks.single.type, ParagraphBlockKeys.type);
-          expect(blocks.single.children, isEmpty);
-          expect(blocks.single.delta!.toJson(), [
-            {'insert': markdownIdentifierPrompt},
+          expect(blocks.map((node) => node.type), [
+            ParagraphBlockKeys.type,
+            HeadingBlockKeys.type,
+            ParagraphBlockKeys.type,
+            RichDocumentMarkdown.codeBlockType,
           ]);
+          expect(
+            blocks[0].delta,
+            Delta()
+              ..insert('Inspect ')
+              ..insert('read_file', attributes: {'code': true})
+              ..insert(' and ')
+              ..insert('stream_transport', attributes: {'code': true})
+              ..insert(' with file_name.'),
+          );
+          expect(blocks[1].attributes['level'], 2);
+          expect(blocks[1].delta, Delta()..insert('Recovery'));
+          expect(
+            blocks[2].delta,
+            Delta()..insert(
+              'Recover from the current Git worktree...',
+              attributes: {'bold': true},
+            ),
+          );
+          expect(blocks[3].attributes['language'], 'sh');
+          expect(
+            blocks[3].delta,
+            Delta()..insert('read_file --mode stream_transport'),
+          );
         } else {
           expect(
             blocks
@@ -1091,7 +1118,7 @@ void main() {
         // Independently spell the adapter's punctuation normalization, not a
         // decode/encode round trip that could hide missing prompt content.
         final markdown = proseFirst
-            ? literalIdentifierMarkdown
+            ? markdownIdentifierPrompt
             : markdownPasteFixture
                   .trimRight()
                   .replaceAll(':', r'\:')
@@ -1242,29 +1269,42 @@ void main() {
   );
 
   testWidgets(
-    'compiled Chat keeps clipboard Markdown literal in existing text',
+    'compiled Chat keeps a paste into existing imported text literal through undo and redo',
     (tester) async {
-      source.draftRequest = 'Prefix&#32;';
       await tester.pumpWidget(_host(generation, source));
       await _frames(tester);
       final owner = _owner(tester);
       final state = _state(tester);
+      await _select(tester, Selection.collapsed(Position(path: [0])));
+      const original = 'Prefix\n\n## Heading';
+      await _pasteClipboard(tester, original);
+      expect(_draft(tester), original);
+      expect(state.document.root.children.map((node) => node.type), [
+        ParagraphBlockKeys.type,
+        HeadingBlockKeys.type,
+      ]);
+      final imported = state.document.toJson();
       await _select(
         tester,
-        Selection.collapsed(Position(path: [0], offset: 7)),
+        Selection.collapsed(Position(path: [0], offset: 'Prefix'.length)),
       );
-      const clipboard = '# literal\n**not bold**';
+      const clipboard = ' # literal\n**not bold**';
       await _pasteClipboard(tester, clipboard);
-      expect(state.document.root.children.single.type, ParagraphBlockKeys.type);
       expect(
-        state.document.root.children.single.delta!.toJson(),
-        (Delta()..insert('Prefix $clipboard')).toJson(),
+        state.document.root.children.first.delta,
+        Delta()..insert('Prefix$clipboard'),
       );
-      const markdown = 'Prefix \\# literal\n\\*\\*not bold\\*\\*';
+      const markdown = 'Prefix \\# literal\n\\*\\*not bold\\*\\*\n\n## Heading';
       expect(_draft(tester), markdown);
-      expect(owner.revision, 1);
+      expect(owner.revision, 2);
+      final edited = state.document.toJson();
+      await _control(tester, LogicalKeyboardKey.keyZ);
+      expect(state.document.toJson(), imported);
+      expect(source.draftRequest, original);
+      await _control(tester, LogicalKeyboardKey.keyY);
+      expect(state.document.toJson(), edited);
       expect(source.draftRequest, markdown);
-      expect(source.writes, [markdown]);
+      expect(source.writes, [original, markdown, original, markdown]);
       expect(source.submitted, isEmpty);
       expect(source.starts, 0);
       expect(tester.takeException(), isNull);

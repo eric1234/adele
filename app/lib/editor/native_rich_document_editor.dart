@@ -583,17 +583,14 @@ class _RichDocumentViewState extends State<NativeRichDocumentEditorView> {
     final node = state.getNodeAtPath(range.start.path);
     if (node == null || node.delta == null) return;
     final text = data.text!.replaceAll('\r\n', '\n');
-    // Only an empty top-level paragraph is an unambiguous document-import site.
-    // Existing prose/list/code selections and explicit Shift+Paste stay literal.
+    // Import at an empty top-level paragraph regardless of how the text starts.
+    // Other targets and explicit literal paste replace text within one block.
     final importMarkdown =
         !literal &&
         node.type == ParagraphBlockKeys.type &&
         node.delta!.isEmpty &&
         node.path.length == 1 &&
-        node.children.isEmpty &&
-        RegExp(
-          r'^(?:[ \t]*\n)* {0,3}(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>\s|`{3,}|~{3,}|!\[|\||<)',
-        ).hasMatch(text);
+        node.children.isEmpty;
     final candidate = Document(root: state.document.root.deepCopy());
     Document? imported;
     late final Transaction transaction;
@@ -636,7 +633,7 @@ class _RichDocumentViewState extends State<NativeRichDocumentEditorView> {
     } on FormatException catch (error) {
       _rejectPaste(
         '${error.message} '
-        'Use Ctrl/Cmd+Shift+V to paste literally, or a plain paragraph/code block.',
+        'Use Ctrl/Cmd+Shift+V to paste literally, or paste into existing text or code.',
       );
       return;
     } finally {

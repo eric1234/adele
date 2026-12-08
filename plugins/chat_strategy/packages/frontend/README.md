@@ -104,15 +104,16 @@ fenced code are supported; see the [native Markdown boundary](../../../../app/RE
 for exact limits and normalization after editing. Blank native text cannot submit
 empty heading/list/code scaffolding; legitimate nonblank Markdown is not trimmed.
 
-Normal paste of a block-marked Markdown prompt into an empty paragraph imports
-supported structure rather than one literal paragraph. Existing prose/list/code
-insertion stays literal, and Ctrl/Cmd+Shift+V explicitly requests literal paste.
+Ordinary paste into an empty top-level paragraph imports Markdown, including
+prose-first prompts and inline formatting. Paste in existing prose, headings,
+lists or fenced code stays literal. Ctrl/Cmd+Shift+V explicitly requests literal
+paste.
 The native editor validates the prospective document before a single undoable
 transaction; Chat observes one invalidation and saves it through the same sequential
 draft queue. An unsafe paste is rejected with native feedback and literal-paste
 recovery guidance, without changing the document, Undo, or acknowledged draft.
 The [native clipboard policy](../../../../app/README.md#native-rich-document-editor)
-owns detection, normalization, cross-block restrictions and asynchronous safeguards.
+owns insertion boundaries, normalization and asynchronous safeguards.
 
 Unsupported restored Markdown remains the exact original in the native read-only
 representation, with an explanation and unchanged submission available. It is not
