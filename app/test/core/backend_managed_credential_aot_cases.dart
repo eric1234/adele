@@ -294,7 +294,6 @@ void _managedCredentialAotCases(Future<_Fixture> Function() prepare) {
       connection = await host.startPlugin(
         pluginId: installation.metadata.id.value,
         artifactUri: installation.backendArtifactUri!,
-        startupArgumentsOnly: true,
         records: startup.recordsForInstallation(catalog, installation),
         createInfrastructureServices: (next) => {
           backendCredentialServiceId: adapter = BackendCredentialHost(

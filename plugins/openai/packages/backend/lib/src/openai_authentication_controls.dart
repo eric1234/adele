@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:adele_plugin_backend_support/adele_backend_credentials.dart';
 import 'package:openai_contract/chatgpt_authentication.dart';
 
-import 'openai_chatgpt_auth.dart';
+import 'openai_browser_launcher.dart';
 import 'openai_configured_refresh.dart';
 import 'openai_siwc_configuration.dart';
 import 'siwc_auth.dart';

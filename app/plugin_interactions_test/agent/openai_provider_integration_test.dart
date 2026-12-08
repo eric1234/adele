@@ -4,12 +4,11 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
-import 'package:adele_desktop/core/project_storage_host.dart';
-import 'package:adele_desktop/core/remote_inference_context_host.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -23,75 +22,88 @@ import 'package:resource_inspector_contract/resource_inspector_contract.dart';
 
 import '../../test/support/agent_capability_adapters.dart';
 import '../../test/support/fixed_tool_policy.dart';
+import '../../test/support/openai_provider_fixture.dart';
 import 'support/chat_test_topology.dart';
+import 'support/source_coding_live_test_support.dart';
 
 const String _gitPluginId = 'dev.adele.plugin.git';
 const String _gitEnvironmentProviderId = 'dev.adele.environment.git-worktree';
 
 void main() {
-  late String repository;
-  late String dartaotruntime;
-  late File hostArtifact;
-  late File openAiArtifact;
+  final suite = PreparedOpenaiProvider(Directory.current.parent);
   late File inspectorArtifact;
   late File gitArtifact;
   late File searchToolsArtifact;
   late File filesystemToolsArtifact;
 
   setUpAll(() async {
-    repository = Directory.current.parent.path;
-    final Directory artifacts = Directory(
-      '$repository/.dart_tool/adele/integration/phase-iv-b4-openai',
-    )..createSync(recursive: true);
-    final String dart = _dartExecutable();
-    dartaotruntime =
-        '${File(dart).parent.path}/${Platform.isWindows ? 'dartaotruntime.exe' : 'dartaotruntime'}';
-    hostArtifact = File('${artifacts.path}/host.aot');
-    openAiArtifact = File('${artifacts.path}/openai.aot');
-    inspectorArtifact = File('${artifacts.path}/inspector.aot');
-    gitArtifact = File('${artifacts.path}/git.aot');
-    searchToolsArtifact = File('${artifacts.path}/search-tools.aot');
-    filesystemToolsArtifact = File('${artifacts.path}/filesystem-tools.aot');
-    await Future.wait(<Future<void>>[
-      _compile(
-        dart,
-        '$repository/packages/plugin_backend_host/bin/adele_backend_host.dart',
-        hostArtifact.path,
-        repository,
+    await suite.prepare();
+    (
+      inspectorArtifact,
+      gitArtifact,
+      searchToolsArtifact,
+      filesystemToolsArtifact,
+    ) = await (
+      suite.compileBackend(
+        'plugins/resource_inspector/packages/basic_backend/bin/resource_inspector_basic_backend.dart',
+        'inspector.aot',
       ),
-      _compile(
-        dart,
-        '$repository/plugins/git/packages/backend/bin/'
-        'git_backend.dart',
-        gitArtifact.path,
-        repository,
+      suite.compileBackend(
+        'plugins/git/packages/backend/bin/git_backend.dart',
+        'git.aot',
       ),
-      _compile(
-        dart,
-        '$repository/plugins/search_tools/packages/backend/bin/search_tools_backend.dart',
-        searchToolsArtifact.path,
-        repository,
+      suite.compileBackend(
+        'plugins/search_tools/packages/backend/bin/search_tools_backend.dart',
+        'search-tools.aot',
       ),
-      _compile(
-        dart,
-        '$repository/plugins/filesystem_tools/packages/backend/bin/filesystem_tools_backend.dart',
-        filesystemToolsArtifact.path,
-        repository,
+      suite.compileBackend(
+        'plugins/filesystem_tools/packages/backend/bin/filesystem_tools_backend.dart',
+        'filesystem-tools.aot',
       ),
-      _compile(
-        dart,
-        '$repository/plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
-        openAiArtifact.path,
-        repository,
-      ),
-      _compile(
-        dart,
-        '$repository/plugins/resource_inspector/packages/basic_backend/bin/resource_inspector_basic_backend.dart',
-        inspectorArtifact.path,
-        repository,
-      ),
-    ]);
+    ).wait;
   });
+
+  Future<
+    ({AdeleRuntime runtime, ProviderStorage storage, ProviderBinding binding})
+  >
+  startAgent(
+    HttpServer responses, {
+    required String apiKey,
+    Map<String, File> peers = const {},
+  }) async {
+    final container = await Directory.systemTemp.createTemp(
+      'adele-openai-agent-',
+    );
+    addTearDown(() => container.delete(recursive: true));
+    final runtime = AdeleRuntime(
+      localStateRoot: () => '${container.path}/state',
+    );
+    addTearDown(runtime.close);
+    final artifacts = SourceCodingLiveArtifacts(
+      repository: suite.repository.path,
+      dartAotRuntime: suite.runtime,
+      hostArtifact: suite.host,
+      backends: {openaiId: suite.openai, ...peers},
+    );
+    final storage = await artifacts.start(
+      runtime: runtime,
+      container: container,
+      openai: (
+        apiKey: apiKey,
+        endpoint:
+            'http://${responses.address.address}:${responses.port}/v1/responses',
+      ),
+    );
+    final binding = runtime.registry.resolve(
+      modelProviderCapability,
+      providerId: agentTestProviderId,
+    );
+    expect(
+      runtime.plugins.backendForProvider(binding)!.connection!.pluginId,
+      openaiId,
+    );
+    return (runtime: runtime, storage: storage!, binding: binding);
+  }
 
   test(
     'runs multiple AOT OpenAI proposals through sequential approvals and one continuation',
@@ -169,48 +181,16 @@ void main() {
         await responsesSubscription.cancel();
         await responses.close(force: true);
       });
-      final PluginBackendHost host = await PluginBackendHost.start(
-        dartaotruntimeExecutable: dartaotruntime,
-        hostArtifactPath: hostArtifact.path,
-        environment: <String, String>{
-          'OPENAI_API_KEY': 'fake-aot-openai-key',
-          'ADELE_OPENAI_ENDPOINT':
-              'http://${responses.address.address}:${responses.port}/v1/responses',
-        },
-      );
-      addTearDown(() async {
-        if (!host.isClosed) await host.close(graceful: false);
-      });
-      final CapabilityRegistry registry = CapabilityRegistry();
-      final _Activation model = await _startProvider(
-        host: host,
+      final agent = await startAgent(responses, apiKey: 'fake-aot-openai-key');
+      final registry = agent.runtime.registry;
+      final inspector = await _startInspector(
+        host: agent.runtime.plugins.host!,
         registry: registry,
-        pluginId: 'dev.adele.openai',
-        artifact: openAiArtifact,
-        descriptor: ProviderDescriptor(
-          id: ProviderId('dev.adele.openai.api-key'),
-          capability: modelProviderCapability,
-          pluginId: 'dev.adele.openai',
-          displayName: 'OpenAI API Key',
-          serviceId: modelProviderServiceId,
-        ),
-      );
-      final _Activation inspector = await _startProvider(
-        host: host,
-        registry: registry,
-        pluginId: 'dev.adele.resource-inspector.basic-plugin',
         artifact: inspectorArtifact,
-        descriptor: ProviderDescriptor(
-          id: basicResourceInspectorProviderId,
-          capability: resourceInspectCapability,
-          pluginId: 'dev.adele.resource-inspector.basic-plugin',
-          displayName: 'Basic Inspector',
-          serviceId: resourceInspectorServiceId,
-        ),
       );
       final ModelProviderCapabilityAdapter modelAdapter =
           ModelProviderCapabilityAdapter(
-            registry.resolve(modelProviderCapability),
+            agent.binding,
             selectedModel: 'test-openai-model',
           );
       final ResourceInspectorToolExecutable tool =
@@ -280,7 +260,7 @@ void main() {
         expect(outbound, hasLength(1));
         expect(outbound.single['parallel_tool_calls'], isTrue);
         expect(modelAdapter.invocationCount, 1);
-        expect(model.streamCount, 1);
+        expect(agent.storage.readReferences, hasLength(1));
         expect(tool.invocationCount, index - 1);
         expect(inspector.requestCount, index - 1);
         expect(
@@ -335,8 +315,7 @@ void main() {
       expect(tool.invocationCount, 3);
       expect(inspector.requestCount, 3);
       expect(modelAdapter.invocationCount, 2);
-      expect(model.streamCount, 2);
-      expect(model.requestCount, 0);
+      expect(agent.storage.readReferences, hasLength(2));
       expect(outbound, hasLength(2));
       expect(outbound[1]['parallel_tool_calls'], isTrue);
       expect(
@@ -388,10 +367,6 @@ void main() {
           'output': 'Basic inspection of file:///tmp/adele-phase-iv-$index.txt',
         });
       }
-
-      await model.close();
-      await inspector.close();
-      await host.close();
     },
     timeout: const Timeout(Duration(minutes: 4)),
   );
@@ -399,7 +374,7 @@ void main() {
   test(
     'searches and reads real ADELE source through four shared-host AOT backends',
     () async {
-      const String strategyPath = 'plugins/chat_strategy/settings.schema.json';
+      const String strategyPath = sourceCodingStrategyPath;
       final Directory container = await Directory.systemTemp.createTemp(
         'adele-openai-environment-source-',
       );
@@ -407,8 +382,8 @@ void main() {
         if (await container.exists()) await container.delete(recursive: true);
       });
       final Directory sourceRepository = Directory('${container.path}/source');
-      await _createSourceRepository(
-        repository: repository,
+      await createAgentSourceRepository(
+        repository: suite.repository.path,
         source: sourceRepository,
       );
       final List<Map<String, Object?>> outbound = <Map<String, Object?>>[];
@@ -421,6 +396,10 @@ void main() {
       responsesSubscription = responses.listen((HttpRequest request) {
         unawaited(() async {
           expect(request.uri.path, '/v1/responses');
+          expect(
+            request.headers.value(HttpHeaders.authorizationHeader),
+            'Bearer fake-source-coding-key',
+          );
           final Map<String, Object?> body =
               jsonDecode(await utf8.decoder.bind(request).join())!
                   as Map<String, Object?>;
@@ -571,43 +550,26 @@ void main() {
         await responsesSubscription.cancel();
         await responses.close(force: true);
       });
-      final PluginBackendHost host = await PluginBackendHost.start(
-        dartaotruntimeExecutable: dartaotruntime,
-        hostArtifactPath: hostArtifact.path,
-        environment: <String, String>{
-          'OPENAI_API_KEY': 'fake-source-coding-key',
-          'ADELE_OPENAI_ENDPOINT':
-              'http://${responses.address.address}:${responses.port}/v1/responses',
+      final agent = await startAgent(
+        responses,
+        apiKey: 'fake-source-coding-key',
+        peers: {
+          _gitPluginId: gitArtifact,
+          'dev.adele.plugin.search-tools': searchToolsArtifact,
+          'dev.adele.plugin.filesystem-tools': filesystemToolsArtifact,
         },
       );
-      final int sharedBackendHostProcess = host.processId;
-      addTearDown(() async {
-        if (!host.isClosed) await host.close(graceful: false);
-      });
-      final CapabilityRegistry registry = CapabilityRegistry();
-      final _Activation model = await _startProvider(
-        host: host,
-        registry: registry,
-        pluginId: 'dev.adele.openai',
-        artifact: openAiArtifact,
-        descriptor: ProviderDescriptor(
-          id: ProviderId('dev.adele.openai.api-key'),
-          capability: modelProviderCapability,
-          pluginId: 'dev.adele.openai',
-          displayName: 'OpenAI API Key',
-          serviceId: modelProviderServiceId,
-        ),
-      );
-      addTearDown(model.close);
+      final runtime = agent.runtime;
+      final int sharedBackendHostProcess = runtime.plugins.host!.processId;
+      expect(sharedBackendHostProcess, isNot(pid));
+      expect(runtime.plugins.backends, hasLength(4));
+      final registry = runtime.registry;
       final ProviderId environmentProviderId = ProviderId(
         _gitEnvironmentProviderId,
       );
-      late final PluginCapabilityActivation environmentActivation;
-      final ProviderBinding modelBinding = registry.resolve(
-        modelProviderCapability,
-      );
-      final InMemoryProductStore store = InMemoryProductStore();
-      final ExtensionRegistry extensions = ExtensionRegistry();
+      final modelBinding = agent.binding;
+      final store = runtime.store;
+      final extensions = runtime.extensions;
       final ChatStrategyPlugin chat = ChatStrategyPlugin(
         maxModelInvocations: 8,
       );
@@ -615,35 +577,7 @@ void main() {
         extensions,
       );
       addTearDown(strategyActivation.close);
-      final ProductLifecycleCoordinator lifecycle =
-          ProductLifecycleCoordinator.generated(
-            store: store,
-            registry: registry,
-            extensions: extensions,
-            ids: const _IntegrationIds('openai'),
-            captureEstablishmentOwner: (binding) {
-              final captured = environmentActivation;
-              if (!captured.owns(binding)) return null;
-              return EnvironmentEstablishmentOwner(
-                pluginId: PluginId(captured.connection.pluginId),
-                validate: () {
-                  if (!captured.owns(binding)) {
-                    throw StateError('Environment owner retired.');
-                  }
-                },
-              );
-            },
-          );
-      addTearDown(lifecycle.close);
-      environmentActivation = await _startEnvironmentProvider(
-        host: host,
-        registry: registry,
-        lifecycle: lifecycle,
-        artifact: gitArtifact,
-        providerId: environmentProviderId,
-      );
-      addTearDown(environmentActivation.close);
-      expect(host.processId, sharedBackendHostProcess);
+      final lifecycle = runtime.lifecycle;
       final ProviderBinding environmentBinding = registry.resolve(
         environmentProviderCapability,
         providerId: environmentProviderId,
@@ -674,29 +608,6 @@ void main() {
         materializedEnvironmentBinding.requestChannel,
         same(environmentBinding.requestChannel),
       );
-      final PluginBackendActivation filesystemActivation =
-          await PluginBackendActivation.registerAdvertised(
-            connection: await host.startPlugin(
-              pluginId: 'dev.adele.plugin.filesystem-tools',
-              artifactUri: filesystemToolsArtifact.uri,
-            ),
-            capabilities: registry,
-            extensions: extensions,
-            adapters: createRemoteExtensionAdapters(),
-          );
-      addTearDown(filesystemActivation.close);
-      final PluginBackendActivation searchActivation =
-          await PluginBackendActivation.registerAdvertised(
-            connection: await host.startPlugin(
-              pluginId: 'dev.adele.plugin.search-tools',
-              artifactUri: searchToolsArtifact.uri,
-            ),
-            capabilities: registry,
-            extensions: extensions,
-            adapters: createRemoteExtensionAdapters(),
-          );
-      addTearDown(searchActivation.close);
-      expect(host.processId, sharedBackendHostProcess);
       final ToolCatalog catalog = await buildModelToolCatalogForSession(
         sessionId: sessionId,
         environmentRuntime: lifecycle.environmentRuntime,
@@ -731,8 +642,8 @@ void main() {
       expect(run.state, RunState.completed);
       expect(modelAdapter.provider, same(modelBinding.provider));
       expect(modelAdapter.invocationCount, 3);
-      expect(model.streamCount, 3);
-      expect(model.requestCount, 0);
+      expect(agent.storage.readReferences, hasLength(3));
+      expect(runtime.plugins.host!.processId, sharedBackendHostProcess);
       expect(outbound, hasLength(3));
       expect(
         session.snapshot().entries.last.content,
@@ -767,12 +678,6 @@ void main() {
         authority.environmentId.value,
       );
       expect(completed[1].outcome.hostData['relativePath'], strategyPath);
-
-      await model.close();
-      await searchActivation.close();
-      await filesystemActivation.close();
-      await environmentActivation.close();
-      await host.close();
     },
     timeout: const Timeout(Duration(minutes: 4)),
   );
@@ -792,137 +697,38 @@ String _relativePathFromSearchOutput(String modelContent) {
   return relativePath! as String;
 }
 
-Future<PluginCapabilityActivation> _startEnvironmentProvider({
+Future<_CountingChannel> _startInspector({
   required PluginBackendHost host,
   required CapabilityRegistry registry,
-  required ProductLifecycleCoordinator lifecycle,
   required File artifact,
-  required ProviderId providerId,
 }) async {
   final PluginBackendConnection connection = await host.startPlugin(
-    pluginId: _gitPluginId,
+    pluginId: 'dev.adele.resource-inspector.basic-plugin',
     artifactUri: artifact.uri,
-    createInfrastructureServices: (connection) =>
-        projectStorageServices(lifecycle, connection),
   );
-  return PluginCapabilityActivation.register(
-    connection: connection,
-    registry: registry,
-    exposures: <PluginCapabilityExposure>[
-      PluginCapabilityExposure(
-        provider: ProviderDescriptor(
-          id: providerId,
-          capability: environmentProviderCapability,
-          pluginId: connection.pluginId,
-          displayName: 'Git Worktree Environment',
-          serviceId: environmentProviderServiceId,
-        ),
-        configurationContext: connection.defaultConfigurationContext,
-      ),
-    ],
-  );
-}
-
-Future<void> _createSourceRepository({
-  required String repository,
-  required Directory source,
-}) async {
-  const List<String> sourcePaths = <String>[
-    'README.md',
-    'plugins/chat_strategy/settings.schema.json',
-  ];
-  await source.create(recursive: true);
-  for (final String relativePath in sourcePaths) {
-    final File copied = File('${source.path}/$relativePath');
-    await copied.parent.create(recursive: true);
-    await File('$repository/$relativePath').copy(copied.path);
-  }
-  await _git(source, const <String>['init']);
-  await _git(source, const <String>['config', 'user.name', 'ADELE Test']);
-  await _git(source, const <String>[
-    'config',
-    'user.email',
-    'adele@example.invalid',
-  ]);
-  await _git(source, const <String>['add', '.']);
-  await _git(source, const <String>[
-    'commit',
-    '-m',
-    'Add ADELE source fixture',
-  ]);
-}
-
-Future<void> _git(Directory source, List<String> arguments) async {
-  final ProcessResult result = await Process.run('git', <String>[
-    '-C',
-    source.path,
-    ...arguments,
-  ]);
-  if (result.exitCode != 0) {
-    throw StateError('git ${arguments.join(' ')} failed: ${result.stderr}');
-  }
-}
-
-Future<_Activation> _startProvider({
-  required PluginBackendHost host,
-  required CapabilityRegistry registry,
-  required String pluginId,
-  required File artifact,
-  required ProviderDescriptor descriptor,
-  List<String> arguments = const <String>[],
-}) async {
-  final PluginBackendConnection connection = await host.startPlugin(
-    pluginId: pluginId,
-    artifactUri: artifact.uri,
-    arguments: arguments,
-  );
+  addTearDown(connection.close);
   final _CountingChannel channel = _CountingChannel(
     connection.channelFor(
       connection.defaultConfigurationContext,
-      descriptor.serviceId,
+      resourceInspectorServiceId,
     ),
   );
   final CapabilityRegistration registration = registry.register(
-    provider: descriptor,
+    provider: ProviderDescriptor(
+      id: basicResourceInspectorProviderId,
+      capability: resourceInspectCapability,
+      pluginId: connection.pluginId,
+      displayName: 'Basic Inspector',
+      serviceId: resourceInspectorServiceId,
+    ),
     endpoint: AdeleRequestChannelEndpoint(
       channel: channel,
-      serviceId: descriptor.serviceId,
+      serviceId: resourceInspectorServiceId,
       isAvailable: () => !connection.isClosed,
     ),
   );
-  return _Activation(connection, registration, channel);
-}
-
-Future<void> _compile(
-  String dart,
-  String entrypoint,
-  String output,
-  String workingDirectory,
-) async {
-  final ProcessResult result = await Process.run(dart, <String>[
-    'compile',
-    'aot-snapshot',
-    entrypoint,
-    '-o',
-    output,
-  ], workingDirectory: workingDirectory);
-  if (result.exitCode != 0) throw StateError(result.stderr.toString());
-}
-
-String _dartExecutable() {
-  final String? flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null) {
-    final String executable =
-        '$flutterRoot${Platform.pathSeparator}bin${Platform.pathSeparator}cache${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin${Platform.pathSeparator}${Platform.isWindows ? 'dart.exe' : 'dart'}';
-    if (File(executable).existsSync()) return executable;
-  }
-  final String executable = Platform.resolvedExecutable;
-  if (File(executable).parent.path.endsWith(
-    '${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin',
-  )) {
-    return executable;
-  }
-  throw StateError('Unable to locate the Dart SDK executable for AOT tests.');
+  addTearDown(registration.close);
+  return channel;
 }
 
 Map<String, Object?> _outputDone(Map<String, Object?> item) =>
@@ -967,56 +773,15 @@ void _sse(HttpResponse response, Map<String, Object?> event) {
   response.write('data: ${jsonEncode(event)}\n\n');
 }
 
-final class _Activation {
-  const _Activation(this.connection, this.registration, this.channel);
-
-  final PluginBackendConnection connection;
-  final CapabilityRegistration registration;
-  final _CountingChannel channel;
-
-  int get requestCount => channel.requestCount;
-  int get streamCount => channel.streamCount;
-
-  Future<void> close() async {
-    await registration.close();
-    if (!connection.isClosed) await connection.close();
-  }
-}
-
-final class _CountingChannel implements AdeleStreamChannel {
+final class _CountingChannel implements AdeleRequestChannel {
   _CountingChannel(this.delegate);
 
-  final AdeleStreamChannel delegate;
+  final AdeleRequestChannel delegate;
   int requestCount = 0;
-  int streamCount = 0;
 
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) {
     requestCount++;
     return delegate.request(method, payload);
   }
-
-  @override
-  Stream<Object?> stream(String method, Map<String, Object?> payload) {
-    streamCount++;
-    return delegate.stream(method, payload);
-  }
-}
-
-final class _IntegrationIds implements ProductIdSource {
-  const _IntegrationIds(this.suffix);
-
-  final String suffix;
-
-  @override
-  EnvironmentId nextEnvironmentId() => EnvironmentId('environment-$suffix');
-
-  @override
-  ProjectId nextProjectId() => ProjectId('project-$suffix');
-
-  @override
-  SessionId nextSessionId() => SessionId('session-source-coding');
-
-  @override
-  TaskId nextTaskId() => TaskId('task-$suffix');
 }

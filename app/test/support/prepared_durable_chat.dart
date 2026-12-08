@@ -5,6 +5,7 @@ import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
+import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/project_storage_host.dart';
@@ -66,7 +67,10 @@ final class PreparedDurableChat {
     }
   }
 
-  Future<DurableChatRuntime> start(ProductIdSource ids) async {
+  Future<DurableChatRuntime> start(
+    ProductIdSource ids, {
+    Future<void> Function(ApplicationPluginBootstrap)? startInstalled,
+  }) async {
     late final PluginBackendActivation git;
     final runtime = AdeleRuntime(
       ids: ids,
@@ -83,10 +87,16 @@ final class PreparedDurableChat {
       },
     );
     addTearDown(runtime.close);
-    final host = await PluginBackendHost.start(
-      dartaotruntimeExecutable: sdk.aotRuntime,
-      hostArtifactPath: hostArtifact.path,
-    );
+    final PluginBackendHost host;
+    if (startInstalled == null) {
+      host = await PluginBackendHost.start(
+        dartaotruntimeExecutable: sdk.aotRuntime,
+        hostArtifactPath: hostArtifact.path,
+      );
+    } else {
+      await startInstalled(runtime.plugins);
+      host = runtime.plugins.host!;
+    }
     final backends = DurableChatRuntime(runtime, host, artifacts);
     addTearDown(backends.close);
     await backends.activate(projectPluginId);
@@ -114,14 +124,12 @@ final class DurableChatRuntime {
   Future<PluginBackendActivation> activate(
     String pluginId, {
     AdeleBackendDispatcher Function(AdeleBackendDispatcher)? interceptStorage,
-    List<String> arguments = const [],
     int maxModelInvocations = 8,
     RemoteExtensionAdapterRegistry? adapters,
   }) async {
     final connection = await host.startPlugin(
       pluginId: pluginId,
       artifactUri: File('${artifacts.path}/$pluginId.aot').uri,
-      arguments: arguments,
       settings: {
         if (pluginId == chatPluginId)
           chatMaxModelInvocationsSettingId: maxModelInvocations,
@@ -156,7 +164,7 @@ final class DurableChatRuntime {
       }
     } finally {
       try {
-        await host.close();
+        if (!identical(host, runtime.plugins.host)) await host.close();
       } finally {
         await runtime.close();
       }

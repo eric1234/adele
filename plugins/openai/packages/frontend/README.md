@@ -21,8 +21,8 @@ native OpenAI widget.
 3. Choose **Connect account**, review the explanation and choose **Continue with
    ChatGPT**. The owning backend opens OpenAI's authorization page in the system
    browser. Enter credentials only at OpenAI, never in ADELE. Returning authorization
-   reuses this provider's registration. ADELE does not use an API key, experimental
-   credential file or another account as fallback.
+   reuses this provider's registration. ADELE does not fall back to an API key
+   or another account.
 4. Check the outcome in the same panel. Identity-only sign-in is a valid connection
    without inference permission. Use **Enable plan access** and the branded button
    to ask explicitly; ordinary reconnect does not force plan consent. A local grant
@@ -97,8 +97,7 @@ eligibility. The initial dismissible plan-use welcome, ongoing plan/credit
 disclosure near execution, Manage usage and limit-specific guidance remain
 outstanding for the Usage workstream. Protected storage currently requires Linux
 x64 Secret Service; authorization needs a system browser and IPv4 loopback. Synthetic
-tests do not validate a live account, certify external interoperability, or retire
-the separate experimental route.
+tests do not validate a live account or certify external interoperability.
 
 ## Safe Presentation Boundary
 

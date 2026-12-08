@@ -208,9 +208,9 @@ Preparation adds no OpenAI entry and does not translate provider environment
 variables into deployment metadata. The defines carry locations, not credentials
 or model choices.
 
-Normal bootstrap forwards the map with [`startupArgumentsOnly: true`](../plugin_runtime/README.md#startup-arguments),
-including when the file or an entry is absent. OpenAI then consumes configured
-records and explicit credential grants, not inherited environment credentials.
+Normal bootstrap forwards each plugin's [opaque argv](../plugin_runtime/README.md#startup-arguments),
+empty when the file or entry is absent. OpenAI consumes configured records and
+explicit credential grants.
 See [desktop model selection](../../app/README.md#model-selection-for-a-session)
 for the runtime workflow; preparing artifacts does not select a model.
 

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
+import 'package:openai_model_provider_backend/src/openai_browser_launcher.dart';
 import 'package:openai_model_provider_backend/src/siwc_auth.dart';
 import 'package:openai_model_provider_backend/src/siwc_authorization.dart';
 import 'package:openai_model_provider_backend/src/siwc_http.dart';

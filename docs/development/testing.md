@@ -996,10 +996,10 @@ that run/build still publish only the prepared Git helper argument, without
 OpenAI startup metadata, and that changing those environment inputs does not
 change deployment paths.
 
-The [direct backend activation suite](../../plugins/openai/packages/backend/README.md#validation-scope)
-in `openai_model_provider_backend` still exercises explicit experimental argv
-and legacy environment modes. It is not a desktop setup procedure. The
-[plain-Dart backend target](toolchain.md#local-plugin-compilation) needs neither
+The [stock backend activation suite](../../plugins/openai/packages/backend/test/stock_openai_activation_test.dart)
+starts the AOT backend with an empty Providers collection. Synthetic environment
+inputs must not advertise a provider; unsupported argv must fail without echoing
+its contents. The [plain-Dart backend target](toolchain.md#local-plugin-compilation) needs neither
 a live account nor the desktop's native prerequisites.
 
 After bootstrap with the pinned SDK, run from the repository root:
@@ -1032,10 +1032,10 @@ during pending capture, release and unconfirmed cleanup.
 host and OpenAI backend and invokes the ordinary generated model-provider service.
 Its deterministic credential dispatcher exercises the real backend client and
 reverse transport, not the app's protected-storage authorization. It checks exact
-Work/Personal routes and headers, ChatGPT coexistence, wrong-context/service rejection,
+Work/Personal routes and headers, wrong-context/service rejection,
 safe pre-HTTP failure terminals, independent streams, pause/resume, pending-read and
-active-SSE cancellation, and generation retirement/replacement. The existing combined
-environment API-key/ChatGPT scenario remains a distinct compatibility check.
+active-SSE cancellation, and generation retirement/replacement. For coexisting
+API-key and SIWC records, see [configured ChatGPT execution](#configured-chatgpt-execution).
 
 The [host-backed provider suite](../../plugins/openai/packages/frontend/test/desktop/openai_record_provider_integration_test.dart)
 in `openai_frontend` checks the full configuration-to-HTTP path. It compiles the
@@ -1107,8 +1107,7 @@ flutter test --no-pub --concurrency 1 test/record_settings_dialog_test.dart test
 flutter test --no-pub --concurrency 1 test/core/backend_credential_integration_test.dart test/core/startup_credential_authority_test.dart test/session_execution_test.dart
 ```
 
-Keep the existing experimental ChatGPT authorization regressions and generic runtime
-generation/registry checks. `app/test/session_execution_test.dart` owns explicit
+`app/test/session_execution_test.dart` owns explicit
 selected-provider failure without fallback and retained bindings across retirement;
 newly registered providers do not override a Run's captured binding or select a
 model for a Session that has none.
@@ -1379,7 +1378,7 @@ The three deterministic suites in [`plugin_interactions_test/agent/`](../../app/
 exercise real plugin backends without a live account:
 
 - [`environment_read_agent_integration_test.dart`](../../app/plugin_interactions_test/agent/environment_read_agent_integration_test.dart) uses deterministic model fixtures to search, read, mutate and validate source in isolated Git Task worktrees. Its prepared AGENTS.md and tool-registration case starts no model provider.
-- [`openai_provider_integration_test.dart`](../../app/plugin_interactions_test/agent/openai_provider_integration_test.dart) pairs stock OpenAI and Chat with a loopback Responses server: sequential approvals and continuation with Resource Inspector, then search/read against Git-backed source. Its test host activates the direct API-key development route, not a desktop provider record.
+- [`openai_provider_integration_test.dart`](../../app/plugin_interactions_test/agent/openai_provider_integration_test.dart) uses stock OpenAI and Chat with a saved API-key record, a synthetic protected credential and a loopback Responses endpoint. It checks sequential approvals and correlated outcomes with Resource Inspector, then search/read and continuation against Git-backed source.
 - [`phase_iv_agent_integration_test.dart`](../../app/plugin_interactions_test/agent/phase_iv_agent_integration_test.dart) drives Chat with the scripted AOT model and the basic/alternate Resource Inspectors to check binding selection and tool outcomes.
 
 Under [`agent/support/`](../../app/plugin_interactions_test/agent/support/), the Chat
@@ -2865,11 +2864,11 @@ case](#focused-durable-review-checks) in the same suite. It uses only Local
 Directory and Chat installations, without the ordinary Git-backed Session setup.
 
 The [Chat/OpenAI interaction](../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
-in `adele_plugin_interactions` uses the stock OpenAI backend against loopback
-Responses SSE. Its test host supplies the experimental credential-file route
-explicitly; this is retry coverage, not normal desktop configuration. After one
-approved worktree read, the continuation ends at EOF.
-The retry must send the same request bytes without another tool execution, policy
+in `adele_plugin_interactions` uses a saved API-key record, its protected
+association and the stock OpenAI backend against loopback Responses SSE. After
+one approved worktree read, the first continuation attempt ends at EOF before
+output. Two logical invocations read credentials twice; the third HTTP request
+must repeat the continuation bytes without another tool execution, policy
 evaluation, history read or context capture. Each suite compiles its own host,
 Local Directory, Git and Chat AOT artifacts; only the interaction compiles OpenAI.
 Neither file compiles a frontend EVC.
@@ -3260,8 +3259,8 @@ durable document restoration is implied; broader UX direction remains unchanged.
 
 ## Live tests
 
-Live tests are explicitly opt-in and may incur API charges or consume subscription
-usage. Run them deliberately, not as routine validation. Each gate below must be
+Live tests are explicitly opt-in and may incur API charges. Run them
+deliberately, not as routine validation. Each gate below must be
 exactly `1`. Credentials alone do not enable a test; an enabled test with missing
 required credentials fails rather than silently skipping.
 
@@ -3277,19 +3276,14 @@ environment variables or disable live calls.
 | --- | --- | --- |
 | [`openai_source_coding_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_coding_live_test.dart) | `ADELE_OPENAI_SOURCE_CODING_LIVE_TEST` | API key; search/read and continuation. |
 | [`openai_source_mutation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_mutation_live_test.dart) | `ADELE_OPENAI_SOURCE_MUTATION_LIVE_TEST` | API key; read/patch and continuation. |
-| API-key case in [`openai_source_validation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST` | API key; read/patch/direct-argv validation. |
-| [`chatgpt_source_coding_live_test.dart`](../../app/plugin_interactions_test/agent/live/chatgpt_source_coding_live_test.dart) | `ADELE_OPENAI_CHATGPT_LIVE_TEST` | ChatGPT; search/read and continuation. |
-| ChatGPT case in [`openai_source_validation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_CHATGPT_SOURCE_VALIDATION_LIVE_TEST` | ChatGPT; read/patch/direct-argv validation. |
+| [`openai_source_validation_live_test.dart`](../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST` | API key; read/patch/direct-argv validation. |
 
-These are direct backend development routes, not normal desktop provider setup.
-The API-key cases require nonblank `OPENAI_API_KEY` and
-`ADELE_OPENAI_TEST_MODEL`. They explicitly use the public Responses endpoint,
-overriding inherited `ADELE_OPENAI_ENDPOINT`. App ChatGPT cases require
-`ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE` and use `ADELE_OPENAI_CHATGPT_TEST_MODEL`
-(missing/blank defaults to `gpt-6-astra`). The normal desktop does not read
-these variables or choose a model at launch. Credential/OAuth/endpoint semantics belong to the
-[OpenAI backend](../../plugins/openai/packages/backend/README.md) and its
-[startup configuration](../../plugins/openai/packages/backend/bin/openai_model_provider_backend.dart).
+Each case requires nonblank `ADELE_OPENAI_TEST_API_KEY` and
+`ADELE_OPENAI_TEST_MODEL` as test inputs. The harness saves a disposable API-key
+provider record for the public Responses endpoint and attaches the key through
+the host's protected credential association. The backend reads the selected
+record's slot, not a process environment variable. For normal desktop use,
+configure a [provider and Model Preset](../../app/README.md#model-selection-for-a-session).
 
 With the [agent prerequisites](#focused-agent-interaction-checks), select one file
 from `app/`. For example, with API-key credentials configured and other gates unset:
@@ -3300,13 +3294,10 @@ ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST=1 flutter test --no-pub --concurrency 1
 
 The validation gates do not skip unsupported platforms.
 
-Provider-only live smokes belong to
-[`openai_model_provider_backend`](../../plugins/openai/packages/backend/README.md#validation-scope):
-`ADELE_OPENAI_LIVE_TEST=1` enables its API-key smoke, while
-`ADELE_OPENAI_CHATGPT_LIVE_TEST=1` enables its ChatGPT continuation case. The latter
-gate is shared with app source coding: running both suites with it set enables
-both network cases. Consult the backend's
-[API-key test](../../plugins/openai/packages/backend/test/openai_live_test.dart)
-and [ChatGPT test](../../plugins/openai/packages/backend/test/openai_chatgpt_live_test.dart)
-for their exact configuration; these are separate from the app full-stack cases
-and from [desktop evaluation handoff preparation](../../plugins/session_evaluator/README.md#desktop-handoff).
+Separately, `ADELE_OPENAI_LIVE_TEST=1` enables the backend's low-level
+[API-key smoke](../../plugins/openai/packages/backend/test/openai_live_test.dart).
+It supplies `OPENAI_API_KEY` and `ADELE_OPENAI_TEST_MODEL` directly to an
+inference service, without starting a stock backend. The [official SIWC
+development command](../../plugins/openai/packages/backend/README.md#sign-in-with-chatgpt-development-command)
+is an interactive, local protocol proof with its own consent, usage and release
+prerequisites. It is not a CI gate or a way to authenticate a saved provider.

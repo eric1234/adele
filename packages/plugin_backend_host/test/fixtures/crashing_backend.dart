@@ -305,14 +305,6 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         'payload': <String, Object?>{'alive': true},
       });
     }
-    if (message['method'] == 'startup-mode') {
-      responsePort.send(<String, Object?>{
-        'kind': 'response',
-        'requestId': message['requestId'],
-        'ok': true,
-        'payload': bootstrap['startupArgumentsOnly'],
-      });
-    }
     if (message['method'] == 'settings') {
       responsePort.send(<String, Object?>{
         'kind': 'response',

@@ -8,7 +8,6 @@ import 'package:openai_contract/openai_contract.dart'
     show openAiResponsesItemKind, openAiResponsesItemVersion;
 
 import 'src/openai_api_key.dart';
-import 'src/openai_chatgpt_auth.dart';
 import 'src/openai_endpoint.dart';
 import 'src/openai_native_presentation.dart';
 import 'src/openai_sse.dart';
@@ -23,12 +22,8 @@ export 'src/siwc_model_catalog.dart';
 
 part 'src/siwc_responses.dart';
 
-// Plugin-owned runtime identities, temporarily mirrored by stock app bootstrap.
-// Future discovery/activation metadata should replace that hard-coded app knowledge.
 const String openAiPluginId = 'dev.adele.openai';
 const String openAiApiKeyProviderId = 'dev.adele.openai.api-key';
-const String openAiChatGptProviderId = 'dev.adele.openai.chatgpt-experimental';
-const String openAiChatGptConfigurationContext = 'chatgpt-experimental';
 const String _semanticMetadataKind = 'openai.responses.semantic-item.v1';
 const int _maximumErrorBodyBytes = 16 * 1024;
 
@@ -55,30 +50,9 @@ final class OpenAiModelProvider implements ModelProviderService {
     this.transportRetryDelay = const Duration(milliseconds: 200),
     this.cleanupTimeout = const Duration(seconds: 1),
   }) : _apiKey = validateOpenAiApiKey(apiKey),
-       _chatGptAuth = null,
        _siwcAuth = null,
-       _profile = _OpenAiRequestProfile.apiKey,
        _endpoint = validateOpenAiEndpoint(
          endpoint ?? Uri.parse(openAiDefaultResponsesEndpoint),
-       ),
-       _httpClient = httpClient ?? HttpClient(),
-       _ownsHttpClient = httpClient == null;
-
-  OpenAiModelProvider.chatGpt({
-    required OpenAiChatGptAuth auth,
-    Uri? endpoint,
-    HttpClient? httpClient,
-    this.responseOpenTimeout = const Duration(seconds: 30),
-    this.inactivityTimeout = const Duration(minutes: 5),
-    this.transportRetryDelay = const Duration(milliseconds: 200),
-    this.cleanupTimeout = const Duration(seconds: 1),
-  }) : _apiKey = null,
-       _chatGptAuth = auth,
-       _siwcAuth = null,
-       _profile = _OpenAiRequestProfile.chatGpt,
-       _endpoint = validateOpenAiEndpoint(
-         endpoint ??
-             Uri.parse('https://chatgpt.com/backend-api/codex/responses'),
        ),
        _httpClient = httpClient ?? HttpClient(),
        _ownsHttpClient = httpClient == null;
@@ -94,17 +68,13 @@ final class OpenAiModelProvider implements ModelProviderService {
     this.transportRetryDelay = const Duration(milliseconds: 200),
     this.cleanupTimeout = const Duration(seconds: 1),
   }) : _apiKey = null,
-       _chatGptAuth = null,
        _siwcAuth = authorization,
-       _profile = _OpenAiRequestProfile.siwc,
        _endpoint = Uri.parse('$siwcResource/responses'),
        _httpClient = httpClient ?? HttpClient(),
        _ownsHttpClient = httpClient == null;
 
   final String? _apiKey;
-  final OpenAiChatGptAuth? _chatGptAuth;
   final SiwcBindingSource? _siwcAuth;
-  final _OpenAiRequestProfile _profile;
   final Uri _endpoint;
   final HttpClient _httpClient;
   final bool _ownsHttpClient;
@@ -135,8 +105,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     int transportRetries = 0;
     Timer? retryTimer;
     Completer<void>? retryWait;
-    _ChatGptAffinity? affinity;
-    final List<String> affinitySecrets = <String>[
+    final List<String> sensitiveValues = <String>[
       ?_apiKey,
       _endpoint.toString(),
       if (_endpoint.hasQuery) _endpoint.query,
@@ -166,11 +135,11 @@ final class OpenAiModelProvider implements ModelProviderService {
                     kind: failure.kind,
                     providerCode: _redactProviderText(
                       failure.providerCode,
-                      affinitySecrets,
+                      sensitiveValues,
                     ),
                     providerMessage: _redactProviderText(
                       failure.providerMessage,
-                      affinitySecrets,
+                      sensitiveValues,
                     ),
                     providerDetails: <String, Object?>{
                       'transportStage': attempt?.stage ?? 'authorization',
@@ -185,20 +154,20 @@ final class OpenAiModelProvider implements ModelProviderService {
                 ? _siwcStopReason(terminal.providerStopReason)
                 : _redactProviderText(
                     terminal.providerStopReason,
-                    affinitySecrets,
+                    sensitiveValues,
                   ),
             usage: terminal.usage,
             effectiveModel: siwc != null
                 ? (siwc.safeModelId(terminal.effectiveModel)
                       ? terminal.effectiveModel
                       : null)
-                : _redactProviderText(terminal.effectiveModel, affinitySecrets),
+                : _redactProviderText(terminal.effectiveModel, sensitiveValues),
             responseId: siwc != null
                 ? _siwcIdentifier(terminal.responseId, siwc)
-                : _redactProviderText(terminal.responseId, affinitySecrets),
-            requestId: _redactProviderText(terminal.requestId, affinitySecrets),
+                : _redactProviderText(terminal.responseId, sensitiveValues),
+            requestId: _redactProviderText(terminal.requestId, sensitiveValues),
             nativeState: null,
-            affinityState: affinity?.state,
+            affinityState: null,
           ),
         ),
       );
@@ -224,10 +193,11 @@ final class OpenAiModelProvider implements ModelProviderService {
     }
 
     Future<void> start() async {
+      if (cancelled || _closed) return;
       final String body;
       try {
         try {
-          affinitySecrets.addAll(
+          sensitiveValues.addAll(
             _endpoint.queryParametersAll.values.expand((values) => values),
           );
         } on FormatException {
@@ -237,20 +207,7 @@ final class OpenAiModelProvider implements ModelProviderService {
             'The OpenAI endpoint query is not valid UTF-8.',
           );
         }
-        if (_chatGptAuth != null && request.affinity != null) {
-          affinity = _ChatGptAffinity(
-            request.affinity!,
-            model: request.model,
-            instanceId: _chatGptAuth.instanceId,
-            endpoint: _endpoint,
-          );
-          affinitySecrets.addAll(<String>[
-            request.affinity!.id,
-            ?affinity!.state?.data['turnState'] as String?,
-            ?affinity!.state?.data['accountId'] as String?,
-          ]);
-        }
-        body = jsonEncode(_lowerRequest(request, _profile));
+        body = jsonEncode(_lowerRequest(request, siwc: _siwcAuth != null));
       } on _OpenAiRequestException catch (error) {
         fail(
           error.kind,
@@ -275,11 +232,7 @@ final class OpenAiModelProvider implements ModelProviderService {
         return;
       }
       SiwcAuthBinding? binding;
-      Future<void> send(
-        _OpenAiHttpAttempt current,
-        OpenAiChatGptAuthorization? authorization,
-        SiwcSession? siwc,
-      ) async {
+      Future<void> send(_OpenAiHttpAttempt current, SiwcSession? siwc) async {
         String? requestId;
         int? status;
         bool isSuccess(int status) => siwc != null
@@ -336,7 +289,7 @@ final class OpenAiModelProvider implements ModelProviderService {
                     requestId,
                     null,
                     true,
-                    affinitySecrets,
+                    sensitiveValues,
                   );
             reject(
               failure.kind,
@@ -378,15 +331,6 @@ final class OpenAiModelProvider implements ModelProviderService {
         }
 
         try {
-          final OpenAiChatGptCredential? chatGptCredential =
-              authorization?.credential;
-          if (chatGptCredential != null) {
-            affinity?.bind(chatGptCredential);
-            affinitySecrets.addAll([
-              chatGptCredential.accessToken,
-              chatGptCredential.accountId,
-            ]);
-          }
           if (!current.active) return;
           current.timer = Timer(responseOpenTimeout, () {
             reject(
@@ -416,32 +360,13 @@ final class OpenAiModelProvider implements ModelProviderService {
           }
           // Redirects would escape both the captured endpoint and attempt budget.
           outgoing.followRedirects = false;
-          final bearer = switch (_profile) {
-            _OpenAiRequestProfile.apiKey => _apiKey!,
-            _OpenAiRequestProfile.chatGpt => chatGptCredential!.accessToken,
-            _OpenAiRequestProfile.siwc => binding!.accessToken(siwc!),
-          };
+          final bearer = siwc == null ? _apiKey! : binding!.accessToken(siwc);
           outgoing.headers.contentType = ContentType.json;
           outgoing.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
           outgoing.headers.set(
             HttpHeaders.authorizationHeader,
             'Bearer $bearer',
           );
-          if (chatGptCredential != null) {
-            outgoing.headers.set(
-              'ChatGPT-Account-ID',
-              chatGptCredential.accountId,
-            );
-            if (chatGptCredential.fedRamp) {
-              outgoing.headers.set('X-OpenAI-Fedramp', 'true');
-            }
-          }
-          if (affinity case final _ChatGptAffinity value) {
-            outgoing.headers.set('session-id', value.id);
-            if (value.state?.data['turnState'] case final String token) {
-              outgoing.headers.set('x-codex-turn-state', token);
-            }
-          }
           outgoing.write(body);
           current.stage = 'response_headers';
           final HttpClientResponse response = await outgoing.close();
@@ -458,25 +383,6 @@ final class OpenAiModelProvider implements ModelProviderService {
           current.response = response;
           current.timer?.cancel();
           status = response.statusCode;
-          // Capture before any SSE consumer can cancel at the semantic terminal.
-          if (affinity != null) {
-            for (final String token
-                in response.headers['x-codex-turn-state'] ?? const <String>[]) {
-              // A value rejected for replay is still private in diagnostics.
-              if (token.isNotEmpty) affinitySecrets.add(token);
-            }
-          }
-          if (response.statusCode >= 200 && response.statusCode < 300) {
-            affinity?.capture(response.headers, chatGptCredential!);
-          }
-          final List<String> sensitiveValues = <String>[
-            ?_apiKey,
-            if (chatGptCredential case final OpenAiChatGptCredential value)
-              value.accessToken,
-            if (chatGptCredential case final OpenAiChatGptCredential value)
-              value.accountId,
-            ...affinitySecrets,
-          ];
           final headerId =
               _diagnosticHeader(response.headers, 'x-request-id') ??
               _diagnosticHeader(response.headers, 'x-oai-request-id');
@@ -516,7 +422,6 @@ final class OpenAiModelProvider implements ModelProviderService {
                 details: failure.details,
                 requestId: requestId,
               ),
-              unauthorized: response.statusCode == HttpStatus.unauthorized,
             );
             return;
           }
@@ -537,7 +442,7 @@ final class OpenAiModelProvider implements ModelProviderService {
           final OpenAiSseRecordDecoder decoder = OpenAiSseRecordDecoder();
           final guard = siwc != null ? _SiwcOutputGuard(siwc) : null;
           final _ResponsesNormalizer normalizer = _ResponsesNormalizer(
-            profile: _profile,
+            siwc: siwc != null,
             request: request,
             requestId: requestId,
             emit: (ModelProviderEvent event) {
@@ -663,15 +568,11 @@ final class OpenAiModelProvider implements ModelProviderService {
       }
 
       try {
-        OpenAiChatGptAuthorization? authorization = await _chatGptAuth
-            ?.authorization();
-        if (cancelled || _closed) return;
         final selected = _siwcAuth?.selectBinding();
         binding = selected is Future<SiwcAuthBinding>
             ? await selected
             : selected;
-        bool recoveredAuthorization = false;
-        while (!cancelled && !settled && httpAttempts < 3) {
+        while (!cancelled && !settled) {
           // A retry may need renewal. Keep this attempt's snapshot for its
           // submission check and reflection guards even if a peer rotates it.
           final siwc = binding == null ? null : await binding.acquire();
@@ -682,40 +583,24 @@ final class OpenAiModelProvider implements ModelProviderService {
           final current = _OpenAiHttpAttempt(cleanupTimeout);
           attempt = current;
           httpAttempts++;
-          unawaited(send(current, authorization, siwc));
+          unawaited(send(current, siwc));
           final result = await current.result.future;
           if (result == null || cancelled) return;
           final retryTransport =
-              result.retryable &&
-              !published &&
-              transportRetries == 0 &&
-              httpAttempts < 3;
-          final recoverAuthorization =
-              result.unauthorized &&
-              !published &&
-              _chatGptAuth != null &&
-              !recoveredAuthorization &&
-              httpAttempts < 3;
+              result.retryable && !published && transportRetries == 0;
           // Terminal delivery does not wait on potentially slow transport cleanup.
-          if (!retryTransport && !recoverAuthorization) {
+          if (!retryTransport) {
             emitTerminal(result.terminal, siwc: siwc);
             await current.stop();
             return;
           }
           await current.stop();
           if (cancelled) return;
-          if (recoverAuthorization) {
-            recoveredAuthorization = true;
-            authorization = await _chatGptAuth.recoverUnauthorized(
-              authorization!.revision,
-            );
-          } else {
-            transportRetries++;
-            final wait = Completer<void>();
-            retryWait = wait;
-            retryTimer = Timer(transportRetryDelay, wait.complete);
-            await wait.future;
-          }
+          transportRetries++;
+          final wait = Completer<void>();
+          retryWait = wait;
+          retryTimer = Timer(transportRetryDelay, wait.complete);
+          await wait.future;
         }
       } on SiwcFailure catch (failure) {
         final error = _siwcAuthorizationFailure(failure);
@@ -726,28 +611,6 @@ final class OpenAiModelProvider implements ModelProviderService {
           details: const {
             'transportStage': 'authorization',
             'cause': 'authentication',
-          },
-        );
-      } on OpenAiAuthenticationException catch (error) {
-        fail(
-          switch (error.failureKind) {
-            OpenAiAuthenticationFailureKind.authentication =>
-              ModelProviderFailureKind.authentication,
-            OpenAiAuthenticationFailureKind.rateLimited =>
-              ModelProviderFailureKind.rateLimited,
-            OpenAiAuthenticationFailureKind.unavailable =>
-              ModelProviderFailureKind.unavailable,
-            OpenAiAuthenticationFailureKind.transport =>
-              ModelProviderFailureKind.transport,
-            OpenAiAuthenticationFailureKind.malformedResponse =>
-              ModelProviderFailureKind.malformedResponse,
-          },
-          error.code,
-          error.message,
-          details: {
-            'transportStage': 'authorization',
-            'cause': 'authentication',
-            ...error.safeDetails,
           },
         );
       } on Object {
@@ -772,7 +635,8 @@ final class OpenAiModelProvider implements ModelProviderService {
           return;
         }
         _invocations.add(cancel);
-        unawaited(start());
+        // Let an immediate cancellation fence both authority and HTTP access.
+        unawaited(Future<void>.microtask(start));
       },
       onPause: () {
         if (attempt?.stage == 'sse') attempt?.timer?.cancel();
@@ -805,15 +669,11 @@ final class _OpenAiHttpAttempt {
   bool active = true;
   Future<void>? _stopping;
 
-  void finish(
-    ModelProviderTerminal terminal, {
-    bool retryable = false,
-    bool unauthorized = false,
-  }) {
+  void finish(ModelProviderTerminal terminal, {bool retryable = false}) {
     if (!active) return;
     active = false;
     timer?.cancel();
-    result.complete(_OpenAiAttemptResult(terminal, retryable, unauthorized));
+    result.complete(_OpenAiAttemptResult(terminal, retryable));
   }
 
   Future<void> stop() {
@@ -841,10 +701,9 @@ final class _OpenAiHttpAttempt {
 }
 
 final class _OpenAiAttemptResult {
-  const _OpenAiAttemptResult(this.terminal, this.retryable, this.unauthorized);
+  const _OpenAiAttemptResult(this.terminal, this.retryable);
   final ModelProviderTerminal terminal;
   final bool retryable;
-  final bool unauthorized;
 }
 
 Future<void> _containCleanup(
@@ -859,104 +718,10 @@ Future<void> _containCleanup(
   }
 }
 
-// Invocation-local only. The caller owns the envelope's logical-turn lifetime.
-final class _ChatGptAffinity {
-  _ChatGptAffinity(
-    ModelProviderAffinity affinity, {
-    required String model,
-    required String instanceId,
-    required Uri endpoint,
-  }) : id = affinity.id,
-       state = affinity.state,
-       compatibility = <String, Object?>{
-         'version': 1,
-         'scope': affinity.id,
-         'model': model,
-         'instanceId': instanceId,
-         'endpoint': endpoint.toString(),
-       } {
-    if (!_safeAffinityHeader(id, maximumLength: 256) || id.contains(' ')) {
-      throw const _OpenAiRequestException(
-        ModelProviderFailureKind.invalidRequest,
-        'invalid_affinity_id',
-        'The ChatGPT affinity ID is not a safe bounded header value.',
-      );
-    }
-    final ModelProviderNativeEnvelope? envelope = state;
-    if (envelope == null) return;
-    if (envelope.kind != 'openai.chatgpt.affinity.v1' ||
-        envelope.compatibility['version'] != 1) {
-      throw const _OpenAiRequestException(
-        ModelProviderFailureKind.unsupportedRequest,
-        'unsupported_affinity_state',
-        'The ChatGPT affinity state kind or version is unsupported.',
-      );
-    }
-    if (envelope.compatibility.length != compatibility.length ||
-        compatibility.entries.any(
-          (entry) => envelope.compatibility[entry.key] != entry.value,
-        )) {
-      throw const _OpenAiRequestException(
-        ModelProviderFailureKind.invalidRequest,
-        'incompatible_affinity_state',
-        'The ChatGPT affinity state belongs to a different request scope.',
-      );
-    }
-    if (envelope.data.length != 3 ||
-        !_safeAffinityHeader(envelope.data['turnState']) ||
-        !_safeAffinityHeader(envelope.data['accountId']) ||
-        envelope.data['fedRamp'] is! bool) {
-      throw const _OpenAiRequestException(
-        ModelProviderFailureKind.invalidRequest,
-        'invalid_affinity_state',
-        'The ChatGPT affinity state is malformed.',
-      );
-    }
-  }
-
-  final String id;
-  final Map<String, Object?> compatibility;
-  ModelProviderNativeEnvelope? state;
-
-  void bind(OpenAiChatGptCredential credential) {
-    if (state?.data['accountId'] != credential.accountId ||
-        state?.data['fedRamp'] != credential.fedRamp) {
-      state = null;
-    }
-  }
-
-  void capture(HttpHeaders headers, OpenAiChatGptCredential credential) {
-    // Codex's HTTP turn-state contract is first usable value wins, not rotation.
-    if (state != null) return;
-    final List<String>? values = headers['x-codex-turn-state'];
-    if (values == null ||
-        values.length != 1 ||
-        !_safeAffinityHeader(values.single)) {
-      return;
-    }
-    state = ModelProviderNativeEnvelope(
-      kind: 'openai.chatgpt.affinity.v1',
-      compatibility: compatibility,
-      data: <String, Object?>{
-        'turnState': values.single,
-        'accountId': credential.accountId,
-        'fedRamp': credential.fedRamp,
-      },
-    );
-  }
-}
-
-bool _safeAffinityHeader(Object? value, {int maximumLength = 8192}) =>
-    value is String &&
-    value.isNotEmpty &&
-    value.length <= maximumLength &&
-    value == value.trim() &&
-    value.codeUnits.every((int code) => code >= 0x20 && code <= 0x7e);
-
 Map<String, Object?> _lowerRequest(
-  ModelProviderRequest request,
-  _OpenAiRequestProfile profile,
-) {
+  ModelProviderRequest request, {
+  required bool siwc,
+}) {
   if (request.providerOptions.isNotEmpty) {
     throw const _OpenAiRequestException(
       ModelProviderFailureKind.unsupportedRequest,
@@ -971,15 +736,6 @@ Map<String, Object?> _lowerRequest(
       'Invocation-native continuation is not supported.',
     );
   }
-  if (profile == _OpenAiRequestProfile.chatGpt &&
-      request.maxOutputTokens != null) {
-    throw const _OpenAiRequestException(
-      ModelProviderFailureKind.unsupportedRequest,
-      'chatgpt_max_output_tokens_unsupported',
-      'The experimental ChatGPT Responses profile does not support an explicit output-token cap.',
-    );
-  }
-  final siwc = profile == _OpenAiRequestProfile.siwc;
   if (siwc && request.maxOutputTokens != null) {
     throw const _OpenAiRequestException(
       ModelProviderFailureKind.unsupportedRequest,
@@ -1067,8 +823,6 @@ Map<String, Object?> _lowerRequest(
     'stream': true,
   };
 }
-
-enum _OpenAiRequestProfile { apiKey, chatGpt, siwc }
 
 const _siwcNamespace = 'adele';
 final _siwcFunctionName = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
@@ -1263,14 +1017,12 @@ bool _validSiwcNativeItem(Map<String, Object?> item) {
 
 final class _ResponsesNormalizer {
   _ResponsesNormalizer({
-    required _OpenAiRequestProfile profile,
+    required this.siwc,
     required ModelProviderRequest request,
     required this.requestId,
     required this.emit,
-  }) : siwc = profile == _OpenAiRequestProfile.siwc,
-       callableNames =
-           profile == _OpenAiRequestProfile.siwc &&
-               request.toolChoice == ModelProviderToolChoice.auto
+  }) : callableNames =
+           siwc && request.toolChoice == ModelProviderToolChoice.auto
            ? {for (final tool in request.tools) tool.name}
            : const {};
 
@@ -1311,7 +1063,7 @@ final class _ResponsesNormalizer {
     }
     final String type = decoded['type']! as String;
     final Object? metadata = decoded['metadata'];
-    // Codex status notifications are separate from the underlying event. Validate
+    // Status notifications are separate from the underlying event. Validate
     // both locations without treating either as output, routing, or retry authority.
     for (final Object? safety in <Object?>[
       decoded['safety_buffering'],

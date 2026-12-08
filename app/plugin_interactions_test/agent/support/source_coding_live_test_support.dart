@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
@@ -20,8 +21,10 @@ import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../../../tools/backend_artifacts.dart';
+import '../../../test/support/backend_test_sdk.dart';
 import '../../../test/support/fixed_tool_policy.dart';
 import '../../../test/support/git_worktree_fixture.dart';
+import '../../../test/support/openai_provider_fixture.dart';
 
 const String sourceCodingStrategyPath =
     'plugins/chat_strategy/settings.schema.json';
@@ -36,23 +39,20 @@ const String sourceCodingInstructions =
     'You must call search for "dev.adele.plugin.chat-strategy.max-model-invocations", '
     'then call read_file with the relative path returned by search before '
     'answering.';
-const String openAiApiKeyProviderId = 'dev.adele.openai.api-key';
-const String openAiChatGptProviderId = 'dev.adele.openai.chatgpt-experimental';
-const String sourceCodingChatGptDefaultModel = 'gpt-6-astra';
+const _recordId = 'agent-test';
+final agentTestProviderId = ProviderId('$openaiRecordType.$_recordId');
 
 final class SourceCodingLiveArtifacts {
   const SourceCodingLiveArtifacts({
     required this.repository,
     required this.dartAotRuntime,
     required this.hostArtifact,
-    required this.openAiArtifact,
     required this.backends,
   });
 
   final String repository;
   final String dartAotRuntime;
   final File hostArtifact;
-  final File openAiArtifact;
   final Map<String, File> backends;
 
   static Future<SourceCodingLiveArtifacts> compile(String scope) async {
@@ -60,23 +60,10 @@ final class SourceCodingLiveArtifacts {
     final Directory output = Directory(
       '${repository.path}/.dart_tool/adele/integration/$scope',
     );
-    final flutterRoot = Platform.environment['FLUTTER_ROOT'];
-    final sdkBin = flutterRoot == null
-        ? File(Platform.resolvedExecutable).parent
-        : Directory.fromUri(
-            Directory(flutterRoot).uri.resolve('bin/cache/dart-sdk/bin/'),
-          );
-    if (!sdkBin.path.endsWith(
-      '${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin',
-    )) {
-      throw StateError('Set FLUTTER_ROOT to the pinned Flutter SDK.');
-    }
-    final dart = File.fromUri(
-      sdkBin.uri.resolve(Platform.isWindows ? 'dart.exe' : 'dart'),
-    ).path;
+    final sdk = backendTestSdk();
     const entrypoints = {
       'host': 'packages/plugin_backend_host/bin/adele_backend_host.dart',
-      'openai':
+      openaiId:
           'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
       'dev.adele.plugin.chat-strategy':
           'plugins/chat_strategy/packages/backend/bin/chat_strategy_backend.dart',
@@ -95,7 +82,7 @@ final class SourceCodingLiveArtifacts {
     for (final entry in entrypoints.entries) {
       final artifact = File('${output.path}/${entry.key}.aot');
       await compileAotSnapshot(
-        dartExecutable: dart,
+        dartExecutable: sdk.dart,
         workingDirectory: repository,
         entrypoint: entry.value,
         artifact: artifact,
@@ -105,34 +92,86 @@ final class SourceCodingLiveArtifacts {
     }
     return SourceCodingLiveArtifacts(
       repository: repository.path,
-      dartAotRuntime: File.fromUri(
-        sdkBin.uri.resolve(
-          Platform.isWindows ? 'dartaotruntime.exe' : 'dartaotruntime',
-        ),
-      ).path,
+      dartAotRuntime: sdk.aotRuntime,
       hostArtifact: artifacts.remove('host')!,
-      openAiArtifact: artifacts.remove('openai')!,
       backends: artifacts,
     );
+  }
+
+  /// Start the selected stock backends in one host. When present, the model
+  /// is published by the stock entrypoint from a real saved API-key record.
+  Future<ProviderStorage?> start({
+    required AdeleRuntime runtime,
+    required Directory container,
+    ({String apiKey, String endpoint})? openai,
+    bool enableCommandTools = false,
+    int? maxModelInvocations,
+  }) async {
+    final installations = Directory('${container.path}/installations');
+    var index = 0;
+    for (final entry in backends.entries) {
+      if (!enableCommandTools &&
+          entry.key == 'dev.adele.plugin.command-tools') {
+        continue;
+      }
+      final installation = Directory(
+        '${installations.path}/${index++}-${entry.key}',
+      );
+      await publishStockPluginInstallation(
+        repositoryRoot: Directory(repository),
+        installationDirectory: installation,
+        pluginId: entry.key,
+        displayName: entry.key,
+        backend: true,
+      );
+      await entry.value.copy('${installation.path}/backend.aot');
+    }
+    runtime.plugins.configureSettingsLoader(
+      (catalog) async => PreparedSettingsSnapshot.resolve(
+        catalog,
+        globalOverrides: {
+          SettingId(chatMaxModelInvocationsSettingId): ?maxModelInvocations,
+        },
+      ),
+    );
+    final storage = openai == null
+        ? null
+        : await configureOpenaiApiKeyFixture(
+            bootstrap: runtime.plugins,
+            directory: container,
+            installations: installations,
+            recordId: _recordId,
+            endpoint: openai.endpoint,
+            apiKey: openai.apiKey,
+          );
+    await runtime.plugins.start(
+      installationRoot: installations.path,
+      dartaotruntimeExecutable: dartAotRuntime,
+      hostArtifactPath: hostArtifact.path,
+      startupArguments: const {},
+    );
+    expect(runtime.plugins.state, ApplicationPluginState.ready);
+    expect(runtime.plugins.catalog!.issues, isEmpty);
+    for (final backend in runtime.plugins.backends) {
+      expect(
+        backend.state,
+        InstalledBackendState.active,
+        reason: '${backend.failure}',
+      );
+    }
+    if (storage != null) expect(storage.readReferences, isEmpty);
+    return storage;
   }
 }
 
 /// Source-coding fixture over normal prepared-plugin startup, shared by the
 /// deterministic Environment test and explicitly gated live-provider tests.
 final class SourceCodingLiveHarness {
-  SourceCodingLiveHarness._(
-    this.runtime,
-    this._container,
-    this.projectSource,
-    this._artifacts,
-    this._hostEnvironment,
-  );
+  SourceCodingLiveHarness._(this.runtime, this._container, this.projectSource);
 
   final AdeleRuntime runtime;
   final Directory _container;
   final Directory projectSource;
-  final SourceCodingLiveArtifacts _artifacts;
-  final Map<String, String> _hostEnvironment;
   late final Project project;
   late final Task task;
   late final Environment environment;
@@ -156,69 +195,41 @@ final class SourceCodingLiveHarness {
 
   static Future<SourceCodingLiveHarness> start({
     required SourceCodingLiveArtifacts artifacts,
-    required Map<String, String> hostEnvironment,
     required String identity,
     required String taskTitle,
     bool enableCommandTools = false,
+    bool withLiveOpenai = false,
     int maxModelInvocations = 8,
   }) async {
     final Directory container = await Directory.systemTemp.createTemp(
       'adele-$identity-environment-source-',
     );
-    final runtime = AdeleRuntime(ids: MonotonicProductIdSource(seed: identity));
+    final runtime = AdeleRuntime(
+      ids: MonotonicProductIdSource(seed: identity),
+      localStateRoot: () => '${container.path}/state',
+    );
     try {
       final Directory sourceRepository = Directory('${container.path}/source');
-      await _createSourceRepository(
+      await createAgentSourceRepository(
         repository: artifacts.repository,
         source: sourceRepository,
       );
-      final installations = Directory('${container.path}/installations');
-      var index = 0;
-      for (final entry in artifacts.backends.entries) {
-        if (!enableCommandTools &&
-            entry.key == 'dev.adele.plugin.command-tools') {
-          continue;
-        }
-        final installation = Directory(
-          '${installations.path}/${index++}-${entry.key}',
-        );
-        await publishStockPluginInstallation(
-          repositoryRoot: Directory(artifacts.repository),
-          installationDirectory: installation,
-          pluginId: entry.key,
-          displayName: entry.key,
-          backend: true,
-        );
-        await entry.value.copy('${installation.path}/backend.aot');
-      }
-      runtime.plugins.configureSettingsLoader(
-        (catalog) async => PreparedSettingsSnapshot.resolve(
-          catalog,
-          globalOverrides: {
-            SettingId(chatMaxModelInvocationsSettingId): maxModelInvocations,
-          },
-        ),
+      await artifacts.start(
+        runtime: runtime,
+        container: container,
+        openai: withLiveOpenai
+            ? (
+                apiKey: _requiredLiveInput('ADELE_OPENAI_TEST_API_KEY'),
+                endpoint: 'https://api.openai.com/v1/responses',
+              )
+            : null,
+        enableCommandTools: enableCommandTools,
+        maxModelInvocations: maxModelInvocations,
       );
-      await runtime.plugins.start(
-        installationRoot: installations.path,
-        dartaotruntimeExecutable: artifacts.dartAotRuntime,
-        hostArtifactPath: artifacts.hostArtifact.path,
-        startupArguments: const {},
-      );
-      expect(runtime.plugins.failure, isNull);
-      for (final backend in runtime.plugins.backends) {
-        expect(
-          backend.state,
-          InstalledBackendState.active,
-          reason: '${backend.failure}',
-        );
-      }
       final fixture = SourceCodingLiveHarness._(
         runtime,
         container,
         sourceRepository,
-        artifacts,
-        Map.unmodifiable(hostEnvironment),
       );
       fixture.project = runtime.lifecycle.createProject(sourceRepository.uri);
       final created = await runtime.lifecycle.createTask(
@@ -264,6 +275,15 @@ final class SourceCodingLiveHarness {
       Error.throwWithStackTrace(error, stackTrace);
     }
   }
+
+  ModelProviderCapabilityAdapter liveOpenaiModel() =>
+      ModelProviderCapabilityAdapter(
+        registry.resolve(
+          modelProviderCapability,
+          providerId: agentTestProviderId,
+        ),
+        selectedModel: _requiredLiveInput('ADELE_OPENAI_TEST_MODEL'),
+      );
 
   Future<SourceCodingLiveResult> run({
     required String identity,
@@ -323,93 +343,12 @@ final class SourceCodingLiveHarness {
   }
 }
 
-Future<SourceCodingLiveProviderActivation> startOpenAiApiKeyProvider({
-  required SourceCodingLiveHarness harness,
-}) => _startOpenAiProvider(harness, openAiApiKeyProviderId);
-
-Map<String, String> sourceCodingChatGptHostEnvironment() {
-  final source = Platform.environment;
-  final credentialFile = source['ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE'];
-  if (credentialFile == null || credentialFile.trim().isEmpty) {
-    throw StateError(
-      'ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE is required for the live test.',
-    );
+String _requiredLiveInput(String name) {
+  final value = Platform.environment[name];
+  if (value == null || value.trim().isEmpty) {
+    throw StateError('$name is required for the OpenAI API-key live test.');
   }
-  final environment = <String, String>{
-    'OPENAI_API_KEY': '',
-    'ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE': credentialFile,
-  };
-  for (final name in [
-    'ADELE_OPENAI_CHATGPT_CLIENT_ID',
-    'ADELE_OPENAI_CHATGPT_INSTANCE_ID',
-    'ADELE_OPENAI_CHATGPT_OAUTH_ISSUER',
-    'ADELE_OPENAI_CHATGPT_REDIRECT_URI',
-    'ADELE_OPENAI_CHATGPT_ENDPOINT',
-  ]) {
-    final value = source[name];
-    if (value != null && value.trim().isNotEmpty) environment[name] = value;
-  }
-  if (!environment.containsKey('ADELE_OPENAI_CHATGPT_CLIENT_ID')) {
-    environment['ADELE_OPENAI_CHATGPT_EXPERIMENTAL_CODEX_CLIENT'] = '1';
-  }
-  return environment;
-}
-
-String sourceCodingChatGptSelectedModel() {
-  final selected = Platform.environment['ADELE_OPENAI_CHATGPT_TEST_MODEL'];
-  return selected == null || selected.trim().isEmpty
-      ? sourceCodingChatGptDefaultModel
-      : selected;
-}
-
-Future<SourceCodingLiveProviderActivation> startOpenAiChatGptProvider({
-  required SourceCodingLiveHarness harness,
-}) => _startOpenAiProvider(harness, openAiChatGptProviderId);
-
-Future<SourceCodingLiveProviderActivation> _startOpenAiProvider(
-  SourceCodingLiveHarness harness,
-  String providerId,
-) async {
-  // Apply explicit provider configuration only when an opted-in test starts it.
-  // Normal source/runtime bootstrap stays provider-free.
-  final host = await PluginBackendHost.start(
-    dartaotruntimeExecutable: harness._artifacts.dartAotRuntime,
-    hostArtifactPath: harness._artifacts.hostArtifact.path,
-    environment: harness._hostEnvironment,
-  );
-  try {
-    final activation = await PluginCapabilityActivation.registerAdvertised(
-      connection: await host.startPlugin(
-        pluginId: 'dev.adele.openai',
-        artifactUri: harness._artifacts.openAiArtifact.uri,
-      ),
-      registry: harness.registry,
-    );
-    final result = SourceCodingLiveProviderActivation(host, activation);
-    try {
-      harness.registry.resolve(
-        modelProviderCapability,
-        providerId: ProviderId(providerId),
-      );
-      return result;
-    } on Object {
-      await result.close();
-      rethrow;
-    }
-  } on Object {
-    if (!host.isClosed) await host.close();
-    rethrow;
-  }
-}
-
-final class SourceCodingLiveProviderActivation {
-  const SourceCodingLiveProviderActivation(this._host, this._activation);
-
-  final PluginBackendHost _host;
-  final PluginCapabilityActivation _activation;
-
-  Future<void> close() =>
-      closeResources([_activation.close, if (!_host.isClosed) _host.close]);
+  return value;
 }
 
 final class SourceCodingLiveResult {
@@ -510,7 +449,6 @@ SourceCodingToolAttempt expectRelevantSourceRead({
 void expectSuccessfulSourceCodingRun({
   required SourceCodingLiveResult result,
   required SessionEnvironmentAuthority authority,
-  String? expectedEffectiveModel,
 }) {
   final Object? failure = result.run.failure;
   expect(
@@ -521,28 +459,6 @@ void expectSuccessfulSourceCodingRun({
               '${failure.providerMessage}: ${failure.providerDetails}'
         : failure?.toString(),
   );
-  if (expectedEffectiveModel != null) {
-    final List<String?> effectiveModels = result.run.journal.records
-        .map((record) => record.event)
-        .whereType<ModelInvocationSettled>()
-        .where((event) => event.settlement == ModelSettlement.completed)
-        .map((event) => event.metadata.effectiveModel)
-        .toList(growable: false);
-    print('ChatGPT source selected model: $expectedEffectiveModel');
-    print(
-      'ChatGPT source completed model invocations: ${effectiveModels.length}',
-    );
-    print('ChatGPT source service-reported effective models: $effectiveModels');
-    expect(expectedEffectiveModel.trim(), isNotEmpty);
-    expect(effectiveModels, isNotEmpty);
-    expect(
-      effectiveModels,
-      everyElement(expectedEffectiveModel),
-      reason:
-          'Every completed ChatGPT invocation must report the selected model; '
-          'missing or substituted model identity is not successful evidence.',
-    );
-  }
   final List<ToolInvocationPrepared> prepared = result.run.journal.records
       .map((ExecutionEventRecord record) => record.event)
       .whereType<ToolInvocationPrepared>()
@@ -628,13 +544,9 @@ void expectSuccessfulSourceCodingRun({
   expect(answer.trim(), isNotEmpty);
   expect(answer, contains(sourceCodingStrategyPath));
   expect(answer.toLowerCase(), anyOf(contains('40'), contains('forty')));
-  if (expectedEffectiveModel != null) {
-    print('ChatGPT source tool sequence: ${aliases.join(' -> ')}');
-    print('ChatGPT source final assistant response: $answer');
-  }
 }
 
-Future<void> _createSourceRepository({
+Future<void> createAgentSourceRepository({
   required String repository,
   required Directory source,
 }) async {

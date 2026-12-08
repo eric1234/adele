@@ -6,8 +6,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
+import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/orchestration_host.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/remote_orchestration_host.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
@@ -18,6 +20,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
+import '../../../tools/backend_artifacts.dart';
+import '../../test/support/openai_provider_fixture.dart'
+    show
+        ProviderStorage,
+        configureOpenaiApiKeyFixture,
+        openaiId,
+        openaiRecordType;
 import '../../test/support/prepared_durable_chat.dart';
 
 void main() {
@@ -25,24 +34,77 @@ void main() {
   setUpAll(prepared.prepare);
 
   test(
-    'installed OpenAI retries continuation EOF without replaying approved tool work',
+    'configured OpenAI retries continuation EOF without replaying approved tool work',
     () async {
-      const openAiPluginId = 'dev.adele.openai';
+      const recordId = 'retry-openai';
+      const apiKey = 'test-durable-retry-key';
+      const modelId = 'fixture-retry-model';
+      const path = '/v1/responses';
       const prompt = 'Read baseline.txt once after approval, then answer.';
       const answer = 'The already completed read was not repeated.';
       const bound = Duration(seconds: 15);
+      final directory = await Directory.systemTemp.createTemp(
+        'adele-chat-retry-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final installations = Directory('${directory.path}/installations');
+      final openai = Directory('${installations.path}/openai');
+      await publishStockPluginInstallation(
+        repositoryRoot: prepared.repository,
+        installationDirectory: openai,
+        pluginId: openaiId,
+        displayName: 'OpenAI',
+        backend: true,
+      );
       await compileAotSnapshot(
         dartExecutable: prepared.sdk.dart,
         workingDirectory: prepared.repository,
         entrypoint:
             'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
-        artifact: prepared.artifact(openAiPluginId),
+        artifact: File('${openai.path}/backend.aot'),
         stage: 'durable-chat-openai-retry',
       );
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      StreamSubscription<HttpRequest>? subscription;
+      addTearDown(() async {
+        await server.close(force: true);
+        await subscription?.cancel();
+      });
+      late ProviderStorage storage;
       final source = await createChatRepository();
       final backends = await prepared.start(
         MonotonicProductIdSource(seed: 'retry'),
+        startInstalled: (bootstrap) async {
+          storage = await configureOpenaiApiKeyFixture(
+            bootstrap: bootstrap,
+            directory: directory,
+            installations: installations,
+            recordId: recordId,
+            endpoint: 'http://${server.address.address}:${server.port}$path',
+            apiKey: apiKey,
+          );
+          bootstrap.configureSettingsLoader(
+            (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+          );
+          await bootstrap.start(
+            installationRoot: installations.path,
+            dartaotruntimeExecutable: prepared.sdk.aotRuntime,
+            hostArtifactPath: prepared.hostArtifact.path,
+          );
+          final backend = bootstrap.backends.single;
+          expect(
+            backend.state,
+            InstalledBackendState.active,
+            reason: '${backend.failure}',
+          );
+        },
       );
+      expect(
+        storage.calls,
+        isEmpty,
+        reason: 'Publishing a provider does not read its key.',
+      );
+      final reference = storage.values.keys.single;
       final observer = _HistoryReadObservingAdapter();
       final chatBackend = await backends.activate(
         chatPluginId,
@@ -104,18 +166,17 @@ void main() {
       final releaseRetry = Completer<void>();
       late SessionOrchestrationRun run;
       late List<ExecutionEventRecord> beforeRetry;
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final subscription = server.listen((request) async {
+      subscription = server.listen((request) async {
         try {
           expect(request.method, 'POST');
-          expect(request.uri.path, '/backend-api/codex/responses');
+          expect(request.uri.path, path);
           expect(
             request.headers.value(HttpHeaders.authorizationHeader),
-            'Bearer retry-fixture-access-token',
+            'Bearer $apiKey',
           );
           outbound.add(await utf8.decoder.bind(request).join());
           final body = jsonDecode(outbound.last) as Map<String, Object?>;
-          expect(body['model'], 'gpt-6-astra');
+          expect(body['model'], modelId);
           final input = (body['input']! as List).cast<Map<String, Object?>>();
           final history = input
               .where(
@@ -188,10 +249,7 @@ void main() {
           }
           event({
             'type': 'response.completed',
-            'response': {
-              'id': 'response-${outbound.length}',
-              'model': 'gpt-6-astra',
-            },
+            'response': {'id': 'response-${outbound.length}', 'model': modelId},
           });
         } on Object catch (error, stack) {
           failures.add((error, stack));
@@ -200,53 +258,12 @@ void main() {
           await request.response.close();
         }
       });
-      addTearDown(() async {
-        await server.close(force: true);
-        await subscription.cancel();
-      });
-      final credentials = File('${source.path}/retry-credentials.json');
-      String encode(Object value) =>
-          base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
-      await credentials.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'instances': {
-            'retry-fixture': {
-              'revision': 1,
-              'credential': {
-                'idToken':
-                    '${encode({'alg': 'none'})}.${encode({
-                      'https://api.openai.com/auth': {'chatgpt_account_id': 'retry-account'},
-                    })}.',
-                'accessToken': 'retry-fixture-access-token',
-                'refreshToken': 'retry-fixture-refresh-never-used',
-                'accountId': 'retry-account',
-                'fedRamp': false,
-              },
-            },
-          },
-        }),
-      );
-      final origin = 'http://${server.address.address}:${server.port}';
-      await backends.activate(
-        openAiPluginId,
-        arguments: [
-          '--chatgpt-only',
-          jsonEncode({
-            'credentialFile': credentials.path,
-            'clientId': 'retry-fixture',
-            'instanceId': 'retry-fixture',
-            'issuer': origin,
-            'endpoint': '$origin/backend-api/codex/responses',
-          }),
-        ],
-      );
       final model = ModelProviderCapabilityAdapter(
         runtime.registry.resolve(
           modelProviderCapability,
-          providerId: ProviderId('dev.adele.openai.chatgpt-experimental'),
+          providerId: ProviderId('$openaiRecordType.$recordId'),
         ),
-        selectedModel: 'gpt-6-astra',
+        selectedModel: modelId,
       );
       run = await createChatRun(
         runtime,
@@ -264,6 +281,7 @@ void main() {
       expect(tool.runIds, isEmpty);
       expect(policy.calls, 1);
       expect(captures, 1);
+      expect(storage.readReferences, [reference]);
       expect(outbound, hasLength(1));
       final advancing = approve(run);
       final settled = expectLater(advancing, completes);
@@ -281,6 +299,7 @@ void main() {
           .last
           .invocationId;
       expect(model.invocationCount, 2);
+      expect(storage.readReferences, [reference, reference]);
       expect(captures, 2);
       expect(observer.hosts, hasLength(2));
       expect(observer.hosts.last.historyReads, [seed.run.id]);

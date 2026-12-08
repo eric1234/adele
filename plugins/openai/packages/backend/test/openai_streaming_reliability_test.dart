@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
-import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
 import 'package:test/test.dart';
 
 const _deadline = Duration(seconds: 3);
@@ -13,6 +12,20 @@ const _secret = 'PRIVATE-API-KEY';
 
 void main() {
   group('OpenAI transport reliability', () {
+    test(
+      'unlistened and immediately cancelled streams do not open HTTP',
+      () async {
+        final client = _Client(<_Open>[]);
+        final stream = _provider(client).invoke(_request());
+        await Future<void>.delayed(Duration.zero);
+        expect(client.attempts, 0);
+        final events = <ModelProviderEvent>[];
+        await stream.listen(events.add).cancel();
+        expect(client.attempts, 0);
+        expect(events, isEmpty);
+      },
+    );
+
     for (final bool exhaust in <bool>[false, true]) {
       test(
         'SSE inactivity ${exhaust ? 'exhausts one retry' : 'recovers'}',
@@ -49,10 +62,9 @@ void main() {
           unawaited(first.controller.close());
           final second = exhaust ? _Response() : _success();
           if (exhaust) unawaited(second.controller.close());
-          final client = _Client(<_Open>[
-            () => _Request(first),
-            () => _Request(second),
-          ]);
+          final original = _Request(first);
+          final retry = _Request(second);
+          final client = _Client(<_Open>[() => original, () => retry]);
           final provider = _provider(client);
 
           final events = await provider
@@ -61,6 +73,7 @@ void main() {
               .timeout(_deadline);
 
           expect(client.attempts, 2);
+          expect(retry.body.toString(), original.body.toString());
           if (exhaust) {
             _expectFailure(
               events,
@@ -1152,329 +1165,26 @@ void main() {
       },
     );
 
-    for (final bool chatGpt in <bool>[false, true]) {
-      test(
-        '${chatGpt ? 'ChatGPT' : 'API key'} owned client close is idempotent',
-        () async {
-          final client = _Client(<_Open>[]);
-          final auth = chatGpt ? await _auth(_Client(<_Open>[])) : null;
-          final provider = HttpOverrides.runZoned(
-            () => chatGpt
-                ? OpenAiModelProvider.chatGpt(auth: auth!)
-                : OpenAiModelProvider(apiKey: _secret),
-            createHttpClient: (SecurityContext? context) => client,
-          );
-          addTearDown(provider.close);
-          provider.close();
-          provider.close();
-          provider.close();
-
-          final events = await provider
-              .invoke(_request())
-              .toList()
-              .timeout(_deadline);
-
-          expect(client.closes, 1);
-          expect(client.attempts, 0);
-          expect(
-            events.single.terminal!.failure!.providerCode,
-            'provider_closed',
-          );
-        },
+    test('owned client close is idempotent', () async {
+      final client = _Client(<_Open>[]);
+      final provider = HttpOverrides.runZoned(
+        () => OpenAiModelProvider(apiKey: _secret),
+        createHttpClient: (SecurityContext? context) => client,
       );
-    }
-  });
-
-  group('ChatGPT independent recovery budgets', () {
-    for (final bool authFirst in <bool>[false, true]) {
-      for (final bool exhaust in <bool>[false, true]) {
-        test(
-          '${authFirst ? '401 then transport' : 'transport then 401'} ${exhaust ? 'fails at three attempts' : 'recovers'}',
-          () async {
-            final oauthClient = _Client(<_Open>[
-              () => _Request(
-                _jsonResponse(<String, Object?>{
-                  'access_token': 'PRIVATE-REFRESHED-ACCESS',
-                  'expires_in': 3600,
-                }),
-              ),
-            ]);
-            final auth = await _auth(oauthClient);
-            final unauthorized = _jsonResponse(
-              <String, Object?>{
-                'error': <String, Object?>{'message': 'unauthorized'},
-              },
-              status: 401,
-            )..headers.set('x-codex-turn-state', 'PRIVATE-REJECTED-TOKEN');
-            final premature = _Response()
-              ..headers.set('x-codex-turn-state', 'PRIVATE-FIRST-TOKEN');
-            unawaited(premature.controller.close());
-            final finalResponse = (exhaust ? _Response() : _success())
-              ..headers.set('x-codex-turn-state', 'PRIVATE-LATER-TOKEN');
-            if (exhaust) unawaited(finalResponse.controller.close());
-            final requests = <_Request>[
-              _Request(authFirst ? unauthorized : premature),
-              _Request(authFirst ? premature : unauthorized),
-              _Request(finalResponse),
-            ];
-            final client = _Client(<_Open>[
-              for (final request in requests) () => request,
-            ]);
-            final provider = _chatGptProvider(client, auth);
-
-            final events = await provider
-                .invoke(
-                  _request(
-                    affinity: ModelProviderAffinity(
-                      id: 'PRIVATE-SCOPE',
-                      state: null,
-                    ),
-                  ),
-                )
-                .toList()
-                .timeout(_deadline);
-
-            expect(client.attempts, 3);
-            expect(oauthClient.attempts, 1);
-            expect(
-              requests.first.headers.value(HttpHeaders.authorizationHeader),
-              'Bearer PRIVATE-ACCESS',
-            );
-            expect(
-              requests.last.headers.value(HttpHeaders.authorizationHeader),
-              'Bearer PRIVATE-REFRESHED-ACCESS',
-            );
-            expect(
-              requests.map(
-                (request) => request.headers.value('x-codex-turn-state'),
-              ),
-              <String?>[
-                null,
-                if (authFirst) null else 'PRIVATE-FIRST-TOKEN',
-                'PRIVATE-FIRST-TOKEN',
-              ],
-            );
-            expect(
-              events.single.terminal!.affinityState!.data['turnState'],
-              'PRIVATE-FIRST-TOKEN',
-            );
-            expect(
-              requests.map((request) => request.body.toString()),
-              everyElement(requests.first.body.toString()),
-            );
-            if (exhaust) {
-              _expectFailure(
-                events,
-                code: 'missing_terminal',
-                cause: 'premature_eof',
-                kind: ModelProviderFailureKind.malformedResponse,
-                attempts: 3,
-              );
-            } else {
-              _expectCompleted(events);
-            }
-          },
-        );
-      }
-    }
-
-    test('second 401 cannot consume another auth recovery', () async {
-      final oauthClient = _Client(<_Open>[
-        () => _Request(
-          _jsonResponse(<String, Object?>{
-            'access_token': 'PRIVATE-REFRESHED-ACCESS',
-            'expires_in': 3600,
-          }),
-        ),
-      ]);
-      final auth = await _auth(oauthClient);
-      final client = _Client(<_Open>[
-        _failedOpen('connection', const SocketException('reset')),
-        () => _Request(_jsonResponse(<String, Object?>{}, status: 401)),
-        () => _Request(_jsonResponse(<String, Object?>{}, status: 401)),
-      ]);
-      final provider = _chatGptProvider(client, auth);
+      addTearDown(provider.close);
+      provider.close();
+      provider.close();
+      provider.close();
 
       final events = await provider
           .invoke(_request())
           .toList()
           .timeout(_deadline);
 
-      expect(client.attempts, 3);
-      expect(oauthClient.attempts, 1);
-      expect(events, hasLength(1));
-      expect(
-        events.single.terminal!.failure!.kind,
-        ModelProviderFailureKind.authentication,
-      );
+      expect(client.closes, 1);
+      expect(client.attempts, 0);
+      expect(events.single.terminal!.failure!.providerCode, 'provider_closed');
     });
-
-    test(
-      'first successful response affinity survives pre-output transport retry',
-      () async {
-        final auth = await _auth(_Client(<_Open>[]));
-        final first = _Response()
-          ..headers.set('x-codex-turn-state', 'PRIVATE-FIRST-TOKEN');
-        unawaited(first.controller.close());
-        final second = _success()
-          ..headers.set('x-codex-turn-state', 'PRIVATE-LATER-TOKEN');
-        final retry = _Request(second);
-        final client = _Client(<_Open>[() => _Request(first), () => retry]);
-        final provider = _chatGptProvider(client, auth);
-
-        final events = await provider
-            .invoke(
-              _request(
-                affinity: ModelProviderAffinity(
-                  id: 'PRIVATE-SCOPE',
-                  state: null,
-                ),
-              ),
-            )
-            .toList()
-            .timeout(_deadline);
-
-        _expectCompleted(events);
-        expect(
-          retry.headers.value('x-codex-turn-state'),
-          'PRIVATE-FIRST-TOKEN',
-        );
-        expect(
-          events.single.terminal!.affinityState!.data['turnState'],
-          'PRIVATE-FIRST-TOKEN',
-        );
-        expect(client.attempts, 2);
-      },
-    );
-
-    test('late timed-out response headers cannot capture affinity', () async {
-      final auth = await _auth(_Client(<_Open>[]));
-      final late = _success()
-        ..headers.set('x-codex-turn-state', 'PRIVATE-STALE-TOKEN');
-      final gate = Completer<HttpClientResponse>();
-      final current = _Response()
-        ..headers.set('x-codex-turn-state', 'PRIVATE-CURRENT-TOKEN');
-      final retry = _Request(current);
-      final client = _Client(<_Open>[
-        () => _Request(late, openResponse: () => gate.future),
-        () => retry,
-      ]);
-      final provider = _chatGptProvider(
-        client,
-        auth,
-        responseOpenTimeout: _shortTimeout,
-      );
-      final result = provider
-          .invoke(
-            _request(
-              affinity: ModelProviderAffinity(id: 'PRIVATE-SCOPE', state: null),
-            ),
-          )
-          .toList();
-      await current.listening.future.timeout(_deadline);
-      gate.complete(late);
-      await late.disposed.future.timeout(_deadline);
-      current.complete();
-      final events = await result.timeout(_deadline);
-
-      _expectCompleted(events);
-      expect(retry.headers.value('x-codex-turn-state'), isNull);
-      expect(
-        events.single.terminal!.affinityState!.data['turnState'],
-        'PRIVATE-CURRENT-TOKEN',
-      );
-      expect(client.attempts, 2);
-    });
-
-    test(
-      'retry captures the first usable affinity after an ambiguous header',
-      () async {
-        final auth = await _auth(_Client(<_Open>[]));
-        final first = _Response()
-          ..headers.set('x-codex-turn-state', ['PRIVATE-ONE', 'PRIVATE-TWO']);
-        unawaited(first.controller.close());
-        final second = _success()
-          ..headers.set('x-codex-turn-state', 'PRIVATE-USABLE');
-        final retry = _Request(second);
-        final client = _Client(<_Open>[() => _Request(first), () => retry]);
-        final provider = _chatGptProvider(client, auth);
-        final events = await provider
-            .invoke(
-              _request(
-                affinity: ModelProviderAffinity(
-                  id: 'PRIVATE-SCOPE',
-                  state: null,
-                ),
-              ),
-            )
-            .toList()
-            .timeout(_deadline);
-        _expectCompleted(events);
-        expect(client.attempts, 2);
-        expect(retry.headers.value('session-id'), 'PRIVATE-SCOPE');
-        expect(retry.headers.value('x-codex-turn-state'), isNull);
-        expect(
-          events.single.terminal!.affinityState!.data['turnState'],
-          'PRIVATE-USABLE',
-        );
-      },
-    );
-
-    test(
-      'retry diagnostics redact credentials, account, scope and all observed affinity tokens',
-      () async {
-        final auth = await _auth(_Client(<_Open>[]));
-        const secrets = <String>[
-          'PRIVATE-ACCESS',
-          'PRIVATE-ACCOUNT',
-          'PRIVATE-SCOPE',
-          'PRIVATE-FIRST-TOKEN',
-          'PRIVATE-LATER-TOKEN',
-        ];
-        final responses = <_Response>[
-          for (final token in <String>[
-            'PRIVATE-FIRST-TOKEN',
-            'PRIVATE-LATER-TOKEN',
-          ])
-            _Response()
-              ..headers.set('x-codex-turn-state', token)
-              ..headers.set('x-request-id', secrets.join('/'))
-              ..controller.addError(HttpException(secrets.join('/'))),
-        ];
-        final client = _Client(<_Open>[
-          for (final response in responses) () => _Request(response),
-        ]);
-        final provider = _chatGptProvider(client, auth);
-
-        final events = await provider
-            .invoke(
-              _request(
-                affinity: ModelProviderAffinity(
-                  id: 'PRIVATE-SCOPE',
-                  state: null,
-                ),
-              ),
-            )
-            .toList()
-            .timeout(_deadline);
-
-        _expectFailure(events, code: 'stream_transport', cause: 'http');
-        final terminal = events.single.terminal!;
-        final diagnostics = jsonEncode(<Object?>[
-          terminal.requestId,
-          terminal.failure!.providerMessage,
-          terminal.failure!.providerDetails,
-        ]);
-        for (final secret in secrets) {
-          expect(diagnostics, isNot(contains(secret)));
-        }
-        expect(
-          terminal.affinityState!.data['turnState'],
-          'PRIVATE-FIRST-TOKEN',
-        );
-        expect(client.attempts, 2);
-      },
-    );
   });
 }
 
@@ -1499,36 +1209,18 @@ OpenAiModelProvider _provider(
   return provider;
 }
 
-OpenAiModelProvider _chatGptProvider(
-  _Client client,
-  OpenAiChatGptAuth auth, {
-  Duration responseOpenTimeout = const Duration(seconds: 1),
-}) {
-  final provider = OpenAiModelProvider.chatGpt(
-    auth: auth,
-    httpClient: client,
-    responseOpenTimeout: responseOpenTimeout,
-    inactivityTimeout: const Duration(seconds: 1),
-    transportRetryDelay: Duration.zero,
-    cleanupTimeout: _shortTimeout,
-  );
-  addTearDown(provider.close);
-  return provider;
-}
-
-ModelProviderRequest _request({ModelProviderAffinity? affinity}) =>
-    ModelProviderRequest(
-      model: 'test-model',
-      instructions: 'Test reliability.',
-      input: const <ModelProviderInput>[],
-      tools: const <ModelProviderTool>[],
-      toolChoice: ModelProviderToolChoice.auto,
-      maxOutputTokens: null,
-      reasoningEffort: null,
-      providerOptions: const <String, Object?>{},
-      nativeState: null,
-      affinity: affinity,
-    );
+ModelProviderRequest _request() => ModelProviderRequest(
+  model: 'test-model',
+  instructions: 'Test reliability.',
+  input: const <ModelProviderInput>[],
+  tools: const <ModelProviderTool>[],
+  toolChoice: ModelProviderToolChoice.auto,
+  maxOutputTokens: null,
+  reasoningEffort: null,
+  providerOptions: const <String, Object?>{},
+  nativeState: null,
+  affinity: null,
+);
 
 void _expectCompleted(List<ModelProviderEvent> events) {
   expect(events.where((event) => event.terminal != null), hasLength(1));
@@ -1604,39 +1296,6 @@ _Open _failedOpen(String stage, Object error) => () {
   response.controller.addError(error);
   return _Request(response);
 };
-
-Future<OpenAiChatGptAuth> _auth(_Client refreshClient) async {
-  final oauth = OpenAiOAuthClient(
-    configuration: OpenAiOAuthConfiguration(
-      clientId: 'test-client',
-      issuer: Uri.parse('https://auth.example.test'),
-      redirectUri: Uri.parse('http://127.0.0.1:1455/auth/callback'),
-    ),
-    refreshHttpClient: refreshClient,
-  );
-  addTearDown(oauth.close);
-  final auth = OpenAiChatGptAuth(
-    instanceId: 'reliability-test',
-    store: InMemoryOpenAiCredentialStore(),
-    oauth: oauth,
-  );
-  String encode(Object value) =>
-      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
-  await auth.install(
-    OpenAiChatGptCredential(
-      idToken:
-          '${encode(<String, Object?>{'alg': 'none'})}.${encode(<String, Object?>{
-            'https://api.openai.com/auth': <String, Object?>{'chatgpt_account_id': 'PRIVATE-ACCOUNT'},
-          })}.',
-      accessToken: 'PRIVATE-ACCESS',
-      refreshToken: 'PRIVATE-REFRESH',
-      accountId: 'PRIVATE-ACCOUNT',
-      fedRamp: false,
-      expiresAt: null,
-    ),
-  );
-  return auth;
-}
 
 typedef _Open = FutureOr<HttpClientRequest> Function();
 

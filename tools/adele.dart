@@ -563,7 +563,6 @@ const List<TestTarget> testTargets = <TestTarget>[
     // Preparation only. Re-audit if a suite or its fixtures start an editor.
     nativeCodeEditorExemptFiles: {
       'plugin_interactions_test/agent/environment_read_agent_integration_test.dart',
-      'plugin_interactions_test/agent/live/chatgpt_source_coding_live_test.dart',
       'plugin_interactions_test/agent/live/openai_source_coding_live_test.dart',
       'plugin_interactions_test/agent/live/openai_source_mutation_live_test.dart',
       'plugin_interactions_test/agent/live/openai_source_validation_live_test.dart',

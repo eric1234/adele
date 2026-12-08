@@ -1955,62 +1955,6 @@ void main() {
   });
 
   test(
-    'forwards generic startup argument mode without changing legacy defaults',
-    () async {
-      final host = await _startHost(dartaotruntime, hostArtifact);
-      addTearDown(host.close);
-      final legacy = await host.startPlugin(
-        pluginId: 'legacy',
-        artifactUri: pluginArtifact.uri,
-        arguments: ['wait'],
-      );
-      expect(await legacy.request('startup-mode', const {}), isFalse);
-      await legacy.close();
-      final prepared = await host.startPlugin(
-        pluginId: 'prepared',
-        artifactUri: pluginArtifact.uri,
-        arguments: ['wait'],
-        startupArgumentsOnly: true,
-      );
-      expect(await prepared.request('startup-mode', const {}), isTrue);
-      await prepared.close();
-    },
-  );
-
-  test('rejects non-boolean startup argument mode before spawning', () async {
-    final emitted = <Map<String, Object?>>[];
-    final host = AdeleBackendHost(
-      send: (message) {
-        emitted.add(message);
-        return true;
-      },
-      diagnostic: (_) {},
-    );
-    addTearDown(() => host.shutdown(notify: false));
-    for (final mode in <Object?>[null, 'true', 1]) {
-      await host.handle({
-        'protocolVersion': backendHostProtocolVersion,
-        'kind': 'startPlugin',
-        'requestId': 1,
-        'pluginId': 'invalid-startup-mode',
-        'settings': <String, Object>{},
-        'records': <Object?>[],
-        'hostInfrastructureContext': 'test-infrastructure',
-        'generation': 'test-generation',
-        'defaultConfigurationContext': 'default',
-        'artifactUri': pluginKernel.uri.toString(),
-        'arguments': ['wait'],
-        'startupArgumentsOnly': mode,
-      });
-      expect(emitted.last['kind'], 'error');
-      expect(
-        (emitted.last['error']! as Map)['message'],
-        contains('must be a boolean'),
-      );
-    }
-  });
-
-  test(
     'invalid advertisement reaps resources before failure and permits replacement',
     () async {
       final host = await _startHost(dartaotruntime, hostArtifact);

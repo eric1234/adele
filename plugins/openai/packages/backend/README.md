@@ -2,28 +2,22 @@
 
 `openai_model_provider_backend` is the pure-Dart OpenAI Responses implementation
 of public `adele_model_provider`. It runs as a prepared AOT backend through the
-shared plugin host, not as linked Flutter application code. `OpenAiModelProvider`
-has three request profiles: public API-key Responses; the separately configured,
-experimental ChatGPT/Codex route; and official Sign in with ChatGPT (SIWC)
-Responses. The experimental route is interoperability support, not the documented
-third-party SIWC contract.
-
-Normal stock composition exposes associated inference/catalog pairs for configured
-**OpenAI API** and **ChatGPT** records. With no provider records the backend can
-start and accept later record changes without advertising a pair. Advertisement
-does not read a secret, open a browser or authenticate. The backend owns OpenAI
-protocol and authentication; the host authorizes record credential access and owns
+shared plugin host, not as linked Flutter application code. The stock entrypoint
+exposes an associated inference/catalog pair for each valid saved **OpenAI API**
+(API key) or **ChatGPT** (official Sign in with ChatGPT, SIWC) provider record.
+Startup arguments and process environment variables cannot activate a provider.
+With no records the backend starts without a pair and can accept later record
+changes. Advertisement does not read a secret, open a browser, create a host
+identity or contact OpenAI. The backend owns OpenAI protocol and authentication;
+the host authorizes record credential access and owns
 OS storage. See [desktop model selection](../../../../app/README.md#model-selection-for-a-session)
-for how a Session selects one of these providers. The [direct development routes](#direct-development-routes)
-are not desktop defaults.
+for how a Session selects one of these providers.
 
 ## Sign in with ChatGPT development command
 
-The [official open-source SIWC flow](https://developers.openai.com/siwc/token-sharing-open-source)
-is independent of the experimental provider above. This development command uses
-its own in-memory authentication; it does **not** sign in a [configured ChatGPT
-record](#configured-siwc-instances). Do not use the experimental login command,
-its credential file, API keys, or Codex configuration for this flow.
+This command exercises the [official open-source SIWC flow](https://developers.openai.com/siwc/token-sharing-open-source)
+with its own in-memory authentication. It does **not** sign in a [configured
+ChatGPT record](#configured-siwc-instances) or publish a provider to the application.
 
 **Before live use:** A maintainer must establish that ADELE qualifies for this
 integration. Public source visibility alone is not an open-source license. No
@@ -123,7 +117,7 @@ existing SIWC slug syntax and [public catalog bounds](../../../../packages/model
 apply. Duplicate visible IDs or malformed data reject the entire observation.
 No visible rows is a successful empty observation, not a failed request.
 The guide specifies no descriptive field or reasoning-effort schema. Descriptions
-are therefore null; Codex fields and other undocumented metadata are ignored.
+are therefore null; undocumented metadata is ignored.
 
 The [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist#set-up-reasoningeffort)
 lists these complete model-specific explicit effort sets. SIWC uses the public
@@ -293,8 +287,8 @@ Neither a partial item nor `[DONE]` settles a response. A successful invocation
 requires completed-item evidence and an explicit completion; no assistant text
 is synthesized for a tool-only response. Untyped non-stream bodies do not earn
 an EOF retry. The shared provider otherwise permits at most one transport retry
-before publication, never after an observation or output. A 401 never triggers
-the experimental credential recovery path.
+before publication, never after an observation or output. A 401 ends the
+invocation without retrying authorization or replaying the rejected token.
 
 [SIWC errors](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
 stop the invocation, whether returned as an HTTP rejection, `error`, or
@@ -313,13 +307,16 @@ browser. Each attempt has new state, OIDC nonce and PKCE S256 material and a
 five-minute deadline. Only the first registration uses `dynamic_agent_client`
 and `agent_name_hint=ADELE`. The [code exchange](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 uses the issued client ID, original verifier and redirect, and public API
-resource. `package:oauth2` fixes its grant's client ID **before** authorization
-and does not include `resource` in the exchange; SIWC uses a small separate
-form exchange rather than rewriting library requests. An explicit `invalid_grant`
-can start one fresh browser authorization with the tentative client; a code is
+resource. An explicit `invalid_grant` can start one fresh browser authorization
+with the tentative client; a code is
 never retried. Bind/launch errors, cancellation, denial and failed verification
 cannot replace a previous session. The CLI deliberately omits login hints:
 in particular an ID-token hint must never be passed to a desktop opener in argv.
+The [desktop browser launcher](lib/src/openai_browser_launcher.dart) passes the
+authorization URL as one argument to `xdg-open` (Linux) or `open` (macOS), and
+uses the native URL opener on Windows. It is not a `SiwcPrivateBrowserLauncher`.
+The [launcher tests](test/openai_browser_launcher_test.dart) exercise those paths
+without opening a browser.
 
 [`verifySiwcSession`](lib/src/siwc_session.dart) fetches current signing keys
 through trusted OpenAI discovery for each sign-in. It verifies the ID token's
@@ -480,7 +477,7 @@ Responses services. It uses deterministic protected storage for write gates and 
 separate [disposable Secret Service run](../../../../docs/development/testing.md#credential-storage-checks)
 for actual restart persistence. The fixture can explicitly establish synthetic
 authentication. The stock backend's [configured controls](#configured-authentication-controls)
-use the same protected lifecycle. API-key and experimental routes keep their own lifecycles.
+use the same protected lifecycle. API-key records use their own manual credential slot.
 
 ### Validating live renewal
 
@@ -580,8 +577,8 @@ intact. A new Run can resolve the same provider ID to the replacement. A Run
 awaiting tool approval keeps its original binding: if that registration retires,
 the continuation fails rather than switching to the replacement.
 With the record signed out, a fresh invocation fails with `siwc_authenticationRequired`
-before Responses HTTP; it does not try an API key, experimental ChatGPT, another
-model, or a lower effort. See the [configured ChatGPT execution check](../../../../docs/development/testing.md#configured-chatgpt-execution).
+before Responses HTTP; it does not try an API key, another account or model, or
+a lower effort. See the [configured ChatGPT execution check](../../../../docs/development/testing.md#configured-chatgpt-execution).
 
 **Authority and bounds.** The stock entrypoint takes `startupManagedCapture` once
 on its generation's credential client. This is an ordinary host-issued capture,
@@ -719,8 +716,8 @@ rejects invalid values and unknown fields rather than repairing the instance.
 An absent `endpoint` uses `https://api.openai.com/v1/responses`. An explicit
 endpoint must be an absolute HTTP(S) URI with a valid nonempty host, no user
 information or fragment, and HTTP only for loopback destinations. An invalid supplied
-endpoint never becomes the default. Rejection leaves healthy siblings and the
-independent ChatGPT route eligible; rejected records are not advertised.
+endpoint never becomes the default. Rejection leaves valid siblings of either
+kind eligible; rejected records are not advertised.
 The entrypoint reports only the validated record ID and fixed rejection code
 (`openai_record_invalid_values` or `openai_record_invalid_configuration`), never the
 supplied endpoint, ordinary values or raw exception.
@@ -783,38 +780,6 @@ keeps its immutable configuration and credential scope; a changed record can mak
 credential reads fail stale rather than retarget the route. Already-started HTTP may
 continue with a delivered key. Forget does not retract network authorization already
 in flight, and dropping Dart strings is not a zeroization guarantee.
-
-## Direct development routes
-
-Direct backend callers and gated tests can still activate two inference-only
-routes. Neither supplies a configured provider's missing credentials or model:
-
-- `OPENAI_API_KEY` and optional `ADELE_OPENAI_ENDPOINT` configure the direct
-  `dev.adele.openai.api-key` provider in the default context.
-- The experimental `dev.adele.openai.chatgpt-experimental` provider uses its own
-  `chatgpt-experimental` context and credential file, not the official SIWC
-  registration. For direct environment startup, `ADELE_OPENAI_CHATGPT_CREDENTIAL_FILE`
-  names that file; use an absolute path. Select a public OAuth client with
-  `ADELE_OPENAI_CHATGPT_CLIENT_ID` or opt in explicitly with
-  `ADELE_OPENAI_CHATGPT_EXPERIMENTAL_CODEX_CLIENT=1`. `ADELE_OPENAI_CHATGPT_INSTANCE_ID`
-  defaults to `development-chatgpt`. Optional overrides for this route are
-  `ADELE_OPENAI_CHATGPT_OAUTH_ISSUER`, `ADELE_OPENAI_CHATGPT_REDIRECT_URI`
-  and `ADELE_OPENAI_CHATGPT_ENDPOINT`.
-
-The standalone [experimental command](bin/openai_chatgpt_development.dart) supports
-`login`, `test` and `logout`. After bootstrap, for example, run `dart run
-plugins/openai/packages/backend/bin/openai_chatgpt_development.dart login` from
-the repository root using a development credential file. The command warns if it
-uses the experimental client; it cannot sign in a saved **ChatGPT** record. See
-[ADR 0028](../../../../docs/adr/0028-experimental-chatgpt-openai-configured-instance.md)
-for the interoperability limits.
-
-Normal desktop preparation supplies **no OpenAI argv**. Normal bootstrap sets
-`startupArgumentsOnly: true`, so even empty argv cannot activate these routes
-from the process environment. Direct test hosts may explicitly pass `--chatgpt-only`
-and a JSON argument with a credential-file reference and public options. With
-the flag alone there is no legacy provider; the flag does not suppress separately
-delivered configured records. A file reference is not proof of usable credentials.
 
 ## Explicit Configured Refresh
 
@@ -898,15 +863,15 @@ draining refreshes. If all eight scopes belong to active records, even a later
 replacement or deletion cannot first capture fresh authority; restart is required.
 Transient exhaustion from draining work may clear when that work settles.
 An uncertain publication outcome blocks all further configured
-refresh until backend restart; unrelated inference/catalog, legacy and ChatGPT routes
+refresh until backend restart; unrelated inference and catalog routes
 remain available. Restart captures persisted records without preserving live scopes.
 
 ## Configured Model Catalogs
 
 Every valid record-backed API-key instance additionally advertises the optional
 `dev.adele.model.catalog` Capability, major 1, implemented by
-[`OpenAiConfiguredModelCatalog`](lib/src/openai_model_catalog.dart). Legacy
-environment-key and experimental ChatGPT routes remain inference-only. A missing
+[`OpenAiConfiguredModelCatalog`](lib/src/openai_model_catalog.dart). SIWC uses its
+own [authenticated catalog](#authenticated-model-catalog). A missing
 or failed catalog does not remove or select an inference provider.
 
 | Example record ID | Catalog `ProviderId` | Associated Inference `ProviderId` |
@@ -1033,7 +998,7 @@ retains its opaque handling of unexpected exceptions.
 | Network/TLS/HTTP failure, opening or body deadline | `transport` |
 | Invalid UTF-8/JSON/list/model structure, reflected private values, or body/contract limit | `malformed_response` |
 
-These outcomes never consult another account, the environment key, or ChatGPT, and
+These outcomes never consult another provider and
 never mutate inference selection or the generated inference request.
 
 ## Credential Failures
@@ -1060,8 +1025,8 @@ other credential outcomes map to `unavailable`, not `authentication`. These are
 pre-HTTP failures, not remote OpenAI authentication responses. An incompatible
 delivered API-key value also uses `unavailable`, with `openai_credential_invalid_api_key`;
 unexpected wrapper failures use `openai_configured_invocation_failed` without raw
-exception text. No failure automatically retries, reconciles storage, consults the
-environment key or switches to another record/ChatGPT. Existing OpenAI HTTP failures
+exception text. No credential failure automatically retries, reconciles storage
+or switches to another record. OpenAI HTTP failures
 remain separate outcomes after a request actually reaches the endpoint.
 
 ## Streaming Reliability
@@ -1088,11 +1053,9 @@ timeouts (including SSE inactivity), and EOF at a complete SSE-record boundary
 without a semantic terminal. Malformed JSON/SSE, incomplete SSE records, invalid
 UTF-8, unsupported events/items, explicit provider error terminals, TLS handshake
 errors (which may indicate certificate/configuration problems), and unrecognized
-exceptions are nonretryable. HTTP statuses do not trigger transport retries.
-The existing ChatGPT 401 authorization recovery remains independently at most
-once. Together these permit **at most three Responses HTTP attempts**, without
-resetting either allowance. Redirects are disabled for all profiles, including
-ChatGPT without affinity, so redirects cannot escape the endpoint or attempt bound.
+exceptions are nonretryable. HTTP rejections (including 401) are terminal;
+redirects are disabled. A single invocation makes **at most two Responses HTTP
+attempts** to its selected endpoint.
 
 **Any observation or completed output is a publication barrier**, including text
 deltas, native reasoning, and tool proposals. A subsequent interruption preserves
@@ -1100,8 +1063,7 @@ that evidence, emits one failed terminal, and never retries. Ignored metadata an
 keepalives are not publication. There is no output buffering/rollback, model
 fallback, tool execution, or orchestration retry. A retry reuses the already encoded
 request and captured endpoint, model, configuration and authentication lifecycle
-(SIWC reacquires the current revision); only the experimental ChatGPT
-explicit 401 path may recover that same authentication instance. It neither creates
+(SIWC reacquires eligible authorization on the same binding). It neither creates
 another model invocation/Run nor reloads context or repeats earlier tool effects.
 Configured API-key invocations retain one credential read and one temporary client
 through their internal attempts, releasing the client at completion/cancellation.
@@ -1135,7 +1097,7 @@ Failure `providerDetails` adds fixed `transportStage`, classified `cause`,
 numeric `osErrorCode` for socket failures. Existing safe HTTP/authentication details
 remain. Diagnostic strings are capped at 4,096 UTF-16 code units after full-secret
 redaction; semantic/native output is not truncated. Raw exception messages/stacks,
-credentials, request/native payloads and affinity tokens are not diagnostic fields.
+credentials and request/native payloads are not diagnostic fields.
 The host's existing model-invocation
 activity and Session Evaluator evidence retain these details without a new schema.
 Failed-Run presentation may show safe classification/message/code from that Run's
@@ -1144,8 +1106,9 @@ unproven causality through the remote strategy failure.
 
 ## Function Tool Schemas
 
-Both API-key and experimental ChatGPT request profiles send provider-neutral
-function tools with explicit `strict: false` and their `argumentsSchema` unchanged.
+Both profiles send function tools with explicit `strict: false` and their
+`argumentsSchema` unchanged. API-key requests send ordinary function definitions;
+SIWC [groups them in the `adele` namespace](#official-responses-profile).
 The [OpenAI strict-mode guide](https://platform.openai.com/docs/guides/function-calling#strict-mode)
 documents that Responses attempts strict normalization when `strict` is omitted,
 including making every property required. Opting out preserves omission-sensitive
@@ -1155,8 +1118,7 @@ not in provider schema rewriting or model adherence to the schema.
 
 ## Reasoning Effort Requests
 
-Both API-key and experimental ChatGPT profiles lower explicit
-`ModelProviderRequest.reasoningEffort` through the same Responses request path to
+Both profiles lower an admitted `ModelProviderRequest.reasoningEffort` to
 `reasoning.effort`, using the exact strings `none`, `minimal`, `low`, `medium`,
 `high`, `xhigh`, and `max`. Null omits the effort key and leaves the provider's
 model-dependent default intact; it is not an alias for explicit `none`.
@@ -1169,73 +1131,12 @@ The current public [Responses create reference](https://developers.openai.com/ap
 and [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort)
 document these wire values and model-dependent support/defaults. Inference does
 not consult the catalog, infer support from prefixes or use the summary set to
-validate effort. It forwards an explicit choice unchanged, including `none`, and lets
-the selected endpoint reject unsupported combinations. HTTP 400 retains the
+validate effort. API-key requests forward the explicit choice unchanged. SIWC
+rejects explicit `none` for `gpt-6.2-sol` and `gpt-6.2-astra` before HTTP.
+Neither profile retries an unsupported choice. HTTP 400 retains the
 existing failed `invalidRequest` terminal; no downgrade, option removal, model
 substitution, or retry follows that rejection. Nonempty `providerOptions` remain
-unsupported, and the ChatGPT profile still rejects an explicit output-token cap.
-
-### Experimental ChatGPT: Requests And Catalog Evidence
-
-ChatGPT effort support is based on first-party interoperability evidence, not an
-assumption that the public API documents the subscription endpoint. At Codex
-commit `7f01a84effccef40d4726c3ca12e6c839ec98d7a`,
-[`Reasoning` and `ResponsesApiRequest`](https://github.com/openai/codex/blob/7f01a84effccef40d4726c3ca12e6c839ec98d7a/codex-rs/codex-api/src/common.rs)
-carry optional effort alongside summary;
-[`ReasoningEffort`](https://github.com/openai/codex/blob/7f01a84effccef40d4726c3ca12e6c839ec98d7a/codex-rs/protocol/src/openai_models.rs)
-serializes all seven exact strings. The shared
-[`build_reasoning`, `build_responses_request`, and `stream_responses_api`](https://github.com/openai/codex/blob/7f01a84effccef40d4726c3ca12e6c839ec98d7a/codex-rs/core/src/client.rs)
-path carries effort into classic HTTP Responses with ChatGPT authentication, and
-the [client tests](https://github.com/openai/codex/blob/7f01a84effccef40d4726c3ca12e6c839ec98d7a/codex-rs/core/tests/suite/client.rs)
-cover the ChatGPT HTTP route (`chatgpt_auth_sends_correct_request`) and explicit
-`max` serialization (`includes_configured_max_effort_in_request`). This supports
-using ADELE's existing shared lowering rather than rejecting all explicit effort
-for ChatGPT. It does not establish every account/model/effort combination, a stable
-third-party contract, or live-provider acceptance. ADELE does not copy Codex's
-default selection, effort normalization, Responses Lite, or workflow policies.
-
-**The experimental development provider advertises inference, not a catalog.**
-The [backend entrypoint](bin/openai_model_provider_backend.dart) registers no
-associated Model Catalog for this context. A preset can still name a model and
-leave effort unset or specify it manually. Absence of a catalog means unknown
-support, not an empty model list or a reason to query a different account.
-
-**What Codex observes.** At `openai/codex` revision `9c5ebee9dfdbb07591ec22679a3650f15d1eb49c`
-(2026-11-23), the [default ChatGPT base](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/model-provider-info/src/lib.rs)
-and [models client](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/codex-api/src/endpoint/models.rs)
-give `GET https://chatgpt.com/backend-api/codex/models?client_version=...`.
-The [bearer profile](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/model-provider/src/bearer_auth_provider.rs)
-carries the access token, bound `ChatGPT-Account-ID` and conditional
-`X-OpenAI-Fedramp`. The response is `models[]`, not the API-key `data[].id` list.
-Each [model descriptor](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/protocol/src/openai_models.rs)
-has an exact `slug`, visibility, `supported_reasoning_levels` (effort/description
-pairs) and a separate optional `default_reasoning_level`. The default is not the
-set of supported values. For example, the [bundled catalog](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/models-manager/models.json)
-lists `low` as the default for `gpt-6-astra` and `ultra` among its choices;
-[Codex resolves `ultra` locally](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/protocol/src/openai_models/reasoning_effort.rs).
-It is not an ADELE wire effort. Codex's [catalog manager](https://github.com/openai/codex/blob/9c5ebee9dfdbb07591ec22679a3650f15d1eb49c/codex-rs/models-manager/src/manager.rs)
-can use bundled fallback or a versioned, identity-scoped cache with ETag refresh.
-Neither the bundle nor a picker result proves current account entitlement or
-acceptance by ADELE's classic Responses route.
-
-**The documented third-party route is different.** OpenAI's ChatGPT plan preview
-for open-source, locally hosted apps requires [registration and consent](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
-with a host ID, an issued user/workspace-bound client ID and the granted
-`chatgpt.tokens.use.direct` scope. Its [models and inference guide](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
-uses the selected account's plan access token at `https://api.openai.com/v1/models`,
-shows `visibility: "list"`, `display_name` and `slug`, and refreshes choices on
-account switch. It specifies public `/v1/responses`, **not** ChatGPT `backend-api`.
-This neither documents per-model effort sets for that preview nor authorizes
-using ADELE's existing Codex-profile credentials there.
-
-ADELE's [credential owner](lib/src/openai_chatgpt_auth.dart) loads an instance's
-account-bound authorization and can rotate tokens under a credential-revision
-check. A custom Responses URL does not specify a catalog URL. Inference auth is
-not a grant to probe a sibling URL, follow a redirect, switch to the public
-route, or import Codex's cache. Discovery would need an authorized catalog route,
-bounded reads and timeouts, and a check before returning results that the live
-provider and account still match after logout, relogin or retirement. This source
-evidence is not a live ADELE catalog observation or validation of an effort.
+unsupported. API-key requests can specify an output-token cap; SIWC rejects it.
 
 ## Reasoning Summary Requests
 
@@ -1250,8 +1151,8 @@ The backend requests provider-supplied reasoning summaries with
 - `gpt-5.5`
 - `gpt-5.4`
 
-This guard applies to both existing request profiles. Other IDs, including
-unlisted aliases or snapshots, retain the prior request policy without the
+Both profiles use these exact IDs; SIWC also requests summaries for `gpt-6.2-astra`.
+Other IDs, including unlisted aliases or snapshots, omit the
 `reasoning.summary` field. It is not a prefix rule, a complete model catalog, an
 assertion that every model supports summaries, or an effort-support allowlist.
 Summary opt-in changes neither reasoning effort nor context policy. There is no
@@ -1261,12 +1162,8 @@ The request choice is based on OpenAI's current
 [reasoning-summary guide](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
 and [Responses create reference](https://developers.openai.com/api/reference/resources/responses/methods/create).
 The guide documents explicit opt-in, model-dependent support, and `auto` selecting
-the most detailed supported summarizer. First-party
-[Codex source at commit `7f01a84effccef40d4726c3ca12e6c839ec98d7a`](https://github.com/openai/codex/tree/7f01a84effccef40d4726c3ca12e6c839ec98d7a),
-including its model catalog and classic Responses lowering, supplies additional
-evidence for the experimental ChatGPT route. These external references are not
-ADELE live-call results or a guarantee that an account/model will return nonempty
-summary text. No E3 live-provider validation is claimed.
+the most detailed supported summarizer. Opt-in is not a guarantee that the
+selected account and model will return nonempty summary text.
 
 Existing `store: false`, `stream: true`, `parallel_tool_calls: true`, and
 `include: ['reasoning.encrypted_content']` remain in place. Parallel tool calls
@@ -1287,8 +1184,7 @@ This decision follows first-party Codex's
 [Responses parser](https://github.com/openai/codex/blob/cfc11bfab31c6885ec8213ece435fc3347eda7a4/codex-rs/codex-api/src/sse/responses.rs)
 and its consumers. Verification is advisory account-access guidance, not an
 authorization grant; moderation metadata is presentation sideband, not a substitute
-for refusal, failure, or incomplete settlement. SSE turn state comes from the HTTP
-header, unlike Codex's WebSocket metadata-header capture.
+for refusal, failure, or incomplete settlement.
 
 Safety-buffering status is also nonauthoritative. An absent, null, or false
 top-level `safety_buffering` marker is inactive and does not interrupt processing.
@@ -1323,54 +1219,20 @@ Strict authoritative-event/item validation, hosted-tool rejection, streaming
 observations and explicit terminals remain in place. Metadata itself never requests
 a retry or model switch; transport recovery follows the publication rules above.
 
-## Session Routing, Run State, And Cache Usage
+## Routing and cache usage
 
-For the experimental ChatGPT profile, a supplied `ModelProviderRequest.affinity`
-maps its opaque live-Session routing ID to the literal `session-id` HTTP header.
-The same Session keeps that ID across Runs, but each Run starts with null provider
-turn state. Different live Sessions use different IDs; neither identity nor state
-is persisted. A standalone single-Run caller can allocate its own routing ID.
-The backend captures the first usable `x-codex-turn-state` header from a successful
-HTTP response before consuming SSE, including an attempt that later needs a
-pre-publication transport retry. Subsequent attempts replay that first usable token
-unchanged; an unusable first header does not prevent a later usable capture. It
-returns that token only through
-`ModelProviderTerminal.affinityState`, including on incomplete, refused, failed,
-and malformed/transport stream terminals when available. Later requests replay
-the first token unchanged within that Run; later response headers do not rotate
-it. The next Run retains the Session routing ID but must not send the preceding
-Run's token. Cancellation without a terminal does not publish state.
-
-The caller owns this ephemeral state for one live Run and exact provider/model
-binding. There is no backend affinity table or durable state. The private envelope
-is bound to the supplied scope, requested model, configured auth instance, and
-endpoint. Unsupported or incompatible envelopes fail explicitly before HTTP.
-Affinity-bearing requests do not follow redirects to another route.
-Account or FedRAMP routing changes clear the old token before sending, including
-the existing pre-output 401 recovery path; ordinary same-account token refresh
-preserves it. IDs and tokens are bounded safe header values. Affinity tokens and
-account routing stay out of usage, native replay metadata, history, and ordinary
-diagnostics; failure text and diagnostic IDs redact known affinity values.
-
-Null affinity, the API-key profile and SIWC add no affinity headers. This policy changes
-neither request bodies nor ordered replay: `nativeState` remains null,
-`providerOptions` remain unsupported, and no `prompt_cache_key`,
-`previous_response_id` or retention setting is introduced. Neither response IDs
-nor retries authorize remote conversation resumption.
-Affinity is a locality hint, not an assertion of cache residency or a cache hit.
-The interoperability basis is pinned Codex
-[ChatGPT session routing and turn lifetime](https://github.com/openai/codex/blob/ade17c62b0caf6fb1354eb7f3bc25853f44656ab/codex-rs/core/src/client.rs),
-[HTTP first-value capture](https://github.com/openai/codex/blob/ade17c62b0caf6fb1354eb7f3bc25853f44656ab/codex-rs/codex-api/src/sse/responses.rs),
-and [same-turn HTTP regression](https://github.com/openai/codex/blob/ade17c62b0caf6fb1354eb7f3bc25853f44656ab/codex-rs/core/tests/suite/turn_state.rs).
+Neither OpenAI profile uses [provider-neutral Session affinity](../../../../docs/architecture/execution-model.md#session-routing-affinity-and-run-local-state)
+to set request headers or retain Run-local routing state. Both send explicit
+ordered input on every invocation. Neither a response ID nor a transport retry
+authorizes remote conversation resumption.
 
 Both profiles preserve reported `usage.input_tokens_details.cached_tokens` and
 `cache_write_tokens` as nullable read/write counts. A reported zero remains zero;
 missing, null, or invalid counters remain unreported rather than fabricated zero.
 The [public prompt-caching guide](https://developers.openai.com/api/docs/guides/prompt-caching#monitor-cache-performance)
 and [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create)
-document these fields. Public API automatic caching does not establish identical
-ChatGPT routing or billing: [Codex pricing](https://developers.openai.com/codex/pricing#token-rates)
-explicitly distinguishes subscription credit billing from API-key pricing.
+document these fields. The counts are evidence from one response, not a promise
+of cache residency or a calculation of charges.
 
 ## Replay And Presentation
 
@@ -1431,19 +1293,10 @@ semantics.
 
 ## Validation Scope
 
-[`stock_openai_activation_test.dart`](test/stock_openai_activation_test.dart) checks actual
-`dev.adele.openai` activation without configuration records. With `--chatgpt-only`,
-either a configured client ID or explicit experimental Codex-client opt-in advertises
-`dev.adele.openai.chatgpt-experimental` in `chatgpt-experimental`, ignoring the
-inherited API key and OAuth options. Calling `modelProvider` in `default` fails
-with `configuration_context_unavailable`; the advertised binding instead reports
-an authentication failure (`missing_credentials`) when the file is absent.
-
-Legacy environment startup covers ChatGPT alone, `dev.adele.openai.api-key`
-alone in `default`, and explicit resolution of each when both are present.
-Closing activation removes the registrations and invalidates held bindings
-without closing the shared host. These checks exercise inference routes, not
-record-backed catalogs or live authentication. See the
+[`stock_openai_activation_test.dart`](test/stock_openai_activation_test.dart)
+starts the actual AOT backend with synthetic environment values and no provider
+records. Neither the environment nor startup arguments can activate a model
+service. These are negative tests, not setup instructions. See the
 [focused commands](../../../../docs/development/testing.md#stock-openai-activation-checks).
 
 [`openai_configured_refresh_test.dart`](test/openai_configured_refresh_test.dart)
@@ -1479,10 +1332,10 @@ dart tools/adele.dart test --target adele_model_provider
 
 `test/openai_streaming_reliability_test.dart` uses controlled HTTP objects, explicit
 gates, and short deadlines for inactivity, opening waits, retry/publication bounds,
-pause/resume, late completion, cleanup faults, concurrent invocations, authentication
-recovery, affinity, and safe diagnostics. The [Chat/OpenAI retry interaction](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
-in `adele_plugin_interactions` exercises the stock AOT implementations against
-loopback Responses SSE. A premature EOF retries the same continuation request,
+pause/resume, late completion, cleanup faults, concurrent invocations and safe
+diagnostics. The [Chat/OpenAI retry interaction](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
+uses the stock AOT implementations, a configured API-key record and loopback
+Responses SSE. A premature EOF retries the same continuation request,
 not the approved worktree read or the orchestration turn. See [focused commands and prerequisites](../../../../docs/development/testing.md#focused-durable-chat-checks).
 The desktop `test/session_execution_test.dart` covers failed-Run presentation
 from public activity, including Run/Session isolation and remote failure conversion.
@@ -1510,8 +1363,8 @@ This tests startup independence, not inference or OAuth. See the [focused comman
 
 Backend tests in `test/openai_native_presentation_test.dart` and
 `test/openai_model_provider_backend_test.dart` cover raw classification,
-projection, processing bounds, preservation, all seven explicit effort values and
-null across both profiles and summary/non-summary models, exact request bodies and
+projection, processing bounds, preservation, all seven explicit API-key effort values
+and null on summary/non-summary models, exact request bodies and
 auth headers, rejected options, HTTP 400 without retries, guarded summary lowering,
 ordered native/encrypted replay, safe projection, malformed/unsupported/empty
 summaries, and compact/full display bounds. The F3g cases in the
@@ -1521,20 +1374,15 @@ serialized request prefixes through separate patch and command approvals,
 including ordered native reasoning and tool results, and inspect the restored
 activity without displaying private reasoning or encrypted content.
 
-Backend affinity tests use local fake HTTP/OAuth endpoints to check first-token
-retention, scope/model/endpoint/account isolation, auth recovery, cancellation and
-failure settlement, redaction, unchanged bodies/replay, and nullable cache usage
-across both profiles and semantic settlements. They do not assert real cache hits.
-Metadata fixtures cover both profiles before/between/after output, inactive and
+Deterministic provider tests check nullable cache usage without asserting real
+cache hits. Metadata fixtures cover events before/between/after output, inactive and
 valid active safety-buffering forms, explicit terminals and premature EOF,
 malformed safety and unknown typed payloads, and unchanged strict output validation
 and replay. The workbench F3g cases inject safety-buffering metadata and check
-that it does not enter requests or retained activity. The configured API-key
-workbench fixture checks that experimental account and turn-state headers are
-absent; their behavior on the experimental route belongs to direct backend tests.
+that it does not enter requests or retained activity.
 
 Local fake endpoints and temporary fake credentials require no live account or
-API key. Existing opt-in live smokes remain separate and do not establish summary
+API key. The [opt-in live tests](../../../../docs/development/testing.md#live-tests) are separate and do not establish summary
 support. Generated transport and app adapter tests cover safe-payload mapping,
 the required nullable key, and raw-only replay. Hidden chain-of-thought and
 encrypted reasoning are never user-presented. Reasoning deltas and compaction UI

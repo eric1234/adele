@@ -525,8 +525,7 @@ not backend shutdown. The [focused proof commands](../../docs/development/testin
 cover real shared-host AOT capture and a compiled test-only consumer mounted through
 `PreparedFrontend`, separately from production presentation work.
 
-The [full-stack validation cases](../../docs/development/testing.md#live-tests) have
-separate OpenAI API-key and ChatGPT gates. Both check that after a source patch
+The [opt-in API-key validation case](../../docs/development/testing.md#live-tests) checks that after a source patch
 the model calls `git diff --check` with direct `program` and `arguments`, receives
 the command result, and continues without an interactive terminal.
 

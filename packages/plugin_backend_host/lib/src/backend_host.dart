@@ -152,13 +152,6 @@ final class AdeleBackendHost {
         rawArguments.any((Object? value) => value is! String)) {
       throw const FormatException('Plugin arguments must be strings.');
     }
-    final Object? startupArgumentsOnly =
-        message.containsKey('startupArgumentsOnly')
-        ? message['startupArgumentsOnly']
-        : false;
-    if (startupArgumentsOnly is! bool) {
-      throw const FormatException('startupArgumentsOnly must be a boolean.');
-    }
     final settings = adeleCopyBackendSettings(message['settings']);
     final records = adeleCopyBackendRecords(message['records']);
     final capture = message.containsKey('startupManagedCapture')
@@ -173,7 +166,6 @@ final class AdeleBackendHost {
           .map((Object? value) => value! as String)
           .toList(growable: false),
       defaultConfigurationContext: defaultConfigurationContext,
-      startupArgumentsOnly: startupArgumentsOnly,
       settings: settings,
       records: records,
       startupManagedCapture: capture,
@@ -602,7 +594,6 @@ final class _PluginIsolate {
     required Uri artifactUri,
     required List<String> arguments,
     required String defaultConfigurationContext,
-    required bool startupArgumentsOnly,
     required Map<String, Object> settings,
     required List<Map<String, Object>> records,
     required Map<String, Object>? startupManagedCapture,
@@ -628,7 +619,6 @@ final class _PluginIsolate {
           'responsePort': responses.sendPort,
           'defaultConfigurationContext': defaultConfigurationContext,
           'hostInfrastructureContext': hostInfrastructureContext,
-          'startupArgumentsOnly': startupArgumentsOnly,
           // spawnUri cannot transfer the immutable snapshot's map wrapper.
           'settings': Map<String, Object>.of(settings),
           'records': _transferRecords(records),

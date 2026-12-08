@@ -1437,7 +1437,6 @@ void main() {
     final raw = await fixture.bootstrap.host!.startPlugin(
       pluginId: 'test.openai.raw-control',
       artifactUri: prepared.openai.uri,
-      startupArgumentsOnly: true,
     );
     addTearDown(raw.close);
     final rawControl = raw.channelFor(

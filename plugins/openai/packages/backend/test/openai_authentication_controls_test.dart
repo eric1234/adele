@@ -7,7 +7,7 @@ import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 import 'package:openai_contract/chatgpt_authentication.dart';
 import 'package:openai_model_provider_backend/openai_model_provider_backend.dart';
 import 'package:openai_model_provider_backend/src/openai_authentication_controls.dart';
-import 'package:openai_model_provider_backend/src/openai_chatgpt_auth.dart';
+import 'package:openai_model_provider_backend/src/openai_browser_launcher.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 import 'package:test/test.dart';
 
