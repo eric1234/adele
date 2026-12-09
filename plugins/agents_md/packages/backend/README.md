@@ -34,7 +34,7 @@ read facet makes the exact root path, text, revision and failure visible across
 generated reverse transport. The desktop and internal hosting packages are
 test dependencies only.
 
-After bootstrap with the [pinned SDK and native hooks](../../../../docs/development/testing.md#focused-inference-context-checks),
+After bootstrap with the [pinned SDK and native hooks](../../../../docs/development/toolchain.md),
 run `dart test test/remote_agents_md_integration_test.dart` from this directory.
 For the whole target, including the [backend service and entrypoint tests](test/agents_md_backend_test.dart),
 run `dart tools/adele.dart test --target agents_md_backend` from the repository

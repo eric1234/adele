@@ -50,7 +50,7 @@ Selected-range composition remains deferred: replacing `a` in `ab` with composin
 `x` should finish as `xb`. Normal completion preserves that result; blur/refocus
 and full unmount/remount instead leave `b`, with undo restoring `ab`. Finish
 composition before leaving or closing the editor. The
-[explicit reproduction](../development/testing.md#deferred-selected-composition-reproduction)
+[explicit reproduction](../development/testing/native.md#deferred-selected-composition-reproduction)
 retains correct assertions and is not normal acceptance or human OS/IME proof.
 
 Supplementary-character Tab/Shift-Tab and double-click word selection retain
@@ -69,7 +69,7 @@ no new integrated acceptance evidence.
 
 - [Native owner tests](../../app/test/native_code_editor_test.dart): ordinary editing, snapshots, undo, fixed read-only behavior, and owner lifetime.
 - [Prepared-EVC bridge tests](../../app/test/code_editor_bridge_test.dart): scoped access, observation, snapshots, and independent ownership.
-- [Focused checks](../development/testing.md#focused-editor-checks) and the single [Linux profile/manual target](../development/testing.md#integrated-editor-smoke): current workflows, not recorded pass results.
+- [Focused checks](../development/testing/native.md#focused-editor-checks) and the single [Linux profile/manual target](../development/testing/native.md#integrated-editor-smoke): current workflows, not recorded pass results.
 - [Application owner and limits](../../app/README.md#native-code-editor): local integration scope, without file/save, diff, or LSP authority.
 
 Note: Full investigation chronology, comparison procedures, hashes, and intermediate

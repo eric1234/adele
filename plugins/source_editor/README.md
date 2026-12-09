@@ -151,9 +151,8 @@ Both suites run through `dart tools/adele.dart test --target source_editor_front
 from the repository root, including maintained native editor preparation.
 The [Diff/Git review suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
 in `adele_plugin_interactions` checks Open in Source against a real nonprimary
-Git Environment, including focus, retained dirty text, and native undo. See
-[focused Diff checks](../../docs/development/testing.md#focused-diff-checks) to run it independently.
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+Git Environment, including focus, retained dirty text, and native undo.
+The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 checks the stock Command through the application palette and real Git worktrees:
 hidden before Session selection, enabled in a Session, with retained documents
 even when Chat is absent. Its exit case keeps a hidden dirty Source document and
@@ -164,7 +163,7 @@ used through development-only integration dependencies; descriptors and reposito
 discovery also remain with repository tooling. Follow the
 [testing guide](../../docs/development/testing.md) and
 [toolchain policy](../../docs/development/toolchain.md).
-The [disposable-worktree manual workflow](../../docs/development/testing.md#manual-source-workflow)
+The [disposable-worktree manual workflow](../../docs/development/testing/native.md#manual-source-workflow)
 covers Open, Edit, Save, Environment navigation, conflict, and Close/exit
 cancellation through the normal application. Automated launch is not human
 keyboard or IME validation.

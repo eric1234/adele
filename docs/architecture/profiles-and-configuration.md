@@ -1117,7 +1117,7 @@ explicitly nonreconciling; no automatic retry, merge or secret enumeration is ad
 [Backend delivery](#backend-credential-delivery) is a separate,
 exact-generation authorization boundary, not direct plugin access to OS storage.
 See the [application map](../../app/README.md) for local ownership and
-[credential validation](../development/testing.md#credential-storage-checks) for
+[credential validation](../development/testing/native.md#disposable-secret-service) for
 the distinction between deterministic tests, isolated keyring smoke, and packaging.
 
 ### Record association lifecycle

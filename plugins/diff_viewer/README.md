@@ -578,7 +578,6 @@ writes after retirement or Project close are checked without Chat, Git, Environm
 materialization or a Run during comment access. Elapsed times and storage-call
 counts are diagnostic. For acceptance by actual Chat, scheduling and read-only
 inspection of that accepted feedback, use the separate [durable feedback interaction](../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart).
-See [focused durable review commands](../../docs/development/testing.md#focused-durable-review-checks).
 
 The frontend suite compiles and mounts real EVC with generated native/eval codecs
 through a test-only contextual port, covering states, manual recovery, handle
@@ -614,8 +613,7 @@ unapprove hunks, added/deleted files and whole layers against stock Git over
 an independent real-process Environment, without Source or CodeForge. By contrast,
 the [Git-hosted service suite](../git/packages/desktop_tests/test/prepared_portable_git_service_integration_test.dart)
 and [desktop authority suite](../../app/test/prepared_portable_git_integration_test.dart)
-use a synthetic consumer of Diff's generated contract, not the Diff UI. See the
-[focused portable Git commands](../../docs/development/testing.md#focused-buffered-process-checks).
+use a synthetic consumer of Diff's generated contract, not the Diff UI.
 
 The [stock Diff source guard](packages/frontend/test/portable_git_source_boundary_test.dart)
 runs in `diff_viewer_frontend`. It checks that the pane uses the generated review
@@ -626,9 +624,8 @@ The [frontend-only installation test](packages/frontend/test/desktop/change_sour
 in `diff_viewer_frontend` needs the app's native TOML hook but no CodeForge
 library. With no active backend, Diff stays mounted and reports unavailable,
 not clean, on Refresh and across all three scopes.
-The existing Source host suite remains the owner of Source document/operation
-behavior. See [focused Diff checks](../../docs/development/testing.md#focused-diff-checks)
-for prerequisites and test ownership, not recorded passing outcomes.
+The [Source host suite](../source_editor/packages/frontend/test/source_editor_host_test.dart)
+remains the owner of Source document/operation behavior.
 
 Global boundaries belong to the [plugin architecture](../../docs/architecture/plugin-system.md),
 [contracts and capabilities](../../docs/architecture/contracts-and-capabilities.md),

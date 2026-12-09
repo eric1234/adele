@@ -9,8 +9,9 @@ strategies, tools, providers, or canonical plugin-owned state.
 
 Source/tests define current behavior. This README maps local ownership,
 entrypoints, important invariants, and focused validation; it is not another
-canonical architecture document. Start with the [documentation policy](../docs/README.md)
-and [architecture overview](../docs/architecture/overview.md) for cross-system context.
+canonical architecture document. For cross-system boundaries see the
+[architecture overview](../docs/architecture/overview.md); for document authority see
+the [documentation policy](../docs/README.md).
 
 ## Ownership
 
@@ -152,9 +153,9 @@ Exact formats and transport belong to [plugin layout](../docs/architecture/plugi
 The [bootstrap tests](test/core/application_plugin_bootstrap_test.dart) and
 [real-host lifecycle suite](test/core/normal_task_git_integration_test.dart) in
 `adele_desktop` cover generic startup failures, registration rollback, shared-host
-loss and ordered shutdown, including close during startup. For Git's Task and
-buffered-process behavior or Git remaining usable when OpenAI fails or stops,
-see the [Git-hosted and interaction suites](../docs/development/testing.md#focused-normal-git-task-and-startup-checks).
+loss and ordered shutdown, including close during startup. The [Git-hosted suite](../plugins/git/packages/desktop_tests/test/normal_task_git_integration_test.dart)
+checks Task and buffered-process behavior; the [Git/OpenAI interaction](plugin_interactions_test/startup/git_openai_startup_interaction_test.dart)
+checks that Git remains usable when OpenAI fails or stops.
 
 ### Backend Capability consumption
 
@@ -186,8 +187,7 @@ The [AOT integration suite](test/core/backend_capability_integration_test.dart)
 owns independent prepared consumer/provider composition through normal
 catalog/bootstrap and the public generated contract. The [host suite](test/core/backend_capability_host_test.dart)
 owns lower-level exact-binding and handle lifetime cases using a scripted transport
-peer with real connections and advertised activations. These are validation
-owners, not claims of passing results; use the [focused checks](../docs/development/testing.md#focused-backend-capability-checks).
+peer with real connections and advertised activations.
 
 ### Backend Capability publication
 
@@ -224,7 +224,7 @@ retains prepared bytes and supplies interpreted execution/presentation.
 The [prepared activation suite](test/prepared_frontend_activation_test.dart) in
 `adele_desktop` checks additive frontend discovery and Source display ambiguity
 with a probe EVC, independently of any stock plugin. For the required stock
-registrations at application startup, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
+registrations at application startup, see the [stock workbench startup case](plugin_interactions_test/workbench/startup_workbench_cases.dart).
 
 `PreparedCommandExtension` is adapted here into an ordinary `CommandContribution`,
 independently of presentations and backends. Activation validates the declared EVC
@@ -407,8 +407,8 @@ OpenAI declaration/application composition in `test/application_test.dart`. The 
 [`credential storage smoke`](../tools/credential_storage_smoke.dart) provisions a
 disposable real keyring and exercises the production adapter plus the gated
 `test/credential_storage_responsiveness_test.dart` and the process/daemon-restart
-association fixture `test/credential_association_smoke_test.dart`; see the maintained
-[testing procedure](../docs/development/testing.md).
+association fixture `test/credential_association_smoke_test.dart`; follow the
+[disposable Secret Service procedure](../docs/development/testing/native.md#disposable-secret-service).
 
 ### Global Settings
 
@@ -914,7 +914,7 @@ observation, not a save transaction or selection-range API.
 The small retained fixes address specific buffered-text, deletion, scalar undo,
 and CRLF Backspace cases, not lossless file-saving or general IME correctness.
 Snapshots do not promise uncommitted composition text. The
-[deferred native reproduction](../docs/development/testing.md#deferred-selected-composition-reproduction)
+[deferred native reproduction](../docs/development/testing/native.md#deferred-selected-composition-reproduction)
 observed selected-range composition losing its pending replacement after either
 blur/refocus of the same widget or full unmount/remount: replacing `a` in `ab`
 with composing `x` ultimately left `b`, not `xb`; undo restored `ab`. Finish
@@ -929,8 +929,8 @@ establish general Unicode/clipboard/IME correctness. Other retained evidence liv
 The native primitive has no ADELE-specific fixed text cap or memory bound;
 Source file access remains subject to its Environment provider's complete-text limit.
 
-See [focused owner/EVC checks](../docs/development/testing.md#focused-editor-checks)
-and the [Linux profile/manual entrypoint](../docs/development/testing.md#integrated-editor-smoke).
+See the [owner and EVC checks](../docs/development/testing/native.md#focused-editor-checks)
+and the [Linux profile smoke](../docs/development/testing/native.md#integrated-editor-smoke).
 Those procedures are not pass claims; earlier investigation results do not
 establish human checks of this integrated path or macOS/Windows execution.
 
@@ -1094,8 +1094,7 @@ mutate the document. No full Markdown compatibility/diff framework is involved.
 The subset is intentionally conservative, not a claim of general CommonMark/GFM
 round-trip fidelity or complete IME/composition semantics.
 
-The focused native, conversion, and compiled-EVC tests are automatically discovered
-by the desktop target; see [validation](../docs/development/testing.md#rich-document-editor-checks).
+The desktop target discovers the [native, conversion, and compiled-EVC tests](../docs/development/testing/native.md#rich-document-editor-checks).
 These are pinned Linux Flutter widget-engine checks, not human keyboard/IME
 acceptance or macOS/Windows packaging evidence. Stock Chat uses this shared bridge
 through normal prepared Main Content hosting; its own generated backend service
@@ -1170,8 +1169,7 @@ fixture imports only Flutter and public UI. The
 declarations, writes actual EVC bytes, and mounts through
 `PreparedFrontend.load/createPresentation`. The
 [native tests](test/native_terminal_surface_test.dart) inspect real buffer state.
-See [focused commands](../docs/development/testing.md#focused-terminal-checks) and
-[dependency/toolchain evidence](../docs/development/toolchain.md#native-terminal-dependency).
+See the [terminal dependency and toolchain](../docs/development/toolchain.md#native-terminal-dependency).
 The surface alone registers no catalog role. The separately prepared stock
 [Terminal](../plugins/terminal/README.md) uses it through the shared Session console
 below. Interactive terminal persistence remains absent.
@@ -1400,9 +1398,9 @@ console host.
 The [prepared Console host tests](test/prepared_console_host_test.dart) in
 `adele_desktop` cover canonical Session authority, action admission, eligibility
 and cleanup. Stock readers make host revocation observable; the read-only tab
-beside Terminal in the tab-ownership case is synthetic. For the reader's own
-checkpoint behavior or Terminal's close policy, use the [plugin-owned suites and
-focused commands](../docs/development/testing.md#focused-console-checks).
+beside Terminal in the tab-ownership case is synthetic. The plugin suites cover
+[Command reader checkpoints](../plugins/command_tools/packages/frontend/test/desktop/prepared_command_output_host_test.dart)
+and [Terminal close policy](../plugins/terminal/packages/frontend/test/desktop/prepared_terminal_host_test.dart).
 
 Two `adele_plugin_interactions` suites use both stock frontends for different
 purposes. The [Console residency suite](plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
@@ -1412,7 +1410,7 @@ provider let tests hold reads and observe cleanup without running a shell.
 The [normal workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 instead runs real commands in Git worktrees: T3b displays foreground pipe output
 beside an interactive Terminal; T2 opens real Git PTYs from the palette and `+`
-menu. See the [workbench commands and prerequisites](../docs/development/testing.md#focused-normal-product-workbench-checks).
+menu. These cases require the [Git PTY helper and runtime prerequisites](../docs/development/toolchain.md#git-pty-preparation).
 
 ### Model selection for a Session
 
@@ -1649,7 +1647,7 @@ request one through the existing core owner collection. Opening an existing Sess
 preserves its identity and Environment association; browsing/opening does not
 materialize an Environment or start a Run. Missing model configuration, strategy
 backend, frontend, or Main Content contributions does not prevent opening that
-canonical Session. The [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks)
+canonical Session. The [normal product workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 checks that distinction through the stock Browser after a fresh runtime reopens
 the Project, including the independent editor and empty-workspace variants.
 
@@ -1702,8 +1700,8 @@ The [durable Task lifecycle tests](test/core/durable_task_environment_lifecycle_
 cover host records and materialization. The [host publication tests](test/core/durable_task_git_integration_test.dart)
 check SQL failures and retired establishment results after Git has created a worktree.
 The [Local Directory + Git interaction](plugin_interactions_test/project/durable_project_git_interaction_test.dart)
-owns fresh-runtime restart and whole-Project move coverage. For stock Git comparison
-failures and commands for each suite, see [focused durable Git Task checks](../docs/development/testing.md#focused-durable-git-task-checks).
+owns fresh-runtime restart and whole-Project move coverage. Stock Git comparison
+failures belong to the [durable Task comparison suite](../plugins/git/packages/desktop_tests/test/durable_task_git_comparison_test.dart).
 
 ### Session lifecycle
 
@@ -1935,10 +1933,10 @@ Document/view UX remains
 [product direction](../docs/product/development-workflow/README.md#39-document-versus-editor-view).
 Compilation stays in
 [`main_content_frontend_compiler.dart`](tool/main_content_frontend_compiler.dart),
-outside production startup. See [focused host checks](../docs/development/testing.md#focused-main-content-checks),
+outside production startup. See the [prepared Main Content host tests](test/prepared_main_content_host_test.dart),
 the [workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 for stock Chat draft and Run continuity across pane changes and failed cleanup,
-and the [normal-workspace manual route](../docs/development/testing.md#manual-grouped-workspace).
+and the [grouped workspace manual check](../docs/development/testing/native.md#manual-grouped-workspace).
 
 ### Source Editor hosting
 
@@ -2033,8 +2031,8 @@ bound covers synchronous application-isolate blocking. Forced disposal is not th
 cancellable preflight. There is no Project-switch feature.
 Forced OS termination, crashes, hot plugin replacement with unsaved state, and
 cross-window/restart recovery are not protected by this current-window lifetime.
-See [focused Source checks](../docs/development/testing.md#focused-source-checks)
-and the [disposable-worktree manual workflow](../docs/development/testing.md#manual-source-workflow).
+See [Source Editor validation](../plugins/source_editor/README.md#validation)
+and the [disposable-worktree manual workflow](../docs/development/testing/native.md#manual-source-workflow).
 
 ### Plugin storage hosting
 
@@ -2125,9 +2123,9 @@ registration; the disabled policy does not become an expectation.
 
 The [desktop integration suite](test/core/conservative_tool_policy_integration_test.dart)
 owns expected-participation failures, composition with independent policies,
-and revalidation when a captured registration retires. For the stock
-decision table or the outcome Chat sends to its model after a tool decision, use
-the [Policy backend and Chat interaction checks](../docs/development/testing.md#focused-tool-authorization-checks).
+and revalidation when a captured registration retires. The [Policy backend suite](../plugins/conservative_tool_policy/packages/backend/test/prepared_conservative_tool_policy_integration_test.dart)
+checks the stock decision table; the [Chat interaction](plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart)
+checks the outcome Chat sends to its model.
 
 An Ask decision creates a host-owned exact-invocation approval interruption.
 Common host UI offers `Allow once` / `Deny`, rejects stale/duplicate
@@ -2151,11 +2149,11 @@ The [durable Chat suite](../plugins/chat_strategy/packages/frontend/test/desktop
 exercises Chat's persistence boundary without a live model. The host's own Run
 retention checks remain in [`durable_run_lifecycle_test.dart`](test/core/durable_run_lifecycle_test.dart).
 For replay across approvals, read-only interrupted activity after Project reopen,
-and shutdown with work in a hidden Session, use the [normal product workbench interaction](../docs/development/testing.md#focused-normal-product-workbench-checks).
+and shutdown with work in a hidden Session, use the [normal product workbench interaction](plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart).
 It drives the stock Chat frontend, backend and OpenAI provider; the Responses
 server is local. Generic application exit and Session lifecycle tests remain in
 `adele_desktop`. Navigation while the latest draft save is pending or rejected
-belongs to the [Chat frontend suite](../docs/development/testing.md#focused-chat-draft-navigation-checks).
+belongs to the [Chat draft navigation suite](../plugins/chat_strategy/packages/frontend/test/desktop/chat_draft_navigation_integration_test.dart).
 
 ## Model-tool hosting
 
@@ -2191,8 +2189,7 @@ distinct from an explicitly requested shell command.
 Session authority, captured facets, process cancellation and shell lifecycle.
 Stock activation and effect declarations belong to the individual plugin backend
 targets; the [native composition test](plugin_interactions_test/execution/native_model_tool_composition_interaction_test.dart)
-checks which stock registrations remain available together. See [focused native
-commands](../docs/development/testing.md#focused-native-model-tool-checks). The
+checks which stock registrations remain available together. The
 [remote host suite](test/core/remote_model_tool_host_test.dart) compiles only the
 shared host and a synthetic probe. Its descriptor, invocation, process and shell
 cases exercise generated transport, approval and revocation, not stock Command behavior.
@@ -2205,7 +2202,7 @@ Model-facing diagnostic recovery from real Git-backed output instead belongs to
 `command_tools_frontend`. Cases that depend on
 Command/Git, Filesystem/Search or Search/Git together live in the
 [interaction suite](plugin_interactions_test/execution/remote_model_tool_interaction_test.dart),
-outside `app/test/`. See [focused commands and prerequisites](../docs/development/testing.md#focused-remote-model-tool-checks).
+outside `app/test/`.
 
 ## Orchestration hosting
 
@@ -2257,22 +2254,23 @@ Native and remote paths are not fully symmetric: the native Run wrapper does not
 itself enforce the remote settle-or-wait check, and native Environment read facets
 do not universally postvalidate after awaiting a read. Do not infer those stronger
 guarantees from remote-adapter coverage. The
-[authority/host tests](../docs/development/testing.md#application-validation-map)
+[orchestration authority tests](test/core/orchestration_authority_test.dart)
 capture the current boundaries; this map does not redefine them.
 
 [`orchestration_host_test.dart`](test/core/orchestration_host_test.dart) stays in
 `adele_desktop` for host-owned authority, Run occupancy, checkpoints and evidence.
 For the order in which Chat sends model input or processes proposals across an
-approval, use the [hosted Chat sequencing checks](../docs/development/testing.md#focused-hosted-chat-sequencing-checks).
+approval, see the hosted [Chat continuation](../plugins/chat_strategy/packages/backend/test/hosted_chat_continuation_test.dart)
+and [proposal batch](../plugins/chat_strategy/packages/backend/test/hosted_chat_batch_test.dart) tests.
 They use the same desktop Run mediation in process but belong to `chat_strategy_backend`.
 
 The [remote inference-context suite](test/core/remote_inference_context_integration_test.dart)
 uses stock AGENTS.md and a separate Run-bound probe to test host capture lifetimes,
 Session-scoped read authority and retirement. The probe is not Agent Configuration.
 The stock source's own advertisement, root-file material and failure behavior
-are tested in `agents_md_backend` through the same production adapter. See
-[focused inference-context checks](../docs/development/testing.md#focused-inference-context-checks)
-for both commands and the separate multi-plugin Run scenarios.
+are tested in [`agents_md_backend`](../plugins/agents_md/packages/backend/test/remote_agents_md_integration_test.dart)
+through the same production adapter. A separate [agent interaction](plugin_interactions_test/agent/environment_read_agent_integration_test.dart)
+checks AGENTS.md in a Git Task worktree.
 
 Public semantics belong to [orchestration](../packages/orchestration/README.md),
 [execution architecture](../docs/architecture/execution-model.md), and
@@ -2429,23 +2427,22 @@ separate maintained target, `adele_plugin_interactions`, in this same package.
 For tool Inspection, the [generic Session first-mount test](test/tool_inspection_frontend_eval_test.dart)
 belongs to `adele_desktop`; the [mixed Filesystem and Command presenter tests](plugin_interactions_test/inspection/tool_inspection_interaction_test.dart)
 belong to `adele_plugin_interactions`. Single-plugin rendering stays in the
-respective frontend suites. See [test ownership and commands](../docs/development/testing.md#application-level-test-ownership).
+respective frontend suites. See [how to choose the test owner](../docs/development/testing/ownership.md#choose-the-owner).
 
 The [development-runtime smoke](tool/development_runtime_smoke/main.dart) is a
 separate entrypoint from `lib/main.dart`. Desktop tests cover its private bridges:
-Resource Inspector resolution and cancellation with controlled registry channels,
-and Workspace Demo failure propagation from an active bridge. The examples own
-consumer sequencing and interpreted presentation, respectively. See the
-[focused example checks](../docs/development/testing.md#focused-development-example-checks)
-or run the [full Linux smoke](../docs/development/testing.md#native-build-and-runtime-smoke)
+[Resource Inspector resolution and cancellation](test/development_resource_inspector_eval_test.dart) with controlled registry channels,
+and [Workspace Demo failure propagation](test/development_workspace_demo_eval_test.dart) from an active bridge. The examples own
+consumer sequencing and interpreted presentation, respectively. Run the
+[full Linux smoke](../docs/development/testing/native.md#native-build-and-runtime-smoke)
 to exercise fixture build/start/stop.
 
 Agent catalog, Session selection and Run instruction capture are tested in
 [`agent_configuration_frontend`](../plugins/agent_configuration/packages/frontend/test/desktop/),
 using the app as a test host. Generic record grants and Project storage remain
-desktop test responsibilities. The stock Agent and Model Preset selectors
-together, and Agent instructions reaching OpenAI through stock Chat, belong to
-`adele_plugin_interactions`. See [configuration checks](../docs/development/testing.md#configuration-foundation-checks).
+desktop test responsibilities. `adele_plugin_interactions` tests the
+[stock selectors together](plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
+and [Agent instructions reaching OpenAI through stock Chat](plugin_interactions_test/workbench/chat_configuration_workbench_cases.dart).
 
 Generic Session Command capture, admission and bridge lifetime belong to
 [`prepared_session_command_test.dart`](test/prepared_session_command_test.dart)
@@ -2453,7 +2450,7 @@ and [`command_bridge_test.dart`](test/command_bridge_test.dart). The actual
 Evaluator writer, including cancellation on application exit, is tested in
 `session_evaluator_frontend`. Task Browser selection and export of other plugins'
 retained evidence belong to `adele_plugin_interactions`, as does the separate
-Command Output capture suite. See [focused Session Evaluator checks](../docs/development/testing.md#focused-session-evaluator-checks).
+Command Output capture suite. See [Session Evaluator validation](../plugins/session_evaluator/README.md#exercise-and-validate).
 
 The [prepared Diff/Git review suite](plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
 runs in `adele_plugin_interactions`, including Open in Source and Diff-to-Chat
@@ -2466,22 +2463,22 @@ consumer, not stock Diff. The [Git-hosted service suite](../plugins/git/packages
 uses the same fixture code in a separate test-only Flutter package for Git index,
 snapshot and anchor behavior. That package also owns the [Git anchor store test](../plugins/git/packages/desktop_tests/test/git_task_anchor_store_test.dart):
 the app supplies Project storage, but Git owns the schema and enrollment rules.
-See [focused Git commands](../docs/development/testing.md#focused-buffered-process-checks).
+See [portable Git tests](../plugins/git/README.md#portable-git-tests).
 Diff's behavior without a change source belongs to
-`diff_viewer_frontend`; see [focused Diff checks](../docs/development/testing.md#focused-diff-checks).
+the [`diff_viewer_frontend` suite](../plugins/diff_viewer/packages/frontend/test/desktop/change_source_absent_test.dart).
 
 For durable review feedback, the [Diff/Chat backend interaction](plugin_interactions_test/review/durable_review_feedback_interaction_test.dart)
 checks acceptance, scheduling and retained feedback in `adele_plugin_interactions`
 without a Git worktree or native editor. Diff draft persistence instead belongs to
-`diff_viewer_frontend`; reading feedback before Chat state exists belongs to
-`chat_strategy_frontend`. The app supplies the test host without owning either
-plugin's schema. Generic Project storage grants and lifecycle remain in
-`adele_desktop`. See [focused durable review checks](../docs/development/testing.md#focused-durable-review-checks)
-for each suite's path, command and prerequisites.
+[`diff_viewer_frontend`](../plugins/diff_viewer/packages/frontend/test/desktop/durable_review_draft_integration_test.dart);
+reading feedback before Chat state exists belongs to
+[`chat_strategy_frontend`](../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart).
+The app supplies the test host without owning either plugin's schema. Generic
+Project storage grants and lifecycle remain in `adele_desktop`.
 
 Application changes should use the repository's
-[testing and validation workflow](../docs/development/testing.md), including its
-[application validation map](../docs/development/testing.md#application-validation-map)
+[testing and validation workflow](../docs/development/testing.md), including
+[shared test ownership](../docs/development/testing/ownership.md#shared-boundaries)
 and dependency-boundary checks. Local starting points include
 [`adele_runtime_test.dart`](test/core/adele_runtime_test.dart),
 [`product_lifecycle_test.dart`](test/core/product_lifecycle_test.dart),
@@ -2494,10 +2491,10 @@ and dependency-boundary checks. Local starting points include
 
 ### Live tests
 
-For agent Runs without a live account, use the [deterministic interaction checks](../docs/development/testing.md#focused-agent-interaction-checks).
+For agent Runs without a live account, use the [deterministic agent interaction suites](plugin_interactions_test/agent/).
 The [full-stack live cases](plugin_interactions_test/agent/live/) belong to
-`adele_plugin_interactions`, not `adele_desktop`. See the [live test table](../docs/development/testing.md#live-tests)
-for gates and prerequisites, including the gate shared with the provider-only
+`adele_plugin_interactions`, not `adele_desktop`. The [live provider guide](../docs/development/testing/live-providers.md)
+lists their opt-in gates and the separate gate for the provider-only
 [OpenAI backend suite](../plugins/openai/packages/backend/README.md#validation-scope).
 
 ## Current limits

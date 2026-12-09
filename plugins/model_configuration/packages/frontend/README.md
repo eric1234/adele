@@ -65,8 +65,7 @@ compiled widget tests, including an [editor test](test/model_reference_editor_ev
 with the real Settings store and no installed backend. The same target owns the
 [hosted Model Preset suite](test/desktop/model_preset_integration_test.dart):
 it exercises the stock backend and frontend, with compiled provider and strategy
-probes for Run capture and approval. The two stock selectors together belong to
-`adele_plugin_interactions`; see [Model Preset selection](../../../../docs/development/testing.md#model-preset-selection)
-for both focused commands and native prerequisites.
+probes for Run capture and approval. The [stock selector interaction](../../../../app/plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
+tests both selectors together in `adele_plugin_interactions`.
 For the Browser against real configured OpenAI catalogs, including Save, restart
-and approval, use the [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction).
+and approval, use the [Model Browser interaction](../../../../app/plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart).

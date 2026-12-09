@@ -149,10 +149,9 @@ cargo fmt --check
 
 Ordinary tests do not access a real keyring. They cover strict encoding/bounds,
 fixed error mapping, malformed ABI requests/responses, caller buffer ownership,
-panic containment/redaction, and build-audit rejection cases. See the maintained
-[testing guide](../../docs/development/testing.md#credential-storage-checks) for
-repository target wiring and the separately opt-in disposable Secret Service
-smoke. On Linux x64 with GNOME Keyring 46.1, that fixture verified distinct
+panic containment/redaction, and build-audit rejection cases. For real keyring
+validation, use only the [disposable Secret Service smoke](../../docs/development/testing/native.md#disposable-secret-service).
+On Linux x64 with GNOME Keyring 46.1, that fixture verified distinct
 65,536-byte creates and replacements, exact reads after a daemon and process
 restart, rejection at 65,537 bytes without mutation, and deletion. This is not
 evidence for other Secret Service implementations or operating systems.

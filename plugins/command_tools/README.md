@@ -472,7 +472,7 @@ The [native effects suite](packages/backend/test/native_command_tool_effects_tes
 in `command_tools_backend` registers Command in process. Approval retains the
 uncertain process effect for `run_command` without executing Git. By contrast,
 `search_command_output` describes an earlier Run and invocation without reading
-the output service. See [focused native commands](../../docs/development/testing.md#focused-native-model-tool-checks).
+the output service.
 
 The [remote Command backend suite](packages/backend/test/remote_command_host_integration_test.dart)
 uses real desktop host mediation and Project storage with controlled process
@@ -488,7 +488,6 @@ cursors, without rerunning the process or changing the transcript. Git supplies
 the foreground process for Command to capture. The [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
 checks the distinct lifecycle claim: retiring Git invalidates `run_command` but
 not access to retained output; replacing Command invalidates the old cursor.
-See [focused commands and prerequisites](../../docs/development/testing.md#focused-remote-model-tool-checks).
 
 ## Failure and lifetime
 
@@ -521,11 +520,11 @@ Backend close fences admission, closes watchers without waiting for paused UI,
 and cancels active producers. It does not extend revoked storage grants to finish
 writes. Normal execution seals before returning its terminal result; shutdown
 that prevents sealing leaves honest partial history. Presentation disposal is
-not backend shutdown. The [focused proof commands](../../docs/development/testing.md#focused-command-output-checks)
-cover real shared-host AOT capture and a compiled test-only consumer mounted through
+not backend shutdown. The [Command Output capture interaction](../../app/plugin_interactions_test/execution/command_output_capture_integration_test.dart)
+covers real shared-host AOT capture and a compiled test-only consumer mounted through
 `PreparedFrontend`, separately from production presentation work.
 
-The [opt-in API-key validation case](../../docs/development/testing.md#live-tests) checks that after a source patch
+The [opt-in API-key validation case](../../docs/development/testing/live-providers.md#full-stack-api-key-tests) checks that after a source patch
 the model calls `git diff --check` with direct `program` and `arguments`, receives
 the command result, and continues without an interactive terminal.
 
@@ -760,7 +759,7 @@ The [Console residency interaction](../../app/plugin_interactions_test/console/p
 pairs the compiled reader with stock Terminal. Held and queued reads settle after
 Session departure; returning reconstructs fresh readers. Losing the exact Command
 fixture backend leaves Terminal live on its fake Environment provider.
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 checks that a failed Command backend removes both its model-tools and output-search
 registrations without disabling Chat, Filesystem or Search.
 
@@ -777,6 +776,4 @@ refusal above its export bound, and exact export across durable reopen. The
 [evidence interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
 checks that an Evaluator handoff for a Chat Session contains the retained stdout/stderr even
 when the model-facing command result is truncated. From the repository root,
-run `dart tools/adele.dart test --target adele_plugin_interactions`. See the maintained
-[validation map](../../docs/development/testing.md#focused-command-output-checks)
-for proportional commands and evidence boundaries.
+run `dart tools/adele.dart test --target adele_plugin_interactions`.

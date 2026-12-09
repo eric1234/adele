@@ -100,7 +100,7 @@ Maintained targets declaring `nativeCodeEditor` (`adele_desktop`,
 `adele_plugin_interactions`, and `source_editor_frontend`) share one build per
 test invocation when required. The launcher supplies only workers requiring the
 library with `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR`; [explicit interaction
-selections](testing.md#application-level-test-ownership) can be editor-free. Other targets do not
+selections](testing/ci.md#match-the-runners-prerequisites) can be editor-free. Other targets do not
 trigger the CodeForge build; they may still need Rust for an independent hook
 such as [native TOML](#native-toml-documents).
 
@@ -109,7 +109,7 @@ hooks, exact compiler and Cargo lock, and pinned build-runner lock on the mainta
 Linux path. These libraries are build artifacts, not downloaded binaries or ADELE
 contract outputs. Upstream Windows DLL and macOS CocoaPods static-library/framework
 paths remain present; preserving them is not an executed build or runtime claim.
-See [editor validation](testing.md#focused-editor-checks) for direct-test setup and
+See [editor validation](testing/native.md#focused-editor-checks) for direct-test setup and
 the actual app profile smoke.
 
 Set `FLUTTER_ROOT` explicitly to the pinned SDK as well as selecting its binaries.
@@ -257,12 +257,12 @@ neither hook is a production dependency of those plugins. Standalone semantic
 Settings and prepared-catalog parsing need no Rust.
 
 `local_directory_project_frontend` and `task_browser_frontend` run their
-[hosted selection and presentation tests](testing.md#focused-project-opening-and-task-creation-checks)
+[Local Directory](../../plugins/local_directory_project/packages/frontend/test/desktop/) and [Task Browser](../../plugins/task_browser/packages/frontend/test/desktop/) hosted tests
 with Flutter. Both need the TOML and credential-store hooks through their
 development-only desktop dependency, but neither builds native CodeForge, a Linux
 bundle or the Git PTY helper. The Local Directory backend target stays pure Dart.
 
-By contrast, the [development example targets](testing.md#focused-development-example-checks)
+By contrast, the development example targets
 `resource_inspector_consumer` and `workspace_demo_frontend` use the pinned Flutter
 test runner without a dependency on the desktop package. Workspace Demo's tests
 import the fixture's eval bridge from `app/tool/`, not its desktop adapter. These
@@ -270,9 +270,9 @@ packages do not need the app's TOML or credential-store hooks.
 
 `filesystem_tools_backend`, `search_tools_backend` and `command_tools_backend`
 need the same hooks for their development-only desktop host, not for the plugins'
-root semantic targets. Their [focused native model-tool tests](testing.md#focused-native-model-tool-checks)
+root semantic targets. Their native model-tool tests
 use ordinary Dart without compiling a backend AOT, frontend EVC or CodeForge.
-`chat_strategy_backend` has the same test prerequisites: its [hosted Chat sequencing tests](testing.md#focused-hosted-chat-sequencing-checks)
+`chat_strategy_backend` has the same test prerequisites: its [hosted Chat sequencing tests](../../plugins/chat_strategy/packages/backend/test/)
 use the desktop Run host in process, not a Flutter engine or an installed Chat backend.
 
 The host-only [`adele_configuration_store`](../../packages/configuration_store/README.md)
@@ -358,7 +358,7 @@ dart tools/adele.dart test --target adele_credential_store_native
 
 The native target runs locked Rust tests and Clippy with warnings denied. Ordinary
 tests and CI need no unlocked keyring or Secret Service daemon. Real keyring tests
-use only the separate [opt-in isolated fixture](testing.md#credential-storage-checks),
+use only the separate [opt-in isolated fixture](testing/native.md#disposable-secret-service),
 whose Linux prerequisites additionally include `dbus-daemon`, `dbus-run-session`,
 `gdbus`, `gnome-keyring-daemon`, and `setsid` from util-linux. No libsecret or OpenSSL
 development package is needed for this credential backend.
@@ -384,7 +384,7 @@ Flutter/framework/engine/Dart identity in the pin table above, with `dart_eval 0
 and `flutter_eval 0.8.2`. The interpreted fixture and stock Terminal import only
 public UI and Flutter; `xterm2` stays native. These are debug widget/evaluator
 checks, not desktop/profile, other-platform, broad third-party Flutter, or PTY
-compatibility claims. See the [focused checks](testing.md#focused-terminal-checks)
+compatibility claims. See the [Terminal bridge tests](../../app/test/terminal_surface_bridge_test.dart)
 and [local implementation map](../../app/README.md#native-terminal-surface).
 
 ## Git PTY preparation
@@ -434,7 +434,7 @@ app-selected executable. The provider-owned
 remain separate from artifact preparation. Normal startup does not suppress a
 user's shell startup files. Integration fixtures instead control the child host's
 environment and use a temporary `HOME`; see the
-[validation map](testing.md#focused-console-checks). No toolchain identity,
+[controlled shell fixture](../../app/test/support/remote_command_fixture.dart). No toolchain identity,
 eval/emulator dependency, or native dependency upgrade is required by this frontend.
 
 The retained `pty_host_test.dart` compiles separate host/backend AOT snapshots and
@@ -442,7 +442,7 @@ loads the backend through `PluginBackendHost.startPlugin`, proving controlling-T
 behavior, native controls, bounded failures, ordinary foreground-job cleanup, and
 sibling responsiveness. This is real Linux shared-AOT-host evidence, not a standalone
 JIT package example. Prepared frontend/native integration is a separate
-[focused check](testing.md#focused-terminal-checks). Other platforms, portable
+[Environment terminal integration test](../../app/test/environment_terminal_integration_test.dart). Other platforms, portable
 release packaging, universal descendant containment, and a native-plugin framework
 are not established by this helper. The [Git README](../../plugins/git/README.md)
 owns operational buffering and cleanup guarantees.
@@ -669,7 +669,7 @@ OpenAI follows `plugins/openai/packages/{contract,backend,frontend}`:
 `openai_contract` owns pure-Dart native activity identities and the generated
 [configured authentication contract](../../plugins/openai/packages/contract/README.md#configured-chatgpt-authentication); classification,
 projection, bounds, and native-preservation tests belong to
-`openai_model_provider_backend`. Its [stock activation suite](testing.md#stock-openai-activation-checks)
+`openai_model_provider_backend`. Its [stock activation suite](../../plugins/openai/packages/backend/test/stock_openai_activation_test.dart)
 uses plain Dart to compile two suite-local AOT snapshots from the repository root:
 the shared backend host and the stock OpenAI entrypoint. The test starts the host
 with the pinned SDK's matching `dartaotruntime`; the host loads the backend.
@@ -679,7 +679,7 @@ or credential-store hook. Both plain-Dart packages
 have maintained analysis and test targets in `tools/adele.dart`.
 `openai_frontend` is a Flutter analysis and test target. Its [local suites](../../plugins/openai/packages/frontend/README.md#validation-scope)
 use app-side test tooling for prepared activity presentation and host-backed
-configured-provider behavior. The [normal product workbench interaction](testing.md#focused-normal-product-workbench-checks)
+configured-provider behavior. The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 uses real prepared artifacts with local Responses for mixed reasoning/tool approvals. That scope
 does not establish live-provider summary support or broader SDK/platform
 compatibility. Generated safe-presentation transport, generic adapter mapping, and

@@ -474,7 +474,7 @@ signed assertions, clocks, concurrent demand and settlement faults. The
 [prepared SIWC fixture](../../../../app/test/core/prepared_siwc_integration_test.dart)
 uses the actual AOT backend, managed host transport and loopback OAuth, catalog and
 Responses services. It uses deterministic protected storage for write gates and a
-separate [disposable Secret Service run](../../../../docs/development/testing.md#credential-storage-checks)
+separate [disposable Secret Service run](../../../../docs/development/testing/native.md#disposable-secret-service)
 for actual restart persistence. The fixture can explicitly establish synthetic
 authentication. The stock backend's [configured controls](#configured-authentication-controls)
 use the same protected lifecycle. API-key records use their own manual credential slot.
@@ -578,7 +578,7 @@ awaiting tool approval keeps its original binding: if that registration retires,
 the continuation fails rather than switching to the replacement.
 With the record signed out, a fresh invocation fails with `siwc_authenticationRequired`
 before Responses HTTP; it does not try an API key, another account or model, or
-a lower effort. See the [configured ChatGPT execution check](../../../../docs/development/testing.md#configured-chatgpt-execution).
+a lower effort. See the [configured ChatGPT execution check](../../../../app/plugin_interactions_test/execution/configured_chatgpt_execution_interaction_test.dart).
 
 **Authority and bounds.** The stock entrypoint takes `startupManagedCapture` once
 on its generation's credential client. This is an ordinary host-issued capture,
@@ -1296,8 +1296,7 @@ semantics.
 [`stock_openai_activation_test.dart`](test/stock_openai_activation_test.dart)
 starts the actual AOT backend with synthetic environment values and no provider
 records. Neither the environment nor startup arguments can activate a model
-service. These are negative tests, not setup instructions. See the
-[focused commands](../../../../docs/development/testing.md#stock-openai-activation-checks).
+service. These are negative tests, not setup instructions.
 
 [`openai_configured_refresh_test.dart`](test/openai_configured_refresh_test.dart)
 owns controller lifecycle checks. The
@@ -1316,7 +1315,7 @@ The host-backed provider suite invokes the prepared catalogs through an
 independently compiled public Capability consumer, alongside Responses inference.
 The [generic consumer and authority tests](../../../../app/test/core/backend_capability_integration_test.dart)
 remain in `adele_desktop`.
-The [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction)
+The [Model Browser interaction](../../../../app/plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart)
 separately checks how the stock Model Configuration editor uses those catalogs
 and carries the selected account, model and effort into a Run.
 
@@ -1336,7 +1335,7 @@ pause/resume, late completion, cleanup faults, concurrent invocations and safe
 diagnostics. The [Chat/OpenAI retry interaction](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
 uses the stock AOT implementations, a configured API-key record and loopback
 Responses SSE. A premature EOF retries the same continuation request,
-not the approved worktree read or the orchestration turn. See [focused commands and prerequisites](../../../../docs/development/testing.md#focused-durable-chat-checks).
+not the approved worktree read or the orchestration turn.
 The desktop `test/session_execution_test.dart` covers failed-Run presentation
 from public activity, including Run/Session isolation and remote failure conversion.
 
@@ -1348,10 +1347,8 @@ Configured-record startup and real AOT routing belong to
 `test/openai_configuration_context_integration_test.dart`. The
 [desktop startup suite](../../../../app/test/core/openai_record_startup_integration_test.dart)
 keeps stock advertisements paired with generic startup projection and observer
-credential checks, plus Settings retry, overlapping saves, dismissal and exit. See
-[configured-provider checks](../../../../docs/development/testing.md#configured-openai-provider-checks)
-for ownership, lifecycle/failure coverage and commands; these are not live OpenAI or
-real Secret Service tests.
+credential checks, plus Settings retry, overlapping saves, dismissal and exit.
+These are not live OpenAI or real Secret Service tests.
 
 The [Git/OpenAI startup interaction](../../../../app/plugin_interactions_test/startup/git_openai_startup_interaction_test.dart)
 in `adele_plugin_interactions` starts both stock backends in the shared host.
@@ -1359,7 +1356,7 @@ With no provider records OpenAI stays active without advertising a model. An
 invalid record is not a backend startup failure; neither a missing model nor a
 failed OpenAI backend prevents Git Task creation. Stopping OpenAI preserves the exact
 Git binding, existing Session authority and ability to create another Task.
-This tests startup independence, not inference or OAuth. See the [focused command and prerequisites](../../../../docs/development/testing.md#focused-normal-git-task-and-startup-checks).
+This tests startup independence, not inference or OAuth.
 
 Backend tests in `test/openai_native_presentation_test.dart` and
 `test/openai_model_provider_backend_test.dart` cover raw classification,
@@ -1368,7 +1365,7 @@ and null on summary/non-summary models, exact request bodies and
 auth headers, rejected options, HTTP 400 without retries, guarded summary lowering,
 ordered native/encrypted replay, safe projection, malformed/unsupported/empty
 summaries, and compact/full display bounds. The F3g cases in the
-[normal product workbench interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+[normal product workbench interaction](../../../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 pair installed OpenAI with Chat against loopback Responses. They compare
 serialized request prefixes through separate patch and command approvals,
 including ordered native reasoning and tool results, and inspect the restored
@@ -1382,7 +1379,7 @@ and replay. The workbench F3g cases inject safety-buffering metadata and check
 that it does not enter requests or retained activity.
 
 Local fake endpoints and temporary fake credentials require no live account or
-API key. The [opt-in live tests](../../../../docs/development/testing.md#live-tests) are separate and do not establish summary
+API key. The [opt-in live tests](../../../../docs/development/testing/live-providers.md) are separate and do not establish summary
 support. Generated transport and app adapter tests cover safe-payload mapping,
 the required nullable key, and raw-only replay. Hidden chain-of-thought and
 encrypted reasoning are never user-presented. Reasoning deltas and compaction UI

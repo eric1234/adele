@@ -63,5 +63,6 @@ under the [pre-release transport policy](../../docs/architecture/contracts-and-c
 For root-file semantics and in-process activation, run
 `dart tools/adele.dart test --target agents_md_plugin` from the repository root.
 For the actual advertised AOT source and its generated reverse reads, use
-[`agents_md_backend`](packages/backend/README.md#validation). The app's generic
-authority tests and multi-plugin agent Runs have [separate owners](../../docs/development/testing.md#focused-inference-context-checks).
+[`agents_md_backend`](packages/backend/README.md#validation). The app's
+[generic authority tests](../../app/test/core/remote_inference_context_integration_test.dart)
+are separate from [multi-plugin agent Runs](../../app/plugin_interactions_test/agent/).

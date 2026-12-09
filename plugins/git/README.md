@@ -27,8 +27,8 @@ The [normal Git Task suite](packages/desktop_tests/test/normal_task_git_integrat
 in `git_desktop_tests` exercises this provider through prepared startup: clean and
 dirty nested sources, non-Git rejection, retained anchors, and buffered processes
 in two distinct Task worktrees. The real OpenAI backend is active in these tests;
-it does not establish Tasks or execute Git operations. See the [focused commands](../../docs/development/testing.md#focused-normal-git-task-and-startup-checks)
-for this suite and the separate Git/OpenAI startup and desktop lifecycle checks.
+it does not establish Tasks or execute Git operations. [Git/OpenAI startup](../../app/plugin_interactions_test/startup/git_openai_startup_interaction_test.dart)
+and [desktop lifecycle](../../app/test/core/normal_task_git_integration_test.dart) have separate suites.
 
 ### Placement and retained state
 
@@ -526,10 +526,9 @@ strict v2 state, restoration without baseline objects, and no restore-time repla
 The [hosted Task comparison suite](packages/desktop_tests/test/durable_task_git_comparison_test.dart)
 checks the stock service after reopen: a missing anchor or unavailable commit
 returns `baseline_unavailable`, a different branch returns `unexpected_branch`,
-and Unstaged and Uncommitted remain usable. The app owns publication failure
-after real Git establishment; the Local Directory + Git interaction owns lazy
-restore after restart or a whole-Project move. See [focused durable Git Task checks](../../docs/development/testing.md#focused-durable-git-task-checks)
-for the suite paths, commands and prerequisites. Stock Diff's process-only grants
+and Unstaged and Uncommitted remain usable. The app owns [publication failure
+after real Git establishment](../../app/test/core/durable_task_git_integration_test.dart); the [Local Directory + Git interaction](../../app/plugin_interactions_test/project/durable_project_git_interaction_test.dart)
+owns lazy restore after restart or a whole-Project move. Stock Diff's process-only grants
 belong to the separate review interaction suites.
 
 For the read-only consumer of Git provenance, the [Session Evaluator interaction](../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
@@ -861,8 +860,7 @@ The [Git-hosted service suite](packages/desktop_tests/test/prepared_portable_git
 invokes the production handler through the generated client without using stock UI.
 The [stock portable review suite](../../app/plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart)
 checks hunk, added/deleted file and whole-layer approval and unapproval from Diff
-against the actual Git index over an independent Environment. For direct commands,
-see [focused buffered process checks](../../docs/development/testing.md#focused-buffered-process-checks).
+against the actual Git index over an independent Environment.
 The [prepared Diff/Git review suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
 in `adele_plugin_interactions` exercises the production advertisement and
 actual stock Diff controls against selected nonprimary Git indices, independently of
@@ -996,7 +994,7 @@ For cooperation with model tools, the [remote tool interaction suite](../../app/
 checks Command's shell profile against the live Git provider, foreground process
 cleanup, and retained Command output after Git retires. It also checks that Search
 reads the Task worktree rather than the Project source across generation changes.
-These cases use no Git PTY helper; see [focused commands](../../docs/development/testing.md#focused-remote-model-tool-checks).
+These cases use no Git PTY helper.
 
 Path canonicalization, direct-component symlink rejection for file access,
 resolved-directory confinement for process cwd, and post-resolution validation
@@ -1138,9 +1136,8 @@ Use the plain-Dart [supervisor test](packages/backend/test/buffered_process_test
 for pipe and cleanup behavior, or the [hosted Worktree test](packages/desktop_tests/test/prepared_git_buffered_process_integration_test.dart)
 in `git_desktop_tests` for binary stdin and NUL-delimited filenames through the
 stock Git AOT provider. The latter uses an independent callable and compiled test
-frontend, not stock Command or Diff. Generic grant and retirement checks belong to
-`adele_desktop`; see [focused buffered process checks](../../docs/development/testing.md#focused-buffered-process-checks)
-for commands.
+frontend, not stock Command or Diff. [Generic grant and retirement checks](../../app/test/prepared_environment_buffered_process_integration_test.dart)
+belong to `adele_desktop`.
 
 ## Interactive terminals
 
@@ -1239,7 +1236,7 @@ The maintained Git backend target discovers `terminal_resources_test.dart` and
 and AOT backend/host, loading through normal `PluginBackendHost.startPlugin`.
 The [desktop host integration](../../app/test/environment_terminal_integration_test.dart)
 drives the native owner and generated Environment transport against Git through a
-probe frontend, not stock Terminal. The [normal workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+probe frontend, not stock Terminal. The [normal workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 uses stock [Terminal](../terminal/README.md) with Git PTYs: T2 checks palette and
 menu launches, input, resize and actual shell/helper cleanup; T3b keeps a shell
 usable beside read-only Command Output. S2b instead exercises noninteractive shell

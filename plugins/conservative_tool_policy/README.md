@@ -99,8 +99,7 @@ the desktop adapter under `dart test`, without a Flutter engine.
 Expected-participation failures, composition with independent policies, and
 registration retirement belong to the host.
 Approval, execution and continuation in a normal Chat Run, including the effect
-of a Settings change across restart, belong to the Chat/Policy interaction.
-See [focused commands and native prerequisites](../../docs/development/testing.md#focused-tool-authorization-checks).
+of a Settings change across restart, belong to the [Chat/Policy interaction](../../app/plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart).
 
 The stock publication and catalog-discovery checks in
 [`stock_installation_publication_test.dart`](../../test/tools/stock_installation_publication_test.dart)

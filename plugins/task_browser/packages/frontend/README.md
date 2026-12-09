@@ -135,7 +135,7 @@ providers, not stock Local Directory or Git. This target requires the TOML and
 credential-store hooks, but no native CodeForge library, desktop bundle or PTY.
 
 The [normal product workbench
-interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+interaction](../../../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 uses the actual Browser to reopen a canonical Chat Session without a Chat
 frontend, without its backend, or with no Main Content. New Session choices
 still require an executable strategy.
