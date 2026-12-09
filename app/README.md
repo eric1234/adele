@@ -337,6 +337,14 @@ controls every Run, not only Chat. If the limit cannot be resolved, Run executio
 is unavailable; correct or reset the value, then restart. See the
 [core setting](../docs/architecture/profiles-and-configuration.md#run-model-invocation-limit)
 for the ID, default, and range.
+
+Standalone [host tests](test/core/orchestration_host_test.dart) inject a small
+positive `maxModelInvocations` into `KernelOrchestrationHost`, not into a
+strategy. Startup fixtures resolve `PreparedSettingsSnapshot` in memory or use
+temporary configuration roots, never a developer's settings file. The
+[remote tests](test/core/remote_orchestration_integration_test.dart) exercise
+the same ceiling through the prepared orchestration transport.
+
 See [configuration architecture](../docs/architecture/profiles-and-configuration.md)
 for persistence/provenance and [prepared schema format](../packages/plugin_runtime/README.md)
 for declaration ownership, bounds, and diagnostics.
