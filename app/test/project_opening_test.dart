@@ -8,7 +8,6 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
-import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/ui/shell/adele_shell.dart';
@@ -86,9 +85,7 @@ void main() {
   );
 
   testWidgets('no selectors renders an unavailable state', (tester) async {
-    await tester.pumpWidget(
-      AdeleApplication(createRuntime: () => fixture.runtime),
-    );
+    await tester.pumpWidget(fixture.publicApplication());
 
     fixture.expectNoProject(tester);
     expect(find.text('No Project selectors are available.'), findsOneWidget);
@@ -108,9 +105,7 @@ void main() {
         selections++;
         return fixture.source.uri;
       });
-      await tester.pumpWidget(
-        AdeleApplication(createRuntime: () => fixture.runtime),
-      );
+      await tester.pumpWidget(fixture.publicApplication());
       await tester.tap(find.text('Open Test Source...'));
       await tester.pumpAndSettle();
 
@@ -132,9 +127,7 @@ void main() {
       'catalog://team/Project%20Name?revision=stable#details',
     );
     registerSelector(() async => uri);
-    await tester.pumpWidget(
-      AdeleApplication(createRuntime: () => fixture.runtime),
-    );
+    await tester.pumpWidget(fixture.publicApplication());
     await tester.tap(find.text('Open Test Source...'));
     await tester.pumpAndSettle();
 
@@ -153,9 +146,7 @@ void main() {
       selections++;
       return null;
     });
-    await tester.pumpWidget(
-      AdeleApplication(createRuntime: () => fixture.runtime),
-    );
+    await tester.pumpWidget(fixture.publicApplication());
     for (var invocation = 0; invocation < 2; invocation++) {
       await tester.tap(find.text('Open Test Source...'));
       await tester.pumpAndSettle();
@@ -341,9 +332,7 @@ void main() {
         final selection = Completer<Uri?>();
         final provider = registerProvider();
         registerSelector(() => selection.future);
-        await tester.pumpWidget(
-          AdeleApplication(createRuntime: () => fixture.runtime),
-        );
+        await tester.pumpWidget(fixture.publicApplication());
         await tester.tap(find.text('Open Test Source...'));
         await tester.pump();
         expect(find.text('Selecting Project...'), findsOneWidget);
@@ -370,9 +359,7 @@ void main() {
         final prepared = Completer<ProjectBacking>();
         final provider = registerProvider(prepare: (_) => prepared.future);
         final selector = registerSelector(() async => fixture.source.uri);
-        await tester.pumpWidget(
-          AdeleApplication(createRuntime: () => fixture.runtime),
-        );
+        await tester.pumpWidget(fixture.publicApplication());
         await tester.tap(find.text('Open Test Source...'));
         await tester.pump();
         expect(provider.calls, [fixture.source.uri]);
@@ -439,9 +426,7 @@ void main() {
     fixture.ids.failProject = true;
     registerProvider();
     registerSelector(() async => fixture.source.uri);
-    await tester.pumpWidget(
-      AdeleApplication(createRuntime: () => fixture.runtime),
-    );
+    await tester.pumpWidget(fixture.publicApplication());
     await tester.tap(find.text('Open Test Source...'));
     await tester.pumpAndSettle();
 
@@ -498,9 +483,7 @@ void main() {
     final selection = Completer<Uri?>();
     final provider = registerProvider();
     final registration = registerSelector(() => selection.future);
-    await tester.pumpWidget(
-      AdeleApplication(createRuntime: () => fixture.runtime),
-    );
+    await tester.pumpWidget(fixture.publicApplication());
     final selector = fixture.runtime.extensions
         .discover(projectSelectorContributions)
         .single;
@@ -534,9 +517,7 @@ void main() {
         );
         try {
           registerSelector(() async => fixture.source.uri);
-          await tester.pumpWidget(
-            AdeleApplication(createRuntime: () => fixture.runtime),
-          );
+          await tester.pumpWidget(fixture.publicApplication());
           await tester.tap(find.text('Open Test Source...'));
           await tester.pump();
           expect(provider.calls, [fixture.source.uri]);
