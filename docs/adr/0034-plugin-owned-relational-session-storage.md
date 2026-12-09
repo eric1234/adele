@@ -167,7 +167,7 @@ configured-provider/credential management, workbench/window state, cloud sync, a
 arbitrary malicious-plugin sandboxing.
 
 Canonical details live in the [product model](../architecture/product-model.md#project-storage),
-[plugin state boundary](../architecture/plugin-system.md#plugin-owned-state-and-persistence),
+[plugin state boundary](../architecture/plugin-system/persistence.md),
 [contracts and authority](../architecture/contracts-and-capabilities.md#generation-scoped-infrastructure-access),
 and [dependency rules](../architecture/dependency-rules.md).
 [Project storage validation](../../packages/project_storage/README.md#validation) maps the

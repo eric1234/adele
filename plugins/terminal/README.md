@@ -16,7 +16,7 @@ model tool.
 The host owns the shared tab strip, creation menu, selection, visibility,
 confirmation, and forced cleanup. Terminal supplies independent content and its
 policy, not a replacement console panel or nested tab system. The
-[console architecture](../../docs/architecture/plugin-system.md#shared-console)
+[console architecture](../../docs/architecture/plugin-system/presentation.md#shared-console)
 and [public UI contract](../../packages/ui/README.md#shared-console) define that
 boundary; the [app map](../../app/README.md#session-console) locates native hosting.
 

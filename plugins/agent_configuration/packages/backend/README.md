@@ -64,7 +64,7 @@ request. Failures contain no SQL, paths, instructions, or host diagnostics.
 data across backend replacement within the live Project lifetime. Durable failures
 never select temporary or in-memory fallback. Retirement revokes the old storage
 grant; a replacement reads the same data with a fresh grant, without retargeting
-old clients. See [plugin-owned persistence](../../../../docs/architecture/plugin-system.md#plugin-owned-state-and-persistence)
+old clients. See [plugin-owned persistence](../../../../docs/architecture/plugin-system/persistence.md#session-selections)
 for the shared host lifecycle boundary.
 
 ## Inference source

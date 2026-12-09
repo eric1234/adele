@@ -474,7 +474,7 @@ no total deadline of its own.
 ### Accepted application exit
 
 Application exit first runs the
-[reversible Main Content preflight](plugin-system.md#main-content-exit-preflight),
+[reversible Main Content preflight](plugin-system/main-content.md#main-content-exit-preflight),
 including hidden retained collections. Plugins retain their document/discard
 policy. Its short cumulative nonhuman threshold is separate from accepted cleanup:
 native human decisions pause it, and no timer authorizes exit. Explicit refusal
@@ -885,7 +885,7 @@ and supplies its own passive read/watch service; it does not forward the raw tex
 into generic progress. Its bounded final preview/model result remains ordinary
 outcome evidence. Other tools keep their own progress semantics, and do not acquire
 process stdout/stderr merely because Command Tools supports it. See
-[Command Tools ownership](plugin-system.md#command-tools-participation).
+[Command Tools ownership](plugin-system/persistence.md#command-transcripts).
 
 This is read-only historical recovery, not execution resumption or event sourcing.
 It restores no live `AgentRun`, strategy instance, model adapter, tool catalog,

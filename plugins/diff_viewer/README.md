@@ -414,7 +414,7 @@ the backend, including after durable Project close/reopen.
 
 ## Presentation
 
-The stock descriptor declares a [remembered singleton](../../docs/architecture/plugin-system.md#grouped-main-content)
+The stock descriptor declares a [remembered singleton](../../docs/architecture/plugin-system/main-content.md#remembered-visibility)
 with local pane ID `diff`. Each time it is shown, `buildDiffPane()` in
 `packages/frontend/lib/main.dart` creates a fresh presentation. While hidden it
 occupies no layout space and requests no snapshots. The descriptor declares
@@ -528,7 +528,7 @@ without discarding the Diff. Refresh does not open Source; refresh/departure
 invalidate old callbacks and feedback, not an admitted provider operation.
 Source owns document normalization, deduplication, dirty text, and native undo
 through its [existing document model](../source_editor/README.md#ownership).
-The host owns [captured authority and late presentation fencing](../../docs/architecture/plugin-system.md#main-content-source-display).
+The host owns [captured authority and late presentation fencing](../../docs/architecture/plugin-system/main-content.md#main-content-source-display).
 Index-only approval does not change Source working-file bytes, dirty buffers or undo.
 There is no automatic refresh watcher, addition/deletion hunk approval,
 discard/revert, source editing within Diff, commit, or

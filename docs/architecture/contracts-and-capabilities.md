@@ -524,7 +524,7 @@ within that service without selecting a generation or granting authority.
 
 The remote Command service has only unary invocation, no availability operation
 and no host invocation context or host services. Availability is a local liveness
-check under the [Command domain's synchronous admission rules](plugin-system.md#commands-and-input).
+check under the [Command domain's synchronous admission rules](plugin-system/commands.md#resolution-and-admission).
 Registration retirement after admission does not generically cancel the operation
 or invalidate successful completion; actual transport termination may fail it.
 No invocation token or empty operation-scoped grant is manufactured for this call.
@@ -917,7 +917,7 @@ old grants. Queued actions and asynchronous user-interaction completions validat
 the exact epoch captured when initiated, separately from resident liveness.
 This split grants no new execution or capture authority and does not change
 transport backpressure or independent backend work. See
-[console lifecycle](plugin-system.md#shared-console) and the
+[console lifecycle](plugin-system/presentation.md#shared-console) and the
 [UI bridge map](../../packages/ui/README.md#interpreted-bridges).
 
 Chat's `ChatSessionService` is a generated plugin-internal service reached through
@@ -958,7 +958,7 @@ neither descriptor declaration nor invocation supplies product context, native
 callbacks, owning-backend access, directory picking, filesystem/process services,
 Session execution, or retained presentation state. Unavailable bridge calls fail
 normally. The frontend generation owns operation revocation, while the
-[Command domain](plugin-system.md#commands-and-input) owns exact registration and
+[Command domain](plugin-system/commands.md#resolution-and-admission) owns exact registration and
 unique enabled-state admission. Context-free Commands receive neither the opt-in
 Session Command bridge below nor an authority token.
 
@@ -984,7 +984,7 @@ not authorization: the transport allowlist restricts services, not their methods
 effects or payload identities. Backend service contracts retain their own semantic
 validation and any separately granted infrastructure authority. The finite evaluator
 and captured channels own cleanup; navigation revisions are not execution lifetimes.
-See [Commands and input](plugin-system.md#commands-and-input) for availability,
+See [Commands and input](plugin-system/commands.md#what-a-command-captures) for availability,
 admission, and retirement. Other interpreted roles acquire no additional grants.
 
 Only this prepared Session Command form can independently opt into `clipboardWrite`
@@ -1009,8 +1009,8 @@ captures canonical Session/Environment authority and supplies the existing Termi
 bridge. Availability reads native owner state without evaluating plugin code.
 Neither a transported target ID nor semantic Command identity grants access to a
 foreign contribution or accepts caller-selected product context. See
-[Commands and input](plugin-system.md#commands-and-input) for exact binding and
-asymmetric retirement, and [Shared Console](plugin-system.md#shared-console) for
+[Commands and input](plugin-system/commands.md#delegating-to-a-presentation-action) for exact binding and
+asymmetric retirement, and [Shared Console](plugin-system/presentation.md#shared-console) for
 creation ownership.
 
 The Main Content input-action Command adapter also adds no operation or bridge.
@@ -1023,7 +1023,7 @@ or Environment access. The Command cannot select an Environment or native editor
 
 Explicit user file operations are another narrow frontend grant, not model-tool
 execution. Session/Environment identity is separate provider-free data through the
-[Main Content context](plugin-system.md#grouped-main-content), not a file grant.
+[Main Content context](plugin-system/main-content.md), not a file grant.
 For each opted-in finite operation, the host creates a fresh capture of the
 canonical Session's Environment association before asynchronous work, never a
 caller-supplied Environment ID or Task-primary fallback. Captures are not cached
@@ -1529,7 +1529,7 @@ SQL is deliberately not a parser sandbox: the host does not enforce table prefix
 row isolation. Stock SQL operates on its owner's tables and uses relational
 foreign keys to core identities. This semantic ownership convention must not be
 described as protection against arbitrary malicious plugin SQL; that sandbox is
-deferred. [Plugin persistence](plugin-system.md#plugin-owned-state-and-persistence)
+deferred. [Plugin persistence](plugin-system/persistence.md)
 owns schema and state semantics, while [Project storage](product-model.md#project-storage)
 owns the private database and core graph.
 

@@ -456,7 +456,7 @@ not require every orchestration strategy to render Chat, and plugin APIs do not
 expose `center` coordinates. Chat is an ordinary registration, not a host-injected
 pane or a reserved order-100 slot. A canonical Session with no contributed panes
 still has a valid, generically empty workspace.
-See [grouped Main Content](../../architecture/plugin-system.md#grouped-main-content)
+See [grouped Main Content](../../architecture/plugin-system/main-content.md)
 for the accepted composition boundary.
 
 ## 6.1 Width and horizontal overflow
@@ -1052,7 +1052,7 @@ The stock viewer is singleton, unified initially, continuous across files/hunks,
 Diff is hidden by default. With a Session presented, **Toggle Diff Viewer** in the
 Command Palette shows current changes or hides the pane. Runs and code changes do
 not open it automatically. Each Session remembers its own choice, including when
-a durable Project is reopened. See [remembered singleton Main Content](../../architecture/plugin-system.md#grouped-main-content)
+a durable Project is reopened. See [remembered singleton Main Content](../../architecture/plugin-system/main-content.md#remembered-visibility)
 and [Session presentation preferences](../../architecture/profiles-and-configuration.md#session-presentation-preferences).
 
 Side-by-side Diff is deliberately postponed.
