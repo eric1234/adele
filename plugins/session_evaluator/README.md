@@ -639,6 +639,4 @@ dart tools/adele.dart test --target session_evaluator_backend
 dart tools/adele.dart test --target session_evaluator_frontend
 ```
 
-See [focused Session Evaluator checks](../../docs/development/testing.md#focused-session-evaluator-checks)
-for the direct file commands, interaction CI shards, native prerequisites, and
-generic host and tooling checks.
+To reproduce an interaction shard, see the [CI runner guide](../../docs/development/testing/ci.md#reproduce-a-matrix-job).

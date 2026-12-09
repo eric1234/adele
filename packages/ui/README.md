@@ -24,9 +24,9 @@ not product storage or lifecycle. Host ownership and selection validation belong
 to the [UI architecture](../../docs/architecture/plugin-system.md#task-browser-presentation).
 
 The public resolver checks live in
-[`test/task_browser_test.dart`](test/task_browser_test.dart). Native bridge,
-prepared-view, and navigation checks are mapped in
-[application validation](../../docs/development/testing.md#application-validation-map).
+[`test/task_browser_test.dart`](test/task_browser_test.dart). For the host and its
+consumer, see the [native bridge tests](../../app/test/task_browser_bridge_test.dart)
+and [Task Browser frontend tests](../../plugins/task_browser/packages/frontend/test/).
 
 ## Grouped Main Content
 
@@ -88,8 +88,7 @@ such services. See the
 [installed schema](../plugin_runtime/README.md#prepared-catalog) and
 [service binding](../../app/README.md#grouped-main-content).
 [Application hosting](../../app/README.md#grouped-main-content) owns geometry and
-native bindings. Focused checks are mapped in
-[Main Content validation](../../docs/development/testing.md#focused-main-content-checks).
+native bindings. See the [Main Content host tests](../../app/test/main_content_host_test.dart).
 
 ## Session Accessories
 
@@ -165,9 +164,9 @@ late display refresh/focus to the captured attachment and live display registrat
 Admitted finite work may finish and retain data without reviving presentation;
 see [Main Content source display](../../docs/architecture/plugin-system.md#main-content-source-display)
 for the cross-system boundary. Public resolver checks live in
-[`test/display_source_file_test.dart`](test/display_source_file_test.dart); native
-and compiled consumer checks are mapped in
-[application validation](../../docs/development/testing.md#application-validation-map).
+[`test/display_source_file_test.dart`](test/display_source_file_test.dart); see the
+[native host](../../app/test/main_content_source_display_test.dart) and
+[compiled Source Editor consumer](../../plugins/source_editor/packages/frontend/test/source_editor_host_test.dart) checks.
 
 ## Shared Console
 

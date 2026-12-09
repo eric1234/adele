@@ -102,8 +102,7 @@ already admitted by its backend.
 
 The [Agent and Model Preset selector interaction](../../app/plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
 tests both stock selectors together in `adele_plugin_interactions`, including
-continued Agent selection after the Model backend is replaced. For the focused
-command and prerequisites, see [Model Preset selection](../../docs/development/testing.md#model-preset-selection).
+continued Agent selection after the Model backend is replaced.
 
 ## Instructions during a Run
 
@@ -125,7 +124,7 @@ be read, or if the selected definition cannot be read or found, preparation
 fails before strategy materialization. Nothing clears the stored preference,
 substitutes another Agent, or reuses previous instructions.
 
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 exercises this through the compiled selector, stock Chat and OpenAI. It compares
 Agent instructions in the actual HTTP request before and after approval, then
 starts fresh Runs after selection and definition edits. A separate rich Markdown
@@ -140,6 +139,4 @@ reasoning, or `defaultModelPresetId` fields.
 The [hosted catalog and selection suites](packages/frontend/test/desktop/)
 exercise the Agent backend's live record reads, Project-backed selections and
 Run instruction capture. The frontend package supplies the Flutter host; the
-same target also tests the compiled selector. For focused commands and the
-separate contract, backend and Settings checks, see
-[testing and validation](../../docs/development/testing.md#configuration-foundation-checks).
+same target also tests the compiled selector.

@@ -133,13 +133,11 @@ frontend package does not depend on this backend.
 The [native host suite](packages/backend/test/native_filesystem_tool_host_test.dart)
 in `filesystem_tools_backend` registers Filesystem in process. It checks the
 read and mutation effects at approval, a Session-authorized `read_file` against
-a controlled provider, and retirement of all four bindings. See [focused native
-commands and prerequisites](../../docs/development/testing.md#focused-native-model-tool-checks).
+a controlled provider, and retirement of all four bindings.
 The [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
 checks the stock AOT routes and conditional mutations, then retires Filesystem:
 its captured tools become stale while the stock Search backend remains usable.
-See [focused commands](../../docs/development/testing.md#focused-remote-model-tool-checks).
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 checks the surviving stock tool registrations when the installed Filesystem backend
 rejects its startup arguments.
 
@@ -227,7 +225,7 @@ app compiler and prepared-installation support through development-only dependen
 The [generic Session first-mount test](../../app/test/tool_inspection_frontend_eval_test.dart)
 uses the real patch presenter in `adele_desktop`. Tests of its behavior alongside
 Command belong to the [Inspection interaction suite](../../app/plugin_interactions_test/inspection/tool_inspection_interaction_test.dart)
-in `adele_plugin_interactions`. See [focused commands](../../docs/development/testing.md#application-level-test-ownership).
+in `adele_plugin_interactions`.
 
 From the repository root, run:
 

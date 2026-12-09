@@ -3,9 +3,9 @@
 Role: Canonical architecture
 
 This is the cross-system map, not a feature inventory or implementation ledger.
-Read it after the [documentation map](../README.md), then follow the relevant
-architecture and local source anchors below. Accepted architecture can be ahead
-of implementation; source and tests establish what works today.
+Use the architecture and local source anchors below for the boundary in question.
+For document roles, see the [documentation map](../README.md). Accepted architecture
+can be ahead of implementation; source and tests establish what works today.
 
 ## ADELE at a glance
 

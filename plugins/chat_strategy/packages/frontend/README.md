@@ -189,9 +189,8 @@ absence leaves backend-backed actions unavailable. See the
 
 The `chat_strategy_frontend` target owns the [draft navigation suite](test/desktop/chat_draft_navigation_integration_test.dart).
 It drives the native composer through Task Browser departure and return, with a
-gate on the backend draft write. See [focused Chat draft navigation checks](../../../../docs/development/testing.md#focused-chat-draft-navigation-checks)
-for prerequisites and reproduction commands.
+gate on the backend draft write.
 
 The target also hosts the [durable Chat backend suite](test/desktop/durable_chat_session_integration_test.dart).
 That file uses Flutter for the desktop test host, not for presentation; it needs
-no Chat EVC. See [focused durable Chat checks](../../../../docs/development/testing.md#focused-durable-chat-checks).
+no Chat EVC.

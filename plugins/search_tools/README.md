@@ -169,7 +169,7 @@ See [dependency rules](../../docs/architecture/dependency-rules.md).
 | [`packages/backend/bin/search_tools_backend.dart`](packages/backend/bin/search_tools_backend.dart): `main` | Ready advertisement, routing, host-response multiplexing, and shutdown. |
 | [`packages/backend/test/search_tools_backend_test.dart`](packages/backend/test/search_tools_backend_test.dart) | Descriptor/semantic parity, authority-free preparation, token-bound reads, and failures. |
 | [`packages/backend/test/search_tools_entrypoint_test.dart`](packages/backend/test/search_tools_entrypoint_test.dart) | Extension-only advertisement, generated transport, cancellation, and shutdown. |
-| [Native hosted effects](packages/backend/test/native_search_tool_effects_test.dart) | Registers Search in process and checks that approval retains the `sourceRead` effect for `search` and `glob` without reading files. See [focused native commands](../../docs/development/testing.md#focused-native-model-tool-checks). |
+| [Native hosted effects](packages/backend/test/native_search_tool_effects_test.dart) | Registers Search in process and checks that approval retains the `sourceRead` effect for `search` and `glob` without reading files. |
 | [`packages/backend/test/remote_search_integration_test.dart`](packages/backend/test/remote_search_integration_test.dart) | Stock AOT advertisement and Search semantics through generated calls: canonical scopes, sorted matches, exclusions, truncation versus skipped reads. Runs in `search_tools_backend` with `dart test`. |
 
 Both packages are maintained analysis/test targets in
@@ -179,6 +179,5 @@ The [desktop authority suite](../../app/test/core/remote_model_tool_integration_
 uses Search to check exact Session/facet capture, retirement and cancellation.
 For Search surviving Filesystem retirement or searching only the authorized Git
 worktree, use the [stock interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart).
-See [focused commands](../../docs/development/testing.md#focused-remote-model-tool-checks).
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 checks that a rejected Search startup leaves Chat and the other stock tools active.

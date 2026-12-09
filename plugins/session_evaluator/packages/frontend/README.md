@@ -77,6 +77,5 @@ dart tools/adele.dart test --target session_evaluator_frontend
 ```
 
 The package participates in workspace membership and maintained analysis/test
-discovery. See [focused validation](../../../../docs/development/testing.md#focused-session-evaluator-checks)
-for the separate contract, backend, generic host, catalog, and application owners;
-these commands describe responsibilities, not passing outcomes.
+discovery. The [plugin validation guide](../../README.md#exercise-and-validate)
+identifies the separate contract, backend, generic host, catalog, and interaction checks.

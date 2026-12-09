@@ -247,16 +247,15 @@ root. Focused coverage includes:
 - The [host-backed provider suite](test/desktop/openai_record_provider_integration_test.dart)
   tests the stock **backend**, not the activity widgets. It uses the existing
   development-only desktop host to check account-specific inference, catalogs,
-  refresh and Settings-driven route changes against loopback HTTP. See
-  [configured-provider checks](../../../../docs/development/testing.md#configured-openai-provider-checks)
-  for focused commands, prerequisites and the cases retained by desktop.
+  refresh and Settings-driven route changes against loopback HTTP. Generic startup
+  and credential authority remain in the [desktop startup suite](../../../../app/test/core/openai_record_startup_integration_test.dart).
 
 Pure-Dart classification, projection, bounds and native preservation belong to
 [Backend](../backend/README.md#validation-scope). The
-[normal product workbench interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+[normal product workbench interaction](../../../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 exercises safe reasoning/tool Inspection after reopening a Chat Session; the raw
 native items are checked separately in the actual continuation request.
-The [Model Browser interaction](../../../../docs/development/testing.md#model-browser-interaction)
+The [Model Browser interaction](../../../../app/plugin_interactions_test/configuration/openai_model_browser_interaction_test.dart)
 checks Model Configuration using OpenAI, not OpenAI activity presentation.
 None of these deterministic suites establishes live-provider summary support.
 

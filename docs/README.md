@@ -2,13 +2,9 @@
 
 Role: Canonical documentation map and maintenance policy.
 
-Read this guide before architecture work or creating/updating documentation.
-Documentation should convey information that cannot efficiently be reconstructed
-from one source file: cross-system ownership, architectural invariants and
-boundaries, durable decision rationale, product/UX direction, reviewed future
-technical direction, research and experimental evidence, repository-development
-workflow, and local component ownership/maps. It should not become a duplicate
-source listing or a development-history journal.
+Use this guide to place a document, decide whether a change needs prose, or
+resolve an apparent conflict between sources. For ordinary repository work,
+start with [AGENTS.md](../AGENTS.md).
 
 ## Authority
 
@@ -40,20 +36,11 @@ one category always wins.
 
 ## Reading path
 
-The normal orientation path is:
-
-```text
-README.md
-    -> docs/README.md
-    -> docs/architecture/overview.md
-    -> task-relevant architecture/direction/product docs
-    -> relevant package/plugin README(s)
-    -> source and tests
-```
-
-Start with the [repository introduction](../README.md), this guide, and the
-[architecture overview](architecture/overview.md). Consult ADRs, research,
-experiments, and development docs according to the question, not exhaustively.
+Use progressive disclosure: give readers enough information to decide their
+next step, not a chain of required reading. `AGENTS.md` holds universal working
+constraints and routes by task. A reader who knows the owner can go straight to
+source/tests. A reader who needs context should be able to choose a focused
+document, directory, symbol, or test from a brief summary of what it answers.
 
 | Question | Read |
 | --- | --- |
@@ -102,9 +89,16 @@ product/direction update unless the design itself changed.
   class/type and method/function names, or extension-point/capability identities.
   Avoid source line numbers. References help navigation; they do not replace an
   explanation of the cross-system concept.
-- **Maps, not source narration.** Architecture explains relationships and
-  invariants, then points to code anchors. Do not reproduce algorithms or
-  exhaustively narrate functions/classes understandable from one local source file.
+- **Prose must earn its place.** Keep explanations that connect several files,
+  locate an owner, state an accepted invariant or non-obvious rationale, or
+  give a procedure and prerequisites not obvious from code. If the reader
+  needs an exact schema, API declaration, algorithm, test assertion, or fixture,
+  point to its source. Do not replace an accepted invariant with a code link
+  simply because the implementation currently satisfies it.
+- **Correct before adding.** Ask what changed *for the reader of this document*.
+  If its role is unaffected, leave it alone. Otherwise replace stale guidance
+  rather than appending another explanation. A short routing summary can appear
+  at multiple entrypoints; the full explanation should not.
 - **History in its proper home.** Use ADRs for durable decision history,
   research/experiments for retained evidence, and Git/PR history for implementation
   chronology. Do not maintain a general phase-history documentation stream.
@@ -113,6 +107,15 @@ Avoid phase-completion logs, PR summaries copied into architecture, current test
 counts, transient artifact/provider/plugin counts unless the number itself is an
 invariant, duplicated descriptions with competing canonical homes, and broad
 "Deferred" inventories repeated across documents.
+
+### Size as a review signal
+
+Aim for roughly 1,000–1,500 tokens in `AGENTS.md`, 1,500–3,000 in common workflow
+guides, 1,000–3,000 in the architecture overview and local component maps, and
+2,000–5,000 in focused secondary documents. These are review heuristics, not
+minimums or hard limits. Cut duplication before splitting; keep a longer
+document if the task needs it. Historical records and evidence do not need the
+same budgets.
 
 ## Role headers
 

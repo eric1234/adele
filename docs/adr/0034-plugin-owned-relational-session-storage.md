@@ -170,6 +170,6 @@ Canonical details live in the [product model](../architecture/product-model.md#p
 [plugin state boundary](../architecture/plugin-system.md#plugin-owned-state-and-persistence),
 [contracts and authority](../architecture/contracts-and-capabilities.md#generation-scoped-infrastructure-access),
 and [dependency rules](../architecture/dependency-rules.md).
-[Testing guidance](../development/testing.md#application-validation-map) maps the
+[Project storage validation](../../packages/project_storage/README.md#validation) maps the
 focused lifecycle, storage-host, Chat, and real-AOT integration checks; this record
 does not claim test results or complete runtime restoration.

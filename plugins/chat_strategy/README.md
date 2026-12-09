@@ -37,7 +37,7 @@ Storage failure after host completion leaves Chat's canonical cache unchanged
 and propagates the failure; it does not pretend the already-completed Run was
 rolled back. No static production activation is needed.
 Backend availability is independent of the frontend and model credentials.
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 checks a missing or corrupt Chat component in a private installation: sibling
 backends and presenters stay available, with no native replacement for Chat.
 With Chat active, the same suite checks that changing independent editor panes
@@ -49,7 +49,7 @@ The workbench also checks what OpenAI actually sends: replay across approvals,
 semantic history after an interruption, captured Agent instructions, and the
 exact user input from edited or pasted Markdown. The Responses endpoint and
 credentials are local fixtures, not a substitute provider. For navigation while a
-draft save is pending or rejected, use the [Chat frontend's draft navigation checks](../../docs/development/testing.md#focused-chat-draft-navigation-checks).
+draft save is pending or rejected, use the [Chat frontend's draft navigation checks](packages/frontend/test/desktop/chat_draft_navigation_integration_test.dart).
 Use the workbench interaction for stock registrations alongside unrelated frontend
 contributions and for shutdown with model work or an approval pending in a hidden
 Chat Session. Generic additive discovery belongs to the desktop [prepared frontend
@@ -173,7 +173,6 @@ Local Directory and Chat only; it does not use the suite's usual Git worktree.
 The [durable feedback interaction](../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart)
 in `adele_plugin_interactions` instead starts with a real Diff submission and
 checks Chat acceptance, scheduling and retained receipt/occurrence relationships.
-See [focused durable review commands](../../docs/development/testing.md#focused-durable-review-checks).
 For the mounted Diff and Chat panes, use the [prepared Diff/Git review interaction](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart).
 
 ## Tool Narration Protocol
@@ -218,7 +217,7 @@ proposal. Approval pauses the batch; resolving it appends the host's semantic
 outcome and drains the remainder before another model invocation. Each later
 approval remains independent.
 
-The [Chat and Conservative Policy interaction](../../docs/development/testing.md#focused-tool-authorization-checks)
+The [Chat and Conservative Policy interaction](../../app/plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart)
 uses the stock strategy, a prepared Policy backend and a deterministic model to
 check approval waits, whether the tool executes, and the outcome in Chat's next
 model request. The policy's decision table and the host's composition rules are
@@ -236,7 +235,7 @@ journaling, proposal resolution, policy, approval authorization, and tool
 execution. Chat consumes semantic results only and validates the binding before
 appending final assistant output and completing. Production contract/backend
 packages have no kernel, concrete provider, Flutter, or internal runtime dependency.
-The [hosted sequencing checks](../../docs/development/testing.md#focused-hosted-chat-sequencing-checks)
+The [hosted sequencing checks](packages/backend/README.md#sequencing-and-lifecycle)
 in `chat_strategy_backend` exercise Chat's model continuations and ordered batches
 against the real desktop Run host with a scripted model. They require neither
 an installed backend nor the Chat frontend. Standalone entrypoint tests exercise generated

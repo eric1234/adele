@@ -89,7 +89,7 @@ dart tools/adele.dart test --target terminal_frontend
 [Command Output](../command_tools/README.md) is a read-only projection, not a
 Terminal child. The [Console residency interaction](../../app/plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
 checks that the stock Terminal stays live when resident Command readers lose
-their Session presentation or exact backend. Use the [normal product workbench](../../docs/development/testing.md#focused-normal-product-workbench-checks)
+their Session presentation or exact backend. Use the [normal product workbench](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 for real Git PTYs alongside foreground Command capture (T3b) and for the stock
 palette/`+` path through Session navigation and shutdown (T2). Generic host
-admission and cleanup remain in the [desktop Console tests](../../docs/development/testing.md#focused-console-checks).
+admission and cleanup remain in the [desktop Console tests](../../app/test/prepared_console_host_test.dart).

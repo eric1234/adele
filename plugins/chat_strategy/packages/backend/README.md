@@ -353,7 +353,9 @@ Chat in process and advance a real desktop `SessionOrchestrationRun`. Use them
 for the next model request and ordered proposal handling across approvals,
 respectively. Unlike `chat_strategy_plugin_test.dart`, these tests do not
 substitute a test implementation for the orchestration host. The desktop and
-kernel are test dependencies only; see [focused commands and native hook prerequisites](../../../../docs/development/testing.md#focused-hosted-chat-sequencing-checks).
+kernel are test dependencies only. The desktop dependency requires the native
+[TOML](../../../../docs/development/toolchain.md#native-toml-documents) and
+[credential-store](../../../../docs/development/toolchain.md#native-credential-storage) hooks.
 
 `chat_durable_state_test.dart` exercises the public relational boundary with a
 test-owned SQLite service, including real trigger rollback, exact draft row bounds,
@@ -370,12 +372,12 @@ strict test-only reference expander, reordered evidence, and large-payload UTF-8
 size comparisons including observation framing. The [hosted durable Chat suite](../frontend/test/desktop/durable_chat_session_integration_test.dart)
 uses installed Chat to project terminal and interrupted running/waiting evidence
 after a fresh runtime reopens the Project. It runs in `chat_strategy_frontend`
-for the Flutter test host, not to exercise Chat widgets. The actual OpenAI retry
-after approval belongs to `adele_plugin_interactions`; see [focused commands for both suites](../../../../docs/development/testing.md#focused-durable-chat-checks).
+for the Flutter test host, not to exercise Chat widgets. The [OpenAI retry after approval](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
+belongs to `adele_plugin_interactions`.
 The [evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
 checks that Session Evaluator reads actual retained Chat entries and Run
 associations without initializing missing history or collecting a draft.
-The [normal product workbench cases](../../../../docs/development/testing.md#focused-normal-product-workbench-checks)
+The [normal product workbench cases](../../../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
 check the actual OpenAI HTTP input: an approval continuation replays ordered
 native items and tool results, whereas a new Run after interruption receives
 semantic history, not the previous Run's native items or actionable approval.
@@ -398,6 +400,5 @@ dart test test/chat_session_state_test.dart
 dart analyze --fatal-infos lib bin test
 ```
 
-The hosted sequencing fixtures use volatile Chat state. Project database
-persistence and installed application composition are covered separately by the
-[durable Chat checks](../../../../docs/development/testing.md#focused-durable-chat-checks).
+The hosted sequencing fixtures use volatile Chat state, not the Project database
+used by the hosted durable Chat suite.
