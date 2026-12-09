@@ -966,30 +966,29 @@ inference context. A strategy owns its selection and semantic projection.
 Stock Chat uses canonical entry order, not Run-ID order or Session execution
 enumeration, to select earlier user-entry Run associations. After host start and
 before the first inference, it reads each associated Run except the current one
-and freezes a model-facing projection for the entire new Run. Each historical
-record follows its initiating canonical user entry, before later conversation.
+and freezes a model-facing projection for the entire new Run. Each exchange
+follows its initiating canonical user entry, before later conversation.
 Tool continuations and approval resume append current-Run items without rereading
 history. Unassociated user entries remain ordinary conversation.
 
-These records are labeled historical observations in semantic assistant messages,
-not instruction sources, new user instructions, current Environment snapshots, or
-native tool-call replay. Retained Run-local sequences interleave model, tool,
-policy, approval, and rejection observations. Actual terminal status, failures,
-incomplete observations, model-visible tool results, effect certainty, and missing
-outcomes remain distinct. An interrupted observation explicitly records its
-historical classification, last observed state, and absent authoritative terminal
-outcome. Missing model terminal, proposal resolution, approval resolution, and tool
-outcome observations remain missing. An earlier approval request is not pending for
-the new Run; recorded approval does not establish execution, and execution start
-does not establish completed effects. Actual recorded outcomes and effect certainty
-survive alongside the unfinished observations. No historical observation grants
-execution authority. For a genuinely completed terminal Run, only a final settled
-model answer/refusal whose exact text matches the immediately following canonical
-assistant entry is replaced by an entry reference. Host completion alone does not
-establish a committed Chat answer; otherwise the only retained final output stays
-historical evidence. Interrupted
-model text is never deduplicated against a canonical assistant entry, even when
-the text matches exactly.
+A Run boundary ends execution, not necessarily the conversation. When a completed
+Run's evidence accounts for the entire Chat exchange, Chat uses its ordered
+portable messages, proposals and correlated replies as model input, not an
+assistant description of execution. Lifecycle, policy, approvals, progress and
+diagnostics are not conversation items. The final output must match the next
+committed canonical assistant entry; host completion alone does not establish
+a committed Chat answer. Matching text is included once, in its original item
+boundaries. Providers lower the semantic items; historical native-only items,
+provider item IDs and native metadata are not replayed. An input proposal is
+conversation data, never a new request to process a tool.
+
+Otherwise Chat uses labeled historical observations in an assistant message,
+not instructions, current Environment state or live execution. Recorded outcomes
+and effect certainty survive alongside missing observations. Interrupted evidence
+retains its last observed state, no terminal record and no actionable approval.
+Recorded approval does not establish execution; execution start does not
+establish completed effects. Interrupted model text is never deduplicated
+against a canonical answer, even when the text matches exactly.
 
 Unavailable and oversized reads produce explicit incomplete-history notices at
 the same chronological position, without claiming interruption, a terminal status,

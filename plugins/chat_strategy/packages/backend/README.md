@@ -101,11 +101,21 @@ active host operation, never during materialization. One immutable input prefix
 is reused throughout the Run, including approval resume; `_runItems` continues
 to grow separately with current-Run model/tool items. Reads consume no model slots.
 
-Canonical entry order supplies chronology. Each earlier Run gets one semantic
-assistant message immediately after its initiating user entry. Original canonical
-message bytes and unassociated entries remain unchanged. The message labels its
-JSON as historical observations, not instructions, authorization, or current
-Environment state. Sorted JSON object keys and sequence-ordered events make
+Canonical entry order supplies chronology. For a completed exchange, Chat uses
+the individual assistant text items and original proposals of each tool turn in
+output order, followed by one reply per proposal in batch order. It matches
+replies by model invocation and output sequence, not by alias, normalized
+arguments, or position in a tool list. A proposal rejection is a proposal
+failure, not a completed tool invocation. For a tool outcome, the content is
+exactly the retained `modelContent`, not progress, a fresh read or a reconstructed
+command transcript. The final turn's text items stand in for the immediately
+following canonical answer only when their concatenation matches it exactly.
+Ordinary unassociated entries keep their position and exact content.
+
+When the entire exchange cannot be matched (including a final refusal with an
+unprocessed proposal), Chat keeps the factual observation path for the **whole**
+Run. This assistant message labels its JSON as observations, not instructions,
+authorization, or current Environment state. Sorted JSON object keys and sequence-ordered events make
 identical evidence stable without timestamps or native provider reconstruction.
 Model text, proposals and arguments, resolved tool identity/canonical arguments,
 policy/approval/rejection facts, progress, actual model-visible outcomes, and
@@ -118,7 +128,7 @@ The actual terminal status and available failure classification are retained;
 generic `unknown` failures are not diagnosed as a specific invocation-budget cause.
 
 After ordering events, Chat factors two exactly repeated JSON values within each
-historical Run:
+observation record:
 
 - `toolPrepared.canonicalArgumentsRef: N` replaces `canonicalArguments` only when
   it exactly equals `toolProposed.proposal.arguments` at sequence `N`. The earlier
@@ -158,7 +168,7 @@ followed by an unfinished model remain separate facts. Both terminal and
 interrupted evidence must match the associated Run and current Session before
 inference; there is no fallback for a mismatched association.
 
-Final-answer deduplication requires terminal evidence with a genuine completed Run
+Within observation JSON, final-answer deduplication requires a genuine completed Run
 record, its last settled answer or refusal, and an immediately following canonical
 assistant entry with exactly the concatenated text. Interrupted evidence never
 deduplicates text. Only those final text occurrences become references to that

@@ -194,20 +194,21 @@ outcomes and approval resolution, without accumulating extra copies. Later
 Session instruction edits apply only to newly materialized Runs.
 
 This is model-facing guidance, not enforced narration or synthesized assistant
-output. It adds no history entry. Model narration accompanying proposals, native
-items, proposals, and outcomes remain Run-local replay; final assistant text
-continues to enter canonical history unchanged. Presentation and activity
-rendering are outside this protocol.
+output. It adds no history entry. Narration, proposals and outcomes participate
+in model-facing replay, not canonical Chat history. Native replay remains
+Run-local; final assistant text enters canonical history unchanged. Presentation
+and activity rendering are outside this protocol.
 
 ## Execution Boundary
 
 Chat projects canonical conversation entries with earlier associated Run activity,
 followed by private current-Run semantic items, into each model request. It captures
-historical evidence once after host start, places labeled semantic observations
-after the initiating user entries in canonical order, and reuses that immutable
-prefix through continuations and approval resume. Matching committed final answers
-are not duplicated; missing or oversized evidence is explicitly incomplete, never
-fabricated successful work. The [backend policy](packages/backend/README.md#historical-execution-projection)
+historical evidence once after host start. Complete exchanges use ordered portable
+conversation items; non-replayable Runs retain labeled historical observations.
+Chat reuses that immutable prefix through continuations and approval resume.
+Matching committed final answers are not duplicated; missing or oversized
+evidence is explicitly incomplete, never fabricated successful work. The
+[backend policy](packages/backend/README.md#historical-execution-projection)
 owns representation, final-answer matching, error handling, and context limits.
 History is model-facing only and adds no canonical entries or instruction source.
 For current-Run continuation, Chat retains model output order and opaque
@@ -404,9 +405,7 @@ Missing or failed presentation does not invalidate the Session or backend execut
 
 ## Deferred Work
 
-The current context projection combines canonical conversation, recorded historical
-execution observations, and current-Run items. Rich context selection, context
-truncation and summarization, provider-aware
+Rich context selection, context truncation and summarization, provider-aware
 projection/cache planning, token budgets, richer Chat UI, broader tool/provider
 activity presentation, reasoning deltas, arbitrary plugin drill-down, active Run
 recovery, profiles,

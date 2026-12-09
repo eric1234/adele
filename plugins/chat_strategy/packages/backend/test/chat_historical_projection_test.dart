@@ -613,6 +613,155 @@ void main() {
   });
 
   test(
+    'completed exchanges preserve output boundaries and both kinds of tool reply',
+    () async {
+      final fixture = await _Fixture.create(
+        entries: [
+          ('user', 'Read this.', 'prior'),
+          ('assistant', 'Final answer.', null),
+          ('user', 'Unassociated.', null),
+          ('user', 'Another request.', 'second'),
+          ('assistant', 'Refusal.', null),
+          ('user', 'Continue.', null),
+        ],
+        history: {
+          'prior': _replayCandidate(),
+          'second': _evidence(
+            'second',
+            models: [
+              _model('final', 2, [
+                ModelTextOutput('Refusal.'),
+              ], settlement: ModelSettlement.refused),
+            ],
+          ),
+        },
+      );
+      expect(await fixture.start(), RemoteRunState.completed);
+      final material = fixture.host.materials.single;
+      expect(_records(material), isEmpty);
+      expect(
+        material.input.map(
+          (item) => switch (item) {
+            SemanticMessageInput() => (item.role.name, item.content),
+            SemanticToolProposalInput(:final proposal) => (
+              'proposal',
+              proposal.providerCallId,
+            ),
+            SemanticToolOutcomeInput(:final providerCallId) => (
+              'outcome',
+              providerCallId,
+            ),
+            SemanticToolProposalFailureInput(:final failure) => (
+              'rejection',
+              failure.providerCallId,
+            ),
+            SemanticNativeInput() => fail('Unexpected historical native item'),
+          },
+        ),
+        [
+          ('user', 'Read this.'),
+          ('assistant', 'Before tool.'),
+          ('proposal', 'historical-call'),
+          ('proposal', 'unknown'),
+          ('assistant', 'After proposals.'),
+          ('outcome', 'historical-call'),
+          ('rejection', 'unknown'),
+          ('assistant', 'Final '),
+          ('assistant', 'answer.'),
+          ('user', 'Unassociated.'),
+          ('user', 'Another request.'),
+          ('assistant', 'Refusal.'),
+          ('user', 'Continue.'),
+        ],
+      );
+      final proposals = material.input.whereType<SemanticToolProposalInput>();
+      for (final item in proposals) {
+        expect(
+          item.proposal.arguments,
+          _arguments(),
+        ); // Not normalized tool arguments.
+        expect(item.providerItemId, isNull);
+        expect(item.providerNativeMetadata, isNull);
+      }
+      for (final item in material.input.whereType<SemanticMessageInput>()) {
+        expect(item.providerItemId, isNull);
+        expect(item.providerNativeMetadata, isNull);
+      }
+      final outcome = material.input
+          .whereType<SemanticToolOutcomeInput>()
+          .single
+          .outcome;
+      expect(outcome.modelContent, _fileContent);
+      expect(outcome.hostData, isEmpty);
+      final rejected = material.input
+          .whereType<SemanticToolProposalFailureInput>()
+          .single
+          .failure;
+      expect(rejected.kind, ToolProposalFailureKind.unknownAlias);
+      expect(rejected.message, 'Unknown tool.');
+      expect(fixture.host.events, [
+        'start',
+        'history-prior',
+        'history-second',
+        'model',
+        'complete',
+      ]);
+    },
+  );
+
+  for (final problem in [
+    'no completion',
+    'different result',
+    'unresolved proposal',
+    'ambiguous origin',
+    'ambiguous call ID',
+    'wrong call',
+    'overlapping turns',
+    'wrong final answer',
+  ]) {
+    test('completed Run with $problem stays wholly observational', () async {
+      final data = _copyJson(_replayCandidate().toJson());
+      final tool = (data['tools'] as List).single as Map;
+      final rejected = data['rejectedProposals'] as List;
+      switch (problem) {
+        case 'no completion':
+          (tool['changes'] as List).removeLast();
+        case 'different result':
+          (tool['outcome'] as Map)['modelContent'] = 'Contradictory.';
+        case 'unresolved proposal':
+          rejected.clear();
+        case 'ambiguous origin':
+          rejected.add(rejected.single);
+        case 'ambiguous call ID':
+          final outputs = (data['models'] as List).first['outputs'] as List;
+          final duplicate = outputs.singleWhere((o) => o['sequence'] == 6);
+          duplicate['proposal']['providerCallId'] = 'historical-call';
+          rejected.single['proposal']['providerCallId'] = 'historical-call';
+        case 'wrong call':
+          tool['providerCallId'] = 'different';
+        case 'overlapping turns':
+          (rejected.single as Map)['sequence'] = 21;
+      }
+      final fixture = await _Fixture.create(
+        entries: [
+          ('user', 'Read this.', 'prior'),
+          (
+            'assistant',
+            problem == 'wrong final answer' ? 'Other.' : 'Final answer.',
+            null,
+          ),
+          ('user', 'Continue.', null),
+        ],
+        history: {'prior': HistoricalRunEvidence.fromJson(data)},
+      );
+      expect(await fixture.start(), RemoteRunState.completed);
+      final material = fixture.host.materials.single;
+      expect(_records(material).single['terminalStatus'], 'completed');
+      expect(material.input, everyElement(isA<SemanticMessageInput>()));
+    });
+  }
+
+  test(
     'history follows canonical occurrence order, not Run ID order',
     () async {
       final fixture = await _Fixture.create(
@@ -2029,6 +2178,51 @@ HistoricalRunEvidence _evidence(
       rejectedProposals: rejected,
       failure: failure,
     ),
+  );
+}
+
+HistoricalRunEvidence _replayCandidate() {
+  final read = _interruptedEvidence(
+    'completed turn then unfinished model',
+  ).activity;
+  final first = read.models.first;
+  final unknown = _proposal('unknown');
+  return _evidence(
+    'prior',
+    models: [
+      ModelInvocationActivity(
+        id: first.id,
+        startSequence: first.startSequence,
+        terminalSequence: 8,
+        settlement: ModelSettlement.completed,
+        outputs: [
+          ...first.outputs,
+          ModelOutputActivity(
+            sequence: 6,
+            item: ModelToolProposalOutput(unknown),
+          ),
+          ModelOutputActivity(
+            sequence: 7,
+            item: ModelTextOutput('After proposals.'),
+          ),
+        ],
+      ),
+      _model('final', 20, [
+        ModelTextOutput('Final '),
+        ModelTextOutput('answer.'),
+      ]),
+    ],
+    tools: read.tools,
+    rejected: [
+      RejectedToolProposalActivity(
+        sequence: 17,
+        modelInvocationId: first.id,
+        proposalSequence: 6,
+        proposal: unknown,
+        kind: ToolProposalFailureKind.unknownAlias,
+        message: 'Unknown tool.',
+      ),
+    ],
   );
 }
 
