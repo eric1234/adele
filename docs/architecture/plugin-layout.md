@@ -83,7 +83,7 @@ Backend requests default to no access and are independent of frontend requests:
 - **Capabilities:** Request consumption by exact public ID and major, not a
   provider, configured route, advertisement or activation dependency. A missing
   provider does not invalidate preparation or consumer activation. The host binds
-  the declared consumer service to the generation; [provider resolution](contracts-and-capabilities.md#prepared-backend-capability-consumption)
+  the declared consumer service to the generation; [provider resolution](contracts-and-capabilities/capability-consumption.md#call-a-peer-from-a-prepared-backend)
   is a later operation.
 - **Records:** Only exact types from this installation's valid, owned record
   schema can be requested. Neither a namespace prefix (including nested owners)
@@ -99,7 +99,7 @@ Backend requests default to no access and are independent of frontend requests:
   permission. Declarations contain no credentials or references. Actual access
   requires the exact live backend and captured record authority; managed access
   requires a genuine live configuration capture issued at startup or later, not
-  the ordinary startup records or a manual read grant. See [backend credential access](contracts-and-capabilities.md#backend-credential-access).
+  the ordinary startup records or a manual read grant. See [startup and live captures](contracts-and-capabilities/credential-access.md#startup-and-live-captures).
 
 ### Prepared frontend descriptors
 
@@ -116,20 +116,20 @@ operation to the frontend. Requests are scoped to the role and site of use:
   The lists grant nothing to other roles, initializers, input actions or finite
   operations. Requesting source display is distinct from providing it and grants
   no direct file access.
-  See [frontend Capability consumption](contracts-and-capabilities.md#prepared-frontend-capability-consumption).
+  See [context-free pane calls](contracts-and-capabilities/capability-consumption.md#call-a-provider-from-a-main-content-pane) and [Environment-bound calls](contracts-and-capabilities/capability-consumption.md#invoke-a-capability-for-the-panes-environment).
 - A Task Browser presents Project-scoped data without strategy affinity or
   backend services. A context-free Command has no host authority; a Session
   Command instead requires host selection and separately opts into own-backend
   services, clipboard writes or feedback. An adapter for a Console or Main
   Content action must identify an exact sibling action in the same frontend
   before registration. It delegates to that action's owner; it cannot match a
-  foreign registration by ID or acquire broader context. See [frontend behavioral operations](contracts-and-capabilities.md#frontend-behavioral-operations).
+  foreign registration by ID or acquire broader context. See [frontend behavioral operations](contracts-and-capabilities/frontend-backend-access.md#frontend-behavioral-operations).
 - A managed slot may name a credential presentation directly owned by the same
   plugin. Its descriptor must match that exact slot, not an ordinary field
   editor. Its service and unary/stream methods are scoped to the saved record's
   presentation; marking a method mutating cannot add a method. Declaring the
   slot alone requires no frontend or backend, creates no saved association and
-  grants no access to protected storage. See [saved credential presentation access](contracts-and-capabilities.md#saved-credential-presentation-access).
+  grants no access to protected storage. See [saved credential presentation access](contracts-and-capabilities/frontend-backend-access.md#saved-credential-presentation-access).
 
 ### Expected authorization participation
 
@@ -161,7 +161,7 @@ settings, preferred providers and invocation authority are separate from both.
 See [Profile participation](profiles-and-configuration.md#plugin-activation).
 
 The [backend bootstrap](../../app/lib/core/application_plugin_bootstrap.dart)
-admits [ready advertisements](contracts-and-capabilities.md#backend-ready-advertisements)
+admits [ready advertisements](contracts-and-capabilities/publication-and-routing.md#from-readiness-to-registration)
 from a particular generation, possibly none. Readiness alone is not registration;
 provider association and host-service opt-ins are not operation authority. The
 [frontend bootstrap](../../app/lib/frontend/application_frontend_bootstrap.dart)

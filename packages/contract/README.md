@@ -16,7 +16,7 @@ invalid identities fail parsing. It names one same-activation sibling contributi
 not a connection, configuration route, live registration handle, or authority token.
 The runtime validates ownership and captures the exact registration; the declaration
 alone is not eligibility evidence. See
-[provider associations](../../docs/architecture/contracts-and-capabilities.md#provider-associations-and-environment-eligibility).
+[provider associations](../../docs/architecture/contracts-and-capabilities/provider-routing.md#provider-associations).
 The separate `environmentBound` boolean defaults to false; null and nonboolean
 wire values are rejected. True opts into host-supplied Environment context without
 naming an Environment provider and is mutually exclusive with `association`.
@@ -50,7 +50,7 @@ and validation belong to `AdeleCapabilityExposure` and `AdeleExtensionExposure` 
 [`test/adele_contract_test.dart`](test/adele_contract_test.dart). Registration and
 rollback mechanics belong to [`plugin_runtime`](../plugin_runtime/README.md#ready-registrations).
 The cross-system advertisement boundary is defined in
-[`contracts-and-capabilities.md`](../../docs/architecture/contracts-and-capabilities.md#backend-ready-advertisements).
+[From readiness to registration](../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#from-readiness-to-registration).
 
 `adelePluginBackendProtocolVersion` is 1, as is the internal shared-host protocol
 version. Before the first release, unstable wire changes may retain that version;

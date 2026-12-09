@@ -267,7 +267,7 @@ must never be used as future continuation input or to reconstruct a live Run.
 
 Provider request lowering, protocol, configuration, and model-specific behavior
 belong behind the ModelProvider boundary. Provider/model selection remains distinct
-from Session strategy identity. See [contracts and capabilities](contracts-and-capabilities.md)
+from Session strategy identity. See [provider selection](contracts-and-capabilities/provider-routing.md#selecting-a-provider)
 and [`adele_model_provider`](../../packages/model_provider/) for that boundary;
 [ADRs 0024](../adr/0024-common-model-provider-capability.md) and
 [0025](../adr/0025-ordered-provider-native-model-items.md) record its rationale.
@@ -445,7 +445,7 @@ materialization, argument validation, and description receive no effectful
 host-service authority; the authorized execute operation receives only its needed
 services. Those grants follow the enclosing operation's lifetime, not just delivery
 of a terminal tool item. Environment permissions/isolation remain distinct from
-policy and approval. See [operation-scoped host calls](contracts-and-capabilities.md#operation-scoped-host-calls),
+policy and approval. See [remote model tools](contracts-and-capabilities/operation-authority.md#remote-model-tools),
 not a future general permission engine, for the authority boundary.
 
 ## Run interruptions
@@ -581,7 +581,7 @@ Retirement is detected at relevant boundaries; it does not universally cause an
 immediate Run-state transition, erase terminal evidence, or undo in-flight effects.
 Later valid lifecycle boundaries may discover replacements. Generic binding
 mechanics belong to the [plugin system](plugin-system.md#live-discovery-and-exact-captured-bindings)
-and [contracts and capabilities](contracts-and-capabilities.md#live-discovery-and-exact-binding).
+and [provider selection](contracts-and-capabilities/provider-routing.md#selecting-a-provider).
 
 ### Run model preferences
 
@@ -1048,5 +1048,5 @@ established by this foundation.
 | Public activity projection | [`run_activity_projection.dart`](../../app/lib/core/run_activity_projection.dart), [`activity.dart`](../../packages/orchestration/lib/src/activity.dart) |
 | Terminal activity storage and lookup | [`project_database.dart`](../../app/lib/core/project_database.dart), `loadExecutionHistory`, `insertTerminalRun`; [`product_lifecycle.dart`](../../app/lib/core/product_lifecycle.dart), `runActivity`, `runActivitiesForSession` |
 | Private evidence validation and relational representation | [`execution_evidence.dart`](../../app/lib/core/execution_evidence.dart), [`execution_evidence_schema.dart`](../../app/lib/core/execution_evidence_schema.dart) |
-| Runtime authority | [Contracts and capabilities](contracts-and-capabilities.md#operation-scoped-host-calls) |
+| Runtime authority | [Operation-scoped host calls](contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls) |
 | Product Environment authority | [Product model](product-model.md#session-and-environment-authority), [`product_lifecycle.dart`](../../app/lib/core/product_lifecycle.dart) |

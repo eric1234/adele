@@ -24,7 +24,7 @@ establishment/restoration and filesystem/process semantics. Session-authorized
 read, mutation, and process facets and their generated host services are not
 separately selected Capability providers: they are captured operation
 authorities/services over the selected Environment. See
-[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
 
 Events report facts that occurred. They are semantically read-only
 notifications: subscribers do not change whether the fact occurred, and a

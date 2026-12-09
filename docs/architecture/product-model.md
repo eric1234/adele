@@ -88,7 +88,7 @@ This is not durable Project opening, restart recovery, or a plugin-selected path
 remains in memory. Durable storage is always used for a durable Project in either
 access mode; no error changes backing or chooses an in-memory transcript. Temporary
 creation, SQL, and cleanup errors remain errors. Crash cleanup/recovery is not
-promised. The [shared contract](contracts-and-capabilities.md#session-scoped-relational-storage)
+promised. The [shared contract](contracts-and-capabilities/infrastructure-access.md#project-relational-storage)
 owns request and authority semantics; plugins retain their own schema/domain logic.
 
 Published Session and Environment identities are alternative addresses for this
@@ -146,7 +146,7 @@ updates in a transaction. Product owns its table semantics and initialization SQ
 generic host coordination does not become the semantic owner of plugin tables.
 Other owners' tables and version records remain untouched, not adopted or deleted
 by product initialization. Plugins supply their own migrations through the
-[Project storage service](contracts-and-capabilities.md#session-scoped-relational-storage),
+[Project storage service](contracts-and-capabilities/infrastructure-access.md#project-relational-storage),
 not a global plugin migration registry or public SQLite handle.
 Unsupported, malformed, or newer core storage must fail non-destructively,
 not be reset, downgraded, assigned replacement identity, or hidden behind volatile
@@ -523,7 +523,7 @@ The host uses this lifecycle-owned relationship to capture coherent authorized
 Environment facets through `EnvironmentRuntime`. A transported Session, Run, or
 Environment ID cannot select an arbitrary Environment or grant a remote plugin
 another authority. Live bindings, materializations, and host-issued tokens are
-not canonical Session identity or persisted associations. See [operation-scoped host calls](contracts-and-capabilities.md#operation-scoped-host-calls)
+not canonical Session identity or persisted associations. See [operation-scoped host calls](contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls)
 for the deeper authority and transport boundary; it is not an OS sandbox.
 
 ## Run

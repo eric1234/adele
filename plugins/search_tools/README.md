@@ -19,7 +19,7 @@ general filesystem access, Capability provider resolution, application
 policy/approval, UI presentation, or generic model-tool execution mechanics.
 Those boundaries belong to [Environment](../../packages/environment/README.md),
 the [model-tool API](../../packages/model_tool/lib/adele_model_tool.dart), and
-[remote model-tool architecture](../../docs/architecture/contracts-and-capabilities.md#remote-model-tools).
+[remote model-tool architecture](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-model-tools).
 
 ## Current Composition
 
@@ -58,7 +58,7 @@ owns authorization and any approval requirements. Execution authority ends with
 the enclosing operation's settlement, cancellation, or retirement, without
 retargeting stale bindings. This host-service boundary is not an OS sandbox.
 See [Environment](../../packages/environment/README.md) and
-[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
 
 ## Search Semantics
 

@@ -432,7 +432,7 @@ and duplicate validation and rejects nonempty declarations without a backend.
 and returning fresh maps/lists. It is not a complete installation serializer or a
 source-builder manifest field. The app owns mediation and normal bootstrap wiring;
 plugins use the [public consumer facade](../plugin_backend_support/README.md#capability-consumption),
-not this internal package. See the [architectural boundary](../../docs/architecture/contracts-and-capabilities.md#prepared-backend-capability-consumption).
+not this internal package. See the [architectural boundary](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#call-a-peer-from-a-prepared-backend).
 
 `components.backend.consumesRecordTypes` independently opts into startup records:
 
@@ -516,7 +516,7 @@ rejected at installation, metadata, frontend, and frontend-descriptor scope.
 
 Schema availability and ordinary record opt-in never imply credential consumption.
 Discovery neither reads credentials or references nor activates code or grants
-frontend access; [generation-bound mediation](../../docs/architecture/contracts-and-capabilities.md#backend-credential-access)
+frontend access; [generation-bound mediation](../../docs/architecture/contracts-and-capabilities/credential-access.md#which-slots-can-a-backend-use)
 belongs to the application. The stock publisher requests manual reads for OpenAI's
 `dev.adele.openai.api-key` / `api-key` and managed access for
 `dev.adele.openai.siwc` / `session`.
@@ -685,7 +685,7 @@ its independent record declarations. Optional `associatedAccess` is a list of
 up to eight distinct `{observe, invokeAssociated}` pairs. Both sides must name
 an `id`, positive `majorVersion`, and `serviceId`, for distinct capabilities.
 Absence means no access. It is not a `backendServices` or `capabilities` grant;
-see [associated access from field editors](../../docs/architecture/contracts-and-capabilities.md#associated-access-from-field-editors).
+see [associated access from field editors](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#capture-an-associated-provider-in-a-field-editor).
 
 For saved managed slots, `frontend.presentations` accepts this distinct role:
 
@@ -978,7 +978,7 @@ generation-bound contexts.
 Registry validation, partial-registration rollback, termination retirement, and
 stale-binding semantics remain unchanged; installed metadata never registers a
 provider. See
-[`contracts-and-capabilities.md`](../../docs/architecture/contracts-and-capabilities.md#backend-ready-advertisements).
+[From readiness to registration](../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#from-readiness-to-registration).
 
 `AdeleCapabilityExposure.association` optionally names one direct sibling provider.
 `PluginCapabilityExposure` carries the same declaration into `register`; both paths
@@ -999,7 +999,7 @@ the registry's existing order. Explicit ineligible/unavailable selection fails w
 after activation, so retirement and replacement cannot revive an association.
 Context-free source invocation is not disabled merely because its association
 becomes unusable. These are host-side eligibility APIs, not invocation grants; see
-the [architectural boundary](../../docs/architecture/contracts-and-capabilities.md#provider-associations-and-environment-eligibility).
+the [provider association rules](../../docs/architecture/contracts-and-capabilities/provider-routing.md#provider-associations).
 
 `AdeleCapabilityExposure.environmentBound` and `PluginCapabilityExposure.environmentBound`
 are false by default and cannot accompany an `association`. True is an explicit
@@ -1272,7 +1272,7 @@ mutation or process authority through the contribution's broader dependency list
 Search execution is read-only and Command execution is process-only. Captured
 facets must share Session/Environment identity, with no re-resolution or authority
 chosen by transported IDs. Revocation does not roll back in-flight effects.
-See [the host-call contract](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+See [remote model tools](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-model-tools).
 
 Remote orchestration uses only unary calls. The app opens a fresh invocation per
 start/resume with the orchestration execution-host service as its sole allowlist
@@ -1282,7 +1282,7 @@ for one resume. The app adapter owns handle tables, native lifecycle settlement,
 and draining admitted host mechanics after revocation; runtime adds no strategy
 semantics or general object-handle facility. Materialization and release have no
 host invocation. See
-[remote orchestration](../../docs/architecture/contracts-and-capabilities.md#remote-orchestration-strategies).
+[remote orchestration](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-orchestration-strategies).
 
 Plugins use public `adele_plugin_backend_support`, not this package, for their
 request/stream-channel multiplexer. This is operation-scoped unary and server-streaming

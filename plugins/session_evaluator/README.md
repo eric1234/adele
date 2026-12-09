@@ -58,7 +58,7 @@ replacement requires a fresh route and performs a fresh collection.
 
 See the canonical [dependency rules](../../docs/architecture/dependency-rules.md),
 [storage contract](../../packages/project_storage/README.md),
-[infrastructure access](../../docs/architecture/contracts-and-capabilities.md#generation-scoped-infrastructure-access),
+[infrastructure access](../../docs/architecture/contracts-and-capabilities/infrastructure-access.md#generation-scoped-infrastructure-access),
 and [plugin layout](../../docs/architecture/plugin-layout.md).
 
 ## Retained Evidence

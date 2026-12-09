@@ -73,7 +73,7 @@ A **Capability** specializes composition for callable Action (one-shot) or
 Service (sustained) behavior. When providers are interchangeable, default
 selection belongs to the host, not a self-declared primary provider. A generated
 service is not necessarily an advertised Capability. Do not force Commands, UI,
-strategies or other points into that model. [Provider associations and eligibility](contracts-and-capabilities.md#provider-associations-and-environment-eligibility)
+strategies or other points into that model. [Provider associations](contracts-and-capabilities/provider-routing.md#provider-associations) and [Environment eligibility](contracts-and-capabilities/provider-routing.md#environment-eligibility)
 belong to the callable contract, not the general extension registry.
 
 ## Live discovery and exact captured bindings
@@ -137,5 +137,5 @@ transport channel is **not** a grant. Plugins describe domain effects and can
 contribute policy; the host owns final authorization. Distinguish:
 
 - **Startup data:** a component receives its installation's declared, resolved settings, not a configuration store, path or subscription. A [confirmed record apply](profiles-and-configuration.md#applying-confirmed-record-changes) targets a running owner without activating it or retargeting a Run.
-- **Operation-scoped services:** the host admits explicit operations against captured registrations, context and lifetime. A frontend's relationship with its own backend grants neither arbitrary backend methods nor general execution authority. See [own-backend requests](contracts-and-capabilities.md#own-backend-frontend-requests) and [operation-scoped calls](contracts-and-capabilities.md#operation-scoped-host-calls).
-- **Generation-scoped infrastructure:** a separately granted service can be used outside execution, for example for plugin storage or explicitly declared context-free Capability consumption. Neither grant conveys orchestration, tool or Environment authority. See [infrastructure access](contracts-and-capabilities.md#generation-scoped-infrastructure-access) for the exact limits.
+- **Operation-scoped services:** the host admits explicit operations against captured registrations, context and lifetime. A frontend's relationship with its own backend grants neither arbitrary backend methods nor general execution authority. See [own-backend requests](contracts-and-capabilities/frontend-backend-access.md#own-backend-frontend-requests) and [operation-scoped calls](contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
+- **Generation-scoped infrastructure:** a separately granted service can be used outside execution, for example for plugin storage or explicitly declared context-free Capability consumption. Neither grant conveys orchestration, tool or Environment authority. See [infrastructure access](contracts-and-capabilities/infrastructure-access.md#generation-scoped-infrastructure-access) for the exact limits.

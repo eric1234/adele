@@ -29,7 +29,7 @@ resolution or Environment materialization; the Environment route needs no
 Session. The caller supplies neither an owner nor a database path or handle.
 [`ProjectStorageHost`](../../../app/lib/core/project_storage_host.dart) derives
 schema ownership from the actual backend connection and rechecks its
-[generation grant](../contracts-and-capabilities.md#generation-scoped-infrastructure-access)
+[generation grant](../contracts-and-capabilities/infrastructure-access.md#project-relational-storage)
 at service entry. Backend retirement rejects calls that have not entered;
 a replacement needs fresh access. Storage confers no file, process, model,
 tool or approval authority.

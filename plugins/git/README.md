@@ -6,7 +6,7 @@ the Git Worktree Environment provider and the Diff-owned `ChangeSetSource` and
 `ReviewApprovalHandler` Capability implementations; Git is not intrinsic to core
 Task or Environment semantics. The plugin has no frontend. Review presentation belongs to
 [Diff Viewer](../diff_viewer/README.md), and the cross-system ownership boundary is
-defined in [contracts and capabilities](../../docs/architecture/contracts-and-capabilities.md#plugin-owned-change-snapshots).
+defined in [change inspection and review approval](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#inspect-changes-and-approve-a-displayed-selection).
 
 The backend library and entrypoint are `packages/backend/lib/git_backend.dart`
 and `packages/backend/bin/git_backend.dart`. Maintained preparation publishes

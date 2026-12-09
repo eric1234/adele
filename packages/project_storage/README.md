@@ -139,4 +139,4 @@ the [hosted Chat suite](../../plugins/chat_strategy/packages/frontend/test/deskt
 against real Project SQLite storage, use the [three durable Git suites](../../docs/development/testing/ownership.md#choose-the-owner):
 desktop verifies atomic publication, Git verifies retained comparison, and the
 Local Directory/Git interaction verifies reopen and relocation. See also
-[generation-scoped host services](../../docs/architecture/contracts-and-capabilities.md).
+[generation-scoped Project storage](../../docs/architecture/contracts-and-capabilities/infrastructure-access.md#project-relational-storage).

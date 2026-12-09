@@ -24,7 +24,7 @@ fails only that plugin startup and cleans up its partial isolate resources;
 shared-host failure remains global. The host does not discover installations,
 select stock backends, interpret plugin configuration argv, or own the active
 capability or extension registry, or remote extension adapters. See
-[`contracts-and-capabilities.md`](../../docs/architecture/contracts-and-capabilities.md#backend-ready-advertisements).
+[From readiness to registration](../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#from-readiness-to-registration).
 
 The host passes [startup arguments](../plugin_runtime/README.md#startup-arguments)
 to the selected backend isolate without interpreting them.
@@ -130,5 +130,5 @@ Canonical Session/Environment authority and generated read/mutation/process disp
 to the app/domain boundary. The host neither derives authority from semantic IDs
 nor knows stock source/tool behavior. Client/bidirectional streaming, ambient
 callbacks, and general symmetric RPC remain unimplemented. See
-[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls)
+[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls)
 for authorization and revocation semantics.

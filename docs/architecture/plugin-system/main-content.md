@@ -43,7 +43,7 @@ evaluators, callbacks or attachment grants. A finite operation admitted before
 navigation can finish against its captured owner; it cannot switch Environment
 or focus the next workspace. Fresh access can project retained records, not revive
 old views. Constructing an editor from text grants no filesystem access; explicit
-user file operations have their own [finite-operation grant](../contracts-and-capabilities.md#frontend-behavioral-operations).
+user file operations have their own [finite-operation grant](../contracts-and-capabilities/frontend-backend-access.md#finite-file-operations).
 
 ## Remembered visibility
 
@@ -95,7 +95,7 @@ The pane invokes the selected Capability, not arbitrary processes. Each request
 gets its own grant for the pane's captured Session. Handle release or retirement
 revokes grants synchronously, without cancelling independently owned backend work.
 Initializers, input forms and finite operations inherit no pane Capability bridge. See
-[prepared frontend Capability consumption](../contracts-and-capabilities.md#prepared-frontend-capability-consumption).
+[Environment-bound pane calls](../contracts-and-capabilities/capability-consumption.md#invoke-a-capability-for-the-panes-environment).
 
 ## Main Content source display
 

@@ -110,7 +110,7 @@ script and expected profile through the existing operation-scoped generated serv
 Reverse server streaming uses one-item credit and cancellation. Settlement, cancellation, or
 exact-generation retirement revokes authority immediately and cancels owned streams
 with bounded cleanup; this neither rolls back process effects nor provides an OS
-sandbox. See [remote model tools](../../docs/architecture/contracts-and-capabilities.md#remote-model-tools).
+sandbox. See [remote model tools](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-model-tools).
 
 The tool exposes no Environment selector. Its effect targets the authorized
 Environment as a whole and is marked as uncertain because arbitrary processes

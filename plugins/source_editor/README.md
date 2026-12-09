@@ -50,7 +50,7 @@ provider's structured code/message/details available in the record and result.
 There is no automatic retry or claim that a failed write rolled back. Conflicts
 retain native text and expose Close, Discard, then Reopen as explicit recovery.
 A later explicit Open or Save can obtain fresh access to the same captured
-Environment under the [frontend grant](../../docs/architecture/contracts-and-capabilities.md#frontend-behavioral-operations).
+Environment under the [finite file-operation grant](../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#finite-file-operations).
 Save still sends the document's last acknowledged provider revision; the host
 neither replaces that revision nor automatically retries a write.
 The provider normalizes paths and enforces file type, encoding, confinement,

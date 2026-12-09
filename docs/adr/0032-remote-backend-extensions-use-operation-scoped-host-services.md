@@ -121,7 +121,7 @@ or how long it lasts. Decisions 5 through 9 remain intact, including the allowli
 exact generation, synchronous revocation before cleanup, and absence of rollback or
 an OS sandbox. It does not provide contextual Capability streaming or interpreted
 frontend admission. The current boundary is maintained in
-[contextual unary invocation](../architecture/contracts-and-capabilities.md#contextual-unary-capability-invocation).
+[contextual unary invocation](../architecture/contracts-and-capabilities/operation-authority.md#contextual-unary-capability-invocation).
 
 ## Alternatives considered
 

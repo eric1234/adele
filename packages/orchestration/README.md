@@ -619,7 +619,7 @@ Both host/plugin protocols are version 1 under the
 Source capture remains unary and read-only; reverse server streaming serves
 separately authorized process tools,
 not inference-source effect authority. General symmetric RPC and ambient callbacks
-remain deferred. See [host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+remain deferred. See [remote inference sources](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-inference-sources).
 
 ### Snapshot And Rendering
 
