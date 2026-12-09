@@ -260,7 +260,7 @@ its prepared `mainContent` descriptor. Its registration is
 `dev.adele.plugin.chat-strategy.presentation`, with ordinary order 100, initializer
 `initializeChatMainContent`, and pane entrypoint `buildChat`. Core injects no
 strategy renderer and reserves no order value. Chat participates in the same
-[grouped composition](../../docs/architecture/plugin-system.md#grouped-main-content)
+[grouped composition](../../docs/architecture/plugin-system/main-content.md)
 as other contributors; zero panes leave a generic empty workspace.
 
 The initializer reads only `readMainContentContext()`'s captured
@@ -391,7 +391,7 @@ historical evidence only, never input to a future Chat Run. The common Inspectio
 interleaves compact tool/native rows by exact `output.sequence`. Common clicks
 prepend group or individual cards to a retained newest-first stack; each card
 independently collapses/expands or dismisses without changing other cards.
-See [model-native activity presentation](../../docs/architecture/overview.md#model-native-activity-presentation).
+See [model-native activity presentation](../../docs/architecture/plugin-system/presentation.md#activity-inspection).
 Subscriptions detach on close and reject late updates after disposal.
 
 Common Run status, `PendingToolApproval`, approval cards, and display safety belong

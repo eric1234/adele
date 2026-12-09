@@ -130,7 +130,7 @@ Settings contributions
 
 Physical placement is not part of the semantic interface. The stock layout may evolve or become user-configurable.
 
-Main Content uses the accepted [grouped contribution contract](../architecture/plugin-system.md#grouped-main-content),
+Main Content uses the accepted [grouped contribution contract](../architecture/plugin-system/main-content.md),
 not a fixed list of Chat/Diff/Source/Artifact kinds. The stock product sequence is
 layered over extensible integer contribution ordering: Chat directly contributes at
 100; Diff 200, Source 300, and Artifact 400 illustrate possible stock defaults,
@@ -165,7 +165,7 @@ input surface over Commands, not their owner. Suggested/default keybindings and
 user/Profile/Project overrides belong to the broader Command/input system.
 
 Future frontend/backend adapters and input/configuration surfaces should consume
-the same [semantic Command contract](../architecture/plugin-system.md#commands-and-input),
+the same [semantic Command contract](../architecture/plugin-system/commands.md),
 rather than introduce presentation-specific Command concepts or require palette
 participation.
 
@@ -195,7 +195,7 @@ making one implementation intrinsic to Project identity.
 
 `DisplaySourceFile` means make a source file visible/focused through a provider. It may focus an existing in-app editor, create a view, or launch an external editor.
 
-The [shared console](../architecture/plugin-system.md#shared-console) is broader
+The [shared console](../architecture/plugin-system/presentation.md#shared-console) is broader
 than Terminal. Core hosts independent contributions and common tab/action/selection
 behavior; each content owner supplies its own resource operations and eligibility.
 Broader command-output integrations should extend that boundary, not depend on a
@@ -476,7 +476,7 @@ Expected Chat functionality includes:
 - Chat-specific events such as `ChatTurnCompleted` where useful.
 
 For execution-configuration controls the hypothetical `ChatPromptAccessory`
-is superseded by [Session semantic locations](../architecture/plugin-system.md#session-semantic-locations).
+is superseded by [Session semantic locations](../architecture/plugin-system/presentation.md#session-semantic-locations).
 Chat chooses where to mount the location; the same controls can appear in
 another strategy without a Chat dependency. Genuinely Chat-specific behavior
 could still justify extension points such as:

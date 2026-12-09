@@ -27,7 +27,7 @@ the complete canonical structured payload and its user entry link, with primary
 key `(session_id, submission_id)`, unique `(session_id, entry_id)`, and a composite
 foreign key to the canonical entry. Chat never writes core tables or whole-history
 JSON snapshots. Cross-system ownership belongs to
-[Chat participation](../../../../docs/architecture/plugin-system.md#chat-participation).
+[Chat participation](../../../../docs/architecture/plugin-system/persistence.md#chat-history).
 
 Hydration looks up the next expected `sequence` within the Session using the
 existing composite index, without rescanning a history prefix. `LIMIT 2` detects

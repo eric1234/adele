@@ -1513,7 +1513,7 @@ setting migration API or change the human-readable configuration boundary.
 Plugin-owned domain state is not automatically ordinary cascading configuration,
 even when host persistence facilities store it. Storage does not transfer semantic
 ownership to core. External systems may remain authoritative when that is part of
-the domain. See [plugin-owned state](plugin-system.md#plugin-owned-state-and-persistence)
+the domain. See [plugin-owned state](plugin-system/persistence.md)
 and [product state](product-model.md#core-owned-and-plugin-owned-durable-state).
 
 ## Stable configuration for execution
@@ -1595,7 +1595,7 @@ lifecycle-owned temporary backing, removed at close. Storage errors propagate
 without fallback. Detachable observers receive only matching, committed changes
 within this lifecycle, not an initial event or an unchanged write. Closing the
 lifecycle drops subscriptions and fences access. This is not cross-window layout
-synchronization or a public plugin service. [Remembered singleton Main Content](plugin-system.md#grouped-main-content)
+synchronization or a public plugin service. [Remembered singleton Main Content](plugin-system/main-content.md#remembered-visibility)
 uses this service on fresh attachment and explicit visibility changes, not as a
 subscription that rearranges other live windows.
 

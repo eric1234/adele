@@ -40,7 +40,7 @@ durable Task status store, Command-specific progress, or an approval surface.
 Categories/archive, summaries, progress, usage, SCM status, meaningful Session
 titles, child Session browsing, rename/delete, Environment management, and
 persisted browser/workbench selection remain deferred. See the [product model](../../docs/architecture/product-model.md)
-and [UI architecture](../../docs/architecture/plugin-system.md#ui-and-presentation)
+and [UI architecture](../../docs/architecture/plugin-system/presentation.md#ui-and-presentation)
 for semantic ownership, rather than treating this stock view as the product model.
 
 ## Preparation

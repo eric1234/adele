@@ -30,7 +30,7 @@ Environment is invalid. Neither identity grants filesystem or process authority.
 | Method | Semantics |
 | --- | --- |
 | `isDurableSession` | False only for a published Session in an explicitly volatile Project. Unknown Sessions, closed lifecycle, and storage errors fail. |
-| `ensureSchemaForSession`, `ensureSchemaForEnvironment` | Validate all migration statements before execution, then apply supported `CREATE TABLE` statements and owner-version metadata atomically. The list length is the current version; each entry advances it once, starting at 1. Current pre-release owners supply only their current v1 baseline. |
+| `ensureSchemaForSession`, `ensureSchemaForEnvironment` | Validate all migration statements before execution, then apply supported `CREATE TABLE` statements and owner-version metadata atomically. The list length is the current version; each entry advances it once, starting at 1. |
 | `queryForSession`, `queryForEnvironment` | Execute one read-only `SELECT` statement and return immutable `RelationalRow.values` maps. |
 | `transactionForSession`, `transactionForEnvironment` | Commit a host-owned transaction of `INSERT`, `UPDATE`, or `DELETE` statements; an unsupported statement, SQL error, or `expectedRows` mismatch rolls back the batch. |
 

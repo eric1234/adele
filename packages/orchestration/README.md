@@ -400,7 +400,7 @@ OpenAI frontend escape compact and full display controls respectively. This pack
 remains Flutter-free and owns neither selection nor provider/tool interpretation:
 native envelopes stay opaque here. Live Run-local native/encrypted continuation
 remains distinct from historical evidence, which is never replayed. See
-[model-native activity presentation](../../docs/architecture/overview.md#model-native-activity-presentation).
+[model-native activity presentation](../../docs/architecture/plugin-system/presentation.md#activity-inspection).
 Reasoning deltas and nested navigation remain deferred.
 
 ## Historical Run Evidence

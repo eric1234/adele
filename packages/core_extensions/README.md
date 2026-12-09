@@ -78,7 +78,7 @@ The [application palette](../../app/README.md#command-palette) is one consumer;
 keybindings and other future input surfaces can use the same domain. Registration
 changes use the existing registry stream, independently of optional availability
 invalidation. There is no polling protocol. Cross-system rules belong to
-[Commands and input](../../docs/architecture/plugin-system.md#commands-and-input).
+[Commands and input](../../docs/architecture/plugin-system/commands.md#resolution-and-admission).
 
 ### Remote Commands
 
@@ -128,7 +128,7 @@ The host implementation and normal prepared frontend integration belong to the
 Native Commands can use separately supplied context without changing
 `CommandContribution`; no UI participation or backend transport is implied.
 Selection, failure, shutdown, and remote-boundary semantics have one canonical home
-in [Window Session context architecture](../../docs/architecture/plugin-system.md#window-session-context).
+in [Window Session context architecture](../../docs/architecture/plugin-system/presentation.md#window-session-context).
 
 ## Project Selection
 
@@ -157,7 +157,7 @@ the captured binding stale even if another contribution is registered under the
 same ID; an in-flight selection never substitutes a replacement. Every prepared
 selector requires the exact same-installation ready backend's capability
 registration, not a semantic-ID match or optional affinity flag. See
-[selector ownership](../../docs/architecture/plugin-system.md#project-selector-ownership).
+[selector ownership](../../docs/architecture/plugin-system/presentation.md#project-selector-ownership).
 Binding validation remains host responsibility, not a second registry in this package.
 
 ## Project Provider

@@ -184,7 +184,7 @@ the production fallback when durable opening fails.
 For UI opening, the host captures the selector and provider and validates both
 before picking, after picking, and after asynchronous provider preparation.
 Every prepared selector also requires exact same-installation backend ownership,
-as defined by the [plugin system](plugin-system.md#project-selector-ownership).
+as defined by the [plugin system](plugin-system/presentation.md#project-selector-ownership).
 Cancellation is a no-op; missing, failed, or retired participants cannot be replaced
 inside an in-flight operation. SQLite work follows the final validation
 synchronously. The identity/source transaction commits first;
@@ -219,7 +219,7 @@ an OS picker to close or promise general cancellation or bounded completion.
 ### Storage scope and limits
 
 The core graph above and initialized plugin-owned state survive Project
-reopen/restart; the [plugin state boundary](plugin-system.md#plugin-owned-state-and-persistence)
+reopen/restart; the [plugin state boundary](plugin-system/persistence.md#chat-history)
 defines Chat's participation. Persisted Session/Environment associations are
 semantic relationships, not serialized execution authority. Live bindings,
 materializations, facets, and host-issued tokens must never be serialized.
@@ -258,11 +258,11 @@ Task Browser is replaceable presentation/plugin behavior over core identities
 and lifecycle operations, not the owner of Task identity or its Environment
 association. `InMemoryProductStore.tasksFor` and `sessionsForTask` provide detached
 immutable snapshots from the canonical live graph; Session query order is not
-historical chronology. A missing strategy or presentation makes a Session
-unavailable to open without removing its record. Browsing and opening retained
+historical chronology. Opening an existing canonical Session does not require
+its strategy backend or frontend to be available. Browsing and opening retained
 Sessions do not establish or restore an Environment, allocate replacement product
 identities, or start a Run. Transient selection changes no persistence schema. See
-[the presentation boundary](plugin-system.md#task-browser-presentation) for host
+[the presentation boundary](plugin-system/presentation.md#task-browser-presentation) for host
 validation and generation-scoped browser access.
 
 ## Environment
@@ -428,7 +428,7 @@ the resource; there is no arbitrary reattachment protocol. Application restart
 restores neither terminals nor their transcripts. The [Environment contract](../../packages/environment/README.md#interactive-terminals)
 owns transport and settlement semantics; concrete platform and cleanup guarantees
 belong to the provider, not the product model. Terminal presentation participates in
-the [shared console](plugin-system.md#shared-console); it does not own that host.
+the [shared console](plugin-system/presentation.md#shared-console); it does not own that host.
 
 The current console is visible only in a presented Session, not Task Browser.
 Its terminal action captures the canonical `SessionEnvironmentAuthority`
@@ -467,7 +467,7 @@ strategy-owned Session state, Environment authority, presentation state, and
 execution resources. Chat owns a generation-local backend cache backed by its own
 relational schema for durable Sessions, separately from the core product store.
 
-The [Window Session Context](plugin-system.md#window-session-context) observes
+The [Window Session Context](plugin-system/presentation.md#window-session-context) observes
 which canonical Session one window presents. That transient selection and its
 revision are not product fields, durable storage, or Session lifecycle changes.
 
@@ -497,7 +497,7 @@ plugin-owned state from durable storage on actual access. If Chat is absent,
 Project reopen still succeeds, its tables remain untouched, and Session identity
 and Environment association remain explicit. Resolving the missing strategy fails;
 it does not delete the Session or substitute another strategy. See
-[plugin persistence](plugin-system.md#plugin-owned-state-and-persistence) and
+[plugin persistence](plugin-system/persistence.md) and
 [the orchestration package](../../packages/orchestration/README.md)
 for the current resolution and execution contracts.
 
@@ -658,7 +658,7 @@ validation into core.
 
 Host persistence facilities may support these owners without making plugin state
 ordinary cascading configuration or window layout part of Session state. The
-[plugin state boundary](plugin-system.md#plugin-owned-state-and-persistence)
+[plugin state boundary](plugin-system/persistence.md)
 and [profiles/configuration architecture](profiles-and-configuration.md) retain
 those distinctions, including domains where external systems remain authoritative.
 

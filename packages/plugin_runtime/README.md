@@ -610,8 +610,8 @@ context-free operation's no-argument signature. Session identity is data, not
 authority. The allowlist names services on the exact owning backend, not providers
 to discover. Catalog discovery requires no backend readiness or presentation and
 grants no live authority. Selection and invocation admission
-belong to [Commands and input](../../docs/architecture/plugin-system.md#commands-and-input)
-and [Window Session context](../../docs/architecture/plugin-system.md#window-session-context),
+belong to [Commands and input](../../docs/architecture/plugin-system/commands.md#what-a-command-captures)
+and [Window Session context](../../docs/architecture/plugin-system/presentation.md#window-session-context),
 not a second catalog-owned context model.
 
 `PreparedConsoleActionCommandExtension` is an additive behavioral descriptor with
@@ -747,7 +747,7 @@ are required; ID and title follow ordinary pane metadata bounds. The extension I
 must be a valid preference owner (at most 255 UTF-16 units). This form disallows
 collection actions, finite operations and their hooks, retained data, native code
 editors, and operation-scoped Environment text files. Pane grants remain independent.
-See [visibility ownership](../../docs/architecture/plugin-system.md#grouped-main-content).
+See [visibility ownership](../../docs/architecture/plugin-system/main-content.md#remembered-visibility).
 Optional
 `sessionExecution` defaults to false, `backendServices` is a duplicate-free
 required service-ID allowlist defaulting to empty, and `strategyAffinity` is `independent`
@@ -802,7 +802,7 @@ opts in as a consumer; Source remains the separately registered provider.
 Only a mounted pane receives the host resolver callback, never initialization,
 input actions, or finite operations. The declaration grants no authority by itself;
 canonical context, resolution, and completion checks belong to
-[Main Content hosting](../../docs/architecture/plugin-system.md#main-content-source-display).
+[Main Content hosting](../../docs/architecture/plugin-system/main-content.md#main-content-source-display).
 
 `PreparedMainContentPresentation.toJson()` serializes both allowlists separately,
 preserving declared order and copying mutable collections. It includes explicit
@@ -958,7 +958,7 @@ registration from its exact ready owning backend; there is no optional affinity
 enum. The app joins frontend and backend through the same
 `PreparedPluginInstallation` and exact registration ownership, not `PluginId`
 matching. Activation can still be independent while an opening operation needs
-both components. See [selector ownership](../../docs/architecture/plugin-system.md#project-selector-ownership).
+both components. See [selector ownership](../../docs/architecture/plugin-system/presentation.md#project-selector-ownership).
 
 Local Directory combines an interpreted selector and an AOT Project provider.
 Its app-native picker bridge remains distinct from generated provider RPC,

@@ -21,7 +21,7 @@ prepared descriptor schema belongs to the
 [runtime catalog](../plugin_runtime/README.md#prepared-catalog). The
 [stock Task Browser](../../plugins/task_browser/README.md) supplies presentation,
 not product storage or lifecycle. Host ownership and selection validation belong
-to the [UI architecture](../../docs/architecture/plugin-system.md#task-browser-presentation).
+to the [UI architecture](../../docs/architecture/plugin-system/presentation.md#task-browser-presentation).
 
 The public resolver checks live in
 [`test/task_browser_test.dart`](test/task_browser_test.dart). For the host and its
@@ -38,7 +38,7 @@ or asynchronous; successful completion does not revoke native access. Groups sor
 by ascending integer `order`, then lexical ExtensionId, preserving each owner's
 contiguous local pane sequence before layout. Broader composition and retirement
 rules belong to the
-[Main Content architecture](../../docs/architecture/plugin-system.md#grouped-main-content).
+[Main Content architecture](../../docs/architecture/plugin-system/main-content.md).
 
 Optional `MainContentAction(id, label, createPresentation)` entries expose input
 presentations through common host chrome even when the group has no panes. Each
@@ -50,7 +50,7 @@ A prepared host may deliberately expose one exact action through a semantic
 Command, as well as its button. This does not add Command concepts to the public
 action/access contract: Main Content still owns current attachment, input
 presentation, and retirement. See the
-[contextual adapter](../../docs/architecture/plugin-system.md#commands-and-input).
+[contextual adapter](../../docs/architecture/plugin-system/commands.md#delegating-to-a-presentation-action).
 A prepared remembered singleton likewise uses the normal group and pane lifetime,
 without exposing preference access or interpreted collection mutation. Its optional
 visibility Command remains available with an empty group.
@@ -123,7 +123,7 @@ The entrypoint builds the plugin's Flutter widget in its own presentation
 runtime. [`readSessionAccessorySessionId()`](lib/session_accessory_bridge.dart)
 returns the host-captured ID without granting Session navigation or execution.
 Optional `backendServices` is an explicit allowlist for the contributor's own
-backend; omission grants none. See [Session semantic locations](../../docs/architecture/plugin-system.md#session-semantic-locations)
+backend; omission grants none. See [Session semantic locations](../../docs/architecture/plugin-system/presentation.md#session-semantic-locations)
 for placement, ordering, and lifetime rules.
 
 ## Source File Display
@@ -162,7 +162,7 @@ Provider failure is reduced to `failed`, not exposed as a native exception.
 The host validates native canonical Session authority before resolution and gates
 late display refresh/focus to the captured attachment and live display registration.
 Admitted finite work may finish and retain data without reviving presentation;
-see [Main Content source display](../../docs/architecture/plugin-system.md#main-content-source-display)
+see [Main Content source display](../../docs/architecture/plugin-system/main-content.md#main-content-source-display)
 for the cross-system boundary. Public resolver checks live in
 [`test/display_source_file_test.dart`](test/display_source_file_test.dart); see the
 [native host](../../app/test/main_content_source_display_test.dart) and
@@ -175,7 +175,7 @@ for the cross-system boundary. Public resolver checks live in
 Independent contributions coexist; there is no single winning console provider or zero/one/many
 resolver. The host owns common tabs, creation-action discovery, selection,
 visibility, confirmation, and bounded cleanup. Contributions own independent content,
-not another tab strip. See [console architecture](../../docs/architecture/plugin-system.md#shared-console).
+not another tab strip. See [console architecture](../../docs/architecture/plugin-system/presentation.md#shared-console).
 
 `ConsoleCreationAction(id, label, create)` has an ID local to its exact registration.
 The host admits it with `ConsoleCreationAccess`, which captures one Session and
@@ -774,7 +774,7 @@ The existing window stack supplies chrome and independent card lifetimes. It kee
 the exact selected presenter across collapse, revokes on dismissal/departure or
 presenter retirement, and fences late factories/reads. A card can outlive its
 originating pane, while that pane's retired callbacks cannot open more cards.
-See [ownership and stock accepted-feedback integration](../../docs/architecture/plugin-system.md#session-content-inspection)
+See [ownership and stock accepted-feedback integration](../../docs/architecture/plugin-system/presentation.md#session-content-inspection)
 and [prepared ABI](../plugin_runtime/README.md#prepared-catalog).
 
 ## Activity Presentation
