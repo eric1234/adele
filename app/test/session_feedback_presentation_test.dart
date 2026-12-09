@@ -798,7 +798,7 @@ void main() {
 }
 
 final class _Fixture {
-  final runtime = AdeleRuntime();
+  final runtime = AdeleRuntime(maxModelInvocations: 1);
   final admissions = SessionFeedbackAdmissions();
   final capturedSessions = <Session>[];
   final materializations = <SessionFeedbackReceipt?>[];

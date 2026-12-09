@@ -126,6 +126,12 @@ abstract interface class OrchestrationExecutionHost {
   /// replay, approval or execution authority.
   Future<HistoricalRunEvidence> readHistoricalRun(RunId runId);
 
+  /// Requires capacity for another model invocation in the running Run, without
+  /// consuming or reserving it. A strategy can check before processing proposals
+  /// that need a continuation. [invokeModel] enforces the same host limit even
+  /// if the strategy skips this check. Exhaustion fails the Run.
+  Future<void> requireModelInvocationAvailable();
+
   Future<StrategyModelTurn> invokeModel(StrategyInferenceMaterial material);
 
   Future<StrategyToolResult> processProposal({

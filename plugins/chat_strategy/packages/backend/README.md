@@ -67,18 +67,13 @@ setters, and direct native strategy execution cannot bypass durable writes.
 volatile fixture behavior.
 
 The strategy preserves ordered canonical user/final-assistant projection,
-provider-native Run-local replay, sequential tool proposals, approval pauses,
-refusals, and the positive model-invocation limit. `ChatStrategyPlugin` and
-`ChatRemoteOrchestrationBackend` require a positive `maxModelInvocations` argument
-independently of the store. Each execution captures that immutable budget at
-materialization alongside the Session instructions. The authoritative
-[`settings.schema.json`](../../settings.schema.json) declares default 40, minimum 1,
-and no maximum; the entrypoint requires the host's resolved startup value through
-`AdeleBackendSettings.fromBootstrap(...).read<int>(chatMaxModelInvocationsSettingId)`.
-No missing-setting fallback exists. A differently configured plugin/backend can
-share the store for a later Run, without changing an existing execution across
-tool or approval waits. The budget is absent from Session snapshots, SQL, and
-instruction configuration. Intermediate tool, native, reasoning, and narration
+provider-native Run-local replay, sequential tool proposals, approval pauses, and
+refusals. Chat asks `requireModelInvocationAvailable()` before processing a
+proposal batch, since it needs to return the outcomes to the model. The
+[Run host](../../../../docs/architecture/execution-model.md#per-run-model-invocation-limit)
+owns the limit and count across native and remote execution, including approval
+resume. Neither value is a constructor argument, backend setting, Session
+snapshot field, or SQL column in Chat. Intermediate tool, native, reasoning, and narration
 items do not enter canonical history.
 
 After successful `RemoteOrchestrationBackend.materialize`,

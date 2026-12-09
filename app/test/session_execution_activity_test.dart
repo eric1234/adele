@@ -141,7 +141,7 @@ void main() {
       expect(firstRuntime.lifecycle.recoveredRun(runId), isNull);
       await firstRuntime.close();
 
-      final runtime = AdeleRuntime();
+      final runtime = AdeleRuntime(maxModelInvocations: 1);
       addTearDown(runtime.close);
       registerProject(runtime);
       await runtime.lifecycle.openProject(
@@ -567,7 +567,7 @@ void main() {
   test(
     'preparation failure remains failed throughout a successful retry',
     () async {
-      final runtime = AdeleRuntime();
+      final runtime = AdeleRuntime(maxModelInvocations: 1);
       final channel = _Channel();
       final providerId = ProviderId('dev.example.model');
       final providers = [
@@ -736,7 +736,7 @@ void main() {
   testWidgets('only emitted exact evidence gets inspect and compact actions', (
     tester,
   ) async {
-    final runtime = AdeleRuntime();
+    final runtime = AdeleRuntime(maxModelInvocations: 1);
     final channel = _Channel();
     final providerId = ProviderId('dev.example.model');
     final registrations = [

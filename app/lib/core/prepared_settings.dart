@@ -7,6 +7,35 @@ import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_settings_host/adele_settings_host.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
+final coreMaxModelInvocationsSetting = SettingDefinition<int>(
+  id: SettingId('dev.adele.core.execution.max-model-invocations'),
+  owner: SettingOwnerId('dev.adele.core'),
+  type: IntegerSettingType(minimum: 1),
+  defaultValue: 80,
+  label: 'Maximum Model Invocations per Run',
+  category: 'Agents',
+  section: 'Execution',
+  description:
+      'Limits model invocations in each Run, regardless of strategy, '
+      'to protect against runaway execution. Restart ADELE after changing this setting.',
+);
+
+Iterable<SettingDefinition<Object>> _declarations(
+  PreparedPluginCatalog catalog,
+) sync* {
+  yield coreMaxModelInvocationsSetting;
+  for (final installation in catalog.installations) {
+    if (installation.settingsSchema case final schema?) {
+      yield* schema.definitions;
+    }
+  }
+}
+
+/// Core and installed declarations share validation, duplicate rejection and
+/// persistence, but no installation receives the core declaration.
+SettingsCatalog applicationSettingsCatalog(PreparedPluginCatalog catalog) =>
+    SettingsCatalog(_declarations(catalog));
+
 /// One read-only startup snapshot, not a watcher or a configuration writer.
 /// Normal startup captures the application's settings owner; standalone loading
 /// uses a short-lived read-only isolate for independent prepared-host consumers.
@@ -19,7 +48,7 @@ final class PreparedSettingsSnapshot {
     required Map<SettingId, ResolvedSetting<Object>> values,
     required Map<SettingId, Object> failures,
   }) {
-    final definitions = catalog.settings.definitions;
+    final definitions = applicationSettingsCatalog(catalog).definitions;
     if (definitions.length != resolvedCatalog.definitions.length ||
         definitions.any(
           (definition) =>
@@ -45,7 +74,7 @@ final class PreparedSettingsSnapshot {
     final values = <SettingId, ResolvedSetting<Object>>{};
     final failures = <SettingId, Object>{};
     try {
-      final settings = catalog.settings;
+      final settings = applicationSettingsCatalog(catalog);
       for (final definition in settings.definitions) {
         try {
           values[definition.id] = settings.resolve<Object>(
@@ -73,11 +102,7 @@ final class PreparedSettingsSnapshot {
     catalog,
     const {},
     Map.unmodifiable({
-      for (final installation in catalog.installations)
-        for (final definition
-            in installation.settingsSchema?.definitions ??
-                <SettingDefinition<Object>>[])
-          definition.id: error,
+      for (final definition in _declarations(catalog)) definition.id: error,
     }),
   );
 
@@ -91,19 +116,10 @@ final class PreparedSettingsSnapshot {
   }) async {
     final SettingsCatalog settings;
     try {
-      settings = catalog.settings;
+      settings = applicationSettingsCatalog(catalog);
     } on Object catch (error) {
       // Aggregation must never pick a winner for colliding declarations.
-      return PreparedSettingsSnapshot._(catalog, const {}, {
-        for (final installation in catalog.installations)
-          for (final definition
-              in installation.settingsSchema?.definitions ??
-                  <SettingDefinition<Object>>[])
-            definition.id: error,
-      });
-    }
-    if (settings.definitions.isEmpty) {
-      return PreparedSettingsSnapshot._(catalog, const {}, const {});
+      return PreparedSettingsSnapshot.fromFailure(catalog, error);
     }
     try {
       final result = await Isolate.run(() => _load(settings, roots));
@@ -113,9 +129,25 @@ final class PreparedSettingsSnapshot {
         Map.unmodifiable(result.$2),
       );
     } on Object catch (error) {
-      return PreparedSettingsSnapshot._(catalog, const {}, {
-        for (final definition in settings.definitions) definition.id: error,
-      });
+      return PreparedSettingsSnapshot.fromFailure(catalog, error);
+    }
+  }
+
+  /// This projection is private to the execution host. A failed or absent
+  /// value prevents Run admission, not activation of unrelated components.
+  int? maxModelInvocationsFor(PreparedPluginCatalog catalog) {
+    final id = coreMaxModelInvocationsSetting.id;
+    final resolved = _values[id];
+    if (!identical(catalog, _catalog) ||
+        _failures.containsKey(id) ||
+        resolved == null ||
+        resolved.id != id) {
+      return null;
+    }
+    try {
+      return coreMaxModelInvocationsSetting.validate(resolved.value);
+    } on InvalidSettingValue {
+      return null;
     }
   }
 

@@ -259,6 +259,12 @@ final class ApplicationPluginBootstrap {
   Future<PreparedSettingsSnapshot> Function(PreparedPluginCatalog)
   _loadSettings;
   Future<PreparedSettingsSnapshot>? _settings;
+  int? _maxModelInvocations;
+
+  /// Null until a valid execution limit is captured from the shared startup
+  /// snapshot. Settings edits never change it during this bootstrap's lifetime.
+  int? get maxModelInvocations => _maxModelInvocations;
+
   Future<StartupRecordsView> Function(
     PreparedPluginCatalog,
     PreparedPluginInstallation,
@@ -661,17 +667,21 @@ final class ApplicationPluginBootstrap {
             InstalledBackendActivation._(installation, _validateReady),
       ]);
       if (_cannotStart) return;
-      // Resolve even for installations without a usable artifact. Backend
-      // readiness is not evidence for whether a declared policy is applicable.
+      // Catalog observers can read unconditional expectations immediately.
+      // Only a policy's own enablement setting can delay that publication.
       final conditional = catalog.installations.any(
         (installation) =>
             installation.authorizationPolicyEnabledSettings.isNotEmpty,
       );
-      _resolveToolAuthorizationPolicies(
-        catalog,
-        conditional ? await settingsForCatalog(catalog) : null,
-      );
+      final policySettings = conditional
+          ? await settingsForCatalog(catalog)
+          : null;
+      _resolveToolAuthorizationPolicies(catalog, policySettings);
       if (_cannotStart) return;
+      final startupSettings =
+          policySettings ?? await settingsForCatalog(catalog);
+      if (_cannotStart) return;
+      _maxModelInvocations = startupSettings.maxModelInvocationsFor(catalog);
       if (_backends.isEmpty) {
         _setState(ApplicationPluginState.ready);
         return;
@@ -691,9 +701,9 @@ final class ApplicationPluginBootstrap {
         StartupRecordsView? recordSnapshot;
         StartupCredentialReader? credentialAssociations;
         try {
-          final settings = (await settingsForCatalog(
-            catalog,
-          )).valuesForInstallation(backend.installation);
+          final settings = startupSettings.valuesForInstallation(
+            backend.installation,
+          );
           if (_cannotStart) return;
           final List<Map<String, Object?>> records;
           if (backend.installation.hasBackendCredentialAccess) {

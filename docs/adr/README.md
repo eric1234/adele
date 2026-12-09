@@ -27,8 +27,11 @@ record's own status and supersession/amendment notes: historical wording include
 proposed, deferred, qualified acceptance, and partial supersession, not a uniform
 status taxonomy to normalize during documentation reorganization.
 
-The latest record is [ADR 0034: Plugin-owned relational Session
-storage](0034-plugin-owned-relational-session-storage.md). It narrowly amends
+[ADR 0035: Core owns the Run model invocation limit](0035-core-run-model-invocation-limit.md)
+amends [ADR 0031](0031-project-task-session-environment-domain-direction.md)
+on budget ownership. Chat retains its own sequencing and Session state.
+
+[ADR 0034: Plugin-owned relational Session storage](0034-plugin-owned-relational-session-storage.md) narrowly amends
 [ADR 0033](0033-durable-project-storage-and-provider-backing.md) for durable Sessions
 and plugin-owned relational state, and
 [ADR 0032](0032-remote-backend-extensions-use-operation-scoped-host-services.md) for

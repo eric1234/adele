@@ -462,7 +462,7 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
     SettingsCatalog settings;
     RecordCatalog records;
     try {
-      settings = catalog.settings;
+      settings = applicationSettingsCatalog(catalog);
     } on DuplicateSettingId catch (error) {
       _settingsCatalogFailure = error;
       settings = SettingsCatalog([]);
@@ -494,23 +494,9 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
   Future<PreparedSettingsSnapshot> _loadStartupSettings(
     PreparedPluginCatalog catalog,
   ) async {
-    try {
-      // Empty declarations need no startup disk read. Settings itself still reads
-      // the file when opened, including malformed-file diagnostics.
-      if (catalog.settings.definitions.isEmpty) {
-        return await PreparedSettingsSnapshot.load(catalog);
-      }
-      final settings = await _settingsService();
-      final view = await settings.load();
-      return PreparedSettingsSnapshot.fromResolution(
-        catalog,
-        view.catalog,
-        values: view.values,
-        failures: view.failures,
-      );
-    } on Object catch (error) {
-      return PreparedSettingsSnapshot.fromFailure(catalog, error);
-    }
+    final settings = await _settingsService();
+    if (_settingsCatalogFailure case final failure?) throw failure;
+    return settings.loadStartupSettings(catalog);
   }
 
   Future<StartupRecordsView> _loadStartupRecords(

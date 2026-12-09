@@ -406,6 +406,23 @@ void main() {
     );
   }
 
+  test('availability check takes no selector, reservation or limit', () async {
+    final host = _Host(_turn());
+    final dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
+    addTearDown(dispatcher.close);
+    final channel = _Channel(dispatcher);
+    await RemoteOrchestrationHostServiceClient(
+      channel,
+    ).requireModelInvocationAvailable();
+    expect(host.availabilityChecks, 1);
+    expect(
+      channel.method,
+      'orchestrationExecutionHost.requireModelInvocationAvailable',
+    );
+    expect(channel.payload, isEmpty);
+    expect(host.material, isNull);
+  });
+
   test(
     'tool waiting/continuation and field-free current approval roundtrip',
     () async {
@@ -833,6 +850,7 @@ final class _Service implements RemoteOrchestrationService {
 final class _Host implements RemoteOrchestrationHostService {
   _Host(this.turn);
   final StrategyModelTurn turn;
+  int availabilityChecks = 0;
   RemoteStrategyInferenceMaterial? material;
   StrategyToolResult result = const StrategyToolWaiting();
   Object? failure;
@@ -849,6 +867,11 @@ final class _Host implements RemoteOrchestrationHostService {
     RemoteRunTransition.complete => 'completed',
     RemoteRunTransition.fail => 'failed',
   });
+  @override
+  Future<void> requireModelInvocationAvailable() async {
+    availabilityChecks++;
+  }
+
   @override
   Future<RemoteStrategyModelTurn> invokeModel(
     RemoteStrategyInferenceMaterial material,

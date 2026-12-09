@@ -411,9 +411,10 @@ The maintained Chat implementation follows Contract/Backend/Frontend under
 `plugins/chat_strategy/packages/`, with the root semantic package retired. Backend
 drives the public remote orchestration facade rather than importing the kernel
 or redefining Run semantics. It owns conversation state, stable entry occurrence
-IDs, history projection, sequencing, default instructions, and its invocation budget;
+IDs, history projection, sequencing, and default instructions;
 its generated `ChatSessionService` and remote executor share that canonical state.
 External mutation is guarded from materialization through execution close. Core owns exact executable bindings,
+the [Run model invocation limit](../architecture/execution-model.md#per-run-model-invocation-limit),
 policy, approval, and Environment authority. Instructions and model/tool choices
 must be captured at their appropriate Run or inference boundaries, not inferred
 from mutable widgets. Context sources are independent contributions, not

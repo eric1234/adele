@@ -121,21 +121,11 @@ the unchanged v1 baseline, and the existing storage-readability bound.
 
 `configureSession` replaces only Session instructions. Stock source-tool/approval
 guidance is `chatDefaultInstructions` in the backend, not a host/frontend default.
-The authoritative [`settings.schema.json`](settings.schema.json) declares
-`dev.adele.plugin.chat-strategy.max-model-invocations` with default 40 and minimum 1,
-without an upper bound. The contract exports `chatMaxModelInvocationsSettingId`
-for explicit callers. Both `ChatStrategyPlugin` and `ChatRemoteOrchestrationBackend`
-require a positive `maxModelInvocations` constructor argument, independently of
-their Session store. Installed startup reads the host-resolved setting through
-`AdeleBackendSettings`; missing or invalid values fail rather than selecting a
-plugin-local default. The budget is not Session state or persisted Chat data.
-Each execution captures its instructions and immutable budget at materialization.
-A differently configured plugin/backend can use the same store for later Runs;
-it cannot alter existing executions, including tool or approval waits. Installed
-settings are a backend-generation startup snapshot, not live reconfiguration.
-Materialization claims
-the Session until execution close finishes, including approval waits and terminal
-host settlement. Appends, draft edits/submission, configuration, and another
+Each execution captures its Session instructions at materialization. The
+[model invocation limit](../../docs/architecture/profiles-and-configuration.md#run-model-invocation-limit)
+belongs to the Run host, not the plugin, its Session state, or its store.
+Materialization claims the Session until execution close finishes, including
+approval waits and terminal host settlement. Appends, draft edits/submission, configuration, and another
 materialization cannot change a claimed Session. Idle durable writes also retain
 the claim through SQL acknowledgement before publishing new canonical state. Snapshots and other
 Sessions remain usable.
@@ -226,10 +216,11 @@ tested separately; this interaction needs neither OpenAI nor a Chat frontend.
 
 Incomplete settlement fails with `ModelInvocationIncomplete`. Failed model turns
 retain their original error. Refusal never processes observed proposals. A
-completed turn without proposals requires nonblank assistant output. A proposal
-batch in the final permitted model slot fails with
-`ModelInvocationLimitExceeded` before any proposal is processed, leaving room
-for a model continuation after every batch that does run.
+completed turn without proposals requires nonblank assistant output and can
+succeed on the last allowed call. For a proposal batch, Chat first calls
+`requireModelInvocationAvailable()`: if no model continuation is possible, the
+host fails the Run before any proposal in that batch reaches policy, approval,
+or execution. Chat keeps no counter of its own.
 
 The public host owns lifecycle transitions, binding validity, inference,
 journaling, proposal resolution, policy, approval authorization, and tool

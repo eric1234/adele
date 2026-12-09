@@ -15,9 +15,6 @@ import 'git_pty_artifact.dart';
 import 'stock_frontend_descriptors.dart';
 
 const _stockSchemaSources = {
-  'dev.adele.plugin.chat-strategy': {
-    'settings': 'plugins/chat_strategy/settings.schema.json',
-  },
   'dev.adele.plugin.conservative-tool-policy': {
     'settings': 'plugins/conservative_tool_policy/settings.schema.json',
   },

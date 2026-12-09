@@ -6,9 +6,6 @@ backend and frontend. The production ADELE application does not import it.
 It owns the plugin/strategy identities, `ChatEntryId` occurrence identity,
 immutable canonical `ChatEntry` and `ChatSessionSnapshot` values, and
 `ChatSessionService` and the dedicated read-only `ChatFeedbackInspectionService`.
-It also exports the String `chatMaxModelInvocationsSettingId`
-for explicit backend setting injection; its declaration belongs to the plugin's
-[`settings.schema.json`](../../settings.schema.json), not Session state.
 `ChatSessionSnapshot` contains `entries`, `instructions`,
 and the required `String draftRequest`. The current Draft
 Request representation is an exact String (Markdown for the rich frontend), not

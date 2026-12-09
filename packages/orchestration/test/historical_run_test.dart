@@ -1600,6 +1600,8 @@ final class _HistoryHost implements RemoteOrchestrationHostService {
     RemoteOrchestrationFailure? failure,
   ) => throw UnimplementedError();
   @override
+  Future<void> requireModelInvocationAvailable() => throw UnimplementedError();
+  @override
   Future<RemoteStrategyModelTurn> invokeModel(
     RemoteStrategyInferenceMaterial material,
   ) => throw UnimplementedError();

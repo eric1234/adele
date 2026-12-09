@@ -1240,7 +1240,6 @@ void main() {
               'displayName': plugin.name,
             },
             if (plugin.directory == 'source-editor' ||
-                plugin.directory == 'chat-strategy' ||
                 plugin.directory == 'conservative-tool-policy')
               'settingsSchema': 'settings.schema.json',
             if (hasRecordsSchema) 'recordsSchema': 'records.schema.json',
@@ -1291,7 +1290,6 @@ void main() {
                   (plugin.backend ? 1 : 0) +
                   (hasFrontend ? 1 : 0) +
                   (plugin.directory == 'source-editor' ? 1 : 0) +
-                  (plugin.directory == 'chat-strategy' ? 1 : 0) +
                   (plugin.directory == 'conservative-tool-policy' ? 1 : 0) +
                   (hasRecordsSchema ? 1 : 0) +
                   (plugin.directory == 'git' ? 1 : 0),
@@ -1692,30 +1690,7 @@ void main() {
         expect(setting.validate(true), isTrue);
         expect(() => setting.validate('true'), throwsException);
         expect(() => setting.validate(1), throwsException);
-        final chatSettings = catalog.installations
-            .singleWhere(
-              (entry) =>
-                  entry.metadata.id.value == 'dev.adele.plugin.chat-strategy',
-            )
-            .settingsSchema!;
-        final budget = chatSettings.definitions.single;
-        expect(
-          File.fromUri(chatSettings.artifactUri).readAsBytesSync(),
-          File('plugins/chat_strategy/settings.schema.json').readAsBytesSync(),
-        );
-        expect(
-          budget.id.value,
-          'dev.adele.plugin.chat-strategy.max-model-invocations',
-        );
-        expect(budget.defaultValue, 40);
-        expect(budget.category, 'Agents');
-        expect(budget.section, 'Execution');
-        expect(budget.label, 'Maximum Model Invocations per Run');
-        expect(budget.validate(1), 1);
-        expect(budget.validate(80), 80);
-        expect(budget.validate(9223372036854775807), 9223372036854775807);
-        expect(() => budget.validate(0), throwsException);
-        expect(catalog.settings.definitions, [budget, policySetting, setting]);
+        expect(catalog.settings.definitions, [policySetting, setting]);
         expect(catalog.settings.resolve(setting.id).value, isFalse);
         final sourceCommand =
             source.frontend!.extensions.single
@@ -2056,7 +2031,6 @@ void main() {
   }
 
   for (final declaration in [
-    (kind: 'settings', source: 'chat_strategy', installation: 'chat-strategy'),
     (
       kind: 'settings',
       source: 'conservative_tool_policy',

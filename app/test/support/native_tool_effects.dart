@@ -22,7 +22,7 @@ final class NativeToolEffectsFixture {
     NativeToolActivation activate,
   ) async {
     final ExtensionRegistry extensions = ExtensionRegistry();
-    final ChatStrategyPlugin chat = ChatStrategyPlugin(maxModelInvocations: 8);
+    final ChatStrategyPlugin chat = ChatStrategyPlugin();
     addTearDown(chat.activate(extensions).close);
     addTearDown(activate(extensions).close);
     final OrchestrationTestLifecycle topology =

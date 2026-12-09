@@ -10,6 +10,7 @@ import 'package:adele_model_provider/adele_model_provider.dart'
     show modelProviderCapability;
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:adele_settings/adele_settings.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
@@ -38,10 +39,24 @@ void main() {
     expect(runtime.plugins.host, isNull);
     expect(runtime.plugins.catalog, isNull);
     expect(runtime.plugins.backends, isEmpty);
+    expect(runtime.configuredMaxModelInvocations, isNull);
+    expect(
+      () => runtime.maxModelInvocations,
+      throwsA(isA<ModelInvocationLimitUnavailable>()),
+    );
     final closing = runtime.close();
     expect(runtime.close(), same(closing));
     await closing;
     expect(runtime.close(), same(closing));
+  });
+
+  test('standalone injection rejects nonpositive limits', () {
+    for (final invalid in [0, -1]) {
+      expect(
+        () => AdeleRuntime(maxModelInvocations: invalid),
+        throwsA(isA<InvalidSettingValue>()),
+      );
+    }
   });
 
   test(
@@ -49,6 +64,7 @@ void main() {
     () async {
       final runtime = AdeleRuntime(
         ids: MonotonicProductIdSource(seed: 'runtime'),
+        maxModelInvocations: 1,
       );
       addTearDown(runtime.close);
       final strategyId = OrchestrationStrategyId(
@@ -105,6 +121,7 @@ void main() {
         lifecycle: runtime.lifecycle,
         sessionId: session.id,
         runId: RunId('runtime-run'),
+        maxModelInvocations: runtime.maxModelInvocations,
         contextComposer: runtime.contextComposer,
         model: model,
         toolCatalog: tools,

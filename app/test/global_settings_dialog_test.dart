@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/ui/settings/global_settings_dialog.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_settings/adele_settings.dart';
@@ -20,7 +21,6 @@ const _count = '$_owner.count';
 const _message = '$_owner.message';
 const _mode = '$_owner.mode';
 const _folding = 'dev.adele.source-editor.enable-folding';
-const _chatBudget = 'dev.adele.plugin.chat-strategy.max-model-invocations';
 const _restart = 'Restart ADELE to apply configuration changes.';
 
 void main() {
@@ -528,7 +528,7 @@ void main() {
         final prepared = await PreparedPluginCatalog.discover(
           '${temporary.path}/installed',
         );
-        catalog = prepared.settings;
+        catalog = applicationSettingsCatalog(prepared);
         expect(prepared.issues, hasLength(2));
         expect(
           prepared.issues.every((issue) => issue.isSettingsSchemaIssue),
@@ -599,7 +599,7 @@ void main() {
         await mount(
           tester,
           service: () async {
-            catalog = prepared.settings;
+            catalog = applicationSettingsCatalog(prepared);
             return createService();
           },
         );
@@ -1078,7 +1078,7 @@ void main() {
         installation.parent.path,
       );
       expect(prepared.issues, isEmpty);
-      catalog = prepared.settings;
+      catalog = applicationSettingsCatalog(prepared);
       await mount(tester);
       await loaded(tester);
       expect(
@@ -1098,7 +1098,7 @@ void main() {
   );
 
   testWidgets(
-    'published Chat budget validates, saves, reopens and resets without activation',
+    'the single core Run limit validates, saves, reopens and resets with Chat installed',
     (tester) => tester.runAsync(() async {
       final installations = Directory('${temporary.path}/installed');
       await publishStockPluginInstallation(
@@ -1111,44 +1111,41 @@ void main() {
       expect(prepared.issues, isEmpty);
       expect(prepared.installations.single.frontend, isNull);
       expect(prepared.installations.single.backendArtifactUri, isNull);
-      catalog = prepared.settings;
+      expect(prepared.installations.single.settingsSchema, isNull);
+      catalog = applicationSettingsCatalog(prepared);
+      final id = coreMaxModelInvocationsSetting.id.value;
       final type = catalog.definitions.single.type as IntegerSettingType;
       expect(type.minimum, 1);
       expect(type.maximum, isNull);
       await mount(tester);
       await loaded(tester);
       expect(find.text('Maximum Model Invocations per Run'), findsWidgets);
+      expect(_row(id), findsOneWidget);
       expect(find.textContaining('Agents'), findsWidgets);
       expect(find.textContaining('Execution'), findsWidgets);
-      expect(
-        tester.widget<TextField>(_input(_chatBudget)).controller!.text,
-        '40',
-      );
-      expect(_rowText(_chatBudget, 'Default'), findsOneWidget);
+      expect(tester.widget<TextField>(_input(id)).controller!.text, '80');
+      expect(_rowText(id, 'Default'), findsOneWidget);
       for (final invalid in ['0', '-1', '1.5', 'invalid']) {
-        await tester.enterText(_input(_chatBudget), invalid);
+        await tester.enterText(_input(id), invalid);
         await tester.pump();
-        expect(_buttonEnabled(tester, _save(_chatBudget)), isFalse);
+        expect(_buttonEnabled(tester, _save(id)), isFalse);
         expect(settingsFile().existsSync(), isFalse);
       }
-      await tester.enterText(_input(_chatBudget), '80');
+      await tester.enterText(_input(id), '120');
       await tester.pump();
-      await tap(tester, _save(_chatBudget));
-      await expectPersisted(_chatBudget, 80, SettingValueSource.global);
-      expect(_rowText(_chatBudget, 'Global'), findsOneWidget);
+      await tap(tester, _save(id));
+      await expectPersisted(id, 120, SettingValueSource.global);
+      expect(_rowText(id, 'Global'), findsOneWidget);
       Navigator.of(tester.element(find.byType(GlobalSettingsDialog))).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Open settings'));
       await tester.pump();
       await loaded(tester);
-      expect(
-        tester.widget<TextField>(_input(_chatBudget)).controller!.text,
-        '80',
-      );
-      await tap(tester, _reset(_chatBudget));
-      await expectPersisted(_chatBudget, 40, SettingValueSource.defaultValue);
-      expect(settingsFile().readAsStringSync(), isNot(contains(_chatBudget)));
-      expect(_rowText(_chatBudget, 'Default'), findsOneWidget);
+      expect(tester.widget<TextField>(_input(id)).controller!.text, '120');
+      await tap(tester, _reset(id));
+      await expectPersisted(id, 80, SettingValueSource.defaultValue);
+      expect(settingsFile().readAsStringSync(), isNot(contains(id)));
+      expect(_rowText(id, 'Default'), findsOneWidget);
       expect(find.text(_restart), findsOneWidget);
       await unmount(tester);
     }),
@@ -1171,8 +1168,8 @@ void main() {
         );
         expect(prepared.issues, isEmpty);
         expect(prepared.installations.single.frontend, isNull);
-        catalog = prepared.settings;
-        expect(catalog.definitions.single.id, SettingId(_folding));
+        expect(prepared.settings.definitions.single.id, SettingId(_folding));
+        catalog = applicationSettingsCatalog(prepared);
         await mount(tester);
         await loaded(tester);
         expect(find.text('Enable Code Folding'), findsOneWidget);

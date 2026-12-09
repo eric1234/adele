@@ -1290,6 +1290,7 @@ final class _Fixture {
     tool ??= _Tool();
     final SessionOrchestrationRun strategy =
         await createSessionOrchestrationRun(
+          maxModelInvocations: 8,
           lifecycle: topology.lifecycle,
           contextComposer: InferenceContextComposer(extensions),
           sessionId: session.id,

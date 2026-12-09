@@ -531,8 +531,8 @@ for the deeper authority and transport boundary; it is not an OS sandbox.
 A Run is a bounded execution attempt within a Session, not its durable
 strategy-specific state. A Session can have multiple Runs, and one Run may span
 multiple model invocations, tool turns, and approval interruptions. The strategy
-decides sequencing and limits; a Run is not defined as one message, model call,
-tool call, or a universal fixed invocation budget.
+decides sequencing and may finish before the [host's model invocation limit](execution-model.md#per-run-model-invocation-limit).
+A Run is not defined as one message, model call, or tool call.
 
 Core owns generic execution lifecycle and evidence. Model invocations, tool
 activity, approvals, and outcomes do not automatically become canonical strategy

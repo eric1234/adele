@@ -19,8 +19,8 @@ import 'package:adele_orchestration/remote_tool_authorization.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:adele_settings/adele_settings.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+import 'package:test/test.dart';
 
 import '../../../tools/backend_artifacts.dart';
 
@@ -788,8 +788,8 @@ void main() {
       final bootstrap = ApplicationPluginBootstrap(
         CapabilityRegistry(),
         ExtensionRegistry(),
-        loadSettings: (_) async =>
-            throw StateError('Unexpected startup settings read'),
+        loadSettings: (catalog) async =>
+            PreparedSettingsSnapshot.resolve(catalog),
         loadRecords: (_, _) async =>
             throw StateError('Unexpected startup record read'),
       );
@@ -803,6 +803,7 @@ void main() {
       expect(bootstrap.state, ApplicationPluginState.ready);
       expect(bootstrap.failure, isNull);
       expect(bootstrap.backends, isEmpty);
+      expect(bootstrap.maxModelInvocations, 80);
       final catalog = bootstrap.catalog!;
       expect(catalog.issues.single.isRunModelPreferenceSourceIssue, isTrue);
       expect(
@@ -822,7 +823,13 @@ void main() {
     },
   );
 
-  for (final mode in ['valid', 'invalid', 'load-failure', 'closing']) {
+  for (final mode in [
+    'valid',
+    'invalid',
+    'invalid-core',
+    'load-failure',
+    'closing',
+  ]) {
     test('backend settings are exact-owner startup values: $mode', () async {
       final directory = await Directory.systemTemp.createTemp(
         'backend-settings-',
@@ -873,6 +880,7 @@ void main() {
       final entered = Completer<void>();
       final release = Completer<void>();
       final overrides = <SettingId, Object?>{
+        coreMaxModelInvocationsSetting.id: mode == 'invalid-core' ? -1 : 5,
         SettingId('$owner.count'): mode == 'invalid' ? 0 : 80,
         SettingId('$nested.count'): 3,
       };
@@ -917,6 +925,10 @@ void main() {
       await started;
       expect(bootstrap.state, ApplicationPluginState.ready);
       expect(loads, 1);
+      expect(
+        bootstrap.maxModelInvocations,
+        mode == 'load-failure' || mode == 'invalid-core' ? isNull : 5,
+      );
       final catalog = bootstrap.catalog!;
       final captured = await bootstrap.settingsForCatalog(catalog);
       overrides[SettingId('$owner.count')] = 1;
@@ -1418,6 +1430,9 @@ void main() {
         ids: MonotonicProductIdSource(seed: rootKind),
       );
       addTearDown(runtime.close);
+      runtime.plugins.configureSettingsLoader(
+        (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+      );
       final List<ApplicationPluginState> states = [];
       final subscription = runtime.plugins.changes.listen(states.add);
       addTearDown(subscription.cancel);
@@ -1440,6 +1455,7 @@ void main() {
       expect(runtime.plugins.state, ApplicationPluginState.ready);
       expect(runtime.plugins.failure, isNull);
       expect(runtime.plugins.catalog!.installations, isEmpty);
+      expect(runtime.maxModelInvocations, 80);
       expect(runtime.plugins.catalog!.issues, isEmpty);
       expect(runtime.plugins.backends, isEmpty);
       expect(runtime.plugins.host, isNull);

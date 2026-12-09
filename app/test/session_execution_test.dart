@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
+import 'package:adele_desktop/core/orchestration_host.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/run_id_source.dart';
 import 'package:adele_desktop/frontend/owning_backend_bridge.dart';
@@ -2791,6 +2793,99 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     }),
   );
 
+  test(
+    'host limit survives an outer error; a new Run clears the status',
+    () async {
+      final gates = fixture.gatesFor(fixture.session);
+      gates.onStart = (host) async {
+        host.start();
+        try {
+          for (var i = 0; i < 5; i++) {
+            await host.invokeModel(StrategyInferenceMaterial(input: []));
+          }
+        } on Object {
+          throw StateError('Outer advancement failure');
+        }
+      };
+      final controller = fixture.controller();
+      final failed = await controller.startRun();
+      final running = controller.activeRunFuture!;
+      for (var i = 0; i < 4; i++) {
+        (await fixture.model.callAt(i)).settle();
+      }
+      await running;
+      const summary =
+          'Model invocation limit reached. This Run stopped after '
+          'reaching its limit of 4 model invocations.';
+      expect(controller.failure, isA<ModelInvocationLimitReached>());
+      expect(
+        controller.failureMessage,
+        '$summary\n\n'
+        'You can start another Run in this Session. If you are working with '
+        'a conversational agent, send a message such as "Continue" to ask '
+        'it to carry on.\n\n'
+        'If this happens frequently, increase Maximum Model Invocations per '
+        'Run under Global Settings → Agents → Execution, then restart ADELE.',
+      );
+      final retained = controller.retainedActivityForRun(failed)!;
+      expect(retained.failure!.message, summary);
+      expect(retained.failure!.kind, 'modelInvocationLimit');
+      expect(retained.models, hasLength(4));
+      expect(fixture.model.calls, hasLength(4));
+
+      gates.onStart = null;
+      final next = await controller.startRun();
+      expect(next, isNot(failed));
+      expect(controller.failureMessage, isNull);
+      final finishing = controller.activeRunFuture!;
+      (await fixture.model.callAt(4)).settle();
+      await finishing;
+      expect(controller.stateForRun(next), RunState.completed);
+      expect(controller.stateForRun(failed), RunState.failed);
+      expect(controller.failureMessage, isNull);
+    },
+  );
+
+  test(
+    'a remote strategy failure code cannot impersonate the host limit',
+    () async {
+      fixture.gatesFor(fixture.session).onStart = (host) async {
+        host.start();
+        host.fail(
+          RemoteOrchestrationFailure(
+            code: 'modelInvocationLimit',
+            message: 'Model invocation limit reached.',
+          ).toLocal(),
+        );
+      };
+      final controller = fixture.controller();
+      final runId = await controller.startRun();
+      await controller.activeRunFuture;
+      expect(controller.activityForRun(runId)!.failure!.kind, 'unknown');
+      expect(
+        controller.failureMessage,
+        'Run failed. Check strategy, model and Task Environment availability.',
+      );
+    },
+  );
+
+  test(
+    'missing startup limit refuses admission before model dispatch',
+    () async {
+      final unconfigured = await _Fixture.create(maxModelInvocations: null);
+      addTearDown(unconfigured.close);
+      final controller = unconfigured.controller();
+      expect(controller.canStart, isFalse);
+      expect(
+        controller.unavailableReason,
+        ModelInvocationLimitUnavailable.message,
+      );
+      await expectLater(controller.startRun(), throwsStateError);
+      expect(unconfigured.executions, isEmpty);
+      expect(unconfigured.model.calls, isEmpty);
+    },
+  );
+
   for (final failedRun in [true, false]) {
     test(
       'last failed model is context only for a failed Run (failed=$failedRun)',
@@ -3749,7 +3844,11 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
 }
 
 final class _Fixture {
+  _Fixture(this.maxModelInvocations);
+
+  final int? maxModelInvocations;
   late final runtime = AdeleRuntime(
+    maxModelInvocations: maxModelInvocations,
     ids: MonotonicProductIdSource(seed: 'execution'),
     runIds: ids,
   );
@@ -3797,8 +3896,11 @@ final class _Fixture {
     return owners;
   }
 
-  static Future<_Fixture> create() async {
-    final fixture = _Fixture();
+  static Future<_Fixture> create({int? maxModelInvocations = 4}) async {
+    final fixture = _Fixture(maxModelInvocations);
+    fixture.runtime.plugins.configureSettingsLoader(
+      (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+    );
     fixture.strategy = fixture.registerStrategy();
     fixture.tools = fixture.registerTool(fixture.tool);
     fixture.modelRegistration = fixture.registerModel(fixture.model);

@@ -292,9 +292,10 @@ concrete frontend behavior belongs to each plugin.
 
 ### Prepared settings
 
-[`PreparedSettingsSnapshot`](lib/core/prepared_settings.dart) assembles the
-catalog's validated declarations and resolves them through `GlobalSettingsStore`
-for both independently activated frontends and backends.
+[`applicationSettingsCatalog`](lib/core/prepared_settings.dart) combines core and
+prepared-plugin scalar declarations for startup and the Global Settings dialog.
+`PreparedSettingsSnapshot` holds their resolved values. The core execution limit
+is available even with no installed plugins; it is never projected to a plugin.
 `ApplicationPluginBootstrap.settingsForCatalog` memoizes the resolution for the
 exact discovered catalog. `AdeleApplication` configures its loader before startup
 and gives the same accessor to `ApplicationFrontendBootstrap`; frontend activation
@@ -302,10 +303,9 @@ does not depend on backend readiness. Normal application startup uses
 [`GlobalSettingsService`](lib/core/global_settings_service.dart), the same retained
 I/O owner as the Settings dialog, with roots captured at application mount. Only
 immutable scalar results, provenance, and errors return to the UI isolate. No store
-reads occur in widget builds or bridge calls. Startup with no declarations does not
-read configuration. The standalone read-only `load` uses a short-lived isolate;
-`resolve(catalog, globalOverrides: ...)` supports explicit default/override
-resolution for isolated hosts and fixtures without reading user configuration.
+reads occur in widget builds or bridge calls. The standalone read-only `load`
+uses a short-lived isolate. `resolve(catalog, globalOverrides: ...)` resolves
+defaults and overrides for isolated hosts without reading user configuration.
 
 The host binds `readPluginSetting` in the public contribution bridge to the exact
 prepared installation and its validated declarations, not a caller-supplied owner
@@ -332,10 +332,11 @@ Startup never creates or rewrites `settings.toml` or materializes defaults.
 
 Consumer scalar settings are captured at startup, without watching or live refresh.
 Edit global `settings.toml` manually or through Global Settings and restart ADELE
-to apply changes, including to later Chat Runs and subsequently opened Source
-editors. For Chat, use **Agents / Execution / Maximum Model Invocations per Run**;
-its [declaration and Run boundary](../docs/architecture/profiles-and-configuration.md#chat-invocation-budget)
-are plugin-owned, not Session configuration or an application hardcoded default.
+to apply changes. **Agents / Execution / Maximum Model Invocations per Run**
+controls every Run, not only Chat. If the limit cannot be resolved, Run execution
+is unavailable; correct or reset the value, then restart. See the
+[core setting](../docs/architecture/profiles-and-configuration.md#run-model-invocation-limit)
+for the ID, default, and range.
 See [configuration architecture](../docs/architecture/profiles-and-configuration.md)
 for persistence/provenance and [prepared schema format](../packages/plugin_runtime/README.md)
 for declaration ownership, bounds, and diagnostics.
@@ -2075,11 +2076,15 @@ cache, durable state, and transport-uncertainty boundaries live in
 [plugin persistence](../docs/architecture/plugin-system.md#chat-participation)
 and the [Chat README](../plugins/chat_strategy/README.md).
 
-The invocation limit instead comes from [prepared startup settings](#prepared-settings)
-and is captured by Chat for each Run. Session snapshots and SQL do not retain it;
-`configureSession` updates instructions only. Changing Settings does not alter
-active or later Runs in the same application startup, and does not change host
-policy or approval behavior.
+When creating a Run, the app supplies its [startup limit](#prepared-settings) as
+the required positive `int maxModelInvocations` on `KernelOrchestrationHost`.
+The host retains the count across tool continuations and approval waits. If the
+limit stops a Run, its status and retained activity identify the limit reached.
+In Chat, send another message (for example, `Continue`) to start a fresh Run in
+the same Session. This does not resume the failed Run or replay its tools. If
+the limit is too low for your work, increase it in Global Settings and restart
+ADELE. Chat Session snapshots and SQL do not store the setting;
+`configureSession` updates instructions only. See [execution semantics](../docs/architecture/execution-model.md#per-run-model-invocation-limit).
 
 The Draft Request is a Markdown String. Chat's prepared frontend hydrates the shared
 native rich editor only after canonical draft loading and

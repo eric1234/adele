@@ -64,8 +64,8 @@ continuity across Runs, not transient execution state or a claim of disk storage
 
 A Run is one bounded execution episode within a Session. One Session can execute
 multiple Runs; one Run can contain multiple model/tool turns and interruptions.
-The strategy determines sequencing and limits, not a universal one-message,
-one-model-call, or fixed-budget definition of Run.
+The strategy determines sequencing and when its work is complete. A host limit
+on model invocations is a ceiling, not a required number of turns.
 
 Within the current single-Project window, one Session is presented at a time,
 but multiple Sessions can execute independently. At most one Run is active in
@@ -182,21 +182,37 @@ to continue with tool results or complete/fail its work. It decides which semant
 results become strategy-owned state. Stock Chat's conversation projection and
 bounded sequential loop are one example, not universal Session/Run semantics.
 
-Chat's model invocation budget is ordinary global configuration delivered at
-backend startup, separate from its Session instructions, history, and Draft
-Request. Each materialized Run captures the backend's immutable value;
-continuations and approval resume use that same limit. Exhaustion fails the Run
-rather than reporting successful partial completion. The budget does not authorize
-tools or change proposal validation, sequential execution, policy, or approvals.
-See [Chat invocation configuration](profiles-and-configuration.md#chat-invocation-budget)
-for declaration, application/restart boundaries, and standalone injection.
-
 The host owns Run lifecycle mechanics, model invocation identity/evidence,
 executable tool snapshots, proposal validation/resolution, policy, approval,
 actual tool execution, exact-binding validation, and observations. A strategy
 receives semantic values and opaque handles through `OrchestrationExecutionHost`,
 not internal kernel ports, executable catalogs, policies, or journal objects.
 `StrategyModelTurn` is a collected turn; it does not replace streaming mechanics.
+
+### Per-Run model invocation limit
+
+Each Run host captures the [core execution setting](profiles-and-configuration.md#run-model-invocation-limit)
+and counts model invocations started in that Run. A continuation counts as another
+invocation; a provider's internal transport retry does not. Tool calls and approval
+waits neither consume slots nor reset the count. A new Run in the same Session has
+its own allowance. The limit applies to every strategy, native or remote. `invokeModel`
+enforces it even if a strategy never checks availability. Refusing another call
+fails the Run before context preparation, tool materialization, or provider invocation;
+no extra model start is recorded.
+Reaching the ceiling on a successful final answer is not itself a failure.
+
+A strategy that needs a model continuation after a side effect can call
+`requireModelInvocationAvailable()` first. The check consumes no slot, reserves
+none, and grants no tool or approval authority. Stock Chat checks before processing
+the first proposal of a batch: if the model used its last slot to propose tools,
+the Run fails before any proposal in that batch can execute or request approval.
+This is Chat's sequencing decision, not a host requirement that every tool batch
+must be followed by a model call.
+
+Only a host-recorded limit failure identifies this stop to the user and in
+retained Run activity (`modelInvocationLimit`). Its diagnostic gives the captured limit. A provider
+error, transport failure, or message supplied by a strategy is not evidence
+that the limit was reached.
 
 ## Inference preparation
 

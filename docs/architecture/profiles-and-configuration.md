@@ -6,8 +6,8 @@ Implementation status: Declarative ordinary scalar settings, immutable catalogs,
 default/global resolution, conditional global TOML persistence, and prepared-plugin
 declaration discovery are implemented, with an application-owned Global Settings
 dialog. Desktop Main Content frontends and AOT backends receive owner-scoped values
-from one shared startup snapshot; Source Editor folding and Chat's per-Run model
-invocation limit consume scalar settings. Declarative configuration records
+from one shared startup snapshot; the app also uses that snapshot for the core
+Run model invocation limit. Declarative configuration records
 share scalar validation and conditional persistence and are browsable and manageable
 in Global Settings. Record creation, editing, and guarded deletion are implemented.
 Global Settings edits manual credential slots. A saved managed slot can select an
@@ -145,17 +145,18 @@ an undeclared setting still fails explicitly. Cross-installation setting-ID
 collisions fail catalog aggregation explicitly. See [plugin layout](plugin-layout.md#prepared-installation-snapshot)
 and the [runtime schema owner](../../packages/plugin_runtime/README.md#prepared-catalog).
 
-The desktop captures default/global resolution once for independently activated
-frontends and backends, with synchronous store/document operations in its shared
-host I/O worker. Access is bound to the exact owning prepared installation and its
+The desktop combines core declarations with prepared-plugin declarations and
+captures default/global resolution once, even when no plugins are installed.
+Synchronous store/document operations run in its shared host I/O worker.
+Plugin access is bound to the exact owning prepared installation and its
 validated declarations, not a namespace-prefix match. Prepared Main Content uses
 read-only scalar access, including finite operations before panes are published.
 Backend startup receives a copied immutable map of only its installation's resolved
 values through public backend support, not a settings service or persistence API.
 
-Invalid known values fail each owning component's activation, never silently
-defaulting or disabling unrelated healthy components. Whole-file load and catalog
-aggregation failures affect components with declarations; settings-free components
+Invalid known plugin values fail each owning component's activation, never
+silently defaulting or disabling unrelated healthy components. Whole-file load
+and catalog aggregation failures affect components with declarations; settings-free components
 remain usable. Malformed schemas remain independent discovery issues, but a backend
 consuming a missing required value fails before readiness. No Profile filtering,
 cross-plugin settings access, live notification, or plugin mutation API is supplied.
@@ -1504,8 +1505,8 @@ The implemented [per-Project SQLite store](product-model.md#project-storage)
 persists the core product graph through Sessions and their semantic Environment
 associations. Plugins can retain Session-associated relational state through
 `adele_project_storage`; Chat's history, instructions, Draft Request, and entry
-counter are domain state, not a settings cascade. Its model invocation limit is
-ordinary global configuration, not Session state. This is not the general
+counter are domain state, not a settings cascade. The host's Run model invocation
+limit is ordinary global configuration, not Session state. This is not the general
 configuration store, a remembered Profile stack, configured-provider/credential
 store, or workbench persistence. Owner-keyed SQL migrations do not establish a
 setting migration API or change the human-readable configuration boundary.
@@ -1540,24 +1541,27 @@ changes the input to the next Run's preparation, not the active Run. See
 distinction from per-inference observations, and [generation-bound execution](execution-model.md#generation-bound-execution)
 for executable lifetimes. Neither is another settings cascade.
 
-### Chat invocation budget
+### Run model invocation limit
 
-Chat declares `dev.adele.plugin.chat-strategy.max-model-invocations` in its
-authoritative [`settings.schema.json`](../../plugins/chat_strategy/settings.schema.json).
-It is an integer setting with default `40`, minimum `1`, and no declared maximum
-beyond the scalar type's range, presented under **Agents / Execution**. Only the
-declared default and optional global override participate; there is no Session or
-Run override layer.
+**Agents / Execution / Maximum Model Invocations per Run** is the core setting
+`dev.adele.core.execution.max-model-invocations`, declared by
+[`coreMaxModelInvocationsSetting`](../../app/lib/core/prepared_settings.dart).
+Its integer default is **80**, with a minimum of **1** and no declared upper
+bound beyond the scalar type's range. It is available in Global Settings without
+any installed strategy. A global override is the only override; there is no
+Session or Run setting to save.
 
-The Chat backend requires the resolved startup value and captures it when
-materializing each Run. Continuations and approval resume retain that capture.
-Changing this scalar neither mutates active Runs nor changes the budget for later
-Runs on the same application startup snapshot; restarting ADELE applies it. The
-limit is absent from Chat Session state, public snapshots, and relational storage;
-`configureSession` changes instructions only. Native fixtures supply an explicit
-positive constructor value, and standalone AOT hosts inject a value at backend
-startup rather than changing a Session. The [execution model](execution-model.md#strategy-sequencing-and-host-mechanics)
-owns sequencing and exhaustion semantics.
+If you previously saved `dev.adele.plugin.chat-strategy.max-model-invocations`,
+reapply the desired value under the new core setting and restart ADELE. The old
+key is preserved as unknown settings-file content, not migrated or used as an alias.
+
+The application resolves this value at startup and supplies it to the host of
+each new Run. An invalid or unavailable value prevents Run execution; there is
+no fallback. Edit or reset the global value and restart ADELE to apply it. Edits
+do not affect active Runs or later Runs in the same application startup. Plugins
+receive neither the setting nor the counter in their startup data, and restoring
+Chat history does not restore a budget. See [execution semantics](execution-model.md#per-run-model-invocation-limit)
+for counting, continuation checks, and terminal failure.
 
 ## Workbench and window state
 
@@ -1639,7 +1643,7 @@ Implemented foundations and current limits:
 - Prepared installation schemas expose scalar declarations independently of code
   startup. Owner-scoped desktop Main Content reads and backend bootstrap values
   share one startup snapshot. Source Editor applies folding at native construction;
-  Chat captures its backend-configured invocation limit per Run. Settings-file
+  the host captures the core model invocation limit per Run. Settings-file
   changes require an application restart, not mutation of retained documents or
   execution state.
 - The host-owned Global Settings dialog edits those declarations through the shared

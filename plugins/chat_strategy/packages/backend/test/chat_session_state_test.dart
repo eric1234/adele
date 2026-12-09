@@ -18,19 +18,13 @@ void main() {
     'plugin retains the supplied store and defaults to an isolated store',
     () {
       final ChatSessionStore store = ChatSessionStore();
-      final ChatStrategyPlugin plugin = ChatStrategyPlugin(
-        sessions: store,
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin plugin = ChatStrategyPlugin(sessions: store);
 
       expect(plugin.sessions, same(store));
+      expect(ChatStrategyPlugin().sessions, isNot(same(store)));
       expect(
-        ChatStrategyPlugin(maxModelInvocations: 8).sessions,
-        isNot(same(store)),
-      );
-      expect(
-        ChatStrategyPlugin(maxModelInvocations: 8).sessions,
-        isNot(same(ChatStrategyPlugin(maxModelInvocations: 8).sessions)),
+        ChatStrategyPlugin().sessions,
+        isNot(same(ChatStrategyPlugin().sessions)),
       );
     },
   );
@@ -51,28 +45,6 @@ void main() {
 
     expect(state.instructions, 'Use source tools before answering.');
   });
-
-  test(
-    'strategy constructors reject nonpositive budgets independently of store',
-    () {
-      final store = ChatSessionStore();
-      for (final int invalid in <int>[0, -1, -20]) {
-        expect(
-          () =>
-              ChatStrategyPlugin(sessions: store, maxModelInvocations: invalid),
-          throwsArgumentError,
-        );
-        expect(
-          () => ChatRemoteOrchestrationBackend(
-            sessions: store,
-            maxModelInvocations: invalid,
-            hostChannel: (_) => throw StateError('No execution expected.'),
-          ),
-          throwsArgumentError,
-        );
-      }
-    },
-  );
 
   test('snapshot is an immutable copy, not a live view of conversation', () {
     final ChatSessionState state = ChatSessionState(SessionId('session-1'))

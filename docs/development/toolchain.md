@@ -640,14 +640,15 @@ not the strategy's backend or access to Settings files.
 `tools/backend_artifacts.dart` still owns stock source entrypoints and writes
 `adele_plugin.installation.json` beside each installation's independently optional
 `backend.aot` and `frontend.evc`. The same stock publication helper copies
-Chat's and Source Editor's `settings.schema.json` files and the `records.schema.json`
+the Conservative Tool Policy and Source Editor `settings.schema.json` files and the `records.schema.json`
 files for OpenAI, Agent Configuration, and Model Configuration byte-for-byte, referencing them through the
 independent installation-level `settingsSchema` and `recordsSchema` fields. Schema
 metadata is available without backend/frontend activation or authentication. The
 OpenAI types declare manual API-key and managed ChatGPT credential slots, not
 secrets or provider instances. Global scalar values remain in TOML, not
-generated installation artifacts or the startup-argv file. Application startup resolves them from prepared
-declarations for both frontends and backends; changing a user override requires
+generated installation artifacts or the startup-argv file. Application startup
+resolves plugin declarations alongside [core execution configuration](../architecture/profiles-and-configuration.md#run-model-invocation-limit),
+which is not published in an installation. Changing a user override requires
 application restart, not plugin recompilation. Runtime receives
 `ADELE_PLUGIN_INSTALLATION_ROOT`, the shared runtime/host paths, and the
 generic `ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE`, not per-stock backend or frontend

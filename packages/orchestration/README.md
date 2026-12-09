@@ -190,7 +190,8 @@ The narrow host interface supplies:
 | --- | --- |
 | `id`, `sessionId`, `state` | Execution identity and small lifecycle state, not the kernel Run object |
 | `start()`, `complete()`, `fail(error)`, `validateBinding()` | Host-owned lifecycle and retained-strategy validation |
-| `invokeModel(StrategyInferenceMaterial)` | Returns a `StrategyModelTurn` with ordered output, settlement/metadata or failure, and an opaque tool snapshot |
+| `requireModelInvocationAvailable()` | Checks that the Run can make another model call without reserving or consuming a slot; exhaustion fails the Run. Returns no count, limit, or permission token. |
+| `invokeModel(StrategyInferenceMaterial)` | Enforces the Run limit independently of any prior check. An admitted call returns a `StrategyModelTurn` with ordered output, settlement/metadata or failure, and an opaque tool snapshot. |
 | `readHistoricalRun(RunId)` | Reads bounded, sanitized terminal or recovered interrupted evidence for an exact previous Run in the captured canonical Session; never supplies execution authority or inserts context |
 | `processProposal(tools: ..., proposal: ...)` | Processes a `ProviderToolProposal` against its exact `StrategyToolSnapshot`, including host policy and execution |
 | `resolveApproval(resolution)` | Resolves the host-retained exact invocation and returns `SemanticToolOutcomeInput` for continuation |
@@ -227,6 +228,8 @@ are not treated as invalid arguments. Remote tool transport belongs to
 Application composition in `app/lib/core/orchestration_host.dart` resolves a
 canonical Session by `SessionId`, resolves its stored strategy or validates a
 supplied exact selection, and materializes it against `KernelOrchestrationHost`.
+The Run host, not the strategy, requires a positive `int maxModelInvocations`;
+see the [per-Run limit](../../docs/architecture/execution-model.md#per-run-model-invocation-limit).
 Canonical registration membership is checked before and after materialization.
 `SessionOrchestrationRun` retains that execution and exact binding, exposing
 internal Run/journal/tool evidence only to application callers. Host operations
@@ -269,7 +272,8 @@ The support library remains in this pure-Dart public package; generic
 `adele_plugin_backend_support` has no orchestration dependency.
 
 Each start/resume creates a fresh `PluginHostInvocation` allowlisting only
-`RemoteOrchestrationHostService`: lifecycle transition, collected model invocation,
+`RemoteOrchestrationHostService`: lifecycle transition, the same no-argument
+model availability check, collected model invocation,
 historical Run read, proposal processing, and no-argument `applyCurrentApproval`. Settlement or
 retirement revokes it. No model-provider, Environment, policy, tool executable,
 catalog, kernel Run, or journal authority is given to the backend.

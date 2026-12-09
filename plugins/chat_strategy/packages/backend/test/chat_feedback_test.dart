@@ -43,7 +43,6 @@ void main() {
   ChatRemoteOrchestrationBackend guardedBackend(ChatSessionStore sessions) {
     final backend = ChatRemoteOrchestrationBackend(
       sessions: sessions,
-      maxModelInvocations: 8,
       hostChannel: (_) => throw StateError('No execution expected.'),
     );
     addTearDown(backend.close);
@@ -567,10 +566,7 @@ INSERT INTO adele_chat_feedback_submissions SELECT * FROM adele_chat_feedback_su
         taskId: TaskId('task'),
         strategyId: chatStrategyId,
       );
-      final plugin = ChatStrategyPlugin(
-        sessions: store,
-        maxModelInvocations: 1,
-      );
+      final plugin = ChatStrategyPlugin(sessions: store);
       final target = plugin.contribution.feedbackTarget!(session);
       final receipt = await target.accept(_submission());
       expect(_identity(receipt), ('review', 'session', 'entry-0'));
@@ -580,7 +576,6 @@ INSERT INTO adele_chat_feedback_submissions SELECT * FROM adele_chat_feedback_su
       );
       final replacement = ChatStrategyPlugin(
         sessions: ChatSessionStore(storage: storage),
-        maxModelInvocations: 2,
       ).contribution.feedbackTarget!(session);
       expect(
         _identity(await replacement.accept(_submission())),
@@ -896,7 +891,6 @@ INSERT INTO adele_chat_feedback_submissions SELECT * FROM adele_chat_feedback_su
       final receipt = await accept(_submission());
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No execution expected.'),
       );
       addTearDown(backend.close);
@@ -937,7 +931,6 @@ INSERT INTO adele_chat_feedback_submissions SELECT * FROM adele_chat_feedback_su
       await chat.snapshot('session');
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No execution expected.'),
       );
       addTearDown(backend.close);
@@ -1060,7 +1053,6 @@ BEGIN SELECT RAISE(ABORT, 'private SQL failure'); END;
       final state = await store.load(SessionId('session'));
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No execution expected.'),
       );
       addTearDown(backend.close);
@@ -1125,7 +1117,6 @@ BEGIN SELECT RAISE(ABORT, 'private SQL failure'); END;
         final state = await store.load(SessionId('session'));
         final backend = ChatRemoteOrchestrationBackend(
           sessions: store,
-          maxModelInvocations: 8,
           hostChannel: (_) => throw StateError('No execution expected.'),
         );
         addTearDown(backend.close);
@@ -1390,7 +1381,6 @@ BEGIN SELECT RAISE(ABORT, 'private SQL failure'); END;
       await accept(_submission());
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No execution expected.'),
       );
       addTearDown(backend.close);

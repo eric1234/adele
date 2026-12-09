@@ -531,6 +531,7 @@ KernelOrchestrationHost _nativeHistoryHost(
   AdeleRuntime runtime,
   Session session,
 ) => KernelOrchestrationHost(
+  maxModelInvocations: 8,
   run: AgentRun(id: RunId('native-reader'), sessionId: session.id),
   lifecycle: runtime.lifecycle,
   session: session,
@@ -549,6 +550,7 @@ Future<SessionOrchestrationRun> _createRun(
   _Model model,
 ) async {
   final run = await createSessionOrchestrationRun(
+    maxModelInvocations: 8,
     lifecycle: runtime.lifecycle,
     sessionId: sessionId,
     runId: RunId(id),

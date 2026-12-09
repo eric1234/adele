@@ -70,6 +70,7 @@ void main() {
     Matcher? expectedCloseFailure,
   }) async {
     final run = await createSessionOrchestrationRun(
+      maxModelInvocations: 8,
       lifecycle: runtime.lifecycle,
       sessionId: session.id,
       runId: runtime.runIds.nextRunId(),

@@ -488,16 +488,14 @@ Future<_RunFixture> _runFixture({
   required ModelPort model,
   required ToolRegistration registration,
 }) async {
-  final ChatTestTopology topology = ChatTestTopology(
-    SessionId('session-$id'),
-    maxModelInvocations: 8,
-  );
+  final ChatTestTopology topology = ChatTestTopology(SessionId('session-$id'));
   addTearDown(topology.close);
   final ChatSessionState session = topology.chat.sessions.obtain(
     topology.session.id,
   )..appendUserMessage(userContent);
   final ToolCatalog catalog = ToolCatalog()..register(registration);
   final SessionOrchestrationRun strategy = await createSessionOrchestrationRun(
+    maxModelInvocations: 8,
     lifecycle: topology.lifecycle,
     sessionId: topology.session.id,
     runId: RunId('run-$id'),

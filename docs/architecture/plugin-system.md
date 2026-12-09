@@ -1203,10 +1203,9 @@ Project storage client. It grants no acceptance, draft mutation, scheduling or
 Environment authority. Inspection shows captured historical anchors and excerpts,
 not refreshed source or a claim that the original locations still exist.
 
-The invocation budget is [global configuration](profiles-and-configuration.md#chat-invocation-budget),
-not a Session field, snapshot value, or SQL column. Backend construction requires
-an explicit value, captured separately by each Run. Restoring Session state neither
-restores nor overrides the backend's startup configuration.
+The [Run model invocation limit](profiles-and-configuration.md#run-model-invocation-limit)
+belongs to the host. It is not a Chat Session field, snapshot value, or SQL
+column. Restoring Session state neither restores nor overrides this setting.
 
 `run_id` is nullable and unique with `session_id`; assistant entries cannot carry
 it. There is deliberately no foreign key to the core terminal Run table: Chat

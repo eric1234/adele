@@ -376,6 +376,12 @@ final class _Execution implements OrchestrationExecution {
         .whereType<ModelToolProposalOutput>()
         .map((output) => output.proposal)
         .toList();
+    if (probe.options['skipContinuationCheck'] != true) {
+      await _observeRefusal(
+        remoteOrchestrationHostServiceRequireModelInvocationAvailableId,
+        host.requireModelInvocationAvailable,
+      );
+    }
     await _continue();
   }
 
@@ -437,10 +443,13 @@ final class _Execution implements OrchestrationExecution {
           replay.add(item);
       }
     }
-    final continuation = await host.invokeModel(
-      StrategyInferenceMaterial(
-        instructions: 'Probe instructions.\n',
-        input: replay,
+    final continuation = await _observeRefusal(
+      remoteOrchestrationHostServiceInvokeModelId,
+      () => host.invokeModel(
+        StrategyInferenceMaterial(
+          instructions: 'Probe instructions.\n',
+          input: replay,
+        ),
       ),
     );
     if (continuation.failure != null ||
@@ -451,6 +460,35 @@ final class _Execution implements OrchestrationExecution {
       return;
     }
     host.complete();
+  }
+
+  Future<T> _observeRefusal<T>(String method, Future<T> Function() call) async {
+    try {
+      return await call();
+    } on InvalidRunOperation {
+      final stateWhenCaught = host.state;
+      var completionDenied = false;
+      try {
+        host.complete();
+      } on InvalidRunOperation {
+        completionDenied = true;
+      }
+      // Bypass the proxy while the actual invocation token is still live.
+      final retry = await probe.replay({
+        'method': remoteOrchestrationHostServiceInvokeModelId,
+        'payload': {
+          'material': {'instructions': '', 'input': <Object?>[]},
+        },
+      });
+      probe.records.add({
+        'operation': 'model.refusal',
+        'method': method,
+        'stateWhenCaught': stateWhenCaught.name,
+        'completionDenied': completionDenied,
+        'rawRetry': retry,
+      });
+      rethrow;
+    }
   }
 
   @override

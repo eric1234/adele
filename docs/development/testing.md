@@ -565,13 +565,13 @@ required but possibly empty Instructions, both optional fields' absence versus e
 an empty collection after deleting all records and reconstructing the store.
 
 The [Global Settings dialog](../../app/test/global_settings_dialog_test.dart)
-uses the stock Conservative Policy switch, Chat budget and Source folding option
+uses the core execution limit, the stock Conservative Policy switch and Source folding option
 to test host rendering, validation, persistence, reload and reset. That suite and
 [prepared Settings](../../app/test/prepared_settings_test.dart), which checks
 exact installation projection and startup without writes, belong to
 `adele_desktop`. The [stock publication suite](../../test/tools/stock_installation_publication_test.dart)
-checks the shipped declarations themselves; policy decisions, Run limits and
-editor behavior belong to their plugin or interaction suites.
+checks the shipped plugin declarations. The desktop host suite owns Run-limit
+enforcement; policy decisions and editor behavior belong to the respective plugins.
 
 `app/test/prepared_settings_test.dart` loads the real Source declaration with
 temporary configuration roots and checks native persistence/provenance, explicit
@@ -740,19 +740,16 @@ and its CI shards. Production reverse-transport changes require the
 maintained Linux profile build as well as these AOT fixtures. Real Secret Service
 smokes remain separately isolated and opt-in.
 
-Chat's declaration and bounded execution belong to `chat_strategy_contract` and
-`chat_strategy_backend`. The [hosted durable Chat suite](#focused-durable-chat-checks)
-in `chat_strategy_frontend` exercises the installed backend. Validate
-declared defaults and nondefault budgets across startup and new Runs, retained
-Run limits through continuations/approval waits, and the absence of budgets from
-Session snapshots and SQL. Native `ChatStrategyPlugin` and
-`ChatRemoteOrchestrationBackend` fixtures require an explicit positive
-`maxModelInvocations`; direct AOT fixtures inject it through
-`PluginBackendHost.startPlugin(settings: ...)`, never `configureSession`.
-Prepared-catalog fixtures should publish the authoritative Chat schema through
-the maintained stock helper and inject `PreparedSettingsSnapshot.resolve` or
-temporary configuration roots. Do not let tests inherit real user overrides or
-reproduce the schema default as an implicit fixture fallback.
+For the [core execution setting](../architecture/profiles-and-configuration.md#run-model-invocation-limit),
+test startup with no plugin declarations, a global override, and an invalid
+value. Use `PreparedSettingsSnapshot.resolve` or temporary configuration roots,
+not real user settings. Standalone Run fixtures pass a positive
+`maxModelInvocations` to `createSessionOrchestrationRun` or directly to
+`KernelOrchestrationHost`; do not inject a setting into Chat or its AOT bootstrap.
+The [host and remote orchestration checks](#focused-hosted-chat-sequencing-checks)
+cover admission independently of Chat. The [installed Chat checks](#focused-durable-chat-checks)
+cover its use of the limit across continuations and approval waits without
+storing it in Session snapshots or SQL.
 
 `app/test/core/global_settings_service_test.dart` exercises the retained I/O worker
 with actual native persistence, temporary roots, separate owner baselines, serialized
@@ -2817,7 +2814,7 @@ and Run journal are real.
   an outcome for the next request; a batch in the final model slot executes no tools.
 - [`orchestration_host_test.dart`](../../app/test/core/orchestration_host_test.dart)
   stays in `adele_desktop` for snapshot and approval authority, exact Session and strategy binding,
-  Run occupancy, checkpoints and historical evidence. Chat can drive a Run there
+  Run occupancy, model invocation admission, checkpoints and historical evidence. Chat can drive a Run there
   without owning those assertions.
 
 On Linux x64, set `FLUTTER_ROOT` to the [pinned SDK](toolchain.md#native-editor-preparation)
@@ -2851,11 +2848,10 @@ and [draft navigation](#focused-chat-draft-navigation-checks) remain in
 ### Focused durable Chat checks
 
 The [Chat-owned suite](../../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
-in `chat_strategy_frontend` checks feedback acceptance and reconciliation, budgets
-through approval, projection of interrupted and terminal Runs, and failure without
-history truncation on transport overflow. The default-40/global-80 budget case is
-Linux-only. A draft restores without starting a Run and submits
-once. A failed Chat write leaves prior entries intact without rolling back a
+in `chat_strategy_frontend` checks feedback acceptance and reconciliation, the
+host limit across approval, projection of interrupted and terminal Runs, and
+failure without history truncation on transport overflow. A draft restores
+without starting a Run and submits once. A failed Chat write leaves prior entries intact without rolling back a
 completed Run. These cases use real Project SQLite storage and Git worktrees;
 the review feedback is synthetic, and the unavailable Agent backend is a failure
 fixture, not a second owner.
