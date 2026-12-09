@@ -68,7 +68,7 @@ bootstrap settled, not that every component works.
 [`BackendCapabilityHost`](lib/core/backend_capability_host.dart) binds a declared
 consumer to an exact provider registration and connection, not matching IDs.
 The [publication host](lib/core/backend_capability_publication_host.dart) binds
-updates to the advertising activation. [Retirement](../docs/architecture/contracts-and-capabilities.md#live-discovery-and-exact-binding)
+updates to the advertising activation. [Retirement](../docs/architecture/plugin-system.md#live-discovery-and-exact-captured-bindings)
 fences new calls; it does not retarget captured work, universally cancel it or
 undo admitted effects.
 
@@ -121,7 +121,7 @@ a storage failure never selects a volatile fallback.
 [`ProjectStorageHost`](lib/core/project_storage_host.dart) routes a published
 Session or Environment to its Project. The backend connection identifies the
 schema owner; plugins own migrations and state, not paths or database handles.
-This [storage contract](../docs/architecture/contracts-and-capabilities.md#project-relational-storage)
+This [storage contract](../docs/architecture/contracts-and-capabilities/infrastructure-access.md#project-relational-storage)
 does not isolate SQL tables or rows. Reopen restores semantic associations, not
 live Environment materializations or bindings.
 

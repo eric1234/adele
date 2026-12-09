@@ -811,7 +811,7 @@ the await. It uses the connection's declared-handler path, not an ordinary servi
 channel, Provider ID lookup or replacement backend. No host invocation context,
 credential, endpoint, scope handle, or additional payload field is accepted. This
 plugin-local control adds no framework or production application plugin import; see
-the [control boundary](../../../../docs/architecture/contracts-and-capabilities.md#dynamic-capability-publication).
+the [configured route and control boundary](../../../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#configured-routes).
 
 Each eligible refresh captures current nonsecret records and fresh credential
 authority together, then prepares only the selected valid record's revision. It
@@ -855,7 +855,7 @@ does not wait in its queue for old HTTP or paused streams to finish.
 Refreshes are serialized with at most **32 outstanding requests**, including the active
 one. The host's **8-scope capture bound** counts the one shared managed startup
 capture, retained refreshed revisions and pending/draining captures. Only manual
-startup authority is separate. The existing [publication bounds](../../../../docs/architecture/contracts-and-capabilities.md#dynamic-capability-publication)
+startup authority is separate. The existing [publication bounds](../../../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#replacement-failures)
 also apply. Exhaustion fails without eviction, startup fallback or forced retirement
 of healthy siblings. Each targeted refresh currently retains one batch for its paired
 services. With an active SIWC startup scope, only seven slots remain for live or

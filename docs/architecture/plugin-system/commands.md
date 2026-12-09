@@ -41,7 +41,7 @@ There is no general Command context or argument channel.
   generation. Availability checks local liveness, not product context, an RPC or
   a polled cache. Invocation uses the captured backend and configuration route,
   with no host-service grant, replacement, retry or post-completion registration
-  check. Backend termination can still fail the request. See [remote Commands](../contracts-and-capabilities.md#remote-commands).
+  check. Backend termination can still fail the request. See [remote Commands](../contracts-and-capabilities/frontend-backend-access.md#remote-commands).
 - **Context-free prepared frontend:** declare a behavioral extension. Availability
   likewise checks liveness without executing plugin code. Each invocation runs the
   exact generation's no-argument operation in a fresh evaluator and accepts only
@@ -63,7 +63,7 @@ capture a different Session. Closing the registration stops new calls, not the
 pending one. Window shutdown or retirement of the frontend or captured backend
 revokes operation bridges and ends the native wait, even for an idle or paused
 stream. Returning ends access; there is no detached subscription or retry on a
-replacement. See [frontend behavioral operations](../contracts-and-capabilities.md#frontend-behavioral-operations)
+replacement. See [prepared Session Commands](../contracts-and-capabilities/frontend-backend-access.md#prepared-session-commands)
 and [Session Command lifetime tests](../../../app/test/prepared_session_command_test.dart).
 
 ## Delegating to a presentation action

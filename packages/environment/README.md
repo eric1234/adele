@@ -67,7 +67,7 @@ coordination mechanism.
 
 Explicit frontend text-file operations use the separate public
 [UI Environment bridge](../ui/lib/environment_access_bridge.dart), not the backend
-host services below. Its [operation-scoped grant](../../docs/architecture/contracts-and-capabilities.md#frontend-behavioral-operations)
+host services below. Its [finite file-operation grant](../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#finite-file-operations)
 defines capture lifetime and fresh explicit-operation recovery.
 
 The package also defines one Session/Environment authority identity with
@@ -126,7 +126,7 @@ pure-Dart semantics. Filesystem's AOT backend reuses its root tools: `read_file`
 gets read only, `apply_patch`/`delete_file` get read and mutation, and `create_file`
 gets mutation only. Command's AOT backend reuses its root `run_command` semantics
 with process-only execution authority. Transported identities cannot choose an Environment. See
-[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
 Read/mutation host calls remain unary; process host calls use reverse server
 streaming with one-item credit, pause/resume, and producer cancellation. Both
 transport protocols are version 1 under the
@@ -180,7 +180,7 @@ The profile contains an opaque `profileId` (1..256 ASCII characters matching
 `[A-Za-z0-9._:-]+`), provider-selected `interpreter` information (1..4096 UTF-16 code
 units, with no C0/C1 controls or malformed Unicode), and an open `dialect` token
 (1..64 characters matching `[a-z][a-z0-9_.-]*`). Dialect is neither a closed enum nor
-a universal registry. The [shell selection boundary](../../docs/architecture/contracts-and-capabilities.md#environment-shell-selection)
+a universal registry. The [shell selection boundary](../../docs/architecture/contracts-and-capabilities/provider-routing.md#environment-eligibility)
 defines profile scope, provider-owned selection comparison, and its separation from
 credentials and execution authority.
 
@@ -291,7 +291,7 @@ metadata, provider-private state, or storage service.
 `AuthorizedEnvironmentProcessService`, and their facets remain unchanged. Read
 authority never implies buffered-process access, and a buffered-process grant does
 not imply reads, mutation methods, foreground streams, or terminals. The
-[Capability authorization boundary](../../docs/architecture/contracts-and-capabilities.md#prepared-contextual-buffered-processes)
+[Capability authorization boundary](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#invoke-a-capability-for-the-panes-environment)
 owns the separate provider and mounted-frontend declarations. Revocation fences
 new requests and late successful publication, but cannot undo an already-started
 command. No automatic retry or host-local execution fallback is supplied.

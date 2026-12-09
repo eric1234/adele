@@ -7,7 +7,7 @@ ADELE is an experimental desktop environment for building and running agent syst
 | Task | Start with |
 | --- | --- |
 | Change desktop composition or host behavior | [`app/lib/`](app/lib/) and [`app/test/`](app/test/); use the [application map](app/README.md) for ownership. Real interactions between independent plugins have [separate tests](app/plugin_interactions_test/). |
-| Change a public contract, internal host package, or stock plugin | The owner's source and tests under [`packages/`](packages/) or [`plugins/`](plugins/). Use its local README for entrypoints, boundaries, and focused workflows. |
+| Change a public contract, internal host package, or stock plugin | The owner's source and tests under [`packages/`](packages/) or [`plugins/`](plugins/). For transport, provider selection or host authority, [choose the access mechanism](docs/architecture/contracts-and-capabilities.md#choose-the-mechanism); use the owner's README for local workflows. |
 | Establish or change a boundary | [Architecture overview and source map](docs/architecture/overview.md) for the relevant model; [dependency rules](docs/architecture/dependency-rules.md) before changing dependencies or ownership. |
 | Set up the checkout, generate code, or build | [Toolchain and bootstrap](docs/development/toolchain.md); [`tools/adele.dart`](tools/adele.dart) is the maintained command entrypoint. |
 | Choose validation | [Testing and validation](docs/development/testing.md) for routine commands and routes to CI, hosted tests, native/manual checks, and paid live tests. |

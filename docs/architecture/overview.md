@@ -42,7 +42,10 @@ new registration; ongoing executable work cannot silently move to a replacement.
 | Where a public API belongs, or whether one package may import another | [Dependency rules](dependency-rules.md) |
 | Source packages, optional components, prepared descriptors or activation | [Plugin layout](plugin-layout.md) or the [prepared installation boundary](plugin-layout.md#prepared-installation-snapshot) |
 | Who owns an extension point, how it composes, or when a binding goes stale | [Plugin system](plugin-system.md) or [discovery and retirement](plugin-system.md#live-discovery-and-exact-captured-bindings) |
-| Choosing a callable provider, crossing a transport boundary or obtaining host services | [Contracts and capabilities](contracts-and-capabilities.md) |
+| Crossing a transport boundary or choosing an access mechanism | [Contracts and capabilities](contracts-and-capabilities.md) |
+| Choosing a callable provider, publishing a group or draining a configured route | [Provider selection and associations](contracts-and-capabilities/provider-routing.md) or [publication and routing](contracts-and-capabilities/publication-and-routing.md) |
+| Calling another plugin from a prepared backend, pane or editor, versus calling the frontend's own backend | [Capability consumers](contracts-and-capabilities/capability-consumption.md) or [owning-backend grants](contracts-and-capabilities/frontend-backend-access.md) |
+| Granting host services to an operation versus a backend generation | [Operation authority](contracts-and-capabilities/operation-authority.md), [infrastructure services](contracts-and-capabilities/infrastructure-access.md) or [credential access](contracts-and-capabilities/credential-access.md) |
 
 ## Semantic presentation
 
@@ -69,7 +72,7 @@ Core owns [durable product records](product-model.md#project-storage) and
 them does not recreate a live binding, actionable approval, running process or
 open workspace. Plugins own their domain schemas even when state shares the
 host's Project database. See [plugin-owned persistence](plugin-system/persistence.md)
-for ownership and [Project relational storage](contracts-and-capabilities.md#project-relational-storage)
+for ownership and [Project relational storage](contracts-and-capabilities/infrastructure-access.md#project-relational-storage)
 for access.
 
 ## Source map

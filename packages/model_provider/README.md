@@ -99,7 +99,7 @@ sibling ModelProvider Capability ID, major, and Provider ID in the same activati
 The plugin owns the semantic account relationship; the host validates registration
 provenance and retains the exact pair. Matching IDs, plugin identity, or context
 strings alone do not establish that relationship. See the canonical
-[catalog and binding semantics](../../docs/architecture/contracts-and-capabilities.md#model-catalog).
+[catalog and binding semantics](../../docs/architecture/contracts-and-capabilities/provider-routing.md#model-catalog).
 
 A catalog is not a prerequisite for authoring a Model Preset. Settings neither
 resolves that association nor contacts the provider to save a reference.

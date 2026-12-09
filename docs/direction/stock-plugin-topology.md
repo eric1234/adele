@@ -341,7 +341,7 @@ independently of its Git Worktree Environment provider. Comparison and retained
 baseline semantics belong to Git, while the contract remains in the Diff ecosystem
 rather than core. For current Environment binding, authorization and baseline
 ownership, see the
-[accepted ownership boundary](../architecture/contracts-and-capabilities.md#plugin-owned-change-snapshots)
+[accepted ownership boundary](../architecture/contracts-and-capabilities/capability-consumption.md#inspect-changes-and-approve-a-displayed-selection)
 and [Git implementation scope](../../plugins/git/README.md).
 
 ### Approval/unapproval provider

@@ -184,7 +184,7 @@ retirement/replacement or a stale-group result, not an unknown outcome.
 
 This API does not observe Settings or refresh OpenAI. Configuration interpretation,
 candidate preparation, and eventual capture/route disposal remain backend-owned.
-See the canonical [publication lifecycle](../../docs/architecture/contracts-and-capabilities.md#dynamic-capability-publication).
+See the canonical [publication lifecycle](../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#publishing-and-retiring-provider-groups).
 
 ## Host Calls
 
@@ -235,7 +235,7 @@ do not revoke that separate grant. They must not be persisted or reused with a
 replacement generation and grant no execution or other services implicitly.
 It supplies no client/bidirectional streaming, ambient callbacks, or general
 symmetric RPC and is not a sandbox.
-See [operation-scoped host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+See [operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
 
 ## Local-State Path Lookup
 
@@ -250,7 +250,7 @@ The host owns platform location policy. The path need not exist; lookup performs
 no filesystem access, creates no directory, and grants no write or persistence
 authority. There are no caller-selected roots, owner selectors, or configuration
 values. Binding alone grants no access and a retired generation cannot renew it.
-See [infrastructure access](../../docs/architecture/contracts-and-capabilities.md#backend-local-state-location)
+See [backend local-state location](../../docs/architecture/contracts-and-capabilities/infrastructure-access.md#backend-local-state-location)
 for host composition and the single location-policy owner.
 
 [`backend_local_state_test.dart`](test/backend_local_state_test.dart) checks the
@@ -349,7 +349,7 @@ locally released. Host generation retirement reports `generationUnavailable`.
 Other captures and startup reads remain independent. Retention is bounded without
 eviction or scheduled expiration; a release acknowledgement does not promise that
 draining work has freed capacity. See the
-[host lifetime rules](../../docs/architecture/contracts-and-capabilities.md#backend-credential-access).
+[host lifetime rules](../../docs/architecture/contracts-and-capabilities/credential-access.md#release-retirement-and-late-results).
 
 Fresh capture does not update provider registrations or existing Run bindings, and
 does not repair stale earlier captures. The host's
@@ -470,7 +470,7 @@ already delivered to backend memory.
 The facade admits at most 16 concurrent managed calls per capture. The host
 independently bounds pending captures, observations, reservations (including
 those draining) and concurrent operations; it does not evict a live reservation
-to make room. See [credential host lifetime](../../docs/architecture/contracts-and-capabilities.md#backend-credential-access).
+to make room. See [credential host lifetime](../../docs/architecture/contracts-and-capabilities/credential-access.md#release-retirement-and-late-results).
 `AdeleManagedPayload`, observations, reservations and exceptions do not print
 protected contents. The plugin must protect any deliberately revealed string;
 these API boundaries are not an OS sandbox. [Client contract tests](test/managed_credentials_test.dart)
@@ -488,7 +488,7 @@ access. The host checks the installation's backend-only
 Send the backend ready handshake before awaiting consumer calls, and keep handling
 `hostRequests.handleResponse` while forward dispatch is pending. Do not make
 initialization or shutdown depend on new peer work; the
-[shared-host scheduling boundary](../../docs/architecture/contracts-and-capabilities.md#prepared-backend-capability-consumption)
+[shared-host scheduling boundary](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#call-a-peer-from-a-prepared-backend)
 does not support arbitrary recursive composition.
 
 | API | Purpose |
@@ -519,7 +519,7 @@ and diagnostic sanitization belong to the [application mediator](../../app/READM
 Provider registration retirement prevents new calls but need not reject admitted
 unary settlement; release or consumer retirement fences publication without
 cancelling provider effects. This route supplies no operation token or Environment
-grant. See [backend Capability architecture](../../docs/architecture/contracts-and-capabilities.md#prepared-backend-capability-consumption)
+grant. See [backend Capability architecture](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#call-a-peer-from-a-prepared-backend)
 for authority, lifetime, and intentionally unsupported composition.
 
 [`capability_consumer_test.dart`](test/capability_consumer_test.dart) owns generated

@@ -635,7 +635,7 @@ independently selects **managed** slots using the same ownership and consumption
 rules. Neither grant implies the other. If both are absent or effectively empty,
 there is no credential service. Declaration and capture do not access the vault.
 The [prepared catalog](../../packages/plugin_runtime/README.md) owns declaration
-syntax and limits; the [transport boundary](contracts-and-capabilities.md#backend-credential-access)
+syntax and limits; the [transport boundary](contracts-and-capabilities/credential-access.md#which-slots-can-a-backend-use)
 owns the narrow request contract.
 
 For opted-in installations the Settings worker captures a separate private
@@ -750,7 +750,7 @@ storage or authentication; those outcomes belong to each explicit credential rea
 Each capture is independently releasable without changing manual startup authority or
 other captures. A later capture can authorize newly created records or current
 associations, but never refreshes a stale earlier record. The
-[credential access contract](contracts-and-capabilities.md#backend-credential-access)
+[credential access contract](contracts-and-capabilities/credential-access.md#release-retirement-and-late-results)
 owns connection-scoped handles, bounded retention, immediate release fences and
 asynchronous draining. Capturing, reading or releasing does not register/retire
 providers, change routes, alter Run/model bindings, or apply configuration on the
@@ -912,11 +912,11 @@ Making a work account available need not prefer it. Preference does not make an
 unavailable instance usable. ADELE/host owns preference resolution; providers do
 not declare themselves globally primary. Explicit provider selection and failure
 semantics remain governed by
-[contracts and capabilities](contracts-and-capabilities.md#capability-semantics).
+[provider selection](contracts-and-capabilities/provider-routing.md#selecting-a-provider).
 
 A persistent configured instance is not a generation-bound `configurationContext`.
 The latter is live routing metadata, not the durable record; see
-[configuration contexts](contracts-and-capabilities.md#configuration-context).
+[configured routes](contracts-and-capabilities/publication-and-routing.md#configured-routes).
 
 ### Configured OpenAI providers
 
@@ -1013,8 +1013,8 @@ Retaining a scope preserves its lifetime, not its validity: admitted credential 
 remain subject to the host's configuration freshness and generation checks.
 
 Refresh admission is serialized and bounded, independently of the host's finite
-[capture scopes](contracts-and-capabilities.md#backend-credential-access) and
-[publication groups](contracts-and-capabilities.md#dynamic-capability-publication).
+[capture scopes](contracts-and-capabilities/credential-access.md#release-retirement-and-late-results) and
+[publication groups](contracts-and-capabilities/publication-and-routing.md#publishing-and-retiring-provider-groups).
 The eight capture slots per connection include the single shared managed startup
 capture while retained, refreshed revisions' captures, pending captures and released
 scopes still draining. While any original ChatGPT selection retains the startup
@@ -1309,7 +1309,7 @@ invoked, and a failed final check is not evidence of rollback. No guarantee
 covers arbitrary tampering, alias retargeting, storage rollback or sudden power
 loss. The host cannot recover a remote replacement that was never received,
 erase already-delivered data from a consumer, or determine if opaque replacement
-contents authenticate. The [backend credential service](contracts-and-capabilities.md#backend-credential-access)
+contents authenticate. The [backend credential service](contracts-and-capabilities/credential-access.md#managed-observations-and-reservations)
 binds this authority to the exact live generation and capture. Attaching or
 detaching changes configuration: the plugin must explicitly recapture rather
 than following that change, including after a partial failure. The plugin, not
@@ -1345,7 +1345,7 @@ delivery remains fenced. This lets a service attach an association and explicitl
 recapture it within one authorization attempt. It proves nothing about protected
 writes or remote exchanges. These are host-local fences, not an atomic lock against
 an external filesystem edit. The service still validates current configuration and
-conditional managed authority. See [record-scoped owning access](contracts-and-capabilities.md#saved-credential-presentation-access).
+conditional managed authority. See [record-scoped owning access](contracts-and-capabilities/frontend-backend-access.md#saved-credential-presentation-access).
 
 Collapse, navigation, dismissal, confirmed Reload and frontend/backend retirement
 withdraw the mount, cancel its subscriptions and suppress late delivery. Invoked
@@ -1610,7 +1610,7 @@ have several contexts.
 
 Temporary processes, terminals, connections, and active executions are runtime
 resources, not Profiles or configured instances. See
-[contracts and capabilities](contracts-and-capabilities.md#configuration-context)
+[configured routes](contracts-and-capabilities/publication-and-routing.md#configured-routes)
 for live routing and its separation from host invocation authority.
 
 ## Product-context inputs

@@ -282,7 +282,7 @@ Unmounting the view or retiring
 its registration revokes this access, including callbacks retained by the widget.
 No record lookup, sibling field, credential, or backend service is exposed by
 the draft. A mounted editor can separately opt into
-[association-aware Capability access](../../docs/architecture/contracts-and-capabilities.md#associated-access-from-field-editors).
+[association-aware Capability access](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#capture-an-associated-provider-in-a-field-editor).
 Use `observeAssociatedProviders` without capture for labels; pass `true` as the
 final argument only when a handle is needed. Construct the
 generated client over the offered `CapabilityRequestChannel`, check
@@ -347,7 +347,7 @@ native implementations supply their behavior; calling a stub natively throws
   without retained callbacks or authority. The bridge logs neither text nor
   platform diagnostics. Compile declarations grant no access; context-free
   Commands and other interpreted roles receive none. See the
-  [authority boundary](../../docs/architecture/contracts-and-capabilities.md#frontend-behavioral-operations)
+  [Session Command authority boundary](../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#prepared-session-commands)
   and [native host](../../app/README.md#prepared-frontend-activation).
 - `owning_backend_bridge.dart` supplies `OwningBackendRequestChannel` for generated
   unary and server-streaming clients via `AdeleStreamChannel`. Requests are limited
@@ -390,7 +390,7 @@ native implementations supply their behavior; calling a stub natively throws
   work may complete after registration-only retirement, while provider retirement
   cancels stream observations. Frontend/presentation retirement fences both.
   This supplies neither arbitrary backend services nor contextual host authority;
-  see [Capability consumption](../../docs/architecture/contracts-and-capabilities.md#prepared-frontend-capability-consumption)
+  see [pane Capability consumption](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#call-a-provider-from-a-main-content-pane)
   for the exact cross-system lifetime and authority rules.
 - `environment_capability_bridge.dart` is a separate contextual unary path for
   Main Content panes declaring `environmentReadCapabilities` or separately
@@ -419,7 +419,7 @@ native implementations supply their behavior; calling a stub natively throws
   `settleEnvironmentCapabilityOperation(Future<dynamic>)` preserves generated
   interpreted success values as `[true, value]` or contains failure as
   `[false, null]`, without native diagnostics or an extension of authority. The
-  [contextual admission boundary](../../docs/architecture/contracts-and-capabilities.md#contextual-unary-capability-invocation)
+  [contextual admission boundary](../../docs/architecture/contracts-and-capabilities/operation-authority.md#contextual-unary-capability-invocation)
   owns the exact host grant and retirement semantics; the
   [catalog schema](../plugin_runtime/README.md#prepared-catalog) owns the opt-in.
 - `session_feedback_bridge.dart` supplies narrowly scoped acceptance, explicit
@@ -577,7 +577,7 @@ native implementations supply their behavior; calling a stub natively throws
   `operation_unacknowledged` with `The Environment operation was not acknowledged.`
   This reports neither local-buffer state nor rollback. Capture lifetime and
   explicit-operation recovery belong to the
-  [frontend grant](../../docs/architecture/contracts-and-capabilities.md#frontend-behavioral-operations);
+  [finite file-operation grant](../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#finite-file-operations);
   the [public stub](lib/environment_access_bridge.dart) defines the narrow API.
 - `main_content_bridge.dart` supplies `readMainContentContext()` with only the
   captured `{sessionId, strategyId, taskId, environmentKey}`, plus

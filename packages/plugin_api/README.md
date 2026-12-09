@@ -69,7 +69,7 @@ Other concerns have separate owners:
 - Installation/prepared manifests: [plugin layout](../../docs/architecture/plugin-layout.md).
 - Profiles/configuration: [profiles and configuration](../../docs/architecture/profiles-and-configuration.md).
 - Backend hosting: [plugin runtime](../plugin_runtime/README.md).
-- Host-service authority: [operation-scoped host calls](../../docs/architecture/contracts-and-capabilities.md#operation-scoped-host-calls).
+- Host-service authority: [operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
 - Capability provider resolution: [capabilities](../capabilities/README.md).
 - Concrete extension contracts: their domain packages, such as [orchestration](../orchestration/README.md), [model tools](../model_tool/lib/adele_model_tool.dart), and [UI](../ui/README.md).
 
