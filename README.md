@@ -38,7 +38,7 @@ Bootstrap prepares the pinned CodeForge and AppFlowy editor sources before
 workspace resolution;
 run it before direct IDE/Flutter consumers. Source preparation needs `curl`, Git,
 GNU `tar`, and `sha256sum` on the maintained Linux path, but not Rust. App native
-builds/tests additionally need the [pinned Rust toolchain](docs/development/toolchain.md#native-editor-preparation).
+builds/tests additionally need the [Linux native prerequisites](docs/development/toolchain/native-dependencies.md#linux-native-prerequisites).
 
 The maintained entrypoint is [`tools/adele.dart`](tools/adele.dart).
 See [toolchain and generation](docs/development/toolchain.md),

@@ -290,7 +290,7 @@ Flutter without importing the headless Chat implementation, application code, or
 `agent_kernel`. Normal Linux checkout tooling compiles it to prepared EVC before
 app run/build. Runtime activation only loads prepared bytecode; it never compiles
 source or falls back to an app-owned native Chat view. Preparation and deployment
-inputs are documented in [`app/README.md`](../../app/README.md#prepared-chat-frontend).
+inputs are documented in the [desktop artifact guide](../../docs/development/toolchain/desktop-artifacts.md#reproduce-a-frontend-compile).
 
 The evaluated frontend owns its generated `ChatSessionServiceClient` through the
 public owning-backend bridge. It restores the composer from the canonical draft

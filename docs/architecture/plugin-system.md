@@ -1030,7 +1030,7 @@ are distinct; exact backend affinity is validated without migrating retained wor
 Retirement cannot preserve or retarget an old hook. Exact
 public names belong to [UI](../../packages/ui/README.md#interpreted-bridges); current
 ordering and shutdown distinctions belong to the
-[application lifecycle map](../../app/README.md#session-lifecycle).
+[window Session lifecycle map](../../app/README.md#window-session-context).
 
 ## Plugin-owned state and persistence
 

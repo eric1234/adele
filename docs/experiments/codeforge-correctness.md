@@ -12,8 +12,8 @@ for ADELE's integrated SDK; the second fixes demonstrated editing defects withou
 replacing the component's rope, widget, or ordinary editing model. These local
 patches remain unpublished upstream. The
 [preparation manifest](../../third_party/code_forge/preparation.json) owns exact
-source/build identities; [toolchain policy](../development/toolchain.md#native-editor-preparation)
-owns preparation procedures.
+source/build identities; see [editor source preparation](../development/toolchain/native-dependencies.md#editor-source-preparation)
+for the checkout procedure.
 
 The retained correctness changes use current buffered text for deletion history,
 scalar rope slices for text reconstruction, scalar undo/redo spans, complete CRLF

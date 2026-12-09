@@ -354,8 +354,8 @@ for the next model request and ordered proposal handling across approvals,
 respectively. Unlike `chat_strategy_plugin_test.dart`, these tests do not
 substitute a test implementation for the orchestration host. The desktop and
 kernel are test dependencies only. The desktop dependency requires the native
-[TOML](../../../../docs/development/toolchain.md#native-toml-documents) and
-[credential-store](../../../../docs/development/toolchain.md#native-credential-storage) hooks.
+[TOML](../../../../docs/development/toolchain/native-dependencies.md#native-toml-documents) and
+[credential-store](../../../../docs/development/toolchain/native-dependencies.md#native-credential-storage) hooks.
 
 `chat_durable_state_test.dart` exercises the public relational boundary with a
 test-owned SQLite service, including real trigger rollback, exact draft row bounds,

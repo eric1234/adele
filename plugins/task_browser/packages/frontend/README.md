@@ -102,7 +102,7 @@ imports belong in production `app/lib`.
 
 ## Validation
 
-From this package after bootstrap, with the [pinned native hooks](../../../../docs/development/toolchain.md#native-toml-documents):
+From this package after bootstrap, with the [pinned native hooks](../../../../docs/development/toolchain/native-dependencies.md#native-toml-documents):
 
 ```sh
 flutter test --no-pub test/task_browser_frontend_test.dart

@@ -104,7 +104,7 @@ picker supplies a path with lexical dots and a trailing separator; the applicati
 opens `.adele/data.db` and a fresh runtime reopens the same identity. Two cancelled
 picks create nothing. From `packages/frontend/`, run
 `flutter test --no-pub test/desktop/prepared_local_directory_project_test.dart`
-with the [pinned SDK and native hooks](../../docs/development/toolchain.md#native-toml-documents).
+with the [pinned SDK](../../docs/development/toolchain.md#select-the-integrated-sdk) and [native hooks](../../docs/development/toolchain/native-dependencies.md#native-toml-documents).
 The desktop host is a test dependency only. No CodeForge library, desktop bundle,
 PTY helper or live dialog is needed. Generic provider authority and lifecycle,
 including denial using the actual selector, belong to the app.

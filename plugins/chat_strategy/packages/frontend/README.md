@@ -100,7 +100,7 @@ code inserts a literal newline. The visible Send button is the submission path;
 Ctrl/Cmd+Enter is not assigned in this slice. Normal selection, text clipboard,
 formatting and undo/redo use the shared editor's supported subset and safeguards.
 Paragraphs, headings, basic inline styles, lists, quotes, inline code, and top-level
-fenced code are supported; see the [native Markdown boundary](../../../../app/README.md#markdown-boundary)
+fenced code are supported; see the [native Markdown converter](../../../../app/lib/editor/rich_document_markdown.dart)
 for exact limits and normalization after editing. Blank native text cannot submit
 empty heading/list/code scaffolding; legitimate nonblank Markdown is not trimmed.
 

@@ -12,7 +12,7 @@ The backend library and entrypoint are `packages/backend/lib/git_backend.dart`
 and `packages/backend/bin/git_backend.dart`. Maintained preparation publishes
 `installations/git/backend.aot`; the separately prepared Linux x64 terminal helper
 is `git/pty-helper` relative to the installation root. See
-[PTY preparation](../../docs/development/toolchain.md#git-pty-preparation).
+[PTY preparation](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation).
 
 ## Git Worktree Environment
 
@@ -482,7 +482,7 @@ dart tools/adele.dart test --target git_desktop_tests --ci
 one unsharded CI job with one worker. The host and Flutter are development
 dependencies of that package, not dependencies of the production backend.
 Provide the pinned `FLUTTER_ROOT`, Rust 1.93.0 for the app's
-[native TOML hook](../../docs/development/toolchain.md#native-toml-documents), and
+[native TOML hook](../../docs/development/toolchain/native-dependencies.md#native-toml-documents), and
 the [Linux executables](#portable-unstaged-inspection) used by the Environment.
 The hosted target needs no CodeForge library or loader variable, Linux desktop
 bundle build, or Git PTY helper.
@@ -1176,7 +1176,7 @@ tests use controlled `SHELL`/`PATH` and a temporary `HOME`, not personal startup
 files; Git placement and foreground-process environments are unchanged.
 
 The provider-private `GitPtySession` uses the prepared Linux x64 C executable
-described in [toolchain preparation](../../docs/development/toolchain.md#git-pty-preparation).
+described in [toolchain preparation](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation).
 `--pty-helper=<absolute prepared path>` is optional backend startup configuration:
 missing/unsupported preparation makes only terminal creation explicitly unavailable.
 The backend remains Flutter-free. Fork, controlling-terminal setup, session/signal
@@ -1184,7 +1184,7 @@ changes, native descriptor operations, and reaping occur in the helper, not the
 shared AOT host. The helper is not an independently selected Environment provider.
 Its Linux-specific supervision is replaceable behind this isolation boundary;
 the public terminal contract is provider/platform-neutral. See the
-[toolchain guidance](../../docs/development/toolchain.md#git-pty-preparation) for
+[toolchain guidance](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation) for
 the required custom-versus-upstream-library comparison before another platform
 backend is added. Other platforms remain unvalidated.
 

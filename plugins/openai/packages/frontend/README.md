@@ -222,7 +222,7 @@ flutter test --no-pub --concurrency 1 tool/compile_openai_activity_frontend.dart
 The two environment variables are compiler inputs, not runtime configuration or
 model options. The `app/tool` compile harness is checkout tooling standing in for
 future installation/update preparation, not runtime activation. See
-[app frontend preparation](../../../../app/README.md#prepared-chat-frontend)
+[desktop artifact preparation](../../../../docs/development/toolchain/desktop-artifacts.md)
 for the stock artifacts, the selected Flutter/eval pin, independent activation,
 and source-checkout path limitations. Descriptors describe prepared execution and
 presentation roles, not profile participation. Profiles, installation management,

@@ -88,8 +88,8 @@ Flutter SDK for the same installation snapshot.
 Before generation, `tools/desktop_tool_artifacts.dart` prepares the generator and
 dependency worker as cached AOT tools using the same checkout cache and lease.
 They are not installed components; generation and both discovery passes still run.
-The [toolchain policy](../../docs/development/toolchain.md#compiled-preparation-tools)
-owns their input scope, invalidation, and source-execution workflow boundaries.
+See [compiled preparation tools](../../docs/development/toolchain/desktop-artifacts.md#compiled-preparation-tools)
+for tool reuse and invalidation.
 `tools/stock_frontend_descriptors.dart` is the singular stock build-side source for
 presentation and behavioral extension
 descriptors, shared with installation fixtures rather than duplicated in app runtime
@@ -221,7 +221,7 @@ with `flutter test --no-pub --concurrency 1 tool/compile_chat_frontend.dart`.
 inputs, not normal runtime source/compiler configuration. The test runner supplies
 the Flutter environment required by the eval compiler; this package remains pure
 Dart and does not gain Flutter/eval dependencies. See
-[`app/README.md`](../../app/README.md#prepared-chat-frontend) for standalone use.
+[standalone frontend compilation](../../docs/development/toolchain/desktop-artifacts.md#reproduce-a-frontend-compile).
 
 The same launcher invokes `app/tool/compile_tool_inspection_frontends.dart` for
 each owning tool frontend needing compilation, using
@@ -264,7 +264,7 @@ development builder and its `current.json` pointer. Each host/backend AOT, front
 EVC, and Git PTY helper has its own SHA-256 input identity and immutable output
 receipt. `tools/desktop_build_inputs_worker.dart` runs after generation to discover
 source dependencies; the launcher itself retains an SDK-only import graph.
-See [checkout cache identity and invalidation](../../docs/development/toolchain.md#artifact-identity-and-invalidation)
+See [checkout cache identity and invalidation](../../docs/development/toolchain/desktop-artifacts.md#artifact-identity-and-invalidation)
 for dependency coverage, conservative invalidation, and native compiler context.
 
 Preparation holds an exclusive checkout lease and builds/assembles in private
