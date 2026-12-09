@@ -46,11 +46,11 @@ steps in [ci.yaml](../../../.github/workflows/ci.yaml), not the test runner's
 executable name, to determine what to install:
 
 - `linuxDesktopDeps` selects Flutter desktop build dependencies; `linuxPtyDeps`
-  selects `gcc` and `libc6-dev` for the [Git PTY helper](../toolchain.md#git-pty-preparation).
+  selects `gcc` and `libc6-dev` for the [Git PTY helper](../toolchain/native-dependencies.md#git-pty-preparation).
   The flags apply to all shards of a target even when only some files use the helper.
 - Either `nativeCodeEditor` or `nativeToml` triggers installation of pinned
-  Rust. A transitive [TOML hook](../toolchain.md#native-toml-documents) may need
-  it even under `dart test`. The standalone [credential targets](../toolchain.md#native-credential-storage)
+  Rust. A transitive [TOML hook](../toolchain/native-dependencies.md#native-toml-documents) may need
+  it even under `dart test`. The standalone [credential targets](../toolchain/native-dependencies.md#native-credential-storage)
   have separate workflow conditions for the compiler, build tools and native
   linter; they do not need a live keyring.
 - The test command verifies both editor sources and generates contracts before
@@ -61,8 +61,8 @@ executable name, to determine what to install:
   still needs the library. Compare `SELECT` with the registry, not a shard number.
   Before adding an exemption, trace shared setup and run the file without a
   native library; remove it if the suite or its fixtures start using CodeForge.
-  See [native editor preparation](../toolchain.md#native-editor-preparation)
-  for the explicit `FLUTTER_ROOT`, compiler and loader setup.
+  See [SDK selection](../toolchain.md#select-the-integrated-sdk) and the [CodeForge test library](../toolchain/native-dependencies.md#codeforge-native-library)
+  for compiler and loader setup.
 
 `analyze` also follows `resolve-workspace` and regenerates before analysis.
 The separate `generated` job uses `bootstrap` then `generate --check` to check

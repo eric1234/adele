@@ -212,7 +212,7 @@ Linux x64 is the maintained, executed path. Changed saves/deletes explicitly rej
 macOS and Windows pending platform-specific replacement/permissions validation. The
 read path uses ordinary Dart I/O but is also only validated on Linux here.
 
-After [bootstrap and native TOML prerequisites](../../docs/development/toolchain.md#native-toml-documents):
+After bootstrap with the [native TOML prerequisites](../../docs/development/toolchain/native-dependencies.md#native-toml-documents):
 
 ```sh
 dart tools/adele.dart test --target adele_configuration_store

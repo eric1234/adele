@@ -221,7 +221,7 @@ wire request's `expectedProfileId` against that capture, and supplies the captur
 identity to the provider. The provider still rejects changes to its current
 selection. A transported profile never grants execution or repairs a stale binding.
 See [remote materialization](../model_tool/README.md#remote-materialization) for the
-data-only projection and [application hosting](../../app/README.md#model-tool-hosting)
+data-only projection and the [application's remote model-tool host](../../app/lib/core/remote_model_tool_host.dart)
 for operation admission and revocation.
 
 `EnvironmentForegroundProcessRequest`, `runForegroundProcess`, and existing

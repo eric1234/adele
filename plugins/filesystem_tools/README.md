@@ -215,7 +215,7 @@ the view/runtime; missing/corrupt or retired presentation stays unavailable with
 no backend failure or native card fallback. The card has no execution or approval
 controls or navigation callbacks: only common host approval UI supplies Allow/Deny.
 Source/Diff navigation and arbitrary plugin drill-down remain deferred. Build-time preparation is documented in
-[`app/README.md`](../../app/README.md#prepared-chat-frontend).
+[the desktop artifact guide](../../docs/development/toolchain/desktop-artifacts.md#local-plugin-compilation).
 
 Rich/compact presentation integration belongs to
 [`filesystem_tools_frontend_eval_test.dart`](packages/frontend/test/filesystem_tools_frontend_eval_test.dart):

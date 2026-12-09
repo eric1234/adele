@@ -98,7 +98,7 @@ or concrete provider/tool behavior. Plugins do not import the kernel.
 
 See [agent execution semantics](execution-model.md) for the detailed
 model, [orchestration](../../packages/orchestration/README.md) for the public
-boundary, and [application execution](../../app/README.md#normal-chat-interaction)
+boundary, and [application execution](../../app/README.md#orchestration-hosting)
 for current Run composition and approval handling.
 
 ## Presentation and UI
@@ -158,9 +158,8 @@ fixed core layout or claims that every surface is implemented.
 <a id="activity-inspection"></a>
 <a id="model-native-activity-presentation"></a>
 
-For activity presentation, follow the local maps for
-[Inspection composition](../../app/README.md#activity-inspection) and
-[model-native presentation](../../app/README.md#model-native-activity-presentation).
+For activity presentation, see [Inspection composition](../../app/README.md#activity-inspection)
+and the [model-native presentation bridge](../../app/lib/frontend/model_native_activity_bridge.dart).
 Inspection is a general plugin-extensible presentation role, not a synonym for
 model/tool activity. Activity targets observe execution evidence;
 [Session-content targets](plugin-system.md#session-content-inspection) instead
@@ -228,7 +227,7 @@ and [infrastructure access](contracts-and-capabilities.md#generation-scoped-infr
 
 - **Who owns Project, Task, Environment, Session, or Run?** [Product model](product-model.md).
 - **How is stock Local Directory Project selection and native picking hosted today?**
-  See [Project opening](../../app/README.md#b1-project-opening) and the
+  See [Project opening](../../app/README.md#project-opening) and the
   [Local Directory Project](../../plugins/local_directory_project/README.md).
 - **Where should an extension live and what may it depend on?** [Plugin system](plugin-system.md) and [dependency rules](dependency-rules.md).
 - **How do plugin preparation, routing, and authority work?** [Plugin layout](plugin-layout.md) and [contracts and capabilities](contracts-and-capabilities.md).

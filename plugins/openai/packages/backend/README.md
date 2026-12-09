@@ -530,7 +530,7 @@ provider invocations, never to preload secrets at startup.
 
 The schema itself neither registers a provider nor selects a model. The backend
 interprets captured nonsecret records into the routes below. Preparation belongs to the
-[toolchain guide](../../../../docs/development/toolchain.md#local-plugin-compilation).
+[desktop artifact guide](../../../../docs/development/toolchain/desktop-artifacts.md#local-plugin-compilation).
 Nonsecret reference persistence and protected local credential bindings belong to
 the [host association lifecycle](../../../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle),
 not this backend. No record files, credential references, protected envelopes, TOML

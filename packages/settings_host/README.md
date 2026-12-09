@@ -310,7 +310,7 @@ implemented by this adapter.
 
 ## Validation
 
-After [bootstrap and native prerequisites](../../docs/development/toolchain.md#native-toml-documents):
+After bootstrap with the [native prerequisites](../../docs/development/toolchain/native-dependencies.md#native-toml-documents):
 
 ```sh
 dart tools/adele.dart test --target adele_settings_host

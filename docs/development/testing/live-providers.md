@@ -17,7 +17,7 @@ Neither needs a real account, key, or keyring.
   supplies none of the gates, so the cases skip, including their live AOT setup.
 - Use a trusted checkout and a disposable local environment with no unrelated
   credentials. Bootstrap **before** supplying a key: put the [pinned Flutter
-  SDK](../toolchain.md#temporary-integrated-pin) `bin/` on `PATH`, export
+  SDK](../toolchain.md#select-the-integrated-sdk) `bin/` on `PATH`, export
   `FLUTTER_ROOT` to that SDK, and run `dart tools/adele.dart bootstrap` at the
   repository root. Then supply only the key and model for the chosen test via a
   short-lived process environment. Set the gate on that command, not in a shell
@@ -64,8 +64,8 @@ allowlist](../../../plugins/git/README.md#filesystem-and-processes) omits
 `ADELE_*` and `OPENAI_API_KEY` for foreground commands; this is not an OS sandbox
 or a restriction to the `git` executable.
 
-On Linux x64, install Git and the [native TOML](../toolchain.md#native-toml-documents)
-and [credential build prerequisites](../toolchain.md#native-credential-storage),
+On Linux x64, install Git and the [native TOML](../toolchain/native-dependencies.md#native-toml-documents)
+and [credential build prerequisites](../toolchain/native-dependencies.md#native-credential-storage),
 including Rust 1.93.0. The files compile their own AOT artifacts; none needs a
 native CodeForge library, loader override, desktop bundle or Git PTY helper.
 Validation also needs executable `/usr/bin/setsid` or `/bin/setsid` (util-linux)

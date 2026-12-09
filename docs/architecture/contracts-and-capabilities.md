@@ -658,7 +658,7 @@ is manufactured. [Association eligibility](#provider-associations-and-environmen
 does not extend this route. See the
 [public bridge API](../../packages/ui/README.md#interpreted-bridges),
 [descriptor schema](../../packages/plugin_runtime/README.md#prepared-catalog), and
-[application hosting](../../app/README.md#prepared-capability-access).
+[application Capability bridge](../../app/lib/frontend/capability_access_bridge.dart).
 
 ### Associated access from field editors
 

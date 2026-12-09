@@ -5,7 +5,7 @@ the maintained target. Use a profile smoke to verify which library was loaded,
 or a desktop session to check focus, paste and input methods. Neither widget
 tests nor automated smokes establish human acceptance or macOS/Windows support.
 
-Start at the repository root with the [pinned Flutter and Rust toolchains](../toolchain.md#native-editor-preparation).
+Start at the repository root with the [pinned Flutter SDK](../toolchain.md#select-the-integrated-sdk) and [native prerequisites](../toolchain/native-dependencies.md#linux-native-prerequisites).
 Export `FLUTTER_ROOT` as the absolute SDK path, put its `bin/` first on `PATH`,
 and run `dart tools/adele.dart bootstrap`. The app's TOML and credential build
 hooks need Rust even for tests that do not use CodeForge. Run Flutter commands
@@ -70,7 +70,7 @@ inject Ctrl+V and supply plain text through Flutter's clipboard channel. They
 compare heading-first and prose-first Markdown with independent expectations in
 stock OpenAI's loopback request, not a live account or the OS clipboard. Omit the
 name filter to run the whole file; its real shell cases also need `setsid` and
-the [Git PTY compiler and runtime prerequisites](../toolchain.md#git-pty-preparation), not a desktop bundle.
+the [Git PTY compiler and runtime prerequisites](../toolchain/native-dependencies.md#git-pty-preparation), not a desktop bundle.
 
 ## Native build and runtime smoke
 
@@ -82,7 +82,7 @@ For preparation changes, test [generated-part freshness](../../../packages/contr
 separately from [launcher validation before publication](../../../test/tools/desktop_final_input_fence_test.dart).
 Run `dart tools/adele.dart generate --check` after a warm build. To measure a
 speedup, compare consecutive unchanged builds on the same SDK without concurrent
-pub resolution or source writers. Compare [preparation stage times](../toolchain.md#diagnostics),
+pub resolution or source writers. Compare [preparation stage times](../toolchain/desktop-artifacts.md#diagnostics),
 not just cache hits or `run` totals (which include the app's lifetime).
 
 To exercise the **development plugin runtime** instead, install the Linux desktop
@@ -175,7 +175,7 @@ disposable Git Project with two committed small UTF-8 text files; create a Task
 and Session. Use `git -C /path/to/disposable-project worktree list` to identify
 the **Task worktree**. Inspect or externally edit files there, not in the original
 source or ADELE checkout. No model is needed. **Finish IME composition before
-Save, blur, navigation, Close or exit**; see the [known limitations](../../../app/README.md#known-limitations).
+Save, blur, navigation, Close or exit**; see the [native editor limitation](../../../app/README.md#native-code-editor).
 
 1. Choose **Open Source...**, enter an Environment-relative path, choose **Open**,
    then **Close input**. Reopen that path: it should focus the same buffer. Open
@@ -204,7 +204,7 @@ actually exercised; a successful build or automated smoke is not a manual pass.
 Ordinary [credential store tests](../../../packages/credential_store/README.md#validation)
 need no live keyring. To check real protected storage, use **only** the
 [isolated runner](../../../tools/credential_storage_smoke.dart). In addition to the
-[native credential prerequisites](../toolchain.md#native-credential-storage), install
+[native credential prerequisites](../toolchain/native-dependencies.md#native-credential-storage), install
 `dbus-daemon`, `dbus-run-session`, `gdbus`, `gnome-keyring-daemon` and util-linux
 `setsid`. From the bootstrapped root with the pinned `FLUTTER_ROOT` exported:
 
