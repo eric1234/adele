@@ -490,7 +490,7 @@ not null. Clearing needs an authoritative revision but does not depend on catalo
 completeness. A fresh read reconciles an unconfirmed update; it neither retries
 the write nor confirms that the earlier request caused the observed state.
 
-During [Run model preference capture](execution-model.md#run-model-preferences),
+During [Run model preference capture](execution-model/inference.md#run-model-preferences),
 Model Configuration reads that Session's selection once. A confirmed null
 means no selected model in the normal application, not a request for the first
 available provider. For a stored ID, the plugin must
@@ -782,7 +782,7 @@ Run or for later Runs in the same process. The stock
 [Conservative policy](../../plugins/conservative_tool_policy/README.md#global-setting)
 is enabled by default. Disabling it does not deactivate its plugin or disable
 other policies. The setting changes participation; it does not contribute an Allow
-decision or grant tool authority. See [authorization composition](execution-model.md#authorization-composition).
+decision or grant tool authority. See [authorization composition](execution-model/tools-and-authorization.md#authorization-composition).
 
 Project- and Agent-specific policy applicability and hierarchical security
 configuration remain deferred. A more-specific layer must not automatically
@@ -1500,7 +1500,7 @@ bridges receive resolved immutable values, not the store or document. The standa
 read-only prepared snapshot loader can still use a short-lived isolate for isolated
 hosts/tests; it is not an additional application writer.
 
-The implemented [per-Project SQLite store](product-model.md#project-storage)
+The implemented [per-Project SQLite store](product-model/project-storage.md)
 persists the core product graph through Sessions and their semantic Environment
 associations. Plugins can retain Session-associated relational state through
 `adele_project_storage`; Chat's history, instructions, Draft Request, and entry
@@ -1536,8 +1536,8 @@ same event.
 Stability does not keep retired executable bindings alive or authorize silent
 replacement. For example, saving an Agent definition or selecting a Model Preset
 changes the input to the next Run's preparation, not the active Run. See
-[inference preparation](execution-model.md#inference-preparation) for the
-distinction from per-inference observations, and [generation-bound execution](execution-model.md#generation-bound-execution)
+[inference preparation](execution-model/inference.md#inference-preparation) for the
+distinction from per-inference observations, and [generation-bound execution](execution-model/lifecycle.md#generation-bound-execution)
 for executable lifetimes. Neither is another settings cascade.
 
 ### Chat invocation budget
@@ -1589,7 +1589,7 @@ application-managed presentation state, not TOML settings, Session fields,
 strategy state or execution evidence. They do not restore a window or its selection.
 
 The service validates the Session without resolving its strategy or materializing
-an Environment. It uses the existing [Project database](product-model.md#project-storage):
+an Environment. It uses the existing [Project database](product-model/project-storage.md):
 values survive durable Project reopen; an explicitly volatile Project uses its
 lifecycle-owned temporary backing, removed at close. Storage errors propagate
 without fallback. Detachable observers receive only matching, committed changes

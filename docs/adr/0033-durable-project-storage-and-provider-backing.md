@@ -42,7 +42,7 @@ upgrades transactionally. Storage support does not transfer another owner's
 semantics into core: future strategy/plugin tables remain their owners' concern.
 There is no opaque key/value envelope, ORM, public database handle, or general
 plugin migration registry in this decision. The canonical current schema and
-failure rules live in the [product model](../architecture/product-model.md#project-storage).
+failure rules live in [Project storage and publication](../architecture/product-model/project-storage.md).
 
 Malformed or newer unsupported core storage must fail non-destructively,
 without reset, replacement identity, downgrade, or silent volatile fallback.

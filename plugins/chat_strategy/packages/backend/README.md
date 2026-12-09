@@ -332,7 +332,7 @@ Backend startup is independent of frontend activation. A missing or corrupt EVC
 does not prevent headless execution. Each generation has one canonical cache;
 a fresh generation reloads durable semantics, not live execution state or claims.
 Retirement never causes an old frontend to attach to a replacement. Host-owned
-[terminal Run/activity history](../../../../docs/architecture/execution-model.md#terminal-execution-history)
+[terminal Run/activity history](../../../../docs/architecture/execution-model/evidence.md#terminal-run-retention)
 is separate from Chat storage. Live Runs, claims, actionable approvals, and native
 continuation state are not restored; native envelopes in history are evidence only.
 

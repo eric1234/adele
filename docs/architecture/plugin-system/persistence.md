@@ -11,7 +11,7 @@ Deactivation leaves its tables and version metadata intact. Reopen still needs
 the Project provider, but restoring the graph neither resolves its stored
 strategies nor initializes their tables.
 
-[Project storage](../product-model.md#project-storage) owns backing and graph
+[Project storage](../product-model/project-storage.md) owns backing and graph
 publication; [configuration](../profiles-and-configuration.md#configuration-persistence)
 owns global settings and definitions. Credentials, live execution grants and
 window layout do not become plugin Session data because a plugin uses them.
@@ -72,7 +72,7 @@ The host validates the exact captured provider/backend, prepares its schema
 separately, and commits the inserts **with** the Task and primary Environment
 before publishing either. An unused schema or external provider effects may
 remain after failure, not partially published records. Restore does not replay
-the plan. This is a [creation contract](../product-model.md#prepared-establishment-state),
+the plan. This is a [creation contract](../product-model/environment-lifecycle.md#prepared-establishment-state),
 not an initialization hook. Git uses it for the original comparison commit and
 expected branch. Its [anchor reader](../../../plugins/git/packages/backend/lib/src/git_task_anchor_store.dart)
 checks the stored association against the invocation's Environment. Worktree
@@ -110,7 +110,7 @@ repeat yields the same receipt; changed content under that ID conflicts. Only a
 confirmed matching receipt clears the original pending comments. Scheduling is
 separate: a lost reply is not permission to start a second Run. Inspection reads
 the accepted originals, not current files or text parsed from the model-facing
-message. The [acceptance contract](../execution-model.md#session-feedback-acceptance)
+message. The [acceptance contract](../execution-model/feedback.md)
 and [cross-plugin reopen test](../../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart)
 cover reconciliation without replay.
 
@@ -139,7 +139,7 @@ clears the draft together, before publishing to the cache; it does not start a R
 
 Chat associates a newly materialized Run only when the final history entry is
 an unassociated user entry, before a terminal record exists. The Run ID is
-not a foreign key to [terminal history](../execution-model.md#terminal-execution-history),
+not a foreign key to [terminal history](../execution-model/evidence.md#terminal-run-retention),
 evidence of completion, or authority to resume execution. Assistant history
 stays staged until the host acknowledges `completed`; Chat
 then commits before merging it into canonical history. If that write fails,

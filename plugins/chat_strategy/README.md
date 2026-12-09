@@ -250,7 +250,7 @@ receives Chat's own instructions followed by independent source material, withou
 changing Chat's semantic input. For example, the host can reuse the selected
 Agent's instructions while the [root `AGENTS.md` source](../agents_md/README.md)
 rereads the Session Environment. Chat neither reads Agent Settings nor controls
-source freshness. See [inference preparation](../../docs/architecture/execution-model.md#inference-preparation)
+source freshness. See [inference preparation](../../docs/architecture/execution-model/inference.md#inference-preparation)
 for ordering, capture lifetimes, and failure semantics.
 
 ## Main Content Presentation

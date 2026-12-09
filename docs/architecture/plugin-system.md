@@ -59,8 +59,8 @@ The owning contract decides cardinality, selection, order, applicability and
 failure. The generic registry decides none of them. For example:
 
 - An explicitly named [strategy](execution-model.md#session-strategy-and-run) needs one matching implementation; missing and ambiguous are different failures.
-- [Inference sources](execution-model.md#inference-preparation) compose zero or more contributions. The contract defines order and required versus optional failures. Deterministic order is not authority.
-- An expected [policy](execution-model.md#authorization-composition) or [Run model preference source](execution-model.md#run-model-preferences) that failed to register cannot be treated as voluntary nonparticipation. A same-ID registration from a different installation cannot satisfy the expectation.
+- [Inference sources](execution-model/inference.md#inference-preparation) compose zero or more contributions. The contract defines order and required versus optional failures. Deterministic order is not authority.
+- An expected [policy](execution-model/tools-and-authorization.md#authorization-composition) or [Run model preference source](execution-model/inference.md#run-model-preferences) that failed to register cannot be treated as voluntary nonparticipation. A same-ID registration from a different installation cannot satisfy the expectation.
 - [Main Content](plugin-system/main-content.md) composes groups; a [Task Browser](plugin-system/presentation.md#task-browser-presentation) instead needs a unique contribution. Neither rule is a default for other UI.
 
 Prefer structured contributions with explicit merge/conflict rules to arbitrary
@@ -97,7 +97,7 @@ work, roll back an admitted effect, or erase evidence. Whether an in-flight
 result may still be accepted depends on the operation. A source must stay live
 through safe capture of inference material; the copied, validated immutable
 data then survives source retirement. That does not preserve permission to call
-the source again. See [generation-bound execution](execution-model.md#generation-bound-execution).
+the source again. See [generation-bound execution](execution-model/lifecycle.md#generation-bound-execution).
 
 These are requirements, not a claim of identical enforcement by every adapter.
 Some native Environment operations check their capture before awaiting the call

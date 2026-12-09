@@ -16,16 +16,20 @@ happens) and **Sessions** (strategy-bound interactions). The host maintains a
 Session's association with its authorized Environment; a shared Task is not an
 access grant. A **Run** is a bounded execution episode in a Session, not a single
 model call, the Session's history, or evidence that the Task is complete.
-See the [product model](product-model.md) for identities, associations and lifecycle.
+Use the [product model](product-model.md) to change an identity or distinguish
+Session creation from opening. For backing, restore failures or provider readiness,
+go directly to [Project storage and publication](product-model/project-storage.md)
+or [Environment lifecycle](product-model/environment-lifecycle.md).
 
 The strategy owns sequencing and Session semantics. The public orchestration
 facade exposes provider-neutral operations; the internal kernel supplies execution
 mechanics. A model proposes tools. The host resolves a proposal against captured
 tools, composes policy and obtains any required approval before execution. Neither
 registering a provider nor presenting its output selects a model or authorizes a
-call. See the [execution model](execution-model.md) for Run capture, interruptions
-and evidence, and [Model Presets](profiles-and-configuration.md#model-presets)
-for the stock Session model choice.
+call. The [execution model](execution-model.md) routes by operation: starting or
+closing a Run, capturing inference input, authorizing a tool, accepting Session
+feedback, and reading historical evidence. [Model Presets](profiles-and-configuration.md#model-presets)
+own the saved model choice, not the Run's executable binding.
 
 ## Plugin composition
 
@@ -67,8 +71,8 @@ Global declarative settings and records exist; general Profile-aware activation
 is accepted design, not a feature of prepared startup. See
 [profiles and configuration](profiles-and-configuration.md).
 
-Core owns [durable product records](product-model.md#project-storage) and
-[execution evidence](execution-model.md#durable-execution-evidence). Restoring
+Core owns [durable product records](product-model/project-storage.md) and
+[execution evidence](execution-model/evidence.md). Restoring
 them does not recreate a live binding, actionable approval, running process or
 open workspace. Plugins own their domain schemas even when state shares the
 host's Project database. See [plugin-owned persistence](plugin-system/persistence.md)

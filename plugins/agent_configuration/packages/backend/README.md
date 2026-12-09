@@ -80,6 +80,6 @@ Read failures and unresolved IDs fail the capture without a selection write.
 
 Both reads use existing generation-scoped infrastructure. There is no host
 invocation token, Environment access, private Run map, or executable Run handle.
-The [host owns the capture](../../../../docs/architecture/execution-model.md#inference-preparation);
+The [host owns the capture](../../../../docs/architecture/execution-model/inference.md#inference-preparation);
 continuations make no request to this backend. See the [plugin map](../../README.md#instructions-during-a-run)
 for selection and definition changes during a Run.

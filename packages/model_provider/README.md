@@ -40,7 +40,7 @@ The application adapter captures effort immutably alongside its selected model
 and forwards it for every invocation, including tool continuations; new adapters
 capture independently. The provider receives the requested effort, not a Session
 selection or Model Preset ID. Preference capture and provider binding belong to
-the [Run host](../../docs/architecture/execution-model.md#run-model-preferences).
+the [Run host](../../docs/architecture/execution-model/inference.md#run-model-preferences).
 
 ## Model Catalog
 

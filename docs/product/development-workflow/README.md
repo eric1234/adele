@@ -806,7 +806,7 @@ Agent selection is relatively prominent. Provider/model/reasoning are visually s
 Editing or selecting an Agent or Model Preset applies to the **next Run**.
 For example, changing either control while Chat is waiting for tool approval
 does not switch the instructions, model, or reasoning effort on resume. See
-[inference preparation](../../architecture/execution-model.md#inference-preparation).
+[inference preparation](../../architecture/execution-model/inference.md#inference-preparation).
 A future override of an Agent's default preset could persist until reset or
 until the user selects another Agent.
 

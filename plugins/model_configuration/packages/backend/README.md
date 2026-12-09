@@ -28,4 +28,4 @@ visible selected preset into a bounded semantic preference. Each new Run observe
 the saved definition even if its Session selection and revision are unchanged.
 Failed or incomplete reads never authorize another model. The backend neither
 resolves providers nor stores Run state. See the
-[Run capture boundary](../../../../docs/architecture/execution-model.md#run-model-preferences).
+[Run capture boundary](../../../../docs/architecture/execution-model/inference.md#run-model-preferences).

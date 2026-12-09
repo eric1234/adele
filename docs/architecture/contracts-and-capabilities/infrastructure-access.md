@@ -58,7 +58,7 @@ is generated infrastructure, not a selectable Capability or Run service. The
 [host](../../../app/lib/core/project_storage_host.dart) binds schema ownership to
 `PluginId(connection.pluginId)`. Callers cannot supply an owner, Project override,
 database path or SQLite handle. [Plugin persistence](../plugin-system/persistence.md)
-owns state semantics; the [product model](../product-model.md#project-storage) owns backing.
+owns state semantics; [Project storage](../product-model/project-storage.md) owns backing.
 
 **Admission.** A canonical, published Session or Environment selects its Task's
 open Project database. Neither route resolves a strategy or provider. Environment
@@ -94,7 +94,7 @@ integrity, not other owners' data against hostile SQL. There is no table-prefix 
 SQL parser sandbox or OS sandbox for native code. See the [contract tests](../../../packages/project_storage/test/project_storage_test.dart)
 and the [host tests for both routes, rollback, limits and revocation](../../../app/test/core/project_storage_host_test.dart).
 
-An [Environment establishment plan](../product-model.md#prepared-establishment-state)
+An [Environment establishment plan](../product-model/environment-lifecycle.md#prepared-establishment-state)
 is data, not storage access through a provisional ID. The host checks the
 registration and backend captured before establishment again at commit admission;
 same-ID replacement cannot revive the plan. After separate schema preparation,

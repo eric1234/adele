@@ -1221,7 +1221,7 @@ a retry or model switch; transport recovery follows the publication rules above.
 
 ## Routing and cache usage
 
-Neither OpenAI profile uses [provider-neutral Session affinity](../../../../docs/architecture/execution-model.md#session-routing-affinity-and-run-local-state)
+Neither OpenAI profile uses [provider-neutral Session affinity](../../../../docs/architecture/execution-model/inference.md#session-routing-affinity-and-run-local-state)
 to set request headers or retain Run-local routing state. Both send explicit
 ordered input on every invocation. Neither a response ID nor a transport retry
 authorizes remote conversation resumption.

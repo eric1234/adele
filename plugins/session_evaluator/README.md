@@ -133,7 +133,7 @@ unfinished subordinate invocations; their missing terminal fields stay missing.
 Run list order is lexical ID order for deterministic pagination, **not chronology**.
 The semantic boundaries remain in the
 [product model](../../docs/architecture/product-model.md#terminal-run-history) and
-[execution model](../../docs/architecture/execution-model.md#terminal-execution-history).
+[execution evidence](../../docs/architecture/execution-model/evidence.md).
 
 ### Command Tools Format
 

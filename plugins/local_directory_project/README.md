@@ -58,7 +58,7 @@ database I/O or Project ID allocation; the host independently checks source
 existence, path confinement, and symlinks before opening SQLite.
 
 Project identity/source survive restart and moving the source with its database.
-The [product model](../../docs/architecture/product-model.md#project-storage)
+The [Project storage model](../../docs/architecture/product-model/project-storage.md)
 owns schema, migration, publication, and non-durable-state boundaries. Git
 suitability and Task/Environment establishment remain the Environment provider's
 responsibility, not this plugin's backing validation.
@@ -85,11 +85,10 @@ known source without loading Flutter or the selector frontend.
 ## Deferred
 
 Recents, defaults/Profiles, remote selectors, Git discovery, and selection UI
-policy are not implemented here. General plugin persistence is not provided by
-the Project database. A Project is not intrinsically a local directory just
-because this stock implementation uses one. Narrow storage follow-ups are recorded
-with the [storage limits](../../docs/architecture/product-model.md#storage-scope-and-limits),
-not by silently editing users' root ignore files.
+policy are not implemented here. Plugins can share the Project database without
+this provider owning their [schemas](../../docs/architecture/plugin-system/persistence.md).
+A Project is not intrinsically a local directory just because this stock
+implementation uses one. See the host's [storage limits](../../docs/architecture/product-model/project-storage.md#storage-scope-and-limits).
 
 ## Validation
 

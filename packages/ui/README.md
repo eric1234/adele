@@ -812,7 +812,7 @@ Frontend activation and backend readiness are independent. Missing/corrupt EVC o
 view failure does not trigger compilation, native presentation fallback, or backend
 replacement. Prepared hosting and runtime-local failure containment belong to the
 app, not this public API. Terminal evidence persistence belongs to the
-[execution-history owner](../../docs/architecture/execution-model.md#terminal-execution-history),
+[execution-history owner](../../docs/architecture/execution-model/evidence.md#presentation-history),
 not UI; it does not restore open cards, handles, or workbench layout. Broader
 workbench, generalized Command context, workbench persistence, and general
 third-party interpreted Flutter compatibility remain deferred.
