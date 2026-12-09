@@ -48,7 +48,7 @@ The result chooses neither owner nor Project backing and grants no authority.
 The host captures the actual provider backend's ownership and exact registration,
 prepares any schema separately, then commits required inserts with Task/Environment
 identities before publishing. Restore rejects plans rather than replaying them.
-The canonical [establishment boundary](../../docs/architecture/product-model.md#prepared-establishment-state)
+The canonical [establishment boundary](../../docs/architecture/product-model/environment-lifecycle.md#prepared-establishment-state)
 owns admission, durable/temporary behavior, and external-effect limitations.
 Stock Git uses this result to enroll its Git-owned comparison anchor atomically;
 the contract and core product values contain no Git-specific metadata.

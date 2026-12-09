@@ -172,7 +172,7 @@ decides whether the policy is enabled.
 IDs in authored order. `authorizationPolicyEnabledSettings` maps conditional IDs
 to their setting IDs. These immutable declarations are not routes or executable
 registrations. The host resolves conditions from startup settings and checks exact
-ownership and readiness at the [authorization boundary](../../docs/architecture/execution-model.md#authorization-composition).
+ownership and readiness at the [authorization boundary](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition).
 
 Nonempty declarations require a backend component. Duplicate extension IDs,
 malformed entries, unknown fields, invalid setting references, and excluded

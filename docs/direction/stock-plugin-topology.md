@@ -259,7 +259,7 @@ source semantics and describes relative database placement; the host owns SQLite
 schema/migrations, and Project publication. The app retains exact selector and
 same-installation provider bindings through selection and backing preparation,
 as section 12.1 describes. Canonical storage and opening rules belong to the
-[product model](../architecture/product-model.md#project-storage); the
+[Project storage model](../architecture/product-model/project-storage.md); the
 [plugin map](../../plugins/local_directory_project/README.md) details the components.
 Directory selection must not imply Git validation or Environment creation; the
 selected Environment provider owns source suitability for its own operations.
@@ -436,7 +436,7 @@ registrations independently of that UI, and execution retains its exact binding.
 Generic core owns model/tools/policy, approvals, activity evidence, and Inspection, not
 canonical Chat history. Normal app code has no Chat imports or static activation;
 backend and frontend startup remain independent with no fallback. Chat does not
-choose a default provider; see [Run model preferences](../architecture/execution-model.md#run-model-preferences).
+choose a default provider; see [Run model preferences](../architecture/execution-model/inference.md#run-model-preferences).
 
 Chat directly contributes its Main Content pane and chooses placement of the
 publicly bridged native execution controls without owning their policy or approval
@@ -553,9 +553,11 @@ Likely provides:
 
 Those future controls may consume active ModelProviders and provider metadata/catalogs; storing a preset does not require them.
 
-Without this plugin, a strategy can still invoke a configured provider using that provider's own default model/options.
+Registering a configured provider does not select a model. The normal desktop
+needs a Run model preference; a standalone native controller can instead be
+given an explicit provider and model.
 
-Changing a Model Preset affects [preparation of a new Run](../architecture/execution-model.md#run-model-preferences),
+Changing a Model Preset affects [preparation of a new Run](../architecture/execution-model/inference.md#run-model-preferences),
 not model resolution on continuation.
 
 ---
@@ -928,7 +930,7 @@ user submits Chat turn
 
 The public service is backed by `agent_kernel` internally; Chat does not import the kernel package.
 
-See [inference preparation](../architecture/execution-model.md#inference-preparation)
+See [inference preparation](../architecture/execution-model/inference.md#inference-preparation)
 for how continuations combine captured instructions with fresh context.
 
 ## 12.6 Model changes model/Agent

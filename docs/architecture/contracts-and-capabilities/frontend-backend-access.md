@@ -58,7 +58,7 @@ validates its captured implementation route, configuration and generation throug
 settlement. The consumer gets no backend channel or invocation token. Acceptance
 uses generation-scoped storage, not Run authority. Lost acknowledgement can hide
 a committed acceptance; failed lookup is not absence. See [settlement tests](../../../app/test/core/session_feedback_host_test.dart)
-and [Session feedback acceptance](../execution-model.md#session-feedback-acceptance)
+and [Session feedback acceptance](../execution-model/feedback.md)
 for reconciliation and separate Run scheduling.
 
 ## Saved credential presentation access

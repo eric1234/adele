@@ -75,7 +75,7 @@ Project backing. Provisional establishment never calls `enrollForEnvironment` or
 uses a reverse storage selector. The baseline exists only in Git-owned SQL, not in
 provider state or the live `WorktreeEnvironment`. There is no v1 import, migration,
 dual authority, or current-HEAD fallback. See
-[prepared establishment state](../../docs/architecture/product-model.md#prepared-establishment-state).
+[prepared establishment state](../../docs/architecture/product-model/environment-lifecycle.md#prepared-establishment-state).
 
 ### Restoration and moves
 

@@ -84,7 +84,7 @@ execution. This is an ADELE-mediated authority boundary, not an OS sandbox.
 
 Omitting this optional installation contributes neither a policy nor an expectation;
 the app does not recreate Conservative behavior. See the host's rules for
-[authorization composition](../../docs/architecture/execution-model.md#authorization-composition).
+[authorization composition](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition).
 
 ## Validation
 

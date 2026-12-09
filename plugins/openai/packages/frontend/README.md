@@ -198,7 +198,7 @@ Inspection interleaves compact tool/native rows by exact `output.sequence`;
 common row interaction prepends individual cards whose expanded bodies use rich
 presentation. Existing cards retain independent collapse/dismiss state. Terminal
 activity survives through host-owned
-[execution history](../../../../docs/architecture/execution-model.md#terminal-execution-history),
+[execution history](../../../../docs/architecture/execution-model/evidence.md#presentation-history),
 not canonical Chat history or persisted cards. Restored activity uses the same safe
 presentation boundary; stored native envelopes are historical evidence, never
 future continuation input.

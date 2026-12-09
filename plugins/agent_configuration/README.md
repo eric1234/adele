@@ -116,7 +116,7 @@ For example, if a Run using Agent A is awaiting approval, editing A and selectin
 B leaves its continuation on A's original instructions. The next Run uses B. If
 you edit A without changing the selection from A, the next Run uses A's edited
 text without a reselect. Deleting or recreating A also leaves the active Run
-unchanged. This is [Run-scoped instruction capture](../../docs/architecture/execution-model.md#inference-preparation),
+unchanged. This is [Run-scoped instruction capture](../../docs/architecture/execution-model/inference.md#inference-preparation),
 independent of root `AGENTS.md`, model routing, and tool authority.
 
 A partial catalog suffices if it contains the selected ID. If selection cannot

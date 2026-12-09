@@ -141,5 +141,5 @@ work. Keep the gate through recovery and the final active-work decision; defer
 ordinary work's human confirmations rather than stacking dialogs. Cancelling exit
 resumes those confirmations and restores interaction with the same owners, not
 the abandoned check. A retry starts fresh. Only final acceptance starts the
-**separate** [five-second total cleanup budget](../execution-model.md#accepted-application-exit);
+**separate** [five-second total cleanup budget](../execution-model/lifecycle.md#accepted-application-exit);
 plugins do not have an indefinite veto over it. See [window recovery and exit tests](../../../app/test/application_session_content_inspection_test.dart).

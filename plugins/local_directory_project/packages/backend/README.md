@@ -18,7 +18,7 @@ Preparation is descriptive: it creates no directories, opens no SQLite connectio
 and allocates no Project identity. The host independently validates existence,
 access/confinement, and symlinks and owns schema/migrations, identity publication,
 and database lifetime. Git suitability and Task/Environment behavior are not this
-provider's responsibility. See [Project storage](../../../../docs/architecture/product-model.md#project-storage)
+provider's responsibility. See [Project storage](../../../../docs/architecture/product-model/project-storage.md)
 for the canonical storage and failure boundaries.
 
 ## Service And Hosting

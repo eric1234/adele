@@ -24,7 +24,7 @@ turns and opaque handles through public orchestration, not kernel objects.
 The app's `SessionOrchestrationRun` maps actual `AgentRun.state` to product-owned
 terminal records and supplies an explicit public activity snapshot for atomic
 retention through lifecycle, outside the kernel. Follow
-[terminal retention](../../docs/architecture/execution-model.md#terminal-run-retention)
+[terminal retention](../../docs/architecture/execution-model/evidence.md#terminal-run-retention)
 for finalization and failure semantics; this adds no kernel persistence or recovery.
 
 Minimal prepared Chat and activity presentation already exist outside this
@@ -82,7 +82,7 @@ internal events, executable objects, journal objects, or raw exception causes.
 The application stores terminal public snapshots separately from product records
 under its execution schema owner, committing both together. It does not serialize
 the journal or reconstruct a live `AgentRun` from history. The
-[activity boundary](../../docs/architecture/execution-model.md#observations-and-activity)
+[activity boundary](../../docs/architecture/execution-model/evidence.md#observations-and-activity)
 defines the semantic input and historical-evidence limits of that storage.
 
 ## Validation

@@ -323,7 +323,7 @@ CommandInvocation
     output stream
 ```
 
-This should not be confused with a new generic kernel-wide execution-attempt identity. `../architecture/execution-model.md` intentionally keeps one ToolInvocation/one execution phase as the current assumption. A command executor may still have a domain-specific invocation/resource identity useful for observation and presentation.
+This should not be confused with a new generic kernel-wide execution-attempt identity. The [tool execution model](../architecture/execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty) intentionally keeps one ToolInvocation/one execution phase as the current assumption. A command executor may still have a domain-specific invocation/resource identity useful for observation and presentation.
 
 A nonzero process exit code is normally command-domain data, not necessarily failure of ADELE's execution infrastructure.
 
@@ -871,7 +871,7 @@ Model-callable tools are one projection over deeper ADELE capabilities and servi
 
 A semantic operation such as `read_file` may be implemented over the current Environment's filesystem/source Service. `run_command` may project the Environment process-execution Service. MCP functions may be dynamically contributed without becoming first-class ADELE capabilities.
 
-This follows the existing distinction in `../architecture/execution-model.md`:
+This follows the [tool materialization boundary](../architecture/execution-model/tools-and-authorization.md#identity-and-materialization):
 
 ```text
 ADELE capability/service

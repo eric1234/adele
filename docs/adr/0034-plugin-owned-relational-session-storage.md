@@ -166,7 +166,7 @@ browsers, navigation or automatic selection/resume, Profiles, general settings,
 configured-provider/credential management, workbench/window state, cloud sync, and
 arbitrary malicious-plugin sandboxing.
 
-Canonical details live in the [product model](../architecture/product-model.md#project-storage),
+Canonical details live in [Project storage and publication](../architecture/product-model/project-storage.md),
 [plugin state boundary](../architecture/plugin-system/persistence.md),
 [contracts and authority](../architecture/contracts-and-capabilities/infrastructure-access.md#project-relational-storage),
 and [dependency rules](../architecture/dependency-rules.md).

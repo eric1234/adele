@@ -60,7 +60,7 @@ is not pinned to either generation. Stock Local Directory separates the interpre
 picker (no Session/Environment authority) from the AOT provider (no database
 handle); a headless caller can use the provider without the frontend.
 See [ADR 0033](../../adr/0033-durable-project-storage-and-provider-backing.md#exact-operations-and-lifetime),
-[Project opening](../product-model.md#opening-and-publication) and
+[Project opening](../product-model/project-storage.md#opening-and-publication) and
 [selector ownership tests](../../../app/test/project_opening_test.dart).
 
 ## Session semantic locations
@@ -136,7 +136,7 @@ Terminal provider. Task Browser has no Console surface or creation actions.
 `consoleContributions` add independent actions and content. The host owns tab
 chrome, selection, reveal, confirmation and bounded cleanup; contributors own
 their content's eligibility, metadata, presentation and release. None controls
-another's tabs. Terminal uses the [Session's canonical Environment](../product-model.md#interactive-terminal-resources),
+another's tabs. Terminal uses the [Session's canonical Environment](../product-model/environment-lifecycle.md#interactive-terminal-resources),
 not a Task-primary guess. Read-only command output is separate content, not a
 Terminal child.
 
@@ -251,5 +251,5 @@ view handles over any still-retained owner, never an old action or replacement
 backend for retained work. Core-owned preparation, Run advancement, approval waits
 and terminal persistence may continue without a view. This [pane hook](../../../packages/ui/lib/session_presentation_lifecycle_bridge.dart)
 is not a general plugin shutdown protocol: [reversible exit preflight](main-content.md#main-content-exit-preflight)
-and [accepted application cleanup](../execution-model.md#accepted-application-exit)
+and [accepted application cleanup](../execution-model/lifecycle.md#accepted-application-exit)
 answer different questions.

@@ -142,9 +142,9 @@ unresolvable condition is not a deliberate opt-out.
 
 An expectation is not a route, executable registration, grant or list of all
 participants. The host must establish the applicable set and check each exact
-live owner at [authorization](execution-model.md#authorization-composition).
+live owner at [authorization](execution-model/tools-and-authorization.md#authorization-composition).
 A different backend with the same extension ID cannot substitute. The separate
-[Run model preference](execution-model.md#run-model-preferences) source expectation
+[Run model preference](execution-model/inference.md#run-model-preferences) source expectation
 is unconditional and also survives an unavailable backend. Even without that
 declaration, an observed preference advertisement is evidence of participation:
 failure to admit its exact registration cannot be treated as absence. An

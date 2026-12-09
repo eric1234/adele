@@ -146,7 +146,7 @@ The callback returns only a URI; `projectProviderId` names the backend semantics
 to prepare that source. Null means user cancellation, not an unavailable
 selector or a suppressed error. Errors propagate. URIs are not restricted to
 local files or directories by the selection contract. Current durable backing has
-the [host's narrower local-storage constraints](../../docs/architecture/product-model.md#project-storage).
+the [host's narrower local-storage constraints](../../docs/architecture/product-model/project-storage.md#provider-selected-backing-and-confinement).
 The host opens the Project; selectors do not
 create Project identities, Tasks, Environments, Sessions, or Runs.
 
@@ -180,7 +180,7 @@ The native `project_provider.g.dart` sibling is an ignored generated artifact.
 Its source is listed in root `contract_codegen.yaml`; use the maintained
 [generation workflow](../contract_codegen/README.md), not hand edits.
 Lifecycle, SQL/schema/migrations, recents, defaults/Profiles, and selection UI are
-outside this package. The [product model](../../docs/architecture/product-model.md#project-storage)
+outside this package. The [Project storage model](../../docs/architecture/product-model/project-storage.md)
 owns storage semantics; [Local Directory Project](../../plugins/local_directory_project/README.md)
 maps the stock provider and selector.
 

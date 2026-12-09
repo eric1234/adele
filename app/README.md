@@ -144,7 +144,7 @@ retains background work independently of the one presented Session. The current
 window hosts one Project; different Sessions can run, with at most one active Run per Session.
 
 Window exit checks retained contributions (including hidden documents) and active
-work before [bounded cleanup](../docs/architecture/execution-model.md#accepted-application-exit).
+work before [bounded cleanup](../docs/architecture/execution-model/lifecycle.md#accepted-application-exit).
 Canceling preflight leaves owners usable. A timeout or forced disposal is not
 proof of cancellation or a successful save.
 
@@ -221,7 +221,7 @@ for output cards or tabs cannot send input to a shell.
 | Model, tools and context | [`ModelProviderCapabilityAdapter`](lib/core/model_provider_host.dart) and the [Session tool catalog](lib/core/model_tool_host.dart) retain exact bindings for a Run. Tools use the Session-authorized Environment; [inference context](lib/core/inference_context_host.dart) gets fresh read-only access per inference. |
 | Policy and approval | [`ToolAuthorizationPolicyComposer`](lib/core/tool_authorization_policy_composer.dart) composes registered policies. An unavailable expected policy blocks authorization. The [host approval controls](lib/ui/execution/run_execution_status.dart) act only on the exact pending invocation; plugins own policy decisions. |
 
-[Binding validation](../docs/architecture/execution-model.md#generation-bound-execution)
+[Binding validation](../docs/architecture/execution-model/lifecycle.md#generation-bound-execution)
 is operation-specific. Some native Environment reads validate before, not after,
 the await. Only the [remote strategy adapter](lib/core/remote_orchestration_host.dart) requires advancement to return with
 the Run terminal or waiting. See the [authority tests](test/core/orchestration_authority_test.dart).

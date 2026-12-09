@@ -154,7 +154,7 @@ instructions in one exact-generation preparation request, with no invocation tok
 Environment, process, model-provider or tool grant. Infrastructure grants remain
 separate. Reusing accepted data makes no backend call and renews no authority. See
 [held-read and capture tests](../../../app/test/core/remote_inference_context_integration_test.dart)
-and [inference preparation](../execution-model.md#inference-preparation).
+and [inference preparation](../execution-model/inference.md#inference-preparation).
 
 ## Context-free Commands
 

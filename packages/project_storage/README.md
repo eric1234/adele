@@ -59,7 +59,7 @@ creation transaction. Required establishment-time state instead uses the optiona
 core reuses relational statements inside its Task/Environment transaction, after
 separate owner-schema preparation. That result is data, not access to this service
 through a provisional identity. See the canonical
-[publication boundary](../../docs/architecture/product-model.md#prepared-establishment-state).
+[publication boundary](../../docs/architecture/product-model/environment-lifecycle.md#prepared-establishment-state).
 
 Named SQL parameters include the SQLite parameter prefix, for example SQL
 `WHERE session_id = :session` with parameters `{':session': sessionId}`. Parameters

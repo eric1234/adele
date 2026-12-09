@@ -58,7 +58,7 @@ transport DTOs, or permission/classifier taxonomy in this contract.
 
 The app-private `ToolAuthorizationPolicyComposer` adapts contributions to internal
 `ToolPolicy`; aggregation and binding lifetimes are defined in
-[authorization composition](../../docs/architecture/execution-model.md#authorization-composition).
+[authorization composition](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition).
 Registered contributions supply all policy opinions on the normal Session path.
 An expected but unavailable evaluator is an error, not an empty contribution set.
 Installation declarations and startup settings are host inputs, not fields on the
@@ -81,7 +81,7 @@ starting with an alphanumeric character and otherwise containing only alphanumer
 multiple contributions may share a backend generation. The app's
 `RemoteToolAuthorizationPolicyAdapter` retains the exact advertisement and uses no
 operation-scoped host services or transmitted invocation token. The canonical
-[authorization boundary](../../docs/architecture/execution-model.md#authorization-composition)
+[authorization boundary](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition)
 defines authority, lifecycle, host composition, and completed-decision retention.
 
 `test/tool_authorization_test.dart` and `test/remote_tool_authorization_test.dart`
@@ -148,11 +148,8 @@ are not automatically replayed. Lookup returning a record proves acceptance;
 failed lookup is never translated to absence. A null lookup is only a read of
 current authoritative state, not proof that an outstanding mutation cannot commit.
 
-Stock Chat retains its normal execution claim and Draft Request behavior. Future
-Diff submission will allocate a durable identity, use presentation-bound host
-admission, reconcile uncertain acceptance, and separately request a normal Run.
-There is no Submit Review UI or pending-comment clearing in this boundary.
-See [acceptance semantics](../../docs/architecture/execution-model.md#session-feedback-acceptance).
+Diff owns submission and pending comments; the strategy owns the accepted
+occurrence. See [acceptance and separate Run scheduling](../../docs/architecture/execution-model/feedback.md).
 
 ## Materialization And Execution
 
@@ -305,7 +302,7 @@ invocation context. Live Run execution remains non-durable; public semantic acti
 is checkpointed incrementally by the application, independently of presentation.
 Terminal product records and final public activity snapshots are retained
 atomically by the application under the
-[terminal retention rules](../../docs/architecture/execution-model.md#terminal-run-retention),
+[terminal retention rules](../../docs/architecture/execution-model/evidence.md#terminal-run-retention),
 not through a new strategy persistence operation.
 
 ## Shared Semantic Values
@@ -361,7 +358,7 @@ view classifies restored unsealed evidence as interrupted, without changing the
 snapshot's last observed state or restoring approval authority. This package owns
 those immutable semantic values, not SQLite, codecs for internal journals, or
 storage lifetime.
-See [terminal execution history](../../docs/architecture/execution-model.md#terminal-execution-history)
+See [execution evidence](../../docs/architecture/execution-model/evidence.md)
 for the relational and commit-before-publication boundary. These mandatory core
 checkpoints are not subscriptions to `RunActivitySource.changes`; subscriber
 failures still cannot fail execution. The public historical transport below exposes
@@ -387,7 +384,7 @@ then a structural occurrence count (`N operations`), with no extra inference.
 Reasoning-only activity precedes canonical final Chat text. Activity is not canonical
 Chat history. A terminal product record alone does not contain evidence; the
 separately stored public snapshot supplies historical activity. Follow the
-[canonical activity boundary](../../docs/architecture/execution-model.md#observations-and-activity)
+[canonical activity boundary](../../docs/architecture/execution-model/evidence.md#observations-and-activity)
 for evidence-storage scope. Chat groups can open
 window-owned Inspection, where public Flutter `adele_ui` selects read-only
 presentations by exact `ToolId` or safe presentation kind, interleaved by
@@ -484,7 +481,7 @@ Core owns retention and read admission; the strategy decides whether and how the
 facts contribute to future inference. Stock Chat selects earlier canonical user-entry
 Run associations and owns its bounded model-facing historical projection, not this
 package. See the canonical
-[historical access boundary](../../docs/architecture/execution-model.md#strategy-access-to-historical-evidence).
+[historical access boundary](../../docs/architecture/execution-model/historical-access.md).
 
 ## Run Model Preferences
 
@@ -664,7 +661,7 @@ without preparation, a discovered Run-scoped source fails according to its mode.
 
 With a prepared capture, `compose` merges its results with fresh `snapshot`
 results for ordinary sources whose IDs are not already reserved. See
-[inference preparation](../../docs/architecture/execution-model.md#inference-preparation)
+[inference preparation](../../docs/architecture/execution-model/inference.md#inference-preparation)
 for the two lifetimes, failure boundaries, retirement, and replacement rules.
 
 ## Boundaries
