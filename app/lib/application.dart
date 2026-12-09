@@ -484,10 +484,17 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
     if (_recordsCatalogFailure == null) {
       _recordApplication = RecordApplyCoordinator(_runtime.plugins, catalog);
     }
-    _credentialAssociations = _createCredentialAssociations(
-      settings: service,
-      credentials: _credentials,
-    );
+    // Loading core scalar settings alone must not create a record credential
+    // owner or change the shutdown order for the mounted credential service.
+    if (records.definitions.isNotEmpty ||
+        catalog.installations.any(
+          (plugin) => plugin.hasBackendCredentialAccess,
+        )) {
+      _credentialAssociations = _createCredentialAssociations(
+        settings: service,
+        credentials: _credentials,
+      );
+    }
     return service;
   }
 
