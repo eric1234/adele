@@ -88,7 +88,7 @@ For example, [OpenAI's declaration](../../../tools/stock_frontend_descriptors.da
 permits this exception for unary `change` and streaming `authorize`, not `readStatus`.
 See the [scoped presentation](../../../app/lib/frontend/prepared_settings_credential_presentation.dart),
 [selector and retirement tests](../../../app/test/prepared_credential_presentation_test.dart)
-and [Settings' baseline ownership](../profiles-and-configuration.md#record-credential-management).
+and [Settings' baseline ownership](../profiles-and-configuration/credentials.md#record-credential-management).
 
 ## Frontend behavioral operations
 

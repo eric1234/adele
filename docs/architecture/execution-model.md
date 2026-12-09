@@ -62,7 +62,7 @@ captures the backend's startup invocation budget in each materialized execution,
 including across approval waits. If continuing would exceed the budget, Chat
 fails the Run rather than executing a final proposal batch it cannot follow up or
 reporting partial success. This is not a kernel-wide limit or a Session field.
-See [configuration and restart scope](profiles-and-configuration.md#chat-invocation-budget),
+See [configuration and restart scope](profiles-and-configuration/settings.md#chat-invocation-budget),
 the [Chat execution](../../plugins/chat_strategy/packages/backend/lib/chat_strategy_backend.dart)
 and its [budget and sequencing tests](../../plugins/chat_strategy/packages/backend/test/chat_strategy_plugin_test.dart).
 

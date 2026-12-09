@@ -103,7 +103,7 @@ bytes, never compiles plugin source at startup. To debug a harness, [reproduce a
 
 [`PreparedSettingsSnapshot`](lib/core/prepared_settings.dart) projects resolved
 scalars to their declaring components at startup. Restart to apply scalar edits.
-Saving a record, [applying it at runtime](../docs/architecture/profiles-and-configuration.md#applying-confirmed-record-changes)
+Saving a record, [applying it at runtime](../docs/architecture/profiles-and-configuration/configured-instances.md#applying-confirmed-record-changes)
 and authenticating with a provider are separate outcomes.
 
 ## Project opening

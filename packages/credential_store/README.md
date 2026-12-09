@@ -6,7 +6,7 @@ synchronous native boundary used by the application's credential service.
 Application admission, serialization, verification of mutations,
 uncertain outcomes, asynchronous dispatch, and shutdown belong to the app, not this
 package. See the global [dependency rules](../../docs/architecture/dependency-rules.md)
-and [credential ownership](../../docs/architecture/profiles-and-configuration.md).
+and [credential ownership](../../docs/architecture/profiles-and-configuration/credentials.md).
 
 ## API and lifecycle
 
@@ -50,7 +50,7 @@ automatic retry. A failed mutation can still have an uncertain outcome; the app
 must reconcile it explicitly.
 
 Record binding envelopes and the attach/replace/forget lifecycle belong to the
-[app-private coordinator](../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle),
+[app-private coordinator](../../docs/architecture/profiles-and-configuration/credentials.md#record-association-lifecycle),
 not this package. The coordinator independently limits the entire manual
 `secretText` envelope to 2,560 bytes; backend reads retain their own 2,560-byte
 limit. Native storage treats its protected text as opaque.

@@ -76,7 +76,7 @@ This does not force a picker closed or promise bounded cancellation.
 
 Product tables retain semantic identities, relationships, opaque provider-state
 snapshots and terminal outcomes, not live bindings or tokens. Execution evidence,
-[presentation preferences](../profiles-and-configuration.md#session-presentation-preferences)
+[presentation preferences](../profiles-and-configuration/presentation-state.md#session-presentation-preferences)
 and [plugin state](../plugin-system/persistence.md) have separate schema owners
 even on the same connection. The [database source](../../../app/lib/core/project_database.dart)
 is the reference for tables and constraints, not a public plugin API.

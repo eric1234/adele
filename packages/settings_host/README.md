@@ -214,7 +214,7 @@ use the same conditional whole-record baseline as ordinary values.
 `validateCurrent(expected)` checks that baseline without writing or replacing the
 snapshot, returning `expected` on success. Conflicts require deliberate reload.
 Neither operation accesses the keyring or authenticates a provider. The
-[app-private association coordinator](../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle)
+[app-private association coordinator](../../docs/architecture/profiles-and-configuration/credentials.md#record-association-lifecycle)
 owns authorization, protected bindings, OS mutation ordering and partial-failure
 recovery; this adapter owns only nonsecret persistence.
 
@@ -231,7 +231,7 @@ snapshot for a managed mutation and checks it on subsequent calls. It never
 refreshes the edit handle or turns it into a startup capture.
 This adds no vault access, second configuration writer or cross-process CAS. Exact
 generation permissions, mutation fencing and protected-envelope decoding remain
-with the [application coordinator](../../docs/architecture/profiles-and-configuration.md#backend-credential-delivery).
+with the [application coordinator](../../docs/architecture/profiles-and-configuration/credentials.md#backend-credential-delivery).
 
 ### Enumeration and Safety
 

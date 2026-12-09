@@ -11,7 +11,7 @@ Its bounded synchronous Linux directory reader uses libc through Dart FFI.
 Settings/record declarations and resolution, Profiles, credentials, provider
 semantics, local application-state persistence, and Project storage are not
 implemented here. See
-[configuration ownership](../../docs/architecture/profiles-and-configuration.md)
+[configuration persistence](../../docs/architecture/profiles-and-configuration/persistence.md)
 and [dependency rules](../../docs/architecture/dependency-rules.md).
 The separate [`adele_settings_host`](../settings_host/README.md) adapter combines
 this store with public scalar/record declarations, effective global settings

@@ -813,7 +813,7 @@ until the user selects another Agent.
 ## 16.2 Model Presets
 
 Users give a concrete model configuration a name that conveys its purpose. Each
-[Model Preset](../../architecture/profiles-and-configuration.md#model-presets)
+[Model Preset](../../architecture/profiles-and-configuration/configured-instances.md#model-presets)
 identifies one configured provider instance and one exact model, with optional
 reasoning effort. Users need not define an equivalent for any other provider.
 Renaming a preset does not change its ID.
@@ -1053,7 +1053,7 @@ Diff is hidden by default. With a Session presented, **Toggle Diff Viewer** in t
 Command Palette shows current changes or hides the pane. Runs and code changes do
 not open it automatically. Each Session remembers its own choice, including when
 a durable Project is reopened. See [remembered singleton Main Content](../../architecture/plugin-system/main-content.md#remembered-visibility)
-and [Session presentation preferences](../../architecture/profiles-and-configuration.md#session-presentation-preferences).
+and [Session presentation preferences](../../architecture/profiles-and-configuration/presentation-state.md#session-presentation-preferences).
 
 Side-by-side Diff is deliberately postponed.
 

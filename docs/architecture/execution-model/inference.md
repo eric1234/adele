@@ -29,7 +29,7 @@ selection happens in this order:
    and Run ID. Validate its registration and captured origin before and after
    the asynchronous read. Retirement invalidates even a late null answer. The
    normal desktop has no implicit model: without a source or with an explicit
-   null answer a Session can exist, but execution needs a [Model Preset](../profiles-and-configuration.md#model-presets).
+   null answer a Session can exist, but execution needs a [Model Preset](../profiles-and-configuration/configured-instances.md#model-presets).
    A standalone native controller may use an explicitly supplied direct
    selection in those two cases only; with no source it pins that provider at
    admission. An ambiguous source, failed read or malformed value is not a

@@ -42,7 +42,7 @@ credential presence or authentication. If all entries were omitted, an empty
 result is partial; a failed scan or projection returns no capture. Neither
 `currentRecords()` nor copying records mints authority. The
 handle is private to the [client facade](../../../packages/plugin_backend_support/lib/adele_backend_credentials.dart);
-do not persist, replay or transfer it. See [live credential captures](../profiles-and-configuration.md#live-credential-captures).
+do not persist, replay or transfer it. See [live credential captures](../profiles-and-configuration/credentials.md#live-credential-captures).
 
 ## Reading a manual slot
 
@@ -57,7 +57,7 @@ An unattached slot is distinct from an attached reference confirmed missing
 locally. Locked or unverifiable storage, invalid binding, staleness and an
 uncertain mutation are failures, not absence. Manual reads never repair or
 reconcile; an uncertain mutation calls for explicit Settings reconciliation.
-See [configuration freshness](../profiles-and-configuration.md#backend-credential-delivery)
+See [configuration freshness](../profiles-and-configuration/credentials.md#backend-credential-delivery)
 and the [authority and race tests](../../../app/test/core/startup_credential_authority_test.dart).
 
 ## Managed observations and reservations
@@ -89,7 +89,7 @@ what happened remotely or recover a replacement the plugin never received.
 The [managed facade](../../../packages/plugin_backend_support/lib/src/managed_credentials.dart)
 exposes the conditional operations; the [dispatcher](../../../app/lib/core/backend_managed_credential_host.dart)
 and its [host tests](../../../app/test/core/backend_credential_host_managed_cases.dart)
-show which capture can invoke them. [Configuration architecture](../profiles-and-configuration.md#managed-mutation-reservations)
+show which capture can invoke them. [Configuration architecture](../profiles-and-configuration/managed-credentials.md#managed-mutation-reservations)
 owns exclusion, revision validation and protected-state transitions.
 
 ## Release, retirement and late results

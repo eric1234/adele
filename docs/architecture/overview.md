@@ -28,7 +28,7 @@ tools, composes policy and obtains any required approval before execution. Neith
 registering a provider nor presenting its output selects a model or authorizes a
 call. The [execution model](execution-model.md) routes by operation: starting or
 closing a Run, capturing inference input, authorizing a tool, accepting Session
-feedback, and reading historical evidence. [Model Presets](profiles-and-configuration.md#model-presets)
+feedback, and reading historical evidence. [Model Presets](profiles-and-configuration/configured-instances.md#model-presets)
 own the saved model choice, not the Run's executable binding.
 
 ## Plugin composition
@@ -69,7 +69,11 @@ Installation, contextual activation, configured instances, security policy and
 workbench state are different concerns, not layers of one settings cascade.
 Global declarative settings and records exist; general Profile-aware activation
 is accepted design, not a feature of prepared startup. See
-[profiles and configuration](profiles-and-configuration.md).
+[Profiles and configuration](profiles-and-configuration.md) for the stack and scope rules.
+
+- To declare a value or edit a definition, use [ordinary settings](profiles-and-configuration/settings.md) or [identified records](profiles-and-configuration/records.md). For a stale view or failed write, use [conditional persistence](profiles-and-configuration/persistence.md).
+- To apply a provider edit or choose a Model Preset, use [configured instances](profiles-and-configuration/configured-instances.md). Checking an association or stale capture belongs to [protected credentials](profiles-and-configuration/credentials.md); settling an interrupted external mutation belongs to [managed recovery](profiles-and-configuration/managed-credentials.md).
+- To remember a choice without restoring or rearranging a window, use [presentation state](profiles-and-configuration/presentation-state.md).
 
 Core owns [durable product records](product-model/project-storage.md) and
 [execution evidence](execution-model/evidence.md). Restoring

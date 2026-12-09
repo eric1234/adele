@@ -118,7 +118,7 @@ registrations, or change captured Run/model bindings. The plugin chooses when it
 safe to inspect and apply data through its own lifecycle. There is no implicit
 cache, subscription, polling, or restart. Retirement fences new reads and late
 successful publication; a retained client cannot extend its generation's grant.
-See [configuration observations](../../docs/architecture/profiles-and-configuration.md#live-record-observations)
+See [configuration observations](../../docs/architecture/profiles-and-configuration/records.md#live-record-observations)
 for the host boundary and credential separation.
 
 ## Capability Publication
@@ -353,7 +353,7 @@ draining work has freed capacity. See the
 
 Fresh capture does not update provider registrations or existing Run bindings, and
 does not repair stale earlier captures. The host's
-[capture and freshness rules](../../docs/architecture/profiles-and-configuration.md#live-credential-captures)
+[capture and freshness rules](../../docs/architecture/profiles-and-configuration/credentials.md#live-credential-captures)
 own coherent authority and external-writer limits. OpenAI separately combines this
 API with publication and route retirement for its
 [explicit configured refresh](../../plugins/openai/packages/backend/README.md#explicit-configured-refresh);
@@ -375,7 +375,7 @@ responses, failed capture scans/projections and other transport failures use
 
 The manual facade supplies no credential enumeration, mutation, filesystem, keyring,
 Flutter, or host implementation access, and never renews a retired grant. See the
-[configuration architecture](../../docs/architecture/profiles-and-configuration.md#credentials-and-secrets)
+[credential architecture](../../docs/architecture/profiles-and-configuration/credentials.md)
 for host ownership. [`backend_credentials_test.dart`](test/backend_credentials_test.dart)
 covers exact wire shapes, immutable bounded captures, independent request scopes,
 release and late-publication fencing, all failure kinds, secret bounds, and redaction

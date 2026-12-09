@@ -81,10 +81,10 @@ must still succeed after the owning lifecycle retires the expected old occurrenc
 Rank/ID ordering is the current deterministic default, not the final preference
 model or a provider declaration of global primacy. Default selection remains
 host-owned; future user/Profile/Project preferences belong to
-[profiles and configuration](../../docs/architecture/profiles-and-configuration.md).
+[configured instances and provider selection](../../docs/architecture/profiles-and-configuration/configured-instances.md#configured-instances-and-provider-selection).
 
 A single plugin runtime may expose several configured instances of one
-capability. The [configured OpenAI providers](../../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
+capability. The [configured OpenAI providers](../../docs/architecture/profiles-and-configuration/configured-instances.md#configured-openai-providers)
 use separately routed API-key and official ChatGPT model-provider contexts in one generation; other examples
 include accounts, clusters, connections, endpoints, MCP servers, and devices.
 These are not extra plugin installations or backend copies.
