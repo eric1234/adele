@@ -1,134 +1,79 @@
 # Plugin Backend Host
 
-`plugin_backend_host` is an internal pure-Dart executable package. One AOT host
-process accepts framed stdin,
-reserves stdout for protocol output, writes diagnostics to stderr, and loads one
-external AOT isolate group per active plugin.
+`plugin_backend_host` is the internal shared AOT process that loads one external
+Dart isolate group per running backend. The [process entrypoint](bin/adele_backend_host.dart)
+reads framed commands from stdin, reserves stdout for protocol frames, and
+writes diagnostics to stderr. [`AdeleBackendHost`](lib/src/backend_host.dart)
+owns isolate ports, routing and cleanup. This is neither a sandbox nor one OS
+process per plugin.
 
-It is not plugin-facing API, a sandbox, a production daemon, or one process per
-plugin. The host reuses `plugin_runtime`'s internal framing declarations while
-owning isolate ports and plugin routing.
+The [runtime connection](../plugin_runtime/lib/src/backend_connection.dart)
+launches this process and owns the application side of each connection. Plugin
+authors use [public backend support](../plugin_backend_support/README.md), not
+this executable. The shared host does not discover installations, choose stock
+plugins, resolve configuration, grant services or own live registries.
 
-The host waits for actual isolate exit after shutdown acknowledgement and kills
-an isolate that misses the exit deadline. Stdin EOF triggers full host cleanup.
-Oversized plugin responses become bounded `response_too_large` failures without
-terminating the host or plugin.
+## Trace a backend startup
 
-The existing isolate-ready handshake may carry backend-owned `capabilityExposures`
-and `extensionExposures` using public `AdeleCapabilityExposure` and
-[`AdeleExtensionExposure`](../contract/lib/adele_contract.dart).
-The host validates and forwards these on `pluginReady` to the exact runtime
-connection. Each omitted list means zero registrations of that kind. Plugin identity
-remains host/connection-owned, not advertisement-owned. Malformed ready metadata
-fails only that plugin startup and cleans up its partial isolate resources;
-shared-host failure remains global. The host does not discover installations,
-select stock backends, interpret plugin configuration argv, or own the active
-capability or extension registry, or remote extension adapters. See
-[From readiness to registration](../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#from-readiness-to-registration).
+1. `startPlugin` supplies the artifact URI, plugin ID and runtime-issued
+   generation. The host passes the argument strings to `Isolate.spawnUri`
+   without interpreting them. Before spawning, it validates and copies the
+   explicit settings map and nonsecret records list (even when empty), plus
+   `startupManagedCapture` if supplied. Fresh plain containers cross the isolate
+   boundary. The bootstrap carries the default configuration context and a
+   required infrastructure context even when the runtime grants no services.
+   The [settings](test/backend_settings_test.dart) and [records tests](test/backend_records_test.dart)
+   distinguish malformed start data from a failure inside plugin code.
+2. `_PluginIsolate.start` waits for a command port and an exact backend protocol
+   match, watching for an error, early exit or timeout. The host validates the
+   backend's capability and extension advertisements and forwards them on
+   `pluginReady` for that connection. Either list may be omitted, meaning none
+   of that kind; neither supplies the plugin's identity. If the handshake fails,
+   the host cleans up that isolate, not its peers. [Readiness is not registration](../../docs/architecture/contracts-and-capabilities/publication-and-routing.md#from-readiness-to-registration).
 
-The host passes [startup arguments](../plugin_runtime/README.md#startup-arguments)
-to the selected backend isolate without interpreting them.
+## Follow a call across the host
 
-Every `startPlugin` frame also carries an explicit `settings` map, including when
-empty. The host uses public
-[`adele_plugin_backend_support`](../plugin_backend_support/README.md#bootstrap-settings)
-structural validation to copy string-keyed bool/int/String values before spawning,
-then forwards them to that exact isolate generation's bootstrap message. It does
-not resolve defaults, interpret setting IDs or declaration constraints, or add a
-configuration lookup/RPC. A backend may ignore the field; consumers use
-`AdeleBackendSettings` to capture and read it. Missing required values or wrong
-consumer types fail that startup without affecting peers or a corrected retry.
-`test/backend_settings_test.dart` covers malformed frames before spawn;
-`test/plugin_termination_test.dart` uses the real shared-host/backend AOT fixture
-for scalar roundtrips, immutable capture, peer isolation, and same-ID replacement.
+Forward unary calls and server streams map a runtime request ID to the target
+isolate's request ID. An optional invocation context on a forward unary request
+travels separately from the payload and configured route. For reverse calls,
+the host stamps the plugin ID and generation from the **sending isolate**, and
+maps replies back to that isolate, never to a new occupant of the same plugin
+ID. Reverse unary requests and stream opens share a strictly increasing ID
+sequence per generation. Streams use one-item credit and explicit cancellation.
+Reverse replies bypass the lifecycle queue so stopping one plugin does not
+block a response another plugin is waiting for.
 
-Every `startPlugin` frame also requires an explicit nonsecret `records` list,
-including `[]`. Public
-[`AdeleBackendRecords`](../plugin_backend_support/README.md#bootstrap-records)
-owns its strict shape, identity grammar, duplicate rejection, scalar and flat structure
-bounds. The runtime captures it before startup callbacks/awaits; the host validates
-and makes a fresh immutable copy before spawning. `spawnUri` requires fresh plain
-list/map containers (including a structured field's properties) rather than
-unmodifiable wrappers, and the plugin-side decoder
-validates and copies those again. No mutable caller container survives a boundary.
-Malformed records fail before isolate creation with fixed bounded errors that do
-not echo record contents. Declaration-specific ownership, allowed fields and
-required values remain the upstream host owner's responsibility.
+Routing is not authorization. The runtime checks the context, generation and
+allowed service; an [invocation grant](../../docs/architecture/contracts-and-capabilities/operation-authority.md)
+lasts for an operation, while an [infrastructure grant](../../docs/architecture/contracts-and-capabilities/infrastructure-access.md)
+belongs to a generation. For wire changes, check the [shared frame codec](../plugin_runtime/lib/src/backend_host_protocol.dart)
+and [partial, batched and oversized frame tests](test/frame_codec_test.dart).
+Rebuild runtime, host and plugin snapshots together: [exact version matches](../../docs/architecture/contracts-and-capabilities.md#transport-version-policy)
+do not guarantee compatibility with earlier development artifacts.
 
-Records contain no credential references, native documents, filesystem roots,
-baseline handles or authorization, and do not affect settings, ready advertisements,
-exposures, or registration. `test/backend_records_test.dart` sends malformed raw
-frames and proves rejection precedes spawn. The maintained AOT fixture in
-`test/plugin_termination_test.dart` covers roundtrips, explicit emptiness, caller
-and bootstrap mutation, settings coexistence, peers, and same-ID replacements.
+## Stop and diagnose failures
 
-An optional `startupManagedCapture` in the same start frame carries exactly the
-successful credential capture shape: `capture`, `records`, `isComplete`. The
-host validates it before spawning, including the handle grammar and the bounds
-on its independent record observation. Explicit null is invalid; omission is no
-capture. Only plain maps/lists/scalars cross the isolate boundary. Issuance and
-revocation stay with the exact connection's credential service; the shared host
-does not inspect the keyring, authorize slots or initiate reverse calls during
-startup. See [backend capture adoption](../plugin_backend_support/README.md#live-captures).
+- **One call or stream.** An oversized unary plugin result becomes a bounded
+  `response_too_large` reply; an unencodable result is `response_encoding_failed`.
+  Neither retires the plugin. A malformed, correlated reverse unary reply gets
+  `invalid_host_response` without logging its payload. A bad forward stream
+  item can fail just its stream if the producer settles cancellation; ignoring
+  that cancellation past the cleanup deadline retires the isolate.
+- **One generation.** Unexpected isolate exit reports `pluginFailed` with its
+  pending request IDs and removes its reverse routes. Other backends stay
+  usable. A same-ID restart has fresh ports and cannot inherit late replies.
+  On deliberate stop, the host removes reverse routes, cancels active forward
+  streams and requests shutdown. **Acknowledgement is not exit**: the host has
+  separate deadlines for the reply and the isolate's exit. It kills an isolate
+  that misses either and reports `pluginStopped` only after observing exit. The
+  [real AOT lifecycle and routing tests](test/plugin_termination_test.dart)
+  exercise crash, restart, cancellation and an isolate that acknowledges but hangs.
+- **Shared process.** Corrupt stdin framing or loss of the host affects all its
+  connections. For example, a runtime reply on a live reverse stream naming
+  the wrong generation is a shared protocol failure; malformed reverse calls
+  from a backend retire only that isolate. `shutdownHost`
+  stops the backends before `hostStopped`; stdin EOF also runs full cleanup,
+  without that reply. The [EOF test](test/stdin_eof_test.dart) closes stdin
+  while a backend is active and waits for the process to exit.
 
-Both shared-host and plugin-backend protocols use version 1 with exact
-protocol-version matching. Before the first release, unstable wire changes may
-retain that version; rebuild coherent runtime/host/backend snapshots rather than
-reuse prior development artifacts. See the
-[transport version policy](../../docs/architecture/contracts-and-capabilities.md#transport-version-policy).
-Every `startPlugin` frame must supply a nonempty `hostInfrastructureContext`,
-forwarded unchanged in the backend bootstrap message even for an empty allowlist.
-The host does not mint this runtime-owned grant or infer one when omitted.
-Forward unary requests may carry a nonempty top-level `hostInvocationContext`.
-The host validates and forwards it unchanged, separately from the semantic
-payload, configuration context, and service route. Explicit null and non-unary
-forward commands reject the field; the backend configuration router separately
-requires dispatcher opt-in. This does not alter reverse framing or grant access
-to a host service. See the public
-[`contextual unary adapter`](../plugin_backend_support/README.md#contextual-unary-services).
-Unary `hostRequest`/`hostResponse` reuse the same response/command ports and framed
-transport. The host stamps PluginId and
-the host-issued connection generation from the owning isolate, correlates each
-request independently of forward calls, and returns responses only to that captured
-generation. Plugin-side reverse request IDs are nonnegative and strictly increasing
-per plugin generation in port-send order; replay rejection retains only a
-high-watermark, not an unbounded history. Plugin termination removes its pending
-routes, never retargeting them
-to a replacement with the same PluginId.
-Reverse unary requests and stream openings require `hostContextKind` (`invocation`
-or `infrastructure`) and opaque `hostContext`. Both kinds share the same increasing
-request-ID sequence, replay watermark, and captured-generation response routing.
-There is no compatibility interpretation of missing fields; semantic operation
-payloads that use `hostInvocationContext` are unchanged.
-
-Reverse unary responses are shape- and JSON-validated before isolate forwarding;
-malformed responses settle with a fixed `invalid_host_response` failure rather
-than logging their contents or a raw isolate-send exception. Framing failures use
-fixed messages without parser source text or native error interpolation. Generic
-runtime/backend failure formatting also omits remote error fields, while preserving
-those structured fields for deliberate generated-client decoding. This protects
-the existing reverse path used by the public
-[`AdeleCredentialClient`](../plugin_backend_support/README.md#credential-reads);
-the shared host adds no credential policy, native storage dependency, or new
-transport. `test/plugin_termination_test.dart` covers malformed reverse replies
-with secret-bearing payloads and continued generation-local response correlation,
-plus the real AOT credential client's success, fixed failures, and grant denial.
-
-Reverse server streaming uses the same ports/framed transport and captured
-generation routing, with one-item credit and cancellation forwarded between the
-backend consumer and host producer. Invocation settlement, cancellation, or
-retirement revokes authority immediately and cancels its owned streams with
-bounded cleanup. Late items or terminals cannot reach a replacement generation.
-The installed manifest stays version 1, independently of transport versions.
-
-Context-token validation and service allowlisting belong to `plugin_runtime`;
-infrastructure has a separate generation lifetime revoked on activation retirement
-before cleanup, not on individual operation completion. No host service is granted
-implicitly by either transport direction. See
-[`plugin_runtime` infrastructure](../plugin_runtime/README.md#generation-infrastructure).
-Canonical Session/Environment authority and generated read/mutation/process dispatchers belong
-to the app/domain boundary. The host neither derives authority from semantic IDs
-nor knows stock source/tool behavior. Client/bidirectional streaming, ambient
-callbacks, and general symmetric RPC remain unimplemented. See
-[operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls)
-for authorization and revocation semantics.
+The focused repository target is `dart tools/adele.dart test --target plugin_backend_host`.
