@@ -84,7 +84,7 @@ reproduction](ci.md#reproduce-a-matrix-job), start without the key or gates.
 
 ## Sign in with ChatGPT
 
-The [official SIWC development command](../../../plugins/openai/packages/backend/README.md#sign-in-with-chatgpt-development-command)
+The [official SIWC development command](../../../plugins/openai/packages/backend/siwc-development.md)
 is a separate interactive protocol proof, not an API-key test or a way to sign
 in a saved desktop record. Follow that guide for eligibility, licensing, privacy
 notice, explicit sign-in and plan-use consent, usage and revocation. Run only

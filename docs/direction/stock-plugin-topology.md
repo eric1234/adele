@@ -805,8 +805,8 @@ It does not own Model Presets, global model preference policy, Agent definitions
 Provider-specific authentication, request policy, raw response interpretation,
 and native replay belong to OpenAI, not the shared backend host or Chat. Provider
 failure must not invalidate unrelated product identities or Environment support.
-Exact supported request options and evidence belong in the
-[backend README](../../plugins/openai/packages/backend/README.md), not this topology.
+For implemented request options, use the [backend request profiles](../../plugins/openai/packages/backend/README.md#responses-requests);
+for observed SIWC interoperability and its limits, use the [retained live proofs](../experiments/openai-siwc-live-proofs.md).
 
 The ownership split is Contract/Backend/Frontend: Contract shares identities and
 payload schema only, Backend classifies raw Responses and produces bounded safe
