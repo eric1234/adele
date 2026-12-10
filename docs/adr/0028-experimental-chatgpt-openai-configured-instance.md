@@ -114,7 +114,7 @@ backend may emit an opaque live-Session-scoped `session-id` across Runs and repl
 the first server-issued `x-codex-turn-state` only within its Run. Every new Run
 starts without a turn token. These private routing hints do not identify a
 Codex workflow, select credentials, or enable provider-managed conversation
-continuation. The [backend README](../../plugins/openai/packages/backend/README.md)
+continuation. The [backend README](../../plugins/openai/packages/backend/README.md#responses-requests)
 owns current wire behavior and compatibility limits; other product metadata stays
 excluded.
 

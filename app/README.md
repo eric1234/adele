@@ -29,8 +29,8 @@ create a Chat Session.
 ### Model selection for a Session
 
 1. In **Global Settings > Providers** (available before opening a Project),
-   create an **OpenAI API** provider and set its API key on the saved record.
-   For a **ChatGPT** provider, [connect the account and enable plan access](../plugins/openai/packages/frontend/README.md#configured-chatgpt-authentication);
+   [save an **OpenAI API** provider and set its key](../plugins/openai/README.md#save-an-api-provider).
+   For a **ChatGPT** provider, [connect the account and enable plan access](../plugins/openai/packages/frontend/README.md#manage-a-saved-chatgpt-account);
    sign-in alone does not grant inference access.
 2. In **Global Settings > Model Presets**, choose **Add**, enter a name and
    **Browse models...**. Select the model on the intended provider, choose
