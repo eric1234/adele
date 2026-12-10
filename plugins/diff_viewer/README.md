@@ -511,7 +511,7 @@ claim that the entire Environment was inspected or clean.
 
 Eligible unstaged current-working-file headers offer **Open in Source** through
 the public
-[`main_content_bridge.dart` source-display API](../../packages/ui/README.md#source-file-display),
+[`main_content_bridge.dart` source-display API](../../packages/ui/lib/main_content_bridge.dart),
 not a Source implementation import. Eligibility requires existing text content:
 `contentStatus: 'text'` with `added`, `modified`, or a text-bearing `typeChanged`
 change. Deleted, binary, oversized, unsupported, conflicted, and type-only entries
