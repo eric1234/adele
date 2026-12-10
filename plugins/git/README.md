@@ -1096,7 +1096,7 @@ settlement of both concurrently read pipes. Nonzero exit is ordinary result data
 NUL, invalid UTF-8, CRLF, and other control bytes remain unchanged, and stdout and
 stderr stay separate without a claimed total ordering between them.
 
-The [public contract](../../packages/environment/README.md) uses strict canonical
+The [buffered process contract](../../packages/environment/lib/adele_environment.dart) uses strict canonical
 Base64 strings over JSON, bounded to 1 MiB decoded stdin, 2 MiB stdout, and 256 KiB
 stderr. Both transport decoding and native collection enforce the corresponding
 bounds before additional payload allocation/retention. Oversized output terminates

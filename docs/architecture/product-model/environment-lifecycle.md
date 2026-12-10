@@ -53,7 +53,7 @@ after publication and cannot join this transaction.
 
 For example, Git retains its original comparison commit and expected branch as
 Git-owned rows, not operational state that restore should recreate. See the
-[contract bounds](../../../packages/environment/README.md#initial-plugin-state),
+[`EnvironmentInitialState` bounds](../../../packages/environment/lib/adele_environment.dart),
 [admission and rollback tests](../../../app/test/core/environment_initial_state_lifecycle_test.dart)
 and [Git's placement and retained state](../../../plugins/git/README.md#placement-and-retained-state).
 

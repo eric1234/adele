@@ -33,7 +33,7 @@ Native and remote reads enforce the same byte, node and nesting limits. There
 is no enumeration, paging, truncation, summarization or fallback read. A strategy
 can handle a declared read failure without failing its Run. Revocation and
 lifecycle, infrastructure or transport errors are not converted into a history
-miss. The [public contract](../../../packages/orchestration/README.md#historical-run-evidence)
+miss. The [public evidence declaration](../../../packages/orchestration/lib/src/historical_run.dart)
 owns exact bounds and transport fields; the [installed-backend test](../../../app/test/core/historical_run_integration_test.dart)
 checks scope, failures and parity with native reads.
 

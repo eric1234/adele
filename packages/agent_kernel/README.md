@@ -21,17 +21,6 @@ Application [`KernelOrchestrationHost`](../../app/lib/core/orchestration_host.da
 adapts public strategy operations to these mechanics. Strategies receive semantic
 turns and opaque handles through public orchestration, not kernel objects.
 
-The app's `SessionOrchestrationRun` maps actual `AgentRun.state` to product-owned
-terminal records and supplies an explicit public activity snapshot for atomic
-retention through lifecycle, outside the kernel. Follow
-[terminal retention](../../docs/architecture/execution-model/evidence.md#terminal-run-retention)
-for finalization and failure semantics; this adds no kernel persistence or recovery.
-
-Minimal prepared Chat and activity presentation already exist outside this
-package; richer/final product UX remains incomplete. Their current ownership and
-behavior belong to the [application](../../app/README.md) and
-[Chat plugin](../../plugins/chat_strategy/README.md), not a kernel UI roadmap.
-
 ## Dependencies
 
 Plugins and public APIs must not depend on this package. The kernel may depend
@@ -53,14 +42,12 @@ reuses/reexports these values rather than defining competing models.
 | --- | --- |
 | [`lib/agent_kernel.dart`](lib/agent_kernel.dart) | Internal package barrel, including reused public model-tool values. |
 | [`lib/src/identifiers.dart`](lib/src/identifiers.dart) | Reexports shared product and orchestration identities. |
-| [`lib/src/model.dart`](lib/src/model.dart) | `SemanticModelRequest`, streaming `ModelPort`/events, and `collectModelInvocation`; validates invocation identity and explicit terminal settlement. |
-| [`lib/src/tool.dart`](lib/src/tool.dart) | `ModelToolComposer`, `ToolCatalog`, `MaterializedToolSet`, `ToolInvocationResolver`, and `ToolPolicy`; retains exact executables and validates canonical arguments. |
-| [`lib/src/run.dart`](lib/src/run.dart) | `AgentRun`, `RunInterruption`, `ToolPolicyGate`, single-start execution guards, typed `ExecutionEvent` values, and `RunJournal`. |
-| [`test/`](test/) | Deterministic lifecycle, model collection, materialization, resolution, policy/approval, and stale-binding tests. |
+| [`lib/src/model.dart`](lib/src/model.dart) | `ModelPort` supplies the stream; `collectModelInvocation` checks invocation identity, collects output in order and requires an explicit terminal event. See the [collector tests](test/model_test.dart). |
+| [`lib/src/tool.dart`](lib/src/tool.dart) | `ModelToolComposer`, `MaterializedToolSet` and `ToolInvocationResolver` retain exact executables and validate proposed arguments. See the [materialization, proposal and gate tests](test/tool_test.dart). |
+| [`lib/src/run.dart`](lib/src/run.dart) | `AgentRun`, interruptions, `ToolPolicyGate`, single-start execution guards, and `RunJournal`. See the [Run and journal tests](test/run_test.dart). |
 
-Policy and journal mechanics are in `run.dart`, not separate subsystems or
-strategy implementations. Tool execution context identifies Run/Session only;
-application adapters capture authorized Environment facets outside the kernel.
+Tool execution context carries identities for correlation, not Environment
+authority. Application adapters capture authorized facets outside the kernel.
 
 `ToolPolicy.evaluate` may return a decision synchronously or asynchronously.
 `ToolPolicyGate` awaits the decision before returning execution eligibility,
@@ -79,11 +66,8 @@ The application's
 [`RunActivityProjection`](../../app/lib/core/run_activity_projection.dart) supplies
 the separate immutable public observation facade. Public consumers do not receive
 internal events, executable objects, journal objects, or raw exception causes.
-The application stores terminal public snapshots separately from product records
-under its execution schema owner, committing both together. It does not serialize
-the journal or reconstruct a live `AgentRun` from history. The
-[activity boundary](../../docs/architecture/execution-model/evidence.md#observations-and-activity)
-defines the semantic input and historical-evidence limits of that storage.
+For what the application may retain or reopen, see [execution evidence](../../docs/architecture/execution-model/evidence.md).
+It does not serialize the journal or reconstruct a live `AgentRun` from history.
 
 ## Validation
 

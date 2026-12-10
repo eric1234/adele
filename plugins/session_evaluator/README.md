@@ -461,7 +461,7 @@ this is not a host-side evaluator codec. The host validates operation/backend
 lifetime before clipboard submission and again after OS acknowledgement.
 Retirement cannot recall an already submitted
 clipboard write, but it fences late success and feedback. Clipboard access is
-write-only and bounded, as specified by the [public bridge](../../packages/ui/README.md#interpreted-bridges).
+write-only and bounded, as specified by the [Command bridge](../../packages/ui/lib/command_bridge.dart).
 
 The generic host disables duplicate admission on this Command registration until
 the finite operation settles, including clipboard acknowledgement. The backend

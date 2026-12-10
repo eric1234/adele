@@ -48,7 +48,7 @@ message. There is no confirmation, manual Copy action, destination chooser, or
 automatic evaluator launch. Neither evidence contents nor backend/platform
 diagnostics are logged or displayed.
 
-The [public Command bridge](../../../../packages/ui/README.md#interpreted-bridges)
+The [public Command bridge](../../../../packages/ui/lib/command_bridge.dart)
 is write-only and bounds clipboard text and feedback independently to 16,384 UTF-16
 code units. Invalid or retired access throws rather than becoming an ordinary copy
 failure. Host lifetime checks surround OS acknowledgement; an already submitted

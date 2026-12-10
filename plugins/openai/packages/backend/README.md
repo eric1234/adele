@@ -113,7 +113,7 @@ documents `models`, not the API-key `data` envelope. Discovery returns exact vis
 null; a supplied label must be nonblank, bounded, and free of control/format
 characters. Neither IDs nor labels may reflect the authenticating session's private
 values. All rows, including hidden ones, count toward the 1,024-entry limit; the
-existing SIWC slug syntax and [public catalog bounds](../../../../packages/model_provider/README.md#model-catalog)
+existing SIWC slug syntax and [public catalog bounds](../../../../packages/model_provider/lib/adele_model_catalog.dart)
 apply. Duplicate visible IDs or malformed data reject the entire observation.
 No visible rows is a successful empty observation, not a failed request.
 The guide specifies no descriptive field or reasoning-effort schema. Descriptions
