@@ -60,7 +60,7 @@ Source and tool results can reach OpenAI over multiple model invocations. Tests
 operate in a separate Task worktree; **the table lists expected calls, not an
 enforced tool allowlist**. The test policy allows proposals. In particular the
 validation case enables command tools. The [Git provider's child-environment
-allowlist](../../../plugins/git/README.md#filesystem-and-processes) omits
+allowlist](../../../plugins/git/processes.md#child-environment) omits
 `ADELE_*` and `OPENAI_API_KEY` for foreground commands; this is not an OS sandbox
 or a restriction to the `git` executable.
 

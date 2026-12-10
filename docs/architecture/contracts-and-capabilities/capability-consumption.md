@@ -157,7 +157,7 @@ the requested scope in one provider call. The provider preserves change layers;
 Task comparison uses the selected Environment's retained baseline. A missing
 baseline fails that scope, not the others. Incomplete or unsupported inspection
 cannot be presented as a clean result. See [baseline ownership](../../../plugins/git/packages/backend/lib/src/git_persisted_change_set_source.dart)
-and [snapshot semantics](../../../plugins/git/README.md#changesetsource).
+and [snapshot semantics](../../../plugins/git/change-inspection.md).
 
 **Approve or unapprove.** `ReviewApprovalHandlerService` requires its own live
 access and an explicit action on a provider-certified selection in the displayed

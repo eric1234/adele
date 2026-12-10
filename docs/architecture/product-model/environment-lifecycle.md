@@ -98,7 +98,7 @@ define how the host grants just the service needed, not an OS sandbox.
 
 These operations do not imply each other or follow from read access. For exact
 I/O, failure and cleanup contracts see the [Environment package](../../../packages/environment/README.md);
-for actual process supervision see the [stock Git provider](../../../plugins/git/README.md#filesystem-and-processes).
+for actual process supervision see the [stock Git provider](../../../plugins/git/processes.md).
 
 ### Interactive terminal resources
 
