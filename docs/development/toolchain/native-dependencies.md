@@ -197,6 +197,6 @@ The version-1 helper process keeps fork, session and signal handling out of the
 shared Dart AOT host. Before adding another platform, compare custom code with
 an upstream PTY library **inside that isolated process**, not in the shared host.
 See the [shared-host proof](../../../plugins/git/packages/backend/test/pty_host_test.dart)
-and [Git terminal contract](../../../plugins/git/README.md#interactive-terminals)
+and [Git terminal supervision](../../../plugins/git/processes.md#interactive-terminals)
 for provider-owned shell selection, cleanup guarantees and limits. Neither this
 helper nor the emulator establishes portable packaging or universal containment.
