@@ -48,7 +48,7 @@ user file operations have their own [finite-operation grant](../contracts-and-ca
 ## Remembered visibility
 
 A prepared contribution may declare one `rememberedVisibility` pane **instead of
-an initializer**. On attachment, the host reads the [Session preference](../profiles-and-configuration.md#session-presentation-preferences)
+an initializer**. On attachment, the host reads the [Session preference](../profiles-and-configuration/presentation-state.md#session-presentation-preferences)
 for the semantic Main Content `ExtensionId` and key `visible`. Absence uses the
 declared default without writing it; a failed read leaves the attachment unavailable
 for changes, not silently defaulted. While hidden there is no pane, evaluator or

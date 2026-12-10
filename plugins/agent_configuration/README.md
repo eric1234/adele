@@ -20,7 +20,7 @@ document may be empty. Enter **Description** or **When to Use** directly; leavin
 either blank omits it. Choose **Create** to save the definition, not to select
 it for a Session.
 A new Agent named `Architecture Reviewer` is saved in `agents/architecture-reviewer.toml`
-under the [portable filename policy](../../docs/architecture/profiles-and-configuration.md#declarative-configuration-records).
+under the [portable filename policy in `RecordTypeDefinition.initialFileName`](../../packages/settings/lib/src/records.dart).
 Choose a Name whose initial filename is available. Editing the Name leaves the file
 in place, so Agents in different files can share a display name. Use the filenames
 in the Settings list to tell those Agents apart. Even a manual rename to another
@@ -28,7 +28,7 @@ valid filename within `agents` preserves the generated Agent ID in the TOML head
 
 These are ordinary global configuration records managed by the existing generic
 Global Settings UI and host persistence. See the
-[record editing guide](../../docs/architecture/profiles-and-configuration.md#creating-and-editing-records)
+[record editing guide](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records)
 for draft retention and recovery. No custom editor,
 configuration scope, or persistence format is supplied here.
 

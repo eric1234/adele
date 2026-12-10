@@ -89,12 +89,12 @@ delay release indefinitely. Whole-router shutdown instead fences all admission
 and force-closes active and draining dispatchers. See the [route retirement and
 shutdown tests](../../../packages/contract/test/configuration_context_router_test.dart).
 
-For example, [OpenAI](../profiles-and-configuration.md#configured-openai-providers)
+For example, [OpenAI](../profiles-and-configuration/configured-instances.md#configured-openai-providers)
 publishes a record's inference and catalog as one associated pair. Refresh can
 preserve both Provider IDs while giving the pair fresh registrations and a new
 route in the same generation. The old revision retains its credential scope
 until its route drains. Startup record data does not itself publish a provider
-or authorize credential access. [Settings record apply](../profiles-and-configuration.md#applying-confirmed-record-changes)
+or authorize credential access. [Settings record apply](../profiles-and-configuration/configured-instances.md#applying-confirmed-record-changes)
 is a separate, nonadvertised control: the host sends only the record ID to the
 captured backend's declared handler in its default context, validating that
 activation before dispatch and after the reply. It is not Capability selection

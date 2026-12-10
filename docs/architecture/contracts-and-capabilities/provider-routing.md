@@ -10,7 +10,7 @@ An explicit Provider ID must resolve as requested or fail. Without an explicit
 choice, the host owns the default; providers cannot declare global primacy.
 The [registry](../../../packages/capabilities/lib/src/capability_registry.dart)
 currently orders by descending rank, then ascending Provider ID, independent of
-registration order. This is not a general [Profile preference system](../profiles-and-configuration.md#configured-instances-and-provider-selection).
+registration order. This is not a general [Profile preference system](../profiles-and-configuration/configured-instances.md#configured-instances-and-provider-selection).
 
 Resolution captures one exact live registration. A consumer must validate that
 binding for new calls, not look up its ID again on continuation. Retirement
@@ -83,7 +83,7 @@ major 1), independent of streaming inference. A [mounted field editor](capabilit
 browses a configured inference provider through the catalog explicitly
 associated with its exact registration; the request takes no account or
 authority selector. Inference can exist without
-a catalog, and authoring a [Model Preset](../profiles-and-configuration.md#model-presets)
+a catalog, and authoring a [Model Preset](../profiles-and-configuration/configured-instances.md#model-presets)
 requires neither. Observing the catalog grants no inference or credential access.
 
 A catalog snapshot is immutable. It preserves exact model IDs and leaves absent

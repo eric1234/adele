@@ -97,7 +97,7 @@ The host routes to the captured context and service, not to an account named by
 the payload. Refreshing an account can preserve its record and provider IDs
 while giving fresh selections new registrations and a new route. Existing Runs
 do not migrate. Neither provider ID nor configuration
-context is a credential or a grant to read one. [Configuration architecture](profiles-and-configuration.md#configured-instances-and-provider-selection)
+context is a credential or a grant to read one. [Configuration architecture](profiles-and-configuration/configured-instances.md#configured-instances-and-provider-selection)
 owns the persistent instance and its application.
 
 When a call needs **host authority**, the host binds permission to the actor

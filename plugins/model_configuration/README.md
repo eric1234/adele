@@ -72,7 +72,7 @@ Settings generates the preset ID independently of the Name. A new preset named
 a different Name. Editing a saved Name never moves the file, so presets in
 different files can share a display name. The Session references the preset's
 `recordId` from the TOML header, not its Name or filename. See the
-[record editing guide](../../docs/architecture/profiles-and-configuration.md#creating-and-editing-records)
+[record editing guide](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records)
 for draft retention and recovery.
 
 | Field | Presence | Meaning |
@@ -117,4 +117,4 @@ Model Configuration declares an expected source: an unavailable backend blocks
 Run preparation, not Global Settings. The host binds the provider and reuses the
 captured configuration across model/tool turns and approval waits. Editing or
 clearing a preset cannot switch the active Run to another model. See
-[Model Presets](../../docs/architecture/profiles-and-configuration.md#model-presets).
+[Model Presets](../../docs/architecture/profiles-and-configuration/configured-instances.md#model-presets).

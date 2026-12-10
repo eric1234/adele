@@ -46,7 +46,7 @@ on the exact prepared installation and a live Settings reader. The [host](../../
 checks access before and after the read. It returns bounded nonsecret records
 and `isComplete`, or a fixed failure without host diagnostics. An unavailable
 read is not an empty success; observation neither applies configuration nor
-captures credentials. See [observation semantics](../profiles-and-configuration.md#live-record-observations)
+captures credentials. See [observation semantics](../profiles-and-configuration/records.md#live-record-observations)
 and the [scope and late-result tests](../../../app/test/core/backend_configuration_host_test.dart).
 
 <a id="session-scoped-relational-storage"></a>

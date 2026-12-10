@@ -89,7 +89,7 @@ Backend requests default to no access and are independent of frontend requests:
   schema can be requested. Neither a namespace prefix (including nested owners)
   nor a shared collection qualifies. Invalid opt-in omits the backend, not the
   schema or independent frontend. No schema is needed for an empty request. The
-  host separately projects [configured records](profiles-and-configuration.md#backend-record-snapshots).
+  host separately projects [configured records](profiles-and-configuration/records.md#backend-record-snapshots).
   An optional private apply control must name an owned, consumed type; it is not
   public exposure or credential access.
 - **Credentials:** Manual secret reads and managed payload reads/lifecycle are

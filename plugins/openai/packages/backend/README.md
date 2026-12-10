@@ -416,7 +416,7 @@ authentication. The development command explicitly signs out its in-memory owner
 a fresh capture; configured instances instead use their original selection. The
 adapter selects one managed slot of the expected record type; an inference
 request, model slug, startup record map or token cannot select credentials. The
-[host](../../../../docs/architecture/profiles-and-configuration.md#managed-mutation-reservations)
+[host](../../../../docs/architecture/profiles-and-configuration/managed-credentials.md#managed-mutation-reservations)
 owns physical storage, binding, revision checks, cross-process exclusion and the
 durable pending marker. The plugin neither names a native key nor duplicates the
 host journal. Composition must close a stale capture, not silently follow a record
@@ -532,7 +532,7 @@ The schema itself neither registers a provider nor selects a model. The backend
 interprets captured nonsecret records into the routes below. Preparation belongs to the
 [desktop artifact guide](../../../../docs/development/toolchain/desktop-artifacts.md#local-plugin-compilation).
 Nonsecret reference persistence and protected local credential bindings belong to
-the [host association lifecycle](../../../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle),
+the [host association lifecycle](../../../../docs/architecture/profiles-and-configuration/credentials.md#record-association-lifecycle),
 not this backend. No record files, credential references, protected envelopes, TOML
 API or native keyring access are exposed to the AOT plugin.
 
@@ -739,7 +739,7 @@ filename. The plugin derives the inference `ProviderId` as
 `dev.adele.openai.api-key.<record-id>` from the stable ID in the host's record
 snapshot, independent of filename, display name, endpoint, key, credential
 reference or backend generation. See the
-[record editing guide](../../../../docs/architecture/profiles-and-configuration.md#creating-and-editing-records).
+[record editing guide](../../../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records).
 
 Provider IDs use the existing public validators. Startup records retain stable
 record-ID advertisement order. `OpenAiConfiguredProviders` allocates a fresh opaque,
@@ -774,7 +774,7 @@ handles reverse responses independently of forward dispatch, and closes its host
 multiplexer before draining the router on shutdown. Configured requests do not
 follow redirects to another endpoint or downgrade to HTTP.
 
-The [configuration lifecycle](../../../../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
+The [configuration lifecycle](../../../../docs/architecture/profiles-and-configuration/configured-instances.md#configured-openai-providers)
 supports explicit targeted refresh within that generation. Without refresh, a revision
 keeps its immutable configuration and credential scope; a changed record can make later
 credential reads fail stale rather than retarget the route. Already-started HTTP may
@@ -794,7 +794,7 @@ retirement, preserving its original exact registrations without consuming finite
 publication handles for every untouched startup record.
 
 Stock preparation declares this control in `backend.appliesRecordTypes` for
-both configured record types. [Global Settings](../../../../docs/architecture/profiles-and-configuration.md#applying-confirmed-record-changes)
+both configured record types. [Global Settings](../../../../docs/architecture/profiles-and-configuration/configured-instances.md#applying-confirmed-record-changes)
 uses that declaration, not an OpenAI-specific app adapter. The service is **not
 advertised** as a Capability or granted to frontends or peer Capability consumers:
 
@@ -826,7 +826,7 @@ does not republish the pair. [Deliberate authentication](#configured-authenticat
 uses this same pair publication mechanism. Confirmed record deletion
 retires its pair; it does not bypass the host's association deletion guard.
 Partial observations that omit the target fail, never treating omission as deletion.
-The canonical [lifecycle rules](../../../../docs/architecture/profiles-and-configuration.md#configured-openai-providers)
+The canonical [lifecycle rules](../../../../docs/architecture/profiles-and-configuration/configured-instances.md#configured-openai-providers)
 define publication ordering, preflight failure, uncertainty and admitted-work behavior.
 
 Every unary control result contains exactly `status`, a fixed snake_case `code`, and

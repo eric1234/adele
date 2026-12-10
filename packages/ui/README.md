@@ -307,7 +307,7 @@ and `guidance`. `changedField` is null on opening and on equal-value proposals.
 Absent optional values are omitted; entered but unrepresentable input is
 null. The optional top-level `clear` is a distinct request to unset one
 optional enum after a value change. Neither a dropdown restriction nor a
-warning changes the draft. See [ownership and lifecycle](../../docs/architecture/profiles-and-configuration.md#record-form-behavior).
+warning changes the draft. See [ownership and lifecycle](../../docs/architecture/profiles-and-configuration/records.md#record-form-behavior).
 
 The preparation harness adds `flutterEvalPlugin` and
 [`SettingsFieldEditorDeclarations`](../../app/lib/frontend/settings_field_editor_bridge.dart)
@@ -327,7 +327,7 @@ direct bridge calls. Use the read-only admission query to disable new actions on
 an obsolete row, not to validate a mutation or infer its outcome. An admitted
 declared mutation may report its result while that row is mounted; retain and
 cancel the exact authorization subscription. No edit, Capability, credential or dialog bridge accompanies
-this role. See [saved record hosting](../../docs/architecture/profiles-and-configuration.md#record-credential-management).
+this role. See [saved record hosting](../../docs/architecture/profiles-and-configuration/credentials.md#record-credential-management).
 
 ## Interpreted Bridges
 

@@ -131,7 +131,7 @@ Tests depending on the desktop can therefore need both, even plain Dart backend
 tests such as `chat_strategy_backend`. Neither becomes a plugin production
 dependency. Standalone semantic Settings and prepared-catalog parsing need no
 Rust. Linux configuration-store writes also need `chmod`; permission tests need
-GNU `stat` and an unprivileged user. [Backend credential reads](../../architecture/profiles-and-configuration.md#backend-credential-delivery)
+GNU `stat` and an unprivileged user. [Backend credential reads](../../architecture/profiles-and-configuration/credentials.md#backend-credential-delivery)
 use GNU `stat` for startup file identity; if that observation is unavailable,
 credential access fails closed, not ordinary nonsecret startup.
 

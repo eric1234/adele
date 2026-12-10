@@ -12,7 +12,7 @@ the Project provider, but restoring the graph neither resolves its stored
 strategies nor initializes their tables.
 
 [Project storage](../product-model/project-storage.md) owns backing and graph
-publication; [configuration](../profiles-and-configuration.md#configuration-persistence)
+publication; [configuration persistence](../profiles-and-configuration/persistence.md)
 owns global settings and definitions. Credentials, live execution grants and
 window layout do not become plugin Session data because a plugin uses them.
 [ADR 0033](../../adr/0033-durable-project-storage-and-provider-backing.md) and
@@ -89,7 +89,7 @@ untouched Session. Deleting a definition leaves an unresolved reference, not an
 implicit replacement. A separate configuration grant supplies each plugin's
 definitions. At Run preparation, Agent Configuration resolves instructions
 and Model Configuration supplies a
-[model preference](../profiles-and-configuration.md#model-presets); neither a
+[model preference](../profiles-and-configuration/configured-instances.md#model-presets); neither a
 selector's visibility nor a later edit changes an already captured Run.
 
 ### Review handoff
@@ -133,7 +133,7 @@ loads and validates canonical state on first access. Defaults apply only when
 state is absent. The durable source is SQL, not a generation's cache. For an
 explicitly volatile Session, ordinary Chat state stays in memory; structured
 feedback has no volatile substitute. Instructions and the exact draft belong
-to the Session; the [invocation budget](../profiles-and-configuration.md#chat-invocation-budget)
+to the Session; the [invocation budget](../profiles-and-configuration/settings.md#chat-invocation-budget)
 does not. Draft submission commits one user entry, advances its counter and
 clears the draft together, before publishing to the cache; it does not start a Run.
 

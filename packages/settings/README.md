@@ -135,7 +135,7 @@ The only built-in hint, `RecordFieldEditor.markdown`, requests Markdown editing
 for `StringSettingType` (not a string-valued enum).
 
 `RecordTypeDefinition.formBehavior` can name an owned frontend operation for
-[form presentation](../../docs/architecture/profiles-and-configuration.md#record-form-behavior).
+[form presentation](../../docs/architecture/profiles-and-configuration/records.md#record-form-behavior).
 On an optional ordinary enum, `unsetLabel` names the control's omission choice,
 not a stored default. These references and labels do not change `validate`.
 
@@ -151,7 +151,7 @@ field for `type.initialFileName(recordId, values)`. That pure creation policy
 returns a portable `.toml` basename or throws a field-attributed `InvalidRecordValue`.
 Omitting the reference uses the record ID. Neither filename derivation nor filename
 uniqueness participates in `validate` on persisted records. See the
-[normalization rules](../../docs/architecture/profiles-and-configuration.md#record-metadata).
+[normalization rules in `RecordTypeDefinition.initialFileName`](lib/src/records.dart).
 
 `RecordCredentialSlotDefinition` requires `id`, `label`, and `kind`.
 `RecordCredentialKind.secretText` is for manually entered text;
@@ -169,7 +169,7 @@ backend needs to be installed for the declaration to be valid. Unlike an editor,
 the presentation does not edit a field or receive a draft.
 These declarations contain neither secrets nor credential references and do not
 participate in `validate(values)`. The app-private
-[association lifecycle](../../docs/architecture/profiles-and-configuration.md#record-association-lifecycle)
+[association lifecycle](../../docs/architecture/profiles-and-configuration/credentials.md#record-association-lifecycle)
 owns storage and authorization.
 
 `type.validate(recordId, Map<String, Object?> values)` validates known fields and

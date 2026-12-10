@@ -142,5 +142,5 @@ Sharing the database does not make a plugin's data core Session state. Chat
 owns its conversation, configuration and plain-text Draft Request; another
 plugin can own state associated with the very same Session. Owners load and
 validate that state on access. See [plugin persistence](plugin-system/persistence.md)
-for their commit boundaries and [profiles and configuration](profiles-and-configuration.md)
+for their commit boundaries and [ordinary configuration](profiles-and-configuration/settings.md#ordinary-configuration-resolution)
 for settings outside the product graph.

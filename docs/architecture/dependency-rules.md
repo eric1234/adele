@@ -119,7 +119,7 @@ operations, even through conditional or relative directives. A reference alone
 is not authority. Protected binding and
 cross-store lifecycle belong to the app over its existing Settings worker and
 credential service, not to a plugin API or another configuration writer. See
-[credentials and secrets](profiles-and-configuration.md#credentials-and-secrets).
+[credentials and secrets](profiles-and-configuration/credentials.md).
 
 ## Plugin dependencies
 

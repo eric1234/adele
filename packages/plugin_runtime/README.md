@@ -549,7 +549,7 @@ The connection reserves whole service IDs against ordinary channels, including
 frontend and Capability routes. `requestRecordApply` accepts the captured handler
 and record ID, not an arbitrary service, method or payload. It grants no credential
 permission. See
-[Settings record apply](../../docs/architecture/profiles-and-configuration.md#applying-confirmed-record-changes).
+[Settings record apply](../../docs/architecture/profiles-and-configuration/configured-instances.md#applying-confirmed-record-changes).
 
 `PreparedCommandExtension` uses `kind: 'command'` and exactly these required fields:
 
@@ -723,7 +723,7 @@ access to credentials, storage, or arbitrary backend services.
 Form behaviors declare `kind: 'settingsFormBehavior'` under `frontend.extensions`,
 with `extensionId`, `library`, and `entrypoint` only. The descriptor admits no
 service or Capability opt-ins. Activation validates the operation entrypoint;
-the [form host](../../docs/architecture/profiles-and-configuration.md#record-form-behavior)
+the [form host](../../docs/architecture/profiles-and-configuration/records.md#record-form-behavior)
 resolves the registration against the exact declaration.
 
 Session accessories declare `role: 'sessionAccessory'`, an `extensionId`,

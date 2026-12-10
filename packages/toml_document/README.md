@@ -8,7 +8,7 @@ It is independent of CodeForge, the app, plugins, and the
 
 This is not the public plugin settings API or a Settings/Profile resolver. It
 does not open files, choose filenames, watch changes, store credentials, or write
-transactions. See [configuration boundaries](../../docs/architecture/profiles-and-configuration.md)
+transactions. See [configuration persistence boundaries](../../docs/architecture/profiles-and-configuration/persistence.md)
 and [dependency rules](../../docs/architecture/dependency-rules.md).
 
 ## API
