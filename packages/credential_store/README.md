@@ -1,167 +1,112 @@
 # Internal Credential Store
 
-`adele_credential_store` is Flutter-free internal host infrastructure, not a
-plugin API. It supplies a pure credential-reference identity and the separate
-synchronous native boundary used by the application's credential service.
-Application admission, serialization, verification of mutations,
-uncertain outcomes, asynchronous dispatch, and shutdown belong to the app, not this
-package. See the global [dependency rules](../../docs/architecture/dependency-rules.md)
-and [credential ownership](../../docs/architecture/profiles-and-configuration/credentials.md).
+`adele_credential_store` is Flutter-free, internal host infrastructure. Use its
+SDK-only **reference** library to name an association and its separate **native
+storage** library only in the app adapter that talks to the OS keyring. Neither
+is a public plugin vault API. A backend can receive a value through [granted
+slot access](../../docs/architecture/contracts-and-capabilities/credential-access.md#which-slots-can-a-backend-use), not by importing native storage.
 
-## API and lifecycle
+## Validate a reference without opening the store
 
-`package:adele_credential_store/credential_reference.dart` is the SDK-only identity
-entrypoint. `CredentialReference.generate()` creates a secure random identity;
-`parse(String)` validates the exact format, exposing `.value`, value equality and
-hashing. Invalid parsing throws a fixed `FormatException` without the supplied
-value. This entrypoint imports no native code and grants no storage authority.
-`adele_settings_host` uses only this entrypoint for nonsecret associations; package
-build hooks and native backend availability are separate from Dart import access.
+```dart
+import 'package:adele_credential_store/credential_reference.dart';
 
-Import `package:adele_credential_store/adele_credential_store.dart`.
-`NativeCredentialStore` exposes only static `read`, `contains`, `write`, `delete`,
-`isSupported`, and `maximumBytes` (65,536). All operations must run on an operation
-isolate, never the Flutter UI isolate. The app owns `Isolate.run` or equivalent
-dispatch and must drain admitted work before shutdown. Native calls can block on
-Secret Service, including unlock prompts; there is no cancellation or deadline
-guarantee here.
+CredentialReference parseSavedReference(String text) =>
+    CredentialReference.parse(text);
+```
 
-References are exactly `cred_` followed by 32 lowercase hexadecimal characters.
-One logical protected value is nonempty, NUL-free, strict UTF-8 of at most
-65,536 encoded bytes (64 KiB). This is an ADELE bound, not a maximum OAuth token
-size or a promise about other platforms' keyrings. Reads preserve the exact
-stored bytes, including a leading UTF-8 BOM when it is part of the opaque text.
-Dart rejects unpaired UTF-16 surrogates instead of silently encoding replacements.
-Both Dart and the native ABI validate inputs and returned values.
+`parse` checks the exact spelling and throws a fixed `FormatException` without
+the supplied text. `generate()` creates a secure random identity; `.value` is
+the nonsecret string that can be persisted. Neither operation touches the OS
+store. A valid reference proves neither presence nor permission to read. See
+the [declaration](lib/credential_reference.dart) and [identity tests](test/credential_reference_test.dart)
+for accepted inputs. This is the **only** library that the [Settings record adapter](../settings_host/lib/src/configuration_records.dart)
+may import from this package. That [dependency rule](../../docs/architecture/dependency-rules.md#credential-storage-and-identity)
+limits Dart access; it does not disable the package's build hook.
 
-`read` returns null and `contains` returns false only for a successful lookup with
-no matching entry. `contains` reads and validates the one secret internally, but
-returns no secret bytes. `delete` treats an already missing entry as a no-op.
-Malformed stored values report `corruptData` without deletion, repair, or reset.
-Ambiguous matches and unknown failures report `failed`, not absence.
-`NativeCredentialFailure` retains only a `NativeCredentialFailureKind`; its text
-is fixed and it has no native diagnostic, cause, reference, or secret payload.
+## Native operations
 
-Each call constructs a fresh explicit store and entry and drops them before
-returning. A later request can recover from an earlier connection failure without
-restarting the Dart process. There is no `keyring::v1` facade, global default
-store, cached initialization failure, retained native handle, secret cache, or
-automatic retry. A failed mutation can still have an uncertain outcome; the app
-must reconcile it explicitly.
+[`NativeCredentialStore`](lib/adele_credential_store.dart) takes a reference
+string. Follow the [app adapter](../../app/lib/core/native_credential_storage_adapter.dart):
+dispatch each synchronous storage call to an operation isolate, never the UI
+isolate. Even a presence check can block on an unlock prompt. There is no
+cancellation or unlock deadline.
 
-Record binding envelopes and the attach/replace/forget lifecycle belong to the
-[app-private coordinator](../../docs/architecture/profiles-and-configuration/credentials.md#record-association-lifecycle),
-not this package. The coordinator independently limits the entire manual
-`secretText` envelope to 2,560 bytes; backend reads retain their own 2,560-byte
-limit. Native storage treats its protected text as opaque.
+| Operation | How to interpret the result |
+| --- | --- |
+| `read` / `contains` | Only a confirmed missing entry yields `null` / `false`. `contains` reads and validates the value internally but returns no bytes. Malformed stored text reports `corruptData` without repair. Locked storage and ambiguous matches are failures, not absence. |
+| `write` / `delete` | Write creates or replaces one complete value at the reference; delete of an already absent entry is a no-op. A failed mutation is not proof of rollback. Do not retry it blindly. |
+
+The value is opaque, nonempty, NUL-free text, bounded by `maximumBytes` (**64
+KiB of strict UTF-8**, not characters). Invalid text and oversized values are
+rejected, not normalized or truncated; even a leading BOM is data on read-back.
+This is a logical storage capacity, not a token-size guarantee. The entire
+manual secret-text envelope and [manual backend delivery](../plugin_backend_support/lib/adele_backend_credentials.dart)
+each have a separate 2,560-byte limit.
+
+The [app credential service](../../app/lib/core/credential_service.dart) owns
+admission, serialization, read-back verification, reconciliation of uncertain
+mutations and draining before shutdown. The [saved-record coordinator](../../docs/architecture/profiles-and-configuration/credentials.md#record-association-lifecycle),
+not native storage, verifies envelope bindings and orders changes to TOML and
+the keyring. For other host entrypoints see [Global Settings](../../app/README.md#global-settings).
 
 ## Backend and build
 
-Linux x64 is the only supported credential backend. The fixed namespace is
-`dev.adele.credentials`; callers cannot select a namespace, collection, backend,
-or fallback. `isSupported` checks the platform only and does not probe keyring
-health. macOS, Windows, and non-x64 Linux are explicitly unavailable. The hook
-uses the same host-native target mappings as `adele_toml_document`, building an
-unsupported stub for those other desktop targets so host imports remain
-compilable. That is not native acceptance or a promise of future support.
-Other targets and cross-compilation are rejected, never silently substituted.
+**Only Linux x64 enables Secret Service.** `isSupported` checks the platform,
+not whether a daemon, collection or unlocked entry is available. Each request
+opens its own store and entry: no secret cache, retained handle, cached startup
+failure or automatic retry. A later request can recover when the OS service
+returns. Lookups match the fixed `dev.adele.credentials` service and exact
+reference across collections; new entries use the default collection. Session
+transport is encrypted. The daemon controls prompts, persistence and at-rest
+protection; there is no ordinary-file or in-memory fallback.
 
-The code-assets hook builds a bundled `cdylib` with pinned Rust **1.93.0** and
-`cargo build --locked --release --lib`. Linux x64 uses exactly
-`keyring-core = 1.0.1` and `zbus-secret-service-keyring-store = 1.0.1` with
-`default-features = false` and `crypto-rust`. `Cargo.lock` retains the audited
-`secret-service = 5.2.0` and `zbus = 5.19.0`. There is no keyring facade, Apple or
-Windows credential backend, libsecret, or OpenSSL dependency. The Linux build
-needs the platform linker and binutils `nm`/`readelf` in addition to Rust.
-
-The backend uses Secret Service's encrypted session transport and its default
-collection for new entries. Searches match the fixed service and exact username
-across collections. The OS daemon owns collection persistence, prompts and
-at-rest policy; this package does not independently guarantee those policies or
-substitute a file/session backend when the default collection is unavailable.
-
-The Linux implementation passes the complete value to the pinned store: it
-creates an item on absence and calls `SetSecret` on an existing match. Callers
-do not depend on native identifiers, entry counts, or transaction guarantees.
-A future platform may need a different OS-protected representation (the Windows
-[Credential Manager blob](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw)
-is limited to 2,560 bytes). It must meet the logical contract or report
-unavailable, never fall back to unprotected storage.
-
-## ABI and memory
-
-`lib/src/native.dart` uses `@Native` code assets, not library-path discovery.
-Its sole entrypoint, `adele_credentials_request`, takes explicit lengths and
-distinct caller-owned buffers. Operations are read=1, write=2, delete=3,
-contains=4. Statuses are
-ok=0, missing=1, unavailable=2, failed=3, invalidReference=4, invalidSecret=5,
-corruptData=6. Unknown operations fail closed. Only successful reads publish
-bytes; the read buffer is exactly 65,536 bytes and the output length resets to zero
-on entry. See the Rust function's safety contract before any non-Dart call.
-
-Dart allocates buffers with `calloc`, clears them in `finally`, and frees them
-with the same allocator. Native code retains no pointers and does not allocate
-outputs for the caller to free. Rust-owned read buffers use `Zeroizing`; Dart
-also clears its temporary encoded byte arrays. This is bounded transient-buffer
-hygiene, not a claim that immutable Dart strings, runtime copies, dependency
-internals, or OS memory can all be zeroized.
+The [build hook](hook/build.dart) bundles an independent [Rust `cdylib`](native/Cargo.toml) as a Dart
+`@Native` code asset. Other mapped desktop targets (Linux arm64, macOS and
+Windows x64/arm64) build an unavailable stub, not a credential backend. For the
+pinned toolchain, linker, inspection tools and target restrictions see
+[native credential storage](../../docs/development/toolchain/native-dependencies.md#native-credential-storage).
 
 ## Panic confidentiality
 
-The Linux x64 library owns a private, statically linked Rust runtime. Its no-op
-panic hook suppresses payload diagnostics for that runtime, including dependency
-worker threads. It does **not** replace the hook in TOML, CodeForge, or another
-native library's runtime. This relies on the pinned `cdylib` linkage, not a
-general claim that Rust hooks are per-library.
+A Rust panic hook can print a protected value **before the panic is caught**.
+The Linux x64 credential library installs a no-op hook in its **private,
+statically linked Rust runtime**. This suppresses panic diagnostics even on
+dependency worker threads without replacing the hook in TOML or CodeForge.
+This isolation is a property of the audited library, not a general property of
+Rust hooks. Before bundling, the [ELF audit](hook/runtime_audit.dart) checks the
+actual image for private panic symbols, the sole request export, no shared
+Rust symbols and only allowed system libraries. Missing tools or unproven
+isolation fail the build. A toolchain, linkage or supported-platform change
+requires a new audit, not a bypass.
 
-The hook forces `prefer-dynamic=no` and `panic=unwind`. Before bundling, it checks
-the actual ELF for local `std::panicking::HOOK` and exception-runtime symbols,
-absence of imported/exported Rust symbols, a single export (the request), and
-only allowlisted system shared-library dependencies. Missing inspection tools or
-unproven isolation fail the build. Static linking, sanitizers, shared libstd,
-`rlib`/`staticlib` reuse, another toolchain, or another supported platform would
-require a new ownership review rather than weakening these checks.
+[`adele_credentials_request` and `guarded`](native/src/lib.rs) contain request-thread
+unwinding, including a panic while dropping a caught payload. No unwind may
+cross the C ABI. Dart receives a [fixed failure kind](lib/src/failure.dart),
+never the native diagnostic, reference, secret or panic payload. A worker panic
+need not finish the request or become a request error. Unwind containment does
+not recover aborts, double-panic termination, OOM or undefined behavior.
 
-Same-thread unwinding panics inside a request become the fixed `failed` status.
-The boundary separately catches a panicking panic-payload destructor; a secondary
-payload is deliberately forgotten rather than invoking another arbitrary Drop.
-No Rust exception may cross the C ABI. `catch_unwind` does not suppress hooks by
-itself and does not recover aborts, OOM, undefined behavior, or double-panic
-termination. A dependency worker panic is silent in this runtime but is not
-guaranteed to become a request error or to finish the operation.
+The [Dart bridge](lib/src/native.dart) owns distinct, length-delimited buffers,
+clears them and its temporary encoded bytes in `finally`, and frees its own
+allocations. Rust retains no caller pointers, clears its owned read bytes with
+`Zeroizing`, and publishes bytes only for a successful read. This reduces
+transient exposure; it cannot erase immutable Dart strings, runtime copies or
+all memory used by dependencies and the OS.
 
 ## Validation
 
-After repository bootstrap, from this package:
+From the bootstrapped root, the ordinary checks need **no live keyring**:
 
 ```sh
-dart test
-dart analyze --fatal-infos
+dart tools/adele.dart test --target adele_credential_store
+dart tools/adele.dart test --target adele_credential_store_native
 ```
 
-From `native/`, using its pinned toolchain:
-
-```sh
-cargo test --locked
-cargo clippy --locked --all-targets --features fixture-probe -- -D warnings
-cargo fmt --check
-```
-
-Ordinary tests do not access a real keyring. They cover strict encoding/bounds,
-fixed error mapping, malformed ABI requests/responses, caller buffer ownership,
-panic containment/redaction, and build-audit rejection cases. For real keyring
-validation, use only the [disposable Secret Service smoke](../../docs/development/testing/native.md#disposable-secret-service).
-On Linux x64 with GNOME Keyring 46.1, that fixture verified distinct
-65,536-byte creates and replacements, exact reads after a daemon and process
-restart, rejection at 65,537 bytes without mutation, and deletion. This is not
-evidence for other Secret Service implementations or operating systems.
-
-`native/src/probe.rs` is available only through the `fixture-probe` Cargo feature,
-not a production backend injection API. The smoke runner owns its private bus,
-daemon and child processes. The binary requires the smoke opt-in and matching
-disposable-fixture bus environment. Commands are `read`, `contains`, `write`,
-`delete`, `verify`, or `corrupt`, followed by one reference. `write`/`verify` take
-exact bytes on stdin, not argv. Stdout is only `<status> <verified>`; `corrupt`
-uses explicit core access to check invalid UTF-8 preservation without repair.
-It leaves that item for the runner's exact-reference cleanup. Never run it
-against a user's keyring.
+See the [Dart encoding and response tests](test/credential_store_test.dart),
+[Rust buffer and panic-redaction tests](native/src/tests.rs), and [ELF audit rejection cases](test/runtime_audit_test.dart).
+For real storage use **only** the [disposable Secret Service procedure](../../docs/development/testing/native.md#disposable-secret-service),
+never a login keyring. Its [isolated runner](../../tools/credential_storage_smoke.dart)
+checks full-capacity create/replace, oversized rejection without mutation, and
+exact reads after daemon and reader restart. That evidence applies to the tested
+GNOME Keyring 46.1 fixture, not every Secret Service implementation.

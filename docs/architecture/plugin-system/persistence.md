@@ -55,8 +55,8 @@ reason to reset state or switch backing. An atomic batch can commit before its
 reply is lost. Reconcile against authoritative state rather than assuming
 rollback or automatically replaying the mutation. There is no transaction
 spanning plugin writes, Run completion and external effects. See the
-[storage contract](../../../packages/project_storage/README.md#service) for SQL
-limits and the [host tests](../../../app/test/core/project_storage_host_test.dart)
+[service guide](../../../packages/project_storage/README.md#ensure-read-and-conditionally-write) for
+conditional writes and the [host tests](../../../app/test/core/project_storage_host_test.dart)
 for backing selection, rollback and revocation.
 
 ## Participation
