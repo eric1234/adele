@@ -1,60 +1,29 @@
 # Task Browser
 
-Stock frontend-only Task Browser presentation. The plugin root is not a Dart
-package; [`packages/frontend`](packages/frontend/README.md) contains the
-interpreted Flutter implementation, isolated evaluator tests and application-hosted
-search, form-guard and responsive presentation tests. The hosted suite uses
-canonical Tasks and a controlled Environment provider; generic establishment,
-publication and retirement remain [desktop checks](../../app/test/task_creation_test.dart).
+The stock Task Browser presents Tasks in the current Project and Sessions in
+the selected Task. It has only a frontend. Search, the new-Task form and
+list/detail navigation are local; the host supplies product state and admits
+actions. Opening the browser does not create anything.
 
-- Plugin ID: `dev.adele.plugin.task-browser`.
-- Extension ID: `dev.adele.plugin.task-browser.task-browser`.
-- Dart package: `task_browser_frontend`.
-- Library: `package:task_browser_frontend/task_browser_frontend.dart`.
-- Entrypoint: `createTaskBrowser`.
+## Browse or create
 
-The plugin presents the current Project's Tasks, a selected Task's primary
-Environment identity, and its Sessions. It owns local title-substring search,
-the new-Task form, and responsive list/detail presentation. It does not own
-Project opening, Task/Environment establishment, strategy resolution, Session
-identity, storage, or workbench navigation. Those remain host operations exposed
-through the public interpreted `adele_ui/task_browser_bridge.dart` boundary.
+1. Search by any part of a Task title (case-insensitive), or use **New Task**
+   and enter a nonblank title. Selection shows the Task's primary Environment
+   identity and Sessions. Narrow views offer **Back to Tasks**; wide views keep
+   the list beside the detail.
+2. To create a Session, choose an offered strategy. A single choice has a
+   direct action (for example, **New Chat Session**); with no executable choices you can still
+   open existing Sessions. Creation passes the host-issued choice, not a
+   strategy ID assembled from the label.
+3. Open a retained Session to inspect its work, even if execution is unavailable.
+   A waiting count or status is only an attention signal: approval belongs to
+   the exact Session's controls, not to this browser.
 
-This plugin has no backend or own-backend RPC dependency. Canonical retained
-Sessions remain openable without their strategy backend or frontend; executable
-strategy availability separately controls new-Session choices. There is no native
-Task Browser substitute in this package. Loading the frontend does not create a
-Task, Environment, Session, or Run.
+The browser waits for canonical publication; no speculative row signals
+success. A failed action shows the host's safe error and keeps unsubmitted
+input. Check the current view before explicitly trying again. **Retry** on a
+refresh error reloads the snapshot; it does not replay the failed action.
 
-The current stock flow provides Task list/search/create/select, primary
-Environment identity, and Session list/create/open. Project/Task breadcrumbs are
-host-owned navigation into this presentation. The UI deliberately shows only
-available facts: titles, Session counts, generic preparing/running/waiting/terminal
-counts with failed outcomes visible, Environment/provider identities, Session
-identities and contributed strategy names (or stable strategy identifiers), and
-host-issued executable-strategy creation choices. Each Session also shows its
-host-projected execution availability and status separately from navigation.
-This is passive background observation, not a
-durable Task status store, Command-specific progress, or an approval surface.
-
-Categories/archive, summaries, progress, usage, SCM status, meaningful Session
-titles, child Session browsing, rename/delete, Environment management, and
-persisted browser/workbench selection remain deferred. See the [product model](../../docs/architecture/product-model.md)
-and [UI architecture](../../docs/architecture/plugin-system/presentation.md#ui-and-presentation)
-for semantic ownership, rather than treating this stock view as the product model.
-
-## Preparation
-
-The local frontend compiler delegates to `app/tool/task_browser_frontend_compiler.dart`,
-which reads the plugin source and public bridge stub with the application's
-compile-time Task Browser declarations. Its Flutter test
-harness requires `ADELE_REPOSITORY_ROOT` and
-`ADELE_TASK_BROWSER_FRONTEND_OUTPUT`. Prepared descriptors and repository
-installation assembly are maintained outside this plugin under `tools/`.
-Runtime activation consumes EVC bytecode, not source; compilation grants no
-native product authority.
-
-The [frontend README](packages/frontend/README.md) maps the local compiler and
-validation commands. General frontend hosting and dependency constraints belong
-to [plugin layout](../../docs/architecture/plugin-layout.md) and
-[dependency rules](../../docs/architecture/dependency-rules.md).
+For search, creation guards and evaluator tests, go to the [frontend](packages/frontend/README.md).
+For missing choices, selection or admission, start with [Task Browser presentation](../../docs/architecture/plugin-system/presentation.md#task-browser-presentation)
+and the [host projection](../../app/README.md#task-browser).

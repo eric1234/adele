@@ -1,142 +1,67 @@
 # Agent Configuration
 
-`dev.adele.plugin.agent-configuration` owns global Agent definitions and
-Session-associated selected Agent identity, not Agent execution. Its version-1
-[`records.schema.json`](records.schema.json)
-declares the `agents` collection (Agents) and record type
-`dev.adele.plugin.agent-configuration.agent` (Agent).
+An **Agent** is a named set of instructions. Define it once in Global Settings,
+then choose which Sessions use it. An Agent is not an executable strategy or a
+[Model Preset](../model_configuration/README.md#choosing-a-model-preset).
+Selecting one does not start a Run, choose a model or grant tools.
 
-| Field | Meaning | Presence |
-| --- | --- | --- |
-| `name` | Mutable display name, used as the record's display field. | Required |
-| `description` | Summary of the Agent's purpose. | Optional |
-| `when-to-use` | Guidance about when the Agent is appropriate. | Optional |
-| `instructions` | Agent instructions. Only this field declares `"editor": "markdown"`. | Required |
+## Authoring an Agent
 
-In **Global Settings > Agents**, choose **Add**. Enter **Name** directly and
-write **Instructions** in the rich Markdown editor. Names must be nonblank and
-free of ASCII controls. The required Instructions
-document may be empty. Enter **Description** or **When to Use** directly; leaving
-either blank omits it. Choose **Create** to save the definition, not to select
-it for a Session.
-A new Agent named `Architecture Reviewer` is saved in `agents/architecture-reviewer.toml`
-under the [portable filename policy in `RecordTypeDefinition.initialFileName`](../../packages/settings/lib/src/records.dart).
-Choose a Name whose initial filename is available. Editing the Name leaves the file
-in place, so Agents in different files can share a display name. Use the filenames
-in the Settings list to tell those Agents apart. Even a manual rename to another
-valid filename within `agents` preserves the generated Agent ID in the TOML header.
+1. Open **Global Settings > Agents** and choose **Add**. Enter a **Name** that
+   is nonblank and contains no ASCII control characters. For example,
+   `Architecture Reviewer` creates `agents/architecture-reviewer.toml`; that
+   initial filename must be available.
+2. Write **Instructions** in the rich Markdown editor, for example, "Identify
+   the component that owns each change." The field is required but can be empty.
+   **Description** and **When to Use** are optional plain text for the reader,
+   not instructions for the model.
+3. Choose **Create**, or **Edit** then **Save** for an existing Agent. Settings
+   saves the global definition, not a Session choice. Editing the name changes
+   neither the filename nor the record ID.
 
-These are ordinary global configuration records managed by the existing generic
-Global Settings UI and host persistence. See the
-[record editing guide](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records)
-for draft retention and recovery. No custom editor,
-configuration scope, or persistence format is supplied here.
+The [authored schema](records.schema.json) declares the fields; it does not
+provision a default Agent. To change the schema, see [authoring a record type](../../packages/settings/README.md#author-a-record-type).
+Settings can edit these records without a running
+Agent backend. For filename conflicts, retained drafts or an unconfirmed Save,
+see [creating and editing records](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records).
 
-## Reading definitions
+## Choosing an Agent
 
-The [catalog contract](packages/contract/lib/agent_configuration_contract.dart)
-exposes one operation: `AgentCatalogService.readAgents()`. Each call returns an
-immutable snapshot in stable record-ID order. `instructions` is the configured
-Markdown, uninterpreted; an absent `description` or `when-to-use` is returned as
-null, not an empty string. `isComplete` distinguishes a clean observation (including
-an empty collection) from one where the host omitted invalid records.
+In a Chat Session, open **Agent: No Agent** (or the current Agent) in the
+execution controls. Choose a saved name to select it for this Session, or
+**No Agent** to clear. The Session stores the stable record ID, not the name or
+instructions. A new Session has no selection. Renaming a selected Agent keeps it
+selected; deleting it and creating another with the same name does not replace it.
 
-The [backend](packages/backend/README.md) reads current records from the host on
-each call. Once a Settings edit succeeds, the next successful read sees the change
-without restarting the backend. A failed read does not return an earlier snapshot.
-Stock preparation publishes the schema, backend AOT, and selector frontend EVC
-in the same installation.
-If the backend is unavailable the catalog cannot be read; the declaration and
-ordinary Global Settings CRUD remain available independently.
+| What you see | What to do |
+| --- | --- |
+| Choices look stale | Open the choices to reread the catalog of saved Agents. **Refresh** rereads both the catalog and the Session selection, including changes from another window. Duplicate labels show their IDs. |
+| **Missing Agent** | A complete catalog lacked the selected ID. Choose a replacement or clear it explicitly. |
+| **Unresolved Agent** | The catalog was incomplete or unavailable. That does not prove deletion. You can select an Agent present in a partial list, or clear a readable selection even without a catalog. |
+| **Agent selection is unavailable** | Refresh before changing anything. A failed selection read is not **No Agent**. |
+| **Change not confirmed** | Refresh to see the stored selection and its current revision before choosing again. A read does not retry or acknowledge the earlier change. |
 
-## Session selection
-
-The separate generated `AgentSelectionService` exposes
-`readSessionSelection(sessionId)` and
-`updateSessionSelection(sessionId, selectedAgentId, expectedRevision)`. Its
-immutable snapshot contains `sessionId`, nullable `selectedAgentId`, and `revision`.
-A new Session reads as null at revision zero; there is no default Agent or
-automatic selection. Every acknowledged update, including a clear or reselect,
-advances the revision. Callers must supply a previously read revision.
-
-Only the stable record ID is stored, never the name or instructions. Setting an ID
-requires a fresh authorized catalog observation containing that Agent. An unseen
-ID in an incomplete observation is not proven absent; unavailable configuration
-fails rather than becoming an empty catalog. Reading or clearing a selection does
-not require catalog access.
-
-Renaming a definition leaves selection unchanged. Deleting it also leaves the
-stored ID intact: selection is a Session preference, not ownership of the global
-definition. It becomes an unresolved reference for later consumers to report, not
-a reason to silently choose another Agent. Validation and persistence are not one
-distributed transaction, so deletion can race an otherwise valid selection.
-
-Durable Projects retain selections across backend replacement and Project reopen.
-Explicitly volatile Projects use host-owned temporary backing for their live
-Project lifetime. See the [backend map](packages/backend/README.md#selection-storage)
-for the table, revision limits, and uncertain-write reconciliation. Missing or
-failed Agent functionality does not block core Project or Session restoration.
-
-### Choosing an Agent
-
-Create definitions in **Global Settings > Agents**. In a Chat Session, open the
-Agent control and choose a name, or choose **No Agent** to clear the stored ID.
-The [prepared frontend](packages/frontend/) contributes
-`dev.adele.plugin.agent-configuration.selector` at `execution-configuration`.
-Any strategy mounting that [Session accessory location](../../packages/ui/README.md#session-accessories)
-can show it; the strategy neither supplies the choices nor persists the result.
-
-Opening the choices reads the live catalog. **Refresh** also rereads the
-Session selection, including changes saved by another window. A complete catalog
-can confirm a missing Agent; an incomplete or unavailable catalog cannot. None
-of these observations clears the stored ID. The user may explicitly replace or
-clear it, and an empty catalog does not provision a default.
-
-The control writes against the revision it last read or received in an
-acknowledgement. If a change is not acknowledged, it asks the user to refresh
-before making another change. The interpreted bridge does not expose native
-failure codes, so it does not guess whether a write conflicted or committed.
-A fresh read shows the current state; it neither acknowledges the old request
-nor retries it. Leaving the Session retires the control, not a transaction
-already admitted by its backend.
-
-The [Agent and Model Preset selector interaction](../../app/plugin_interactions_test/configuration/model_preset_selector_interaction_test.dart)
-tests both stock selectors together in `adele_plugin_interactions`, including
-continued Agent selection after the Model backend is replaced.
+The [selector](packages/frontend/lib/agent_configuration_frontend.dart) belongs
+to Agent Configuration, not Chat. Its [prepared descriptor](../../tools/stock_frontend_descriptors.dart)
+declares the `execution-configuration` accessory location and its catalog and
+selection services. See the [selector tests](packages/frontend/test/agent_selector_eval_test.dart)
+for recovery and the [backend guide](packages/backend/README.md#selection-storage)
+for conditional writes and Project storage lifetime.
 
 ## Instructions during a Run
 
-Selecting an Agent does not start a Run and is not a model-callable operation.
-When a new Run is prepared, the Agent backend resolves the Session's selected
-ID in the current catalog. Only `instructions` enter inference, not the Agent's
-name, description, or when-to-use guidance. Nonblank Markdown is preserved
-verbatim. **No Agent** and blank instructions both contribute nothing for the Run.
+Before strategy materialization, the active Agent source reads the Session
+selection once. **No Agent** contributes nothing and needs no catalog read.
+Otherwise the source resolves the ID in a fresh catalog and contributes **only
+the saved Instructions**, verbatim if nonblank. Blank or whitespace-only
+instructions also succeed without contributing text. An unreadable selection,
+failed catalog read or selected ID not found in that observation stops Run
+preparation. There is no default, reuse of old text or automatic clear.
 
-For example, if a Run using Agent A is awaiting approval, editing A and selecting
-B leaves its continuation on A's original instructions. The next Run uses B. If
-you edit A without changing the selection from A, the next Run uses A's edited
-text without a reselect. Deleting or recreating A also leaves the active Run
-unchanged. This is [Run-scoped instruction capture](../../docs/architecture/execution-model/inference.md#inference-preparation),
-independent of root `AGENTS.md`, model routing, and tool authority.
-
-A partial catalog suffices if it contains the selected ID. If selection cannot
-be read, or if the selected definition cannot be read or found, preparation
-fails before strategy materialization. Nothing clears the stored preference,
-substitutes another Agent, or reuses previous instructions.
-
-The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
-exercises this through the compiled selector, stock Chat and OpenAI. It compares
-Agent instructions in the actual HTTP request before and after approval, then
-starts fresh Runs after selection and definition edits. A separate rich Markdown
-case checks that renaming the selected Agent preserves its ID: its instructions
-reach OpenAI separately from the user's edited draft.
-
-Stock default records and their one-time provisioning and Model Preset references
-remain deferred. Collections may remain empty; no records are provisioned,
-reserved, or recreated after deletion. Agents currently have no provider, model,
-reasoning, or `defaultModelPresetId` fields.
-
-The [hosted catalog and selection suites](packages/frontend/test/desktop/)
-exercise the Agent backend's live record reads, Project-backed selections and
-Run instruction capture. The frontend package supplies the Flutter host; the
-same target also tests the compiled selector.
+If a Run pauses for approval with Agent A, editing A or selecting B cannot
+change that Run's instructions. Its continuation uses the host's copy; the next
+Run uses B, or the edited A if A is still selected. By contrast, the independent
+[root `AGENTS.md` source](../agents_md/README.md) rereads its file for each
+inference. See [inference preparation](../../docs/architecture/execution-model/inference.md#inference-preparation)
+for how the host combines the two, and the [workbench interaction](../../app/plugin_interactions_test/workbench/chat_configuration_workbench_cases.dart)
+for what reaches the provider before and after approval.

@@ -1,404 +1,194 @@
 # Chat Backend
 
-`chat_strategy_backend` owns canonical Chat history, Draft Request, configuration,
-and sequencing. Its AOT entrypoint exposes the generated Chat Session, public
-Session feedback, dedicated read-only feedback Inspection, and remote orchestration
-services over one backend router and
-one retained `ChatSessionStore`. It advertises only its orchestration strategy
-contribution, whose `feedbackServiceId` opts the same exact Chat route into the
-public feedback contract.
+Chat owns the conversation and decides what to ask the model next. The host
+owns the product Session, Run lifecycle, execution evidence and authority to
+invoke models or tools. No Chat pane is required. The [installed entrypoint](bin/chat_strategy_backend.dart)
+advertises a strategy with feedback support; its [Session and Inspection services](../contract/README.md)
+are callable on that same backend, not discoverable Capabilities.
 
-The entrypoint requires the host's generation-bound `hostInfrastructureContext`
-and injects a generated `ProjectStorageServiceClient` over the existing host-call
-multiplexer. Construction makes no storage calls before ready. First Session
-access deduplicates hydration, asks `isDurableSession`, and initializes or reads
-the Chat-owned v1 relational baseline. The schema owner is the connection's exact
-PluginId, `dev.adele.plugin.chat-strategy`, not a caller-supplied owner.
-`adele_chat_sessions` stores instructions, the
-next-entry counter, and `draft_request TEXT NOT NULL`, keyed by and referencing
-`adele_product_sessions(id)`. The current schema remains a v1 baseline, with no
-upgrade migration or compatibility reader for development schemas.
-`adele_chat_entries` stores ordered user/final-assistant occurrences with
-Session-local unique entry IDs and nullable `run_id TEXT`. Only user entries may
-carry a Run association; `(session_id, run_id)` is unique for non-null values.
-There is no foreign key from `run_id` to the core terminal Run table because
-association precedes terminal retention. `adele_chat_feedback_submissions` retains
-the complete canonical structured payload and its user entry link, with primary
-key `(session_id, submission_id)`, unique `(session_id, entry_id)`, and a composite
-foreign key to the canonical entry. Chat never writes core tables or whole-history
-JSON snapshots. Cross-system ownership belongs to
-[Chat participation](../../../../docs/architecture/plugin-system/persistence.md#chat-history).
+## Canonical state
 
-Hydration looks up the next expected `sequence` within the Session using the
-existing composite index, without rescanning a history prefix. `LIMIT 2` detects
-duplicate sequences if constraints are damaged; valid state returns one entry per
-query, keeping individually readable rows within the response bound. An empty
-result ends the contiguous lookup. A final retained-row count and the entry-counter
-check reject hidden rows or gaps before publishing state. It validates the current
-contiguous sequence/`entry-N` IDs, role, nonblank content, nullable user-only Run
-associations and their uniqueness, counter, and string draft. The counter
-starts at zero and is shared by both roles. Raw message,
-draft, and instruction bytes are retained. Missing state is initialized to stock
-instructions, counter zero, and an empty draft. Invalid canonical row
-values raise `ChatStateCorruption`; schema/query failures also propagate rather
-than resetting state. Before durable
-writes, each projected configuration/entry row must fit the
-host's 1 MiB encoded-result bound: two initial bytes plus the UTF-8 JSON encoding
-of `{'values': row}` and one separator byte. All projected fields, JSON escaping,
-and multibyte text count, including the draft in the Session row. Default
-initialization, configuration/draft replacement, draft submission, and
-user/final-assistant appends validate before their write transaction; appends also
-recheck the Session row with the proposed next-entry counter and retained draft,
-or the cleared draft for submission. There is no smaller draft-specific limit.
-Oversize rejection does not mutate the canonical cache or database or consume an entry ID. An
-oversized final assistant still fails after host completion, not by rolling back
-the host Run. Explicitly volatile state has no persistence row bound. Injected
-oversized stored rows fail explicitly on read, never truncate.
-Storage/transport failures propagate without volatile fallback or
-hidden retry. A failed hydration remains failed for that store generation.
-Concurrent first access by independent stores uses a conflict-safe default insert
-and reads the durable winner instead of publishing speculative defaults.
+For missing or repeated messages, first check which history you are reading:
 
-`ChatSessionStore()` without a client is the explicit volatile fixture path.
-With a client, only the host's explicit `isDurableSession == false` selects
-volatile canonical state. `load` is asynchronous; synchronous `obtain`, state
-setters, and direct native strategy execution cannot bypass durable writes.
-`ChatStrategyPlugin` and standalone `ChatSessionState` retain their synchronous
-volatile fixture behavior.
+| What you see | Where to look |
+| --- | --- |
+| Accepted user input or a final assistant answer/refusal | [`ChatSessionStore`](lib/chat_strategy_backend.dart). These are canonical occurrences with stable Session-local IDs, order and exact text. Two equal messages can be different occurrences. |
+| Editable text or Session instructions | Saving the [Draft Request](#draft-request) or configuring instructions changes Session state without adding a message. |
+| A Run ID on a user entry | [Materialization](#sequencing-and-lifecycle) associates at most one user occurrence with a Run. This is not a live handle, proof of dispatch or a promise of [terminal evidence](../../../../docs/architecture/execution-model/evidence.md#terminal-run-retention). |
+| A tool result, approval or intermediate assistant text | [Historical projection](#historical-execution-projection) uses earlier host evidence; the current Run has private model/tool replay. Neither appends these observations to the conversation. For activity shown in the pane, see the [frontend timeline](../frontend/README.md#activity-timeline). |
 
-The strategy preserves ordered canonical user/final-assistant projection,
-provider-native Run-local replay, sequential tool proposals, approval pauses,
-refusals, and the positive model-invocation limit. `ChatStrategyPlugin` and
-`ChatRemoteOrchestrationBackend` require a positive `maxModelInvocations` argument
-independently of the store. Each execution captures that immutable budget at
-materialization alongside the Session instructions. The authoritative
-[`settings.schema.json`](../../settings.schema.json) declares default 40, minimum 1,
-and no maximum; the entrypoint requires the host's resolved startup value through
-`AdeleBackendSettings.fromBootstrap(...).read<int>(chatMaxModelInvocationsSettingId)`.
-No missing-setting fallback exists. A differently configured plugin/backend can
-share the store for a later Run, without changing an existing execution across
-tool or approval waits. The budget is absent from Session snapshots, SQL, and
-instruction configuration. Intermediate tool, native, reasoning, and narration
-items do not enter canonical history.
-
-After successful `RemoteOrchestrationBackend.materialize`,
-`ChatRemoteOrchestrationBackend` associates the final history entry with the semantic
-Run ID only when it is an unassociated user entry, while retaining the Session claim. It persists the
-association before updating canonical and execution-local staged caches. Association
-failure releases the newly materialized execution and claim, without publishing
-the association or silently retrying. Starting and approval resume do not replace
-an already accepted association. An unstarted or waiting Run may never acquire
-terminal history; the association does not manufacture it. Historical native
-envelopes are never loaded into future inference.
-
-## Historical execution projection
-
-`lib/src/historical_projection.dart` is Chat-owned model-input construction, not
-another history store. At start, after `host.start()` and before the first model
-call, Chat captures canonical entries and uses public `readHistoricalRun` for each
-associated user entry except the current Run. Reads are sequential under the
-active host operation, never during materialization. One immutable input prefix
-is reused throughout the Run, including approval resume; `_runItems` continues
-to grow separately with current-Run model/tool items. Reads consume no model slots.
-
-Canonical entry order supplies chronology. Each earlier Run gets one semantic
-assistant message immediately after its initiating user entry. Original canonical
-message bytes and unassociated entries remain unchanged. The message labels its
-JSON as historical observations, not instructions, authorization, or current
-Environment state. Sorted JSON object keys and sequence-ordered events make
-identical evidence stable without timestamps or native provider reconstruction.
-Model text, proposals and arguments, resolved tool identity/canonical arguments,
-policy/approval/rejection facts, progress, actual model-visible outcomes, and
-failures retain Run-local sequence and correlation. Missing proposal resolution,
-approval resolution, model terminal, and tool outcome observations are explicit,
-not invented success. An unresolved approval retains its request sequence,
-interruption identity, and tool invocation identity without acquiring a synthetic
-resolution occurrence.
-The actual terminal status and available failure classification are retained;
-generic `unknown` failures are not diagnosed as a specific invocation-budget cause.
-
-After ordering events, Chat factors two exactly repeated JSON values within each
-historical Run:
-
-- `toolPrepared.canonicalArgumentsRef: N` replaces `canonicalArguments` only when
-  it exactly equals `toolProposed.proposal.arguments` at sequence `N`. The earlier
-  sequence must identify a unique proposal with the prepared tool's originating
-  model invocation, proposal sequence, alias, and provider call ID. All preparation
-  identity and correlation fields remain present. Different canonical arguments,
-  including changes from tool normalization, and missing, ambiguous, forward, or
-  mismatched proposal evidence retain the full canonical value.
-- `toolObservation.effectsRef: N` replaces `effects` only when the complete
-  description exactly equals the full `effects` at earlier observation sequence
-  `N` for the same tool invocation. Equality includes effect kinds, targets,
-  summary, uncertainty, and every other projected field. The first occurrence of
-  each distinct description stays complete; later repeats reference that complete
-  occurrence directly, never another reference. Changed descriptions stay full,
-  and absent or null effects never become references to observed effects.
-
-Equality uses the deterministic JSON renderer: object key order is normalized,
-but array order, value types, null fields, and exact strings remain significant.
-References resolve only inside the same historical record, never into another Run
-or current-Run input. Replacing each reference with its identified earlier value
-reconstructs the original events without losing facts or changing their sequences.
-Separate policy, approval, execution, progress, completion, and missing-observation
-facts remain separate. Reference explanations appear in the observation framing
-only for fields actually used, with no added framing when neither is present.
-This is lossless representation factoring, not inference of approval, execution,
-or success, and grants no executable authority. Canonical Chat and retained
-execution evidence are not rewritten.
-
-Interrupted evidence uses the same chronology and observation projection, with
-`historyStatus: interrupted`, its unchanged `lastObservedState`, and null
-`terminalStatus`. An explicit notice distinguishes historical running/waiting
-observations from live execution and warns that missing facts do not establish
-whether work or effects occurred or completed. Historical approval requests are
-not current actionable approvals, and recorded decisions authorize no new work.
-An approval without execution, execution without an outcome, and completed turns
-followed by an unfinished model remain separate facts. Both terminal and
-interrupted evidence must match the associated Run and current Session before
-inference; there is no fallback for a mismatched association.
-
-Final-answer deduplication requires terminal evidence with a genuine completed Run
-record, its last settled answer or refusal, and an immediately following canonical
-assistant entry with exactly the concatenated text. Interrupted evidence never
-deduplicates text. Only those final text occurrences become references to that
-entry; earlier identical narration is not removed. If no matching committed entry
-exists, including after Chat SQL fails following host completion, the output stays
-in the historical record without becoming a canonical final answer. Native-only
-output, native attachments, provider item IDs, opaque reasoning/state, host-only
-data, and executable authority are not replayed.
-
-`unavailable` and `result_too_large` reads produce explicit incomplete-history
-notices identifying the Run, with unknown terminal status and no fabricated
-progress. Unexpected `current_run` is an invariant failure. Other declared codes
-and undeclared transport, lifecycle, or binding errors propagate, not absence.
-Valid terminal evidence with empty activity still retains its actual status.
-
-There is no truncation, paging, summarization, lossy compaction, or file freshness
-check. M1's per-Run read bounds still apply; aggregate inference transport/provider bounds
-remain explicit failures, never a reason to discard old material. Aggregate
-transport failures currently surface through the generic orchestration
-error, not a context-size-specific diagnostic. Historical tool results retain only
-the model-visible content M1 supplies, not private full
-tool transcripts. The entire prefix is resent for each inference and grows across
-Runs. Semantic serialization changes the previous Run's native input shape, so
-stable ordering does not promise byte-identical native replay or provider cache
-reuse. Serialized UTF-8 byte reductions from exact references are not measured
-provider-token savings or prompt-cache improvements. Aggregate context management
-and further projection changes require a later explicit design.
+On first access to a durable Session, Chat loads its own relational schema in
+the **Session's Project** using the host's Project Storage service. Defaults
+initialize absent state, not unreadable state. Corruption, an oversized row or
+failed storage access is an error, not a reason to publish a partial prefix,
+reset history or switch backing. For an explicitly volatile Session, Chat keeps
+ordinary state **in memory**, not in the temporary relational backing other plugins
+may use. Replacing the backend reloads durable data, not live claims, actionable
+approvals or continuation state. For schema, hydration, stale-write checks and
+encoded row bounds, see `ChatSessionStore` and the [durable state tests](test/chat_durable_state_test.dart);
+for host backing and ownership, see [plugin persistence](../../../../docs/architecture/plugin-system/persistence.md#access-and-lifetime).
 
 ## Draft Request
 
-When ordinary materialization carries an expected feedback receipt, the same
-claim validates its durable submission and exact linked user occurrence. That
-occurrence must still be the eligible history tail and not belong to a different
-Run. The association transaction checks the captured Session counter/configuration,
-entry content, and immutable submission linkage together; a newer input or a stale
-generation fails closed without associating unrelated input. An uncertain association
-write invalidates cached state before subsequent mutations. Public feedback lookup
-exposes the current durable `runId` separately from its immutable receipt, including
-after backend replacement with no terminal Run record. A missing association after
-attempted scheduling is not proof of rollback or permission to schedule again.
-The explicit volatile native helper rejects expected feedback; this durable path
-uses the installed remote backend and needs no mounted Chat presentation.
-
-`ChatSessionState` owns the generation-local exact draft string, exposed through
-`ChatSessionSnapshot.draftRequest`. `setDraftRequest` replaces it exactly, including
-empty or whitespace-only text, committing before updating memory. `submitDraftRequest`
-rejects `trim().isEmpty` with declared `invalid_content`; nonblank text is never
-normalized. Submission atomically inserts one canonical user entry, advances the
-counter, and clears the draft in one SQL transaction, then updates memory and
-returns the accepted occurrence. It does not start a Run. Direct `appendUserMessage`
-and `configureSession` retain the draft; execution neither projects it into model
-input nor consumes it. Volatile stores use these same semantics in memory only.
-
-## Structured feedback
-
-`ChatSessionFeedbackService` implements the public generated
-`RemoteSessionFeedbackService`; `ChatStrategyPlugin` also supplies a bound native
-`feedbackTarget` factory over the same store. Neither path materializes execution,
-starts a Run, reads an Environment, approves work, or changes the Draft Request.
-Feedback requires durable Project storage. Explicitly volatile fixtures/Projects
-fail with `storage_failure`, without a fallback receipt cache or temporary backing.
-
-An immutable submission identity identifies one complete canonical payload within
-its Session and Project. An exact duplicate returns the original receipt; changed
-payload under the same ID fails with `submission_conflict`. Equal comments under
-different IDs remain separate user occurrences. Durable receipt reads do not trust
-the generation cache, and validate both the full structured payload and its linked
-user projection. Reads of unknown IDs return null only after a successful query;
-unavailable storage or invalid retained data is `storage_failure`, not absence.
-An old development v1 schema missing the feedback table fails explicitly, without
-schema repair, migration, or compatibility fallback.
-
-Acceptance acquires the existing Session claim and commits a conditional counter
-CAS, canonical user entry, and structured submission in one SQL transaction.
-The CAS includes the prior counter/configuration/draft and absence of the submission
-ID. SQLite `changes()` links the conditional inserts to that update: an independent
-store's duplicate/CAS loser is an acknowledged no-op, followed only by read-only
-reconciliation. Primary/unique constraints protect identity and entry linkage.
-There is no check-then-insert occurrence allocation or automatic mutation replay.
-Only in-flight same-ID requests are coalesced; no completed receipt cache is kept.
-New input while claimed fails with `session_busy`; accepted duplicates and receipt
-lookup remain readable during materialization, advancement, and approval waits.
-
-Thrown SQL/transport writes are always `outcome_uncertain`: the public storage
-boundary does not expose a provable rollback classification. Explicit lookup by the
-original ID can positively establish acceptance after a lost acknowledgement, but
-absence does not prove a still-running write rolled back. Failure messages contain
-no raw storage errors. Cache publication follows acknowledged SQL and validated
-durable reads. Recovery reloads the existing cached Session under its normal claim;
-an active claim is never overwritten, and a required refresh waits until the next
-idle load before further execution or mutation. Claim acquisition also checks that
-flag, so a previously returned cached-load future cannot enter stale work. A
-positive receipt read invalidates stale history even when payload comparison
-rejects a conflicting duplicate. Shutdown stops new feedback
-admission and drains accepted operations. If the entrypoint closes reverse calls
-while SQL is unresolved, acceptance settles uncertain and a fresh target can look
-up the durable result.
-
-`renderChatSessionFeedback` produces one deterministic user message containing
-explicit feedback guidance and the complete canonical JSON. JSON string escaping
-keeps paths, excerpts, metadata, and comments unambiguous while preserving exact
-Unicode, CRLF, whitespace, same-line comments, and original ordering. Captured
-positions are explicitly historical, not current-source claims; the message asks
-for current-source inspection before editing and labels supplied content as user
-data, not system instructions. Existing Session/system instructions are unchanged.
-The public 128 KiB canonical submission bound, 144 KiB model-content bound, and
-actual encoded storage-row bounds are enforced before creating an occurrence.
-
-`ChatEntry.feedback` is a nullable typed summary derived from the unique durable
-submission-to-entry relationship. Hydration reads only the relationship identities,
-kind, and comment-array count using guarded SQLite JSON extraction; it does not
-load complete payloads for labels or parse model-facing content. One indexed
-existence check avoids per-entry feedback queries for ordinary histories. When
-feedback exists, separate narrow lookups for user entries preserve the existing
-exact canonical-content row bound.
-Invalid metadata, assistant relationships, duplicates, and orphan relationship
-counts fail hydration explicitly. The summary is not another stored column or
-projection. Acceptance refreshes it through the canonical load path, and later Run
-association preserves it alongside the unchanged content and occurrence order.
-
-`ChatFeedbackInspectionBackend` implements the separately generated
-`ChatFeedbackInspectionService` using the same exact infrastructure storage client
-as the store. It only validates durable Session access and queries the requested
-occurrence; it never ensures schema, initializes Chat state, hydrates or refreshes
-the cache, or acquires a mutation/execution claim. The read-only service is registered
-independently in the AOT router, so a renderer need not receive a mutation-capable
-Chat or public feedback service.
-
-Inspection and public receipt lookup share one authoritative relationship reader.
-One joined read validates the actual canonical user occurrence, Chat Session row
-and counter, submission/occurrence identities, public canonical payload encoding,
-exact model-content projection, and nullable Run identity before returning complete
-structured review data. Inspection maps failures to safe declared
-`invalid_request`, `not_found`, `unavailable`, or `corrupt` results. An unavailable
-schema or storage grant is not absence and is never repaired by reading. The
-typed Chat transport DTOs mirror public Session feedback fields only because the
-generator requires library-local value declarations; public decoding/encoding
-remains the only canonical JSON codec. All accepted data through the public 128 KiB
-bound is returned without truncation, including before a Run and after reopen.
+The draft is one exact string, not a message or model input. It can be empty or
+whitespace-only while editing. `submitDraftRequest` rejects blank text; otherwise
+it commits **one user entry, the advanced counter and the cleared draft** together
+before publishing or acknowledging the accepted entry. Nonblank text is not
+trimmed. `appendUserMessage` accepts a message directly and `configureSession`
+replaces only the instructions; neither consumes the draft. Submission does not
+start a Run. For a failed draft save, see [composer recovery](../frontend/README.md#send-and-recovery).
+If scheduling fails after acceptance, retry scheduling the accepted occurrence,
+not submitting the text.
 
 ## Sequencing and lifecycle
 
-Service mutations hold the same Session claim while SQL is pending and are
-rejected while another write or materialized execution owns it, including
-approval waits and terminal acknowledgement. `configureSession` replaces only
-instructions in one SQL transaction before memory publication. Appends persist the candidate
-entry and counter atomically before returning it. Expected row counts and prior
-counter/configuration/draft predicates reject writes from stale generation caches.
-Read-only snapshots and other Sessions remain available.
-All generated entrypoint dispatchers explicitly admit concurrent requests;
-Session claims and per-execution advancement guards, not a backend-global request
-queue, enforce exclusion. A model/tool wait in one Session cannot delay another
-Session's materialization, execution, or canonical reads through that router.
-Chat-owned `ChatRemoteOrchestrationBackend`
-runs sequencing against an execution-local history copy and commits its final
-assistant entry and counter only after `RemoteOrchestrationBackend` returns
-acknowledged completion, then merges them into the canonical cache. Until SQL
-settles, snapshots still expose the prior canonical history. A storage failure
-does not merge or advance that cache, even though the host Run may already be
-completed; the error propagates rather than inventing a rollback of host state.
-Rejected completion discards that candidate, preserving accepted
-user entries and prior history. The claim is released after execution close and
-commit or discard; closing during advancement drains one shared asynchronous
-settlement, and closing during hydration drains accepted materializations without
-publishing late executions.
-Generic host orchestration retains
-model/tool execution, policy, Environment authority, and approval authorization;
-Chat composes the unchanged F3f backend, not direct provider/tool calls.
+A canonical write claims its Session through storage settlement. An execution
+holds the same claim from materialization through advancement, approval waits,
+terminal acknowledgement and final commit or discard. Another write or materialization
+cannot enter; snapshots still show the last published state and other Sessions
+can advance. Ordinary materialization associates the new Run only if the history
+tail is an unassociated **user** entry. Failure to persist the association fails
+materialization rather than proceeding with a speculative link.
 
-Backend startup is independent of frontend activation. A missing or corrupt EVC
-does not prevent headless execution. Each generation has one canonical cache;
-a fresh generation reloads durable semantics, not live execution state or claims.
-Retirement never causes an old frontend to attach to a replacement. Host-owned
-[terminal Run/activity history](../../../../docs/architecture/execution-model/evidence.md#terminal-run-retention)
-is separate from Chat storage. Live Runs, claims, actionable approvals, and native
-continuation state are not restored; native envelopes in history are evidence only.
+For the next model request, [`_ChatExecution`](lib/chat_strategy_backend.dart)
+combines the [frozen history prefix](#historical-execution-projection) with the
+current Run's ordered model output and correlated tool results. It preserves
+text, proposals and opaque provider-native items in their returned order for
+continuation. For a completed turn with proposals, Chat submits them **one at a
+time against that turn's exact tool snapshot**. An approval wait retains the
+remaining batch. On resume, Chat passes the supplied resolution to the host,
+appends the returned outcome and drains the remainder before invoking the model
+again. Approval of one proposal does not authorize the next. The public
+[advance and resume API](../../../../packages/orchestration/README.md#advance-wait-resume-release) defines the host calls; Chat owns this order.
 
-The sequencing and state tests live here rather than in a second root semantic
-package. The in-process activation helper is for explicit backend/host fixtures,
-not production application composition. See the [plugin overview](../../README.md)
-for the contract and execution semantics.
+A completed turn without proposals, or a refusal, needs nonblank assistant text;
+Chat joins the text items in output order. A refusal never processes proposals.
+Incomplete settlement fails with `ModelInvocationIncomplete`; model failure keeps
+its original error. Neither produces a substitute answer. On the installed path,
+`ChatRemoteOrchestrationBackend` stages the candidate final entry. It publishes
+that entry **only after** the host acknowledges completion **and** Chat's own
+write succeeds. A rejected acknowledgement discards the candidate. A failed Chat
+write after host completion propagates the failure; it neither rolls back the Run
+nor fabricates a canonical assistant entry. See the [remote settlement tests](test/chat_remote_backend_test.dart).
 
-Validation from the repository root:
+## Invocation budget and tool narration
 
-```sh
-dart tools/adele.dart test --target chat_strategy_backend
-dart tools/adele.dart test --target chat_strategy_contract
-```
+**Maximum Model Invocations per Run** is a Chat-owned [startup setting](../../settings.schema.json)
+(default **40**, minimum **1**, no declared maximum), not a core limit or Session
+field. The installed backend requires the resolved value. Each Run captures it at
+materialization, including across approval waits. **Restart ADELE** after saving
+a change in [Global Settings](../../../../docs/architecture/profiles-and-configuration/settings.md#chat-invocation-budget);
+starting another Run on the same startup snapshot does not apply it. The final
+slot can return an answer or refusal. If it returns a completed turn with
+proposals, Chat fails with `ModelInvocationLimitExceeded` **before the first
+proposal**: there would be no slot to follow up on the tool results.
 
-`hosted_chat_continuation_test.dart` and `hosted_chat_batch_test.dart` register
-Chat in process and advance a real desktop `SessionOrchestrationRun`. Use them
-for the next model request and ordered proposal handling across approvals,
-respectively. Unlike `chat_strategy_plugin_test.dart`, these tests do not
-substitute a test implementation for the orchestration host. The desktop and
-kernel are test dependencies only. The desktop dependency requires the native
-[TOML](../../../../docs/development/toolchain/native-dependencies.md#native-toml-documents) and
-[credential-store](../../../../docs/development/toolchain/native-dependencies.md#native-credential-storage) hooks.
+At materialization Chat prepends [`chatToolNarrationGuidance`](lib/chat_strategy_backend.dart):
 
-`chat_durable_state_test.dart` exercises the public relational boundary with a
-test-owned SQLite service, including real trigger rollback, exact draft row bounds,
-and stale-cache rejection; `chat_remote_backend_test.dart` also covers standalone
-entrypoint draft operations and generation replacement, infrastructure routing,
-terminal acknowledgement, held commits, and close/hydration races.
-`chat_historical_projection_test.dart` inspects actual strategy inference material
-through generated host transport: ordered observations, final-answer matching,
-interrupted running/waiting and unresolved approval/outcome distinctions,
-incomplete-history notices, failure distinctions, and frozen terminal/interrupted
-history across live continuations and approval resume. Exact argument/effect
-factoring is checked against independently defined unoptimized events with a
-strict test-only reference expander, reordered evidence, and large-payload UTF-8
-size comparisons including observation framing. The [hosted durable Chat suite](../frontend/test/desktop/durable_chat_session_integration_test.dart)
-uses installed Chat to project terminal and interrupted running/waiting evidence
-after a fresh runtime reopens the Project. It runs in `chat_strategy_frontend`
-for the Flutter test host, not to exercise Chat widgets. The [OpenAI retry after approval](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
-belongs to `adele_plugin_interactions`.
-The [evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart)
-checks that Session Evaluator reads actual retained Chat entries and Run
-associations without initializing missing history or collecting a draft.
-The [normal product workbench cases](../../../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
-check the actual OpenAI HTTP input: an approval continuation replays ordered
-native items and tool results, whereas a new Run after interruption receives
-semantic history, not the previous Run's native items or actionable approval.
-`chat_feedback_test.dart` covers complete structured roundtrip, SQL identity/CAS
-concurrency across stores, busy reads, rollback, commit-then-lost-ack recovery,
-shutdown draining, independent Sessions/Projects, cache refresh, and byte/row
-bounds. The remote suite additionally exercises generated feedback routing and
-retirement uncertainty and checks the later model input remains a user message.
-The feedback suite also checks narrow metadata, identical ordinary prose,
-read-only Inspection, corrupt relationships, and the exact 128 KiB boundary over
-both generated storage and Inspection transport. The remote suite checks the
-dedicated entrypoint route before association and after backend replacement.
-Focused backend checks after contract generation, from this package:
+> When proposing one or more related tool operations, include one brief user-facing statement describing their shared purpose. Prefer one concise summary for the related batch rather than narrating each operation individually. Explicit user instructions take precedence over this guidance.
 
-```sh
-dart test test/chat_durable_state_test.dart test/chat_remote_backend_test.dart
-dart test test/chat_historical_projection_test.dart
-dart test test/chat_feedback_test.dart
-dart test test/chat_session_state_test.dart
-dart analyze --fatal-infos lib bin test
-```
+Nonempty Session instructions follow after a blank line, unchanged. Empty
+instructions still receive the guidance. Every continuation uses the same
+composed instructions; independent [inference sources](../../../../docs/architecture/execution-model/inference.md#inference-preparation)
+do not rewrite Chat's input. This is guidance for the model, not enforced or
+synthesized narration. Neither the guidance nor a model's tool-batch narration
+adds a canonical entry. See the [budget and narration tests](test/chat_strategy_plugin_test.dart).
 
-The hosted sequencing fixtures use volatile Chat state, not the Project database
-used by the hosted durable Chat suite.
+## Historical execution projection
+
+After host start and before the first inference, Chat reads [historical Run evidence](../../../../docs/architecture/execution-model/historical-access.md)
+for each associated earlier user entry, skipping the current Run. **Canonical
+entry order**, not Run-ID order, supplies chronology: each such user message is
+followed immediately by one labeled *assistant observation* in the model input.
+The original entries keep their content and order. Chat freezes this prefix for
+the Run, including approval continuations; only current-Run replay grows. Reads
+do not consume model slots. For stale or repeated input, compare
+[`_captureChatHistory`](lib/src/historical_projection.dart) with the [projection tests](test/chat_historical_projection_test.dart),
+which inspect the actual strategy input, not the rendered timeline.
+
+**What an observation establishes.** It records ordered semantic facts and their
+correlations, not instructions, current Environment state or authorization.
+A proposal, approval, execution start and observed outcome are separate facts.
+A model start without a recorded terminal does not establish settlement; a missing
+approval resolution or tool outcome does not establish whether effects occurred. Interrupted
+history reports the last observed state, not a terminal status or live actionable
+approval. Historical model-visible tool results are not full private transcripts.
+Chat does not reuse earlier native envelopes, opaque reasoning or executable
+authority. An `unavailable` or `result_too_large` read gets an explicit
+incomplete-history notice with unknown status. A mismatched Run or Session,
+unexpected `current_run`, or lifecycle, binding or transport error fails rather
+than silently omitting the history.
+
+**When repeated content can be replaced:**
+
+- Prepared arguments can refer to the unique earlier proposal at the recorded
+  sequence only for the same model invocation, alias and provider call ID,
+  and only when the complete proposed and canonical arguments are equal.
+  If tool normalization changes the arguments, the prepared value stays in full.
+- Repeated effects refer to the first earlier **full**, identical description
+  for the same tool invocation. Absent effects stay absent. Both kinds of
+  reference require unambiguous sequences in the same record and never chain.
+  JSON equality ignores object key order, not types, array order, nulls or exact
+  strings. Expansion restores the events without merging a decision with an
+  execution or completion.
+- Final text refers to the immediately following canonical assistant entry only
+  for a genuinely **completed** terminal Run. Its last model invocation must
+  have settled without failure, either as a refusal or a completed turn without
+  proposals, and its concatenated text must match that entry exactly. Earlier
+  identical narration and interrupted text stay in the observation. Host
+  completion alone is not enough.
+
+The prefix is resent on every inference. There is no aggregate history
+compaction, arbitrary truncation, file-freshness check or guarantee of provider
+cache reuse. Per-Run evidence bounds do not bound the aggregate input; transport
+or provider limits can still fail a request. The projection tests expand the
+references and compare serialized UTF-8 message sizes, not token counts.
+
+## Structured feedback
+
+[Diff owns the outgoing draft and handoff](../../../diff_viewer/README.md#durable-review-handoff).
+Chat accepts the [public submission](../../../../packages/orchestration/lib/session_feedback.dart)
+only with durable backing. Within the recipient Session, the submission ID
+identifies the **entire immutable payload**. Acceptance stores that payload,
+its linked canonical user entry and the advanced counter atomically. An exact
+duplicate returns the original receipt; changed content under the same ID
+conflicts. Identical comments under distinct IDs are distinct user occurrences.
+Acceptance does not consume the draft, access the Environment or start a Run.
+
+- **Uncertain delivery:** use [`ChatSessionFeedbackService.lookup`](lib/chat_strategy_backend.dart)
+  with the original submission ID and compare the frozen payload. A matching
+  durable receipt confirms acceptance; an absent receipt cannot prove an
+  outstanding write rolled back. A failed lookup is not
+  absence. Do not replay acceptance on a missing acknowledgement. Existing
+  receipts remain readable even while a Run holds the Session claim.
+- **Scheduling:** materialization with an expected receipt must match the exact
+  linked user occurrence, still the eligible tail and not associated with a
+  different Run. Later input cannot take its place. The receipt stays immutable;
+  lookup reports the current Run association separately. Neither acceptance nor
+  association proves a model ran; a missing association after attempted scheduling
+  does not authorize another start. See [feedback reconciliation](../../../../docs/architecture/execution-model/feedback.md#schedule-separately).
+- **Reading feedback:** [`renderChatSessionFeedback`](lib/chat_strategy_backend.dart)
+  gives the model a user message with the complete canonical JSON. The captured
+  comments, excerpts and source provenance are historical user data, not system
+  instructions or verified current locations; the guidance asks for current
+  source inspection before editing. A snapshot's typed feedback summary comes
+  from the durable relationship, never from matching prose. The dedicated
+  [retrieval-only Inspection service](lib/src/feedback_inspection.dart) reads the
+  complete accepted submission by Session and occurrence, without initializing
+  state, editing the review or reading source. See the [feedback tests](test/chat_feedback_test.dart)
+  for exact-identity conflicts, lost acknowledgements and Inspection after reopen.
+
+## Focused validation
+
+From the repository root, `dart tools/adele.dart test --target chat_strategy_backend`
+runs the backend tests. The hosted fixtures have desktop test dependencies;
+see [native prerequisites](../../../../docs/development/toolchain/native-dependencies.md#linux-native-prerequisites).
+Choose the smallest test that can observe the boundary you need:
+
+| Boundary | Test |
+| --- | --- |
+| Strategy semantics | [Scripted host](test/chat_strategy_plugin_test.dart) for turn order, budget and narration; [historical projection](test/chat_historical_projection_test.dart) for exact inference material over generated host transport. |
+| Storage or backend acknowledgement | [Durable state](test/chat_durable_state_test.dart) and [feedback](test/chat_feedback_test.dart) use test-owned SQLite. The [standalone entrypoint](test/chat_remote_backend_test.dart) exercises routing, held commits, terminal acknowledgement and replacement. |
+| Chat on the real desktop Run host | [Continuation](test/hosted_chat_continuation_test.dart) and [proposal batches](test/hosted_chat_batch_test.dart) use in-process Chat with volatile state, not an installed backend or Project database. |
+| Installed Chat and durable Project reopen | [Hosted durable Chat](../frontend/test/desktop/durable_chat_session_integration_test.dart) tests the prepared backend, including startup settings, restored entries and interrupted history. Its target is `chat_strategy_frontend` for the Flutter host; it does not test Chat widgets. For the prepared pane and native editor, use [draft navigation](../frontend/test/desktop/chat_draft_navigation_integration_test.dart). |
+| Stock plugins together | `adele_plugin_interactions`: [Diff delivery and durable Chat receipts](../../../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart), [actual OpenAI request input across approval and interruption](../../../../app/plugin_interactions_test/workbench/chat_execution_workbench_cases.dart) or [Evaluator reading retained Chat evidence](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart). |
