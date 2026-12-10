@@ -83,7 +83,7 @@ lifecycle fail; storage errors never trigger a reset or fallback to memory or te
 **Transactions and results.** The private [Project database](../../../app/lib/core/project_database.dart)
 enforces the same rules for both selectors:
 
-- Schema version is the migration list length. The host checks **all** statements for [supported `CREATE TABLE` syntax](../../../packages/project_storage/README.md#service) before executing any. Pending migrations and owner-version updates commit together; invalid or newer versions fail rather than downgrade.
+- Schema version is the migration list length. The host checks **all** statements for [the `CREATE TABLE` syntax supported by `ensurePluginSchema`](../../../app/lib/core/project_database.dart) before executing any. Pending migrations and owner-version updates commit together; invalid or newer versions fail rather than downgrade.
 - A query is one read-only `SELECT` with named parameters and unique column names. Parameters and immutable row maps admit only strings, integers and null. More than 1,000 rows or 1 MiB of encoded row data fails the response rather than truncating it. This bounds a response, not a Session's history.
 - Named-parameter `INSERT`, `UPDATE` or `DELETE` statements commit as one host-owned transaction. An unsupported statement, SQL error or non-null `expectedRows` mismatch rolls back the batch. Success follows commit; a lost reply is not proof of rollback. Reconcile retained state rather than automatically replaying. There is no transaction spanning plugin writes, Run completion and external effects.
 

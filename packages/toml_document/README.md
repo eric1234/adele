@@ -1,128 +1,85 @@
 # ADELE TOML Documents
 
-`adele_toml_document` is Flutter-free internal host infrastructure for in-memory
-TOML document operations. Rust `toml_edit` owns parsing and editing; the Dart API
-exposes immutable text snapshots, literal key paths, and ordinary Dart scalars.
-It is independent of CodeForge, the app, plugins, and the
-[storage-location package](../platform_storage/README.md).
+`adele_toml_document` is the host's Flutter-free, in-memory TOML editor, not
+a public plugin API. [`TomlDocument`](lib/adele_toml_document.dart) holds a
+validated Dart string; Rust `toml_edit` parses and edits it. The
+[Settings host](../settings_host/README.md) interprets settings and records;
+the [configuration store](../configuration_store/README.md) reads bytes and
+conditionally saves files. This package does neither.
 
-This is not the public plugin settings API or a Settings/Profile resolver. It
-does not open files, choose filenames, watch changes, store credentials, or write
-transactions. See [configuration persistence boundaries](../../docs/architecture/profiles-and-configuration/persistence.md)
-and [dependency rules](../../docs/architecture/dependency-rules.md).
-
-## API
+## Edit a scalar
 
 ```dart
 import 'package:adele_toml_document/adele_toml_document.dart';
 
-final original = TomlDocument.parse('[tools]\noutputLimit = 5000 # keep\n');
-final updated = original.setScalar(['tools', 'outputLimit'], 8000);
-final value = updated.readScalar(['tools', 'outputLimit']); // int: 8000
-final added = updated.setScalar(['tools', 'enabled'], true);
-final removed = added.removeScalar(['tools', 'enabled']);
-final text = removed.source;
+final original = TomlDocument.parse(
+  '[tools]\n"output.limit" = 5000 # keep\nlabels = ["local"]\n',
+);
+const limit = ['tools', 'output.limit']; // The dot is part of the leaf key.
+final updated = original.setScalar(limit, 8000);
+final value = updated.readScalar(limit); // int: 8000
+final removed = updated.removeScalar(limit); // Keeps the unrelated labels array.
 ```
 
-- `parse` validates the entire document and retains its input text.
-- `readScalar`, `setScalar`, and `removeScalar` support strings, signed 64-bit
-  integers, and booleans. Other TOML types can remain in a document but are not
-  editable through this API. Existing values must keep their scalar type.
-- Paths are nonempty lists of literal keys, not expressions. Dots and empty strings
-  inside a segment are valid literal keys. Parent tables must already exist;
-  dotted-key tables work, but inline tables and arrays are not traversed.
-- `requireTable(path)` verifies an existing regular table without editing text.
-  Missing segments report `path`; inline tables, arrays, or scalar segments report
-  `type`. Implicit dotted-key tables count as regular tables.
-- `tableKeys(path)` returns immutable direct keys of a regular table, including
-  nested tables and unsupported values without reading their contents. It uses
-  the same missing/wrong-type failures as `requireTable`.
-- `ensureTable(path)` creates only a missing leaf as an explicit regular table
-  under existing regular parents. Existing regular tables are exact no-ops;
-  unsupported values and missing parents fail without repair or coercion.
-- Equal-value writes and absent-leaf removals return the same snapshot without
-  reserialization. A missing parent is an error, including during removal.
-- Failures expose `TomlException.kind` (`parse`, `path`, `type`, or `edit`) and
-  a diagnostic message. Parser diagnostics include upstream source locations.
-  Failed operations leave the original snapshot intact; an edited document is
-  reparsed before it is returned. There is no mutable native document handle.
+Continue editing the returned snapshot or take its `.source` as text;
+`original` stays unchanged. Paths are nonempty lists of **literal keys**:
+`['a.b']` is not `['a', 'b']`, and `''` is a valid segment. Parents must be regular tables
+(including implicit dotted-key tables), not inline tables or arrays. A scalar
+read returns a string, signed 64-bit integer or boolean. A missing key or an
+unsupported value throws `TomlException` rather than returning `null` or a
+default. A write may insert a missing leaf, but cannot change an existing
+value's type or create missing parents.
 
-## Preservation Limits
+When the shape is unknown, `requireTable` checks for a regular table and
+`tableKeys` lists its direct keys without interpreting the values. `ensureTable`
+can create one missing table under existing parents; it will not repair a
+conflicting value. Each operation parses the whole snapshot synchronously. A
+changed result is serialized and reparsed before return; a failed edit never
+publishes a partial document. See the [Dart integration tests](test/toml_document_test.dart)
+for literal paths, unsupported types and parse diagnostics.
 
-Updates copy the existing value's `toml_edit` decoration. Ordinary comments,
-spacing, key order, table layout, and unrelated value spelling are retained in
-the tested cases. Preservation is best effort, not byte-for-byte fidelity for
-every input. In particular, an actual edit normalizes CRLF to LF with the selected
-dependency lock; no-op operations retain the exact input. Replacement scalar
-spelling (such as quote style or integer radix) is chosen by the library. Removing
-a key can remove its attached comments. Explicit empty parent tables are retained,
-but removing the last dotted key can remove its implicit parent table entirely;
-later operations requiring that parent then fail with a path error. Explicit
-`ensureTable` uses `toml_edit`, not string concatenation or automatic parent repair.
-There is no custom text-preservation algorithm or upstream fork.
+## Preservation limits
 
-Each operation reparses a complete text snapshot synchronously. This deliberately
-small boundary is not a large-file editor, schema validator, collection editor,
-concurrent-writer coordinator, or persistent transaction service.
+An equal-value write, removal of an absent **leaf**, or `ensureTable` on an
+existing regular table returns the same snapshot, preserving the exact input
+text. Removing through a missing parent is an error, not a no-op.
 
-## Native Build
+On a real edit, `toml_edit` keeps surrounding decoration on a replacement;
+unrelated values, order, spacing and comments survive in the tested cases.
+This is **best effort**, not a byte-for-byte guarantee: CRLF becomes LF with
+the [pinned library](native/Cargo.toml), a replacement may use different quotes or integer radix,
+and removing a key can remove its attached comments. Explicit empty tables
+remain, but removing the last dotted key can remove its implicit parent.
 
-After [repository bootstrap](../../docs/development/toolchain.md), normal `dart
-test` / `dart run` consumers invoke `hook/build.dart`. The hook uses the exact
-compiler in `native/rust-toolchain`, `cargo build --locked --release`, and the
-committed `Cargo.lock`. It bundles a dynamic code asset resolved by Dart's
-`@Native`; no manual library search path, checked-in binary, or runtime fallback
-parser is used. Build outputs remain in ignored Dart/Cargo directories.
+The input is text, not raw file bytes. The [file store](../configuration_store/lib/adele_configuration_store.dart)
+does strict UTF-8 decoding and retains the original bytes for conflict checks.
+A no-op save does not rewrite them; a changed save re-encodes the text and
+does not restore a BOM consumed during decoding. See [reading and preserving TOML](../../docs/architecture/profiles-and-configuration/persistence.md#reading-and-preserving-toml)
+for how the adapters preserve unknown configuration.
 
-`toml_edit =0.23.10` (registry version `0.23.10+spec-1.0.0`) and the private
-`serde_json =1.0.149` bridge are pinned in `native/Cargo.toml`. The bridge's JSON
-is an implementation detail, not a configuration format or public protocol.
-Dart releases the input with its allocator; Rust transfers each response once
-and frees it through its matching exported function in Dart's `finally` block.
-Rust panics are caught at the request boundary, not unwound across FFI. As with
-ordinary native code, invalid external pointers and process-wide allocation
-failure are not recoverable document errors.
+## Native boundary
 
-Linux x64 with Rust 1.93.0 and the pinned Dart SDK is the maintained native path.
-The hook maps native-host Linux/macOS/Windows x64 and arm64 targets, but only
-Linux x64 has been executed here. Cross-compilation, static linking, sanitizers,
-mobile/web, and release packaging are not supported by this hook. Provision
-rustup, the exact toolchain/target, and the platform linker before building.
+The [build hook](hook/build.dart) bundles a dynamic `@Native` code asset; no
+library-path lookup, CodeForge dependency or fallback parser is involved.
+Linux x64 is the maintained path; a host target mapped by the hook is not
+necessarily validated. See [native TOML documents](../../docs/development/toolchain/native-dependencies.md#native-toml-documents)
+for pinned compiler prerequisites, supported build modes and backend AOT limits.
 
-The selected `hooks`, `code_assets`, and `ffi` versions were already present in
-the workspace lock. Pinned Flutter supports this standard code-asset mechanism
-for eventual desktop consumers without a Flutter dependency here. No production
-application or plugin consumer is wired in this slice. On pinned Dart, raw
-`dart compile` does not support build hooks; independently loaded ADELE backend
-AOT snapshots therefore require a future packaging decision, not an implicit
-claim of compatibility. `dart build cli` is the SDK's hook-aware standalone AOT
-path (preview on this SDK).
+There is no retained native document handle. The [Dart bridge](lib/src/native.dart)
+owns the request; each Rust-owned response is released exactly once through
+the matching Rust function, including on Dart conversion failure. The UTF-8
+JSON bridge is private, not a configuration format. The [Rust request boundary](native/src/lib.rs)
+catches unwinding panics during a document operation; invalid external pointers,
+aborts and allocation failure are not recoverable document errors.
 
-The retained [native dependency notices](third_party_notices.txt) cover the current
-Cargo runtime closure. Flutter's Dart notices do not automatically collect Rust
-dependency licenses. Preserve these notices when bundling the native library;
-release redistribution still needs review of the actual target and contents.
+Distributions containing the native library **must include the [Cargo dependency notices](third_party_notices.txt)**.
+Flutter's Dart license collection does not pick them up. Review actual release
+artifacts and refresh notices when dependencies, features or targets change.
 
 ## Validation
 
-From the repository root:
-
-```sh
-dart tools/adele.dart test --target adele_toml_document
-```
-
-For focused iteration in this package:
-
-```sh
-dart test
-dart analyze --fatal-infos
-cargo +1.93.0 test --locked --manifest-path native/Cargo.toml
-cargo +1.93.0 fmt --manifest-path native/Cargo.toml --check
-```
-
-The explicit compiler above matches the directory-local pin in `native/`.
-Dart integration tests call the real
-Rust asset from the normal standalone test runner, covering scalar operations,
-regular-table creation/key enumeration, diagnostics, formatting, literal keys,
-Unicode, no-ops, and failure isolation.
-Rust tests cover the C ABI's malformed-input and response-release paths.
+From the bootstrapped root, `dart tools/adele.dart test --target adele_toml_document`
+exercises the real native asset through the [Dart tests](test/toml_document_test.dart).
+For the Rust ABI checks, run `cargo test --locked` from this package's `native/`
+directory so its toolchain pin applies. See `ffi_reports_malformed_requests_and_releases_responses`
+in the [native tests](native/src/lib.rs) for error responses and matching releases.
