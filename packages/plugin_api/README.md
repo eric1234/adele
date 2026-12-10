@@ -11,7 +11,7 @@ liveness. Its APIs are not stable. The public entrypoint is
 | `PluginMetadata` | Descriptive plugin identity, version, and display data. |
 | `ResourceRef` | A resource URI and optional media type, without resource-resolution behavior. |
 | `LiveObjectRegistry<Id, Value>` | Component-local in-memory ID-to-object bindings. |
-| `ExtensionPoint<T>`, `ExtensionId`, `ExtensionRegistry` | Typed contribution points, registration identities, and live registration/discovery. |
+| `ExtensionPoint<T>`, `ExtensionId`, `ExtensionRegistry` | Typed contribution points, stable IDs within a point, and live registration/discovery. |
 | `ExtensionBinding<T>`, `ExtensionRegistration`, `ExtensionRegistrationGroup` | Exact registration-bound access, retirement, and grouped cleanup. |
 
 ## Dependencies
@@ -41,7 +41,9 @@ previously returned references.
 type per point ID and permits at most one active registration of each
 `ExtensionId` within that point. A point may have multiple distinct contribution
 IDs. Discovery returns an unmodifiable snapshot of `ExtensionBinding<T>` values
-bound to exact registrations, not merely their semantic IDs.
+bound to exact registrations, not merely their semantic IDs. Use
+`isSameRegistration` to compare bindings from different discoveries, or `owns`
+on the registration returned by `register`. Neither comparison tests liveness.
 
 Closing an `ExtensionRegistration` retires only that registration and immediately
 makes its bindings stale. Access through `value` or `validate()` throws
@@ -59,10 +61,10 @@ Retirement observation does not dispose contributions or cancel admitted work.
 
 The generic registry does not define a point's cardinality, priority, selection,
 composition, ordering, applicability, or failure policy. Those semantics belong
-to the point/domain. See the [plugin system](../../docs/architecture/plugin-system.md)
+to the point/domain. See [live discovery and exact captured bindings](../../docs/architecture/plugin-system.md#live-discovery-and-exact-captured-bindings)
 for the cross-system composition and liveness rules.
 
-Registry behavior is covered by the [package tests](test/).
+For typed discovery, ID reuse and retirement, see the [extension registry tests](test/extension_registry_test.dart).
 
 Other concerns have separate owners:
 
@@ -72,10 +74,3 @@ Other concerns have separate owners:
 - Host-service authority: [operation-scoped host calls](../../docs/architecture/contracts-and-capabilities/operation-authority.md#operation-scoped-host-calls).
 - Capability provider resolution: [capabilities](../capabilities/README.md).
 - Concrete extension contracts: their domain packages, such as [orchestration](../orchestration/README.md), [model tools](../model_tool/lib/adele_model_tool.dart), and [UI](../ui/README.md).
-
-## Deferred
-
-Generic registration/discovery and binding retirement are implemented. They do
-not establish general plugin-context APIs, profile-aware activation/configuration,
-or resource-scheme resolution; those broader mechanisms remain incomplete or
-outside this package's responsibility.

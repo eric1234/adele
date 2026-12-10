@@ -56,7 +56,7 @@ Those other mechanisms remain independent plugin concerns.
 
 Normal Linux preparation installs backend-only `agents-md/backend.aot` under the
 prepared installation root. Shared-host artifacts and generic deployment inputs
-are described in [desktop tooling](../../packages/plugin_builder/README.md#desktop-tooling).
+are described in [desktop artifact preparation](../../docs/development/toolchain/desktop-artifacts.md#local-plugin-compilation).
 Both host/plugin protocol versions are 1; prepared artifacts must be rebuilt together
 under the [pre-release transport policy](../../docs/architecture/contracts-and-capabilities.md#transport-version-policy).
 

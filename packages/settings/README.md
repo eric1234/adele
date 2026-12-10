@@ -194,8 +194,8 @@ argument error for an undeclared collection. Duplicate type IDs throw
 collection throw `ConflictingRecordCollectionLabel`. Neither conflict selects a
 winner. Distinct types and plugins may share a collection when labels agree exactly.
 
-Prepared JSON declaration discovery is owned by
-[`plugin_runtime`](../plugin_runtime/README.md#record-schemas), not this package.
+Prepared JSON declaration discovery is owned by the runtime's
+[`PreparedPluginCatalog`](../plugin_runtime/lib/src/prepared_plugin_catalog.dart), not this package.
 
 ## Boundaries
 

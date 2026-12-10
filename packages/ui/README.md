@@ -16,10 +16,9 @@ the exact binding, and multiple contributions are ambiguous. There is no default
 priority, or native substitute. The host retains a view across unrelated rebuilds;
 retirement or replacement cannot revive its captured binding.
 
-This is a frontend-only role without strategy or owning-backend affinity. The
-prepared descriptor schema belongs to the
-[runtime catalog](../plugin_runtime/README.md#prepared-catalog). The
-[stock Task Browser](../../plugins/task_browser/README.md) supplies presentation,
+This is a frontend-only role without strategy or owning-backend affinity. Its
+descriptor is [`PreparedTaskBrowserPresentation`](../plugin_runtime/lib/src/prepared_plugin_catalog.dart).
+The [stock Task Browser](../../plugins/task_browser/README.md) supplies presentation,
 not product storage or lifecycle. Host ownership and selection validation belong
 to the [UI architecture](../../docs/architecture/plugin-system/presentation.md#task-browser-presentation).
 
@@ -84,8 +83,8 @@ Prepared panes may explicitly request Session execution and allowlisted
 owning-backend services. The defaults grant neither; descriptor policy is not
 authority without host validation of exact registration, requested backend and
 installation ownership, and any captured controller. The initializer receives no
-such services. See the
-[installed schema](../plugin_runtime/README.md#prepared-catalog) and
+such services. See
+[`PreparedMainContentPresentation`](../plugin_runtime/lib/src/prepared_plugin_catalog.dart) and
 [service binding](../../app/README.md#grouped-main-content).
 [Application hosting](../../app/README.md#grouped-main-content) owns geometry and
 native bindings. See the [Main Content host tests](../../app/test/main_content_host_test.dart).
@@ -152,7 +151,7 @@ Only an actual mounted pane declaring `canRequestSourceDisplay` receives the hos
 resolver callback. Initializers, input actions, and finite operations receive none,
 even when their descriptor opts in. This consumer declaration is separate from
 the provider's `displaySourceFileOperation` hook and grants no file or editor
-access; see the [catalog schema](../plugin_runtime/README.md#prepared-catalog).
+access; see [`PreparedMainContentPresentation`](../plugin_runtime/lib/src/prepared_plugin_catalog.dart).
 The path passes unchanged, with no caller-selected provider, Session, or
 Environment. Each request resolves afresh, then invokes only that captured binding;
 availability is not an invocation guarantee. Missing provider/current attachment
@@ -421,7 +420,7 @@ native implementations supply their behavior; calling a stub natively throws
   `[false, null]`, without native diagnostics or an extension of authority. The
   [contextual admission boundary](../../docs/architecture/contracts-and-capabilities/operation-authority.md#contextual-unary-capability-invocation)
   owns the exact host grant and retirement semantics; the
-  [catalog schema](../plugin_runtime/README.md#prepared-catalog) owns the opt-in.
+  [`PreparedMainContentPresentation` descriptor](../plugin_runtime/lib/src/prepared_plugin_catalog.dart) owns the opt-in.
 - `session_feedback_bridge.dart` supplies narrowly scoped acceptance, explicit
   reconciliation, and ordinary Run scheduling for an immutable canonical feedback
   payload. The host captures the Session and compatible strategy; no caller-selected
@@ -529,7 +528,7 @@ native implementations supply their behavior; calling a stub natively throws
   requests, and retired access return false. Data subscriptions are coalesced
   invalidations, not text feeds. See the
   [public stub](lib/contribution_bridge.dart),
-  [catalog opt-ins](../plugin_runtime/README.md#prepared-catalog), and
+  [`PreparedMainContentPresentation` opt-ins](../plugin_runtime/lib/src/prepared_plugin_catalog.dart), and
   [application retention/authority](../../app/README.md#source-editor-hosting).
 - `rich_document_editor_bridge.dart` is an independent presentation-owned Markdown
   editor primitive. `createRichDocumentEditor(markdown, readOnly)` allocates a native
@@ -775,7 +774,7 @@ the exact selected presenter across collapse, revokes on dismissal/departure or
 presenter retirement, and fences late factories/reads. A card can outlive its
 originating pane, while that pane's retired callbacks cannot open more cards.
 See [ownership and stock accepted-feedback integration](../../docs/architecture/plugin-system/presentation.md#session-content-inspection)
-and [prepared ABI](../plugin_runtime/README.md#prepared-catalog).
+and [`PreparedSessionContentInspection`](../plugin_runtime/lib/src/prepared_plugin_catalog.dart).
 
 ## Activity Presentation
 
@@ -805,8 +804,8 @@ Prepared rich Inspection may separately receive descriptor-allowlisted owning
 backend reads, declared console opening, and an independent read-only projection.
 Compact presentation receives only the factual source and acquires none of those
 bridges. Missing backend or console access does not discard canonical Inspection
-facts or authorize a substitute backend. Exact descriptor fields belong to the
-[runtime catalog](../plugin_runtime/README.md#prepared-catalog).
+facts or authorize a substitute backend. For exact fields, see
+[`PreparedToolActivityPresentation` and `PreparedModelNativeActivityPresentation`](../plugin_runtime/lib/src/prepared_plugin_catalog.dart).
 
 Frontend activation and backend readiness are independent. Missing/corrupt EVC or
 view failure does not trigger compilation, native presentation fallback, or backend
