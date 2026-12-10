@@ -198,7 +198,7 @@ or the bounded model-facing tool result. ANSI controls, Unicode, carriage return
 partial lines, and stdout/stderr provenance are preserved, not rendered or stripped.
 JSON escaping does not change the decoded strings. Generic tool progress and the
 bounded command result remain distinct from these retained transcripts. Capture
-and writer semantics belong to [Command Tools](../command_tools/README.md#full-decoded-text-capture).
+and writer semantics belong to [Command Tools](../command_tools/capture.md).
 
 ## Completeness And Bounds
 
