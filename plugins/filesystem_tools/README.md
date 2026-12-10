@@ -1,234 +1,99 @@
 # Filesystem Tools
 
-Filesystem Tools is an independently activatable stock plugin that contributes
-four model tools over one Session-authorized Environment filesystem authority:
+Filesystem Tools reads and changes UTF-8 files in the Environment authorized for
+the current Session. Give each tool an Environment-relative `relativePath`, not
+an Environment ID or host path. The host captures read and mutation access for
+the same Session and Environment. At execution, `read_file` needs only read
+access, `create_file` only mutation access, and `apply_patch` and `delete_file`
+need both. A read describes a `sourceRead`; the other tools describe a
+`sourceMutation`. In each case the target is the canonical file path and the
+[host decides whether execution is allowed](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition).
 
-- `read_file` (`dev.adele.plugin.filesystem-tools.read-file`)
-- `apply_patch` (`dev.adele.plugin.filesystem-tools.apply-patch`)
-- `create_file` (`dev.adele.plugin.filesystem-tools.create-file`)
-- `delete_file` (`dev.adele.plugin.filesystem-tools.delete-file`)
+## Read a file
 
-No tool accepts an Environment ID. Paths are well-formed Unicode,
-Environment-relative logical file paths canonicalized before policy and
-execution. Reads return bounded UTF-8 text and a provider-produced opaque
-revision.
+For example, pass `{"relativePath":"lib/retry.dart","startLine":20,"lineCount":5}`
+to `read_file` for lines 20 through 24, if present. `lineCount` is a maximum
+number of lines, not an ending line. Both arguments are independently optional:
+start defaults to line 1; omitting the count reads through EOF. Omitting both
+reads the whole file.
 
-## Installation And Authority
+The returned text is the exact, unnumbered substring, including its original
+LF, CRLF or CR terminators. An empty file or a start past EOF yields a successful
+empty selection. If more lines remain, the suggested next read starts at
+`nextStartLine`. The plugin selects the text **after a whole-file read**: a
+range neither bypasses the provider's size limit nor changes what the revision
+identifies. Even a one-line selection carries the revision of the entire file.
 
-Normal startup discovers one combined `filesystem-tools` installation with
-`backend.aot` and `frontend.evc`. The backend advertises the existing
-`dev.adele.plugin.filesystem-tools.model-tools` contribution at
-`dev.adele.extension.model-tools`, not a capability exposure. Generic remote
-activation registers it in the existing extension registry. `AdeleRuntime` has no
-static Filesystem activation or in-process fallback. Backend and frontend readiness
-and retirement are independent; missing presentation does not disable tools, and
-missing execution support does not prevent frontend activation.
+## Patch an observed revision
 
-Exposure `hostServices` declares `authorizedEnvironmentRead` and
-`authorizedEnvironmentMutation` as maximum dependencies to capture, not permission
-grants. Every descriptor requires its exact `executionHostServices` subset:
+Suppose the read returned the line `const retryLimit = 2;`. Call `apply_patch`
+with these arguments, replacing the placeholder with the exact opaque revision
+from the read:
 
-| Tool | Execution Services |
-| --- | --- |
-| `read_file` | `authorizedEnvironmentRead` |
-| `apply_patch` | `authorizedEnvironmentRead`, `authorizedEnvironmentMutation` |
-| `create_file` | `authorizedEnvironmentMutation` |
-| `delete_file` | `authorizedEnvironmentRead`, `authorizedEnvironmentMutation` |
+```json
+{
+  "relativePath": "lib/retry.dart",
+  "expectedRevision": "<revision from read_file>",
+  "edits": [{"search": "const retryLimit = 2;", "replace": "const retryLimit = 3;"}]
+}
+```
 
-The host captures coherent read/mutation facets for the same Session/Environment
-and synchronously validates every exact captured binding without re-resolution.
-Only execution after policy/approval receives a fresh invocation token allowlisting
-exactly that tool's services. Stream authority starts on listen and ends on
-settlement, cancellation, or retirement. The [backend](packages/backend/) uses public generated
-contracts and `adele_plugin_backend_support`, not app or internal host imports.
+`apply_patch` checks the revision before matching. Each nonempty `search` is
+literal and case-sensitive. It must occur exactly once in the **whole working
+text**, not just the returned lines. Overlaps count (`aa` is ambiguous in
+`aaa`); include surrounding source to disambiguate. Edits run in array order,
+so later searches see earlier replacements. An empty `replace` removes text.
 
-Separate generated `AuthorizedEnvironmentMutationService` exposes only
-`createTextFile`, `replaceExistingTextFile`, and `deleteExistingTextFile`, with no
-authority query or selectors. The read service remains unchanged. Filesystem's
-reverse calls remain unary on protocol version 1 under the
-[pre-release transport policy](../../docs/architecture/contracts-and-capabilities.md#transport-version-policy);
-the shared transport's separate process streaming grants these tools no process
-authority. Host-service
-authorization is not an OS sandbox or rollback of already-started effects. No Filesystem-specific
-configuration or deployment define is required.
+Missing or ambiguous matches, an identical replacement, or edits that cancel
+out leave the file untouched. Only after every check passes does the tool ask
+for one whole-file replacement, conditional on the **original** revision. A
+change outside the viewed range can therefore cause `revision_conflict`. Reread
+and reassess rather than replaying the edits with a newer token. Success returns
+the new revision.
 
-## Tool Semantics
+## Create or delete a file
 
-`read_file(relativePath, startLine?, lineCount?)` reads the whole file when both
-range arguments are omitted. Each range argument is independently optional:
-`startLine` defaults to 1 and is 1-based; omitted `lineCount` means through EOF.
-Both must be positive integers, and `lineCount` is a maximum number of logical
-lines, not an ending line. Unknown arguments and alternate range grammars are
-rejected.
+- `create_file`: `{"relativePath":"notes/draft.txt","content":""}` creates an
+  empty file if the `notes` directory exists and the target is absent. Content
+  is not trimmed. Success returns the new revision; `file_already_exists` means
+  nothing was created or overwritten.
+- `delete_file`: pass the path and an observed `expectedRevision`. The tool
+  reads the file, checks the revision, then asks for conditional deletion with
+  that same token. There is no force, recursive or directory deletion.
 
-Ranged results contain compact metadata and one exact, unnumbered source
-substring. LF, CRLF, and lone CR delimit logical lines without normalization,
-trimming, Unicode changes, or per-line shortening. A final terminator creates no
-phantom line. Empty files and starts beyond EOF return explicit successful empty
-selections. Finite counts extending beyond EOF return available lines. If later
-source remains, `nextStartLine` and a model-visible next call retain the requested
-finite count. Host evidence includes the selected text only, effective
-`startLine`, `requestedLineCount`, `returnedLineCount`, `totalLines`, and nullable
-`nextStartLine`, alongside ordinary file identity, whole-file size and revision.
+`revision_conflict` on patch or delete means this tool made no change. An
+unexpected failure after dispatch, including a lost reply, leaves the effect
+uncertain; inspect the current file state before acting again. The
+[Environment provider](../../packages/environment/README.md#files-and-authority)
+owns confinement, encoding and size checks, revisions, and how changes reach
+the filesystem. The tools do not promise atomicity against unrelated writers.
 
-The revision always identifies the complete observed file and can be passed
-directly to `apply_patch`; outside-view changes still conflict and matching is
-still unique across the whole file. The effect remains `sourceRead` targeting
-the file itself. Filesystem Tools selects the view after the existing authorized
-whole-file Environment read, subject to its unchanged size, UTF-8, accessibility,
-and confinement rules. There is no provider-level ranged I/O or oversized-file
-partial access yet, and no default window or new model-output cap.
+## Inspect recorded activity
 
-`apply_patch(relativePath, expectedRevision, edits)` takes exactly those three
-arguments. `edits` is a non-empty ordered array of objects with exactly `search`
-and `replace` string fields. Each non-empty search must occur exactly once in
-the current working string, using exact, case-sensitive, literal matching that
-counts overlapping candidate starts. Replacement text may be empty, and neither
-field is trimmed or normalized. Later edits see earlier replacements.
-
-The tool reads once to preflight the original opaque `expectedRevision` before
-matching any edit. Zero or multiple matches fail without any writes and report
-the zero-based `failedEditIndex` and total `editCount`. An edit whose search and
-replacement are identical fails with `no_change` and the same index/count
-diagnostics. If the final working text equals the original, including when edits
-cancel one another, `no_change` is reported without writing. Otherwise, after
-every edit passes, the tool requests one conditional whole-file replacement with
-the unchanged original revision as the final stale-write guard. Filesystem Tools
-owns this model-facing patch grammar; Environment owns the conditional
-replacement primitive.
-
-Success returns model text with exactly three lines: `Patched: <JSON path>`,
-`Edits applied: <editCount>`, and `Revision: <JSON new revision>`. Host data
-contains `environmentId`, `relativePath`, `editCount`, and `newRevision`.
-
-`create_file(relativePath, content)` creates a new bounded UTF-8 regular file
-only when the target is absent. Empty content is valid, content is preserved
-without trimming or normalization, and the parent directory must already exist.
-It never falls back to overwrite and returns the resulting opaque revision.
-
-`delete_file(relativePath, expectedRevision)` first reads the current file,
-rejects a stale model revision, and then passes the original opaque token
-unchanged to the Environment provider's final conditional deletion. It does not
-delete directories or accept force/recursive behavior.
-
-All mutation tools describe an exact `sourceMutation` target with no effect
-uncertainty. Successful mutations are known to have occurred. A create
-`file_already_exists` failure and a delete/patch `revision_conflict` are known
-not to have occurred; unexpected failures after provider dispatch remain
-uncertain.
-
-The Environment provider enforces byte bounds, direct-path confinement,
-symbolic-link policy, and concrete publication/deletion behavior. General
-create-or-overwrite, directory mutation, move/copy, binary files, permissions,
-and host-filesystem fallback remain unsupported. Deterministic real-Git
-integration proves create -> read -> delete continuation; no paid create/delete
-model smoke is claimed.
+The [frontend](packages/frontend/lib/filesystem_tools_frontend.dart) supplies
+independent compact and rich presentations for read, patch and create, not
+delete. Compact shows the requested path and, where applicable, range or edit
+count. Rich Inspection shows lifecycle and recorded results: a bounded preview
+of **returned** text for a read, **requested** content for a create (not proof
+it was written), and the new revision or failed edit details for a patch when
+available. Neither view can read or mutate the file, edit a Source buffer,
+calculate a Git diff, or approve execution.
 
 ## Validation
 
-The root semantic suite remains the algorithm/validation authority. Backend tests
-focus on adaptation, generated calls, identity-only description, failures, and
-entrypoint routing rather than duplicating those semantic cases. The independent
-frontend package does not depend on this backend.
-The [native host suite](packages/backend/test/native_filesystem_tool_host_test.dart)
-in `filesystem_tools_backend` registers Filesystem in process. It checks the
-read and mutation effects at approval, a Session-authorized `read_file` against
-a controlled provider, and retirement of all four bindings.
-The [remote tool interaction suite](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart)
-checks the stock AOT routes and conditional mutations, then retires Filesystem:
-its captured tools become stale while the stock Search backend remains usable.
-The [normal product workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
-checks the surviving stock tool registrations when the installed Filesystem backend
-rejects its startup arguments.
+From the repository root, use `dart tools/adele.dart test --target NAME` for the
+owner of the change:
 
-## Create File Inspection
+- `filesystem_tools_plugin`: the [tool declarations and executables](lib/filesystem_tools_plugin.dart)
+  define the exact schema and result text; the [semantic tests](test/filesystem_tools_plugin_test.dart)
+  pair ranged reads with whole-file patch guards and check mutation failures.
+- `filesystem_tools_backend`: the [adapter](packages/backend/lib/filesystem_tools_backend.dart)
+  narrows services per tool. Its [backend tests](packages/backend/test/) cover
+  generated calls, entrypoint routing, and effects at approval in a native host.
+- `filesystem_tools_frontend`: the [compiled presentation tests](packages/frontend/test/filesystem_tools_frontend_eval_test.dart)
+  exercise previews, requested counts and independent live views.
 
-The same compiled Filesystem frontend provides rich and compact `create_file`
-presentations. The read-only rich card shows the requested Environment-relative
-path, lifecycle, and recorded disposition. Its escaped, quoted requested-content
-preview is bounded to 2,000 displayed characters, with `...` indicating truncation
-and an explicit empty-content label. This preview is available before completion:
-it represents the captured request, not a fresh file read or proof of written
-content.
-
-Successful terminal creation is identified explicitly, with the new revision when
-recorded. No file size or byte count is inferred. Failures show available failure
-kind, bounded scalar error code, and bounded escaped outcome text, not arbitrary
-diagnostic structures. `file_already_exists` is a failure, not creation or
-replacement; other failures do not imply that no filesystem effects occurred.
-The compact summary contains only Create File and a safely bounded requested path,
-remaining stable across execution without content, revision, or diagnostics.
-
-Both presentations observe recorded activity, refresh through independent live
-subscriptions, and unsubscribe on disposal. Exact-generation retirement of either
-role leaves its sibling and Read File/Apply Patch contributions available; common
-hosting retains unavailable/fallback behavior for retired bindings. Neither view
-performs filesystem operations, accesses backend services, opens files, edits,
-executes tools, or supplies approval controls. Approval and Inspection interactions
-remain host-owned. Creation itself requires an absent target and an existing
-parent directory; this card adds no overwrite or directory-creation capability.
-
-## Read File Inspection
-
-The Filesystem frontend also provides rich and compact `read_file` presentations
-from the same compiled artifact. The read-only Inspection card distinguishes the
-canonical requested scope (whole file, start/count, or through EOF) from recorded
-returned and total line counts. It shows lifecycle and outcome, and on success
-available size, revision, continuation line, and a safely escaped text preview
-bounded to 2,000 displayed characters. An ellipsis indicates preview truncation;
-empty selections remain successful. Failure diagnostics are safely escaped.
-Metadata is not inferred when absent. The compact summary contains only the
-requested path and optional range, with bounded escaped display text.
-
-Both views consume captured activity snapshots, subscribe to live changes, and
-unsubscribe on disposal using the same lifecycle as the patch presentation.
-They do not read files, execute tools, navigate, edit, or supply approval controls.
-The preview is not a source editor or a further read, and cannot retrieve content
-beyond the recorded selection. Missing or retired presentations retain the
-existing generic host unavailable/fallback behavior.
-
-## Apply Patch Inspection
-
-The separate Flutter package `packages/frontend` (`filesystem_tools_frontend`)
-owns the interpreted `apply_patch` card. It reads immutable structured arguments
-and terminal outcome data to display relative path, edit count, common lifecycle,
-tool-result disposition, new revision, and failure details when present. Outcome
-text is a bounded preview; this is not a Diff viewer or source editor.
-
-Prepared build-side descriptors identify `applyPatchToolId` for generic frontend
-activation to register `adele_ui`'s `ToolActivityInspectionContribution`. The frontend
-has production dependencies only on Flutter and `adele_ui`, not the headless
-implementation, app, or kernel. Generic
-app hosting transports data without interpreting patch fields, composes proposals
-in model output order, and uses exact Tool ID/liveness resolution.
-
-The same EVC also exposes a distinct compact entrypoint through
-`ToolActivityCompactPresentationContribution`: relative path plus the canonical
-requested edit count. It does not pretend replacement operations are Git diff
-line statistics. Common hosting supplies inspect interaction, reusing this
-read-only body in single-activity Chat, group rows, and individual card headers.
-Missing compact UI retains a factual alias fallback, not native patch parsing.
-
-Stock activation loads prepared EVC independently of tool execution through the
-existing `PreparedFrontend` lifecycle. Coalesced read-only snapshot updates retain
-the view/runtime; missing/corrupt or retired presentation stays unavailable with
-no backend failure or native card fallback. The card has no execution or approval
-controls or navigation callbacks: only common host approval UI supplies Allow/Deny.
-Source/Diff navigation and arbitrary plugin drill-down remain deferred. Build-time preparation is documented in
-[the desktop artifact guide](../../docs/development/toolchain/desktop-artifacts.md#local-plugin-compilation).
-
-Rich/compact presentation integration belongs to
-[`filesystem_tools_frontend_eval_test.dart`](packages/frontend/test/filesystem_tools_frontend_eval_test.dart):
-canonical requested counts, safe path/outcome display, live identity and independent
-subscriptions/retirement, and stock dual-role registration rollback. It reuses the
-app compiler and prepared-installation support through development-only dependencies.
-The [generic Session first-mount test](../../app/test/tool_inspection_frontend_eval_test.dart)
-uses the real patch presenter in `adele_desktop`. Tests of its behavior alongside
-Command belong to the [Inspection interaction suite](../../app/plugin_interactions_test/inspection/tool_inspection_interaction_test.dart)
-in `adele_plugin_interactions`.
-
-From the repository root, run:
-
-```sh
-dart tools/adele.dart test --target filesystem_tools_frontend
-```
+For create, read and conditional delete across Chat and a real Git worktree,
+use the [deterministic agent interaction](../../app/plugin_interactions_test/agent/environment_read_agent_integration_test.dart).
+The separate [opt-in live-provider checks](../../docs/development/testing/live-providers.md#full-stack-api-key-tests)
+exercise read and patch, not create/delete.
