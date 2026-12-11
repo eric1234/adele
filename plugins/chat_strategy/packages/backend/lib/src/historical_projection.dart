@@ -29,10 +29,14 @@ Future<List<SemanticModelInputItem>> _captureChatHistory(
           evidence.activity.sessionId != host.sessionId) {
         throw StateError('Historical evidence does not match the Chat Run.');
       }
-      record = _historicalRecord(
-        evidence,
-        index + 1 < entries.length ? entries[index + 1] : null,
-      );
+      final following = index + 1 < entries.length ? entries[index + 1] : null;
+      final replay = _completedConversation(evidence, following);
+      if (replay != null) {
+        input.addAll(replay);
+        index++; // Its final text items already represent the canonical answer.
+        continue;
+      }
+      record = _historicalRecord(evidence, following);
     } on HistoricalRunEvidenceFailure catch (error) {
       switch (error.code) {
         case 'unavailable':
@@ -84,6 +88,166 @@ Future<List<SemanticModelInputItem>> _captureChatHistory(
     );
   }
   return List.unmodifiable(input);
+}
+
+/// Recognize the sequence stock Chat actually sends: all outputs of a tool
+/// turn, then one reply per proposal, then another inference. Core validates
+/// retained activity, but terminal Run evidence need not be a complete Chat.
+/// Build privately: never publish part of a turn on a failed match.
+List<SemanticModelInputItem>? _completedConversation(
+  HistoricalRunEvidence evidence,
+  ChatEntry? following,
+) {
+  final activity = evidence.activity;
+  if (evidence.status != HistoricalRunStatus.terminal ||
+      activity.state != RunState.completed ||
+      activity.failure != null ||
+      following?.role != 'assistant' ||
+      activity.models.isEmpty ||
+      activity.lifecycle.firstOrNull?.state != RunState.running ||
+      activity.lifecycle.last.state != RunState.completed ||
+      activity.lifecycle.last.sequence != activity.sequence) {
+    return null;
+  }
+  final tools = {
+    for (final t in activity.tools)
+      (t.modelInvocationId, t.proposalSequence): t,
+  };
+  final rejected = {
+    for (final r in activity.rejectedProposals)
+      (r.modelInvocationId, r.proposalSequence): r,
+  };
+  if (tools.length != activity.tools.length ||
+      rejected.length != activity.rejectedProposals.length) {
+    return null;
+  }
+  final items = <SemanticModelInputItem>[];
+  final modelIds = <ModelInvocationId>{};
+  var previous = activity.lifecycle.first.sequence;
+  for (final model in activity.models) {
+    final terminal = model.terminalSequence;
+    if (!modelIds.add(model.id) ||
+        model.startSequence <= previous ||
+        terminal == null ||
+        terminal >= activity.sequence ||
+        model.failure != null ||
+        model.incompleteReason != null ||
+        (model.settlement != ModelSettlement.completed &&
+            model.settlement != ModelSettlement.refused)) {
+      return null;
+    }
+    previous = model.startSequence;
+    final proposals = <(int, ProviderToolProposal)>[];
+    final callIds = <String>{};
+    final finalTurn = identical(model, activity.models.last);
+    final finalText = StringBuffer();
+    for (final output in model.outputs) {
+      if (output.sequence <= previous) return null;
+      previous = output.sequence;
+      // Deliberately construct portable inputs: neither IDs nor native
+      // attachments on the source items belong to a later Run.
+      switch (output.item) {
+        case ModelTextOutput(:final content):
+          if (finalTurn) finalText.write(content);
+          items.add(
+            SemanticMessageInput(
+              role: SemanticMessageRole.assistant,
+              content: content,
+            ),
+          );
+        case ModelToolProposalOutput(:final proposal):
+          // Occurrence identity survives in evidence, but a portable outcome
+          // has only the call ID to distinguish outstanding calls in a batch.
+          if (!callIds.add(proposal.providerCallId)) return null;
+          proposals.add((output.sequence, proposal));
+          items.add(SemanticToolProposalInput(proposal: proposal));
+        case ModelNativeOutput():
+          // The narrowed historical read excludes these, even from live memory.
+          return null;
+      }
+    }
+    if (terminal <= previous) return null;
+    previous = terminal;
+    if (finalTurn) {
+      // A refusal with unprocessed proposals is evidence, not a closed batch.
+      if (proposals.isNotEmpty || finalText.toString() != following!.content) {
+        return null;
+      }
+    } else if (proposals.isEmpty ||
+        model.settlement != ModelSettlement.completed) {
+      return null;
+    }
+    for (final (sequence, proposal) in proposals) {
+      final origin = (model.id, sequence);
+      if (tools.remove(origin) case final tool?) {
+        if (tool.preparedSequence <= previous ||
+            tool.alias != proposal.alias ||
+            tool.providerCallId != proposal.providerCallId) {
+          return null;
+        }
+        final reply = _completedToolReply(tool);
+        if (reply == null) return null;
+        previous = tool.changes.last.sequence;
+        items.add(reply);
+      } else {
+        final rejection = rejected.remove(origin);
+        if (rejection == null ||
+            rejection.sequence <= previous ||
+            rejection.message.trim().isEmpty ||
+            rejection.proposal.providerCallId != proposal.providerCallId ||
+            rejection.proposal.alias != proposal.alias ||
+            jsonEncode(_orderedHistoricalJson(rejection.proposal.arguments)) !=
+                jsonEncode(_orderedHistoricalJson(proposal.arguments))) {
+          return null;
+        }
+        previous = rejection.sequence;
+        items.add(
+          SemanticToolProposalFailureInput(
+            failure: ToolProposalFailure(
+              kind: rejection.kind,
+              providerCallId: proposal.providerCallId,
+              alias: proposal.alias,
+              message: rejection.message,
+            ),
+          ),
+        );
+      }
+    }
+  }
+  return tools.isEmpty && rejected.isEmpty ? items : null;
+}
+
+SemanticToolOutcomeInput? _completedToolReply(ToolInvocationActivity tool) {
+  final prepared = tool.changes.firstOrNull;
+  final completed = tool.changes.lastOrNull;
+  final outcome = tool.outcome;
+  if (prepared == null ||
+      prepared.kind != ToolActivityKind.prepared ||
+      prepared.sequence != tool.preparedSequence ||
+      completed == null ||
+      completed.kind != ToolActivityKind.completed ||
+      completed.sequence <= tool.preparedSequence ||
+      outcome == null ||
+      completed.outcome?.modelContent != outcome.modelContent ||
+      completed.outcome?.disposition != outcome.disposition ||
+      completed.outcome?.failureKind != outcome.failureKind ||
+      completed.outcome?.effectCertainty != outcome.effectCertainty) {
+    return null;
+  }
+  try {
+    return SemanticToolOutcomeInput(
+      providerCallId: tool.providerCallId,
+      outcome: ToolOutcome(
+        disposition: outcome.disposition,
+        failureKind: outcome.failureKind,
+        effectCertainty: outcome.effectCertainty,
+        modelContent: outcome.modelContent,
+      ),
+    );
+  } on FormatException {
+    // A data-only activity is not necessarily a valid semantic outcome.
+    return null;
+  }
 }
 
 Map<String, Object?> _historicalRecord(

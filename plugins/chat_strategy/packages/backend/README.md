@@ -37,8 +37,10 @@ before publishing or acknowledging the accepted entry. Nonblank text is not
 trimmed. `appendUserMessage` accepts a message directly and `configureSession`
 replaces only the instructions; neither consumes the draft. Submission does not
 start a Run. For a failed draft save, see [composer recovery](../frontend/README.md#send-and-recovery).
-If scheduling fails after acceptance, retry scheduling the accepted occurrence,
-not submitting the text.
+If scheduling fails after acceptance, pressing **Send** again in the same pane
+retries scheduling without resubmitting the text. Ordinary materialization uses
+the eligible current history tail; only [feedback scheduling](#structured-feedback)
+targets a specific occurrence by receipt.
 
 ## Sequencing and lifecycle
 
@@ -90,53 +92,33 @@ adds a canonical entry. See the [narration tests](test/chat_strategy_plugin_test
 
 ## Historical execution projection
 
-After host start and before the first inference, Chat reads [historical Run evidence](../../../../docs/architecture/execution-model/historical-access.md)
-for each associated earlier user entry, skipping the current Run. **Canonical
-entry order**, not Run-ID order, supplies chronology: each such user message is
-followed immediately by one labeled *assistant observation* in the model input.
-The original entries keep their content and order. Chat freezes this prefix for
-the Run, including approval continuations; only current-Run replay grows. Reads
-do not consume model slots. For stale or repeated input, compare
-[`_captureChatHistory`](lib/src/historical_projection.dart) with the [projection tests](test/chat_historical_projection_test.dart),
-which inspect the actual strategy input, not the rendered timeline.
+Canonical entry order supplies chronology. Before the first inference, Chat
+reads [historical evidence](../../../../docs/architecture/execution-model/historical-access.md)
+for each user entry associated with a prior Run. Unassociated entries stay in
+place. Chat freezes the resulting prefix through tool continuations and approval
+resume. These reads spend no model invocations and do not rewrite canonical history.
 
-**What an observation establishes.** It records ordered semantic facts and their
-correlations, not instructions, current Environment state or authorization.
-A proposal, approval, execution start and observed outcome are separate facts.
-A model start without a recorded terminal does not establish settlement; a missing
-approval resolution or tool outcome does not establish whether effects occurred. Interrupted
-history reports the last observed state, not a terminal status or live actionable
-approval. Historical model-visible tool results are not full private transcripts.
-Chat does not reuse earlier native envelopes, opaque reasoning or executable
-authority. An `unavailable` or `result_too_large` read gets an explicit
-incomplete-history notice with unknown status. A mismatched Run or Session,
-unexpected `current_run`, or lifecycle, binding or transport error fails rather
-than silently omitting the history.
+- **Complete exchange:** After the initiating user entry, each tool turn contains
+  its assistant text and original proposals in output order, then one correlated
+  reply per proposal in batch order. A tool result carries the exact content the
+  model saw; a rejected proposal remains a rejection. Final text items stand in
+  for the immediately following canonical assistant answer only when their joined
+  text matches it exactly. This preserves item boundaries without repeating the answer.
+- **Other Runs:** Failed, cancelled or interrupted Runs, and completed Runs with
+  incomplete or ambiguous exchanges, stay historical observations for the whole
+  Run. An observed approval is not a tool outcome; missing outcomes remain missing.
+  An unavailable or oversized whole-Run read leaves an explicit incomplete-history
+  notice. A response with the wrong Run or Session, or a transport failure,
+  propagates as an error instead.
 
-**When repeated content can be replaced:**
-
-- Prepared arguments can refer to the unique earlier proposal at the recorded
-  sequence only for the same model invocation, alias and provider call ID,
-  and only when the complete proposed and canonical arguments are equal.
-  If tool normalization changes the arguments, the prepared value stays in full.
-- Repeated effects refer to the first earlier **full**, identical description
-  for the same tool invocation. Absent effects stay absent. Both kinds of
-  reference require unambiguous sequences in the same record and never chain.
-  JSON equality ignores object key order, not types, array order, nulls or exact
-  strings. Expansion restores the events without merging a decision with an
-  execution or completion.
-- Final text refers to the immediately following canonical assistant entry only
-  for a genuinely **completed** terminal Run. Its last model invocation must
-  have settled without failure, either as a refusal or a completed turn without
-  proposals, and its concatenated text must match that entry exactly. Earlier
-  identical narration and interrupted text stay in the observation. Host
-  completion alone is not enough.
-
-The prefix is resent on every inference. There is no aggregate history
-compaction, arbitrary truncation, file-freshness check or guarantee of provider
-cache reuse. Per-Run evidence bounds do not bound the aggregate input; transport
-or provider limits can still fail a request. The projection tests expand the
-references and compare serialized UTF-8 message sizes, not token counts.
+Historical items are not new instructions or execution authority. A retained
+tool result is not necessarily the full private transcript or current file
+content. Historical replay excludes native-only items, provider item IDs and
+native attachments. The aggregate prefix grows without compaction; neither
+provider-token savings nor improved prompt-cache reuse have been established.
+See [`_captureChatHistory`](lib/src/historical_projection.dart) and the
+[model-input tests](test/chat_historical_projection_test.dart) for the matching
+rules and lossless references used in observations.
 
 ## Structured feedback
 

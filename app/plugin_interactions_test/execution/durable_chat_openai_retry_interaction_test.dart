@@ -178,12 +178,17 @@ void main() {
           final body = jsonDecode(outbound.last) as Map<String, Object?>;
           expect(body['model'], modelId);
           final input = (body['input']! as List).cast<Map<String, Object?>>();
-          final history = input
-              .where(
-                (item) => jsonEncode(item).contains('Historical Run JSON:'),
-              )
-              .single;
-          expect(jsonEncode(history), contains(seed.run.id.value));
+          expect(input.take(3).map((item) => item['role']), [
+            'user',
+            'assistant',
+            'user',
+          ]);
+          expect(
+            input
+                .take(3)
+                .map((item) => (item['content'] as List).single['text']),
+            ['Remember the prior answer.', 'Prior answer.', prompt],
+          );
           request.response.headers.contentType = ContentType(
             'text',
             'event-stream',

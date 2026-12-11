@@ -33,7 +33,8 @@ import '../../test/support/prepared_normal_product.dart';
 const _patchedText = 'const taskAnswer = "approved-task-value";\n';
 const _projectText = 'const projectAnswer = "project-source-only"; \t\n';
 const _projectAgentsText = 'Project-only guidance must not be used.\n';
-const _initialPrompt = '  Explain the approval workflow\twithout tools.  ';
+const _initialPrompt =
+    '  Read workflow.md\tand explain the approval workflow.  ';
 const _initialAnswer =
     'Source edits and validation commands require separate approvals.';
 const _siblingPrompt = 'A separate conversation in the same Task.';
@@ -65,6 +66,23 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         final outbound = <Map<String, Object?>>[];
         final endpointFailures = <(Object, StackTrace)>[];
         const privateMetadata = {'fixture': 'f3g-private-metadata-not-output'};
+        const workflow =
+            '# Task workflow\n\n1. Prepare an edit.\n2. Check the diff.\n';
+        const readPurpose = 'Checking the approval notes for this Task.';
+        final initialReasoning = {
+          ..._reasoningItem(),
+          'id': 'workflow-reasoning',
+          'summary': [
+            {'type': 'summary_text', 'text': 'Looking up the workflow.'},
+          ],
+        };
+        final narration = assistantMessage('workflow-message', readPurpose)
+          ..['phase'] = 'commentary';
+        final workflowCall = responseFunctionCall(
+          'workflow-read',
+          'read_file',
+          {'relativePath': 'workflow.md'},
+        );
         void expectSameJson(String label, Object? previous, Object? next) {
           final previousJson = jsonEncode(previous);
           final nextJson = jsonEncode(next);
@@ -101,7 +119,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             outbound.add(body);
             expect(body.containsKey('prompt_cache_key'), isFalse);
             expect(body.containsKey('affinity'), isFalse);
-            if (outbound.length >= 3 && outbound.length <= 4) {
+            expect(body.containsKey('previous_response_id'), isFalse);
+            if (outbound.length >= 4 && outbound.length <= 5) {
               final requestNumber = outbound.length;
               final input = body['input']! as List<Object?>;
               final infrastructure = Map<String, Object?>.of(body)
@@ -173,44 +192,39 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             switch (outbound.length) {
               case 1:
                 expect(body['input'], [userInput(_initialPrompt)]);
+                writeResponseOutput(request.response, initialReasoning);
+                writeResponseOutput(request.response, narration);
+                writeResponseOutput(request.response, workflowCall);
+              case 2:
+                // Live continuation keeps even the provider-only items and metadata.
+                final output = toolOutput(body, 'workflow-read');
+                expect(output, contains(workflow));
+                expect(body['input'], [
+                  userInput(_initialPrompt),
+                  initialReasoning,
+                  narration,
+                  workflowCall,
+                  {
+                    'type': 'function_call_output',
+                    'call_id': 'workflow-read',
+                    'output': output,
+                  },
+                ]);
                 writeResponseOutput(
                   request.response,
                   assistantMessage('initial-final', _initialAnswer),
                 );
-              case 2:
-                // This is the actual HTTP model input, not reconstructed UI state.
-                final history = (body['input']! as List)[1] as Map;
-                expect(history['type'], 'message');
-                expect(history['role'], 'assistant');
-                final historyText =
-                    (history['content'] as List).single['text'] as String;
-                expect(
-                  historyText,
-                  startsWith('Historical execution observations '),
-                );
-                final historyRecord =
-                    jsonDecode(historyText.split('Historical Run JSON:\n').last)
-                        as Map;
-                expect(historyRecord['terminalStatus'], 'completed');
-                expect(historyRecord['missingObservations'], isEmpty);
-                expect(historyText, contains('canonicalAssistantText'));
-                expect(historyText, isNot(contains(_initialAnswer)));
-                expect(historyText, isNot(contains('initial-final')));
+              case 3:
+                // Fresh Run: keep only the portable items, including the entire
+                // original tool result (not a reread or an observation record).
                 expect(body['input'], [
                   userInput(_initialPrompt),
-                  history,
-                  {
-                    'type': 'message',
-                    'role': 'assistant',
-                    'content': [
-                      {
-                        'type': 'output_text',
-                        'text': _initialAnswer,
-                        'annotations': <Object?>[],
-                      },
-                    ],
-                    'status': 'completed',
-                  },
+                  assistantMessage('workflow-message', readPurpose)
+                    ..remove('id'),
+                  Map.of(workflowCall)..remove('id'),
+                  (outbound[1]['input']! as List).last,
+                  assistantMessage('initial-final', _initialAnswer)
+                    ..remove('id'),
                   userInput(_prompt),
                 ]);
                 writeResponseOutput(
@@ -219,7 +233,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                     'relativePath': sourcePath,
                   }),
                 );
-              case 3:
+              case 4:
                 final read = toolOutput(body, 'read');
                 expect(read, contains(taskText));
                 expect(read, isNot(contains('project-source-only')));
@@ -255,7 +269,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                     gitDiffCheckArguments,
                   ),
                 );
-              case 4:
+              case 5:
                 final patch = toolOutput(body, 'patch');
                 patchedRevision = _revision(patch);
                 expect(patchedRevision, isNot(observedRevision));
@@ -283,10 +297,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                       .cast<Map<String, Object?>>()
                       .where((item) => item['type'] == 'function_call_output')
                       .map((item) => item['call_id']),
-                  ['read', 'patch', 'command'],
+                  ['workflow-read', 'read', 'patch', 'command'],
                 );
                 expect(body['input'], [
-                  ...(outbound[2]['input']! as List<Object?>),
+                  ...(outbound[3]['input']! as List<Object?>),
                   _reasoningItem(),
                   assistantMessage('batch-purpose', _narration),
                   responseFunctionCall('patch', 'apply_patch', patchArguments),
@@ -312,13 +326,13 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                   request.response,
                   assistantMessage('final', answer),
                 );
-              case 5:
+              case 6:
                 expect(body['input'], [userInput(_siblingPrompt)]);
                 writeResponseOutput(
                   request.response,
                   assistantMessage('sibling-final', _siblingAnswer),
                 );
-              case 6:
+              case 7:
                 expect(body['input'], [userInput(_otherPrompt)]);
                 writeResponseOutput(
                   request.response,
@@ -337,7 +351,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             });
           } on Object catch (error, stack) {
             endpointFailures.add((error, stack));
-            if (!continuationArrived.isCompleted && outbound.length == 4) {
+            if (!continuationArrived.isCompleted && outbound.length == 5) {
               continuationArrived.complete();
             }
           } finally {
@@ -420,6 +434,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           gitWorktreeFixturePath(fixture.shell(tester).project!, environment),
         );
         expect(worktree.path, isNot(fixture.source.path));
+        final workflowFile = File('${worktree.path}/workflow.md');
+        await workflowFile.writeAsString(workflow);
         await File(
           '${fixture.source.path}/$sourcePath',
         ).writeAsString(_projectText);
@@ -460,7 +476,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           findsOneWidget,
         );
 
-        const partialDraft = '  Explain the approval workflow\twithout...  ';
+        const partialDraft = '  Read workflow.md\tand explain...  ';
         await enterComposer(tester, partialDraft);
         expect(composerMarkdown(tester), plainMarkdown(partialDraft));
         await pumpUntil(
@@ -475,11 +491,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
 
         // Send must flush the final edit, not submit the previous saved draft.
         await sendChat(tester, _initialPrompt);
-        await pumpUntil(
-          tester,
-          () => find.text(_initialAnswer).evaluate().isNotEmpty,
-        );
-        rethrowEndpointFailure(endpointFailures);
+        await pumpUntil(tester, () {
+          rethrowEndpointFailure(endpointFailures);
+          return find.text(_initialAnswer).evaluate().isNotEmpty;
+        });
         final first = await chat.snapshot(session.id.value);
         expect(first.draftRequest, '');
         expect(composerMarkdown(tester), '');
@@ -493,7 +508,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           fixture.runIds.values.single.value,
           null,
         ]);
-        expect(outbound, hasLength(1));
+        expect(outbound, hasLength(2));
+        await workflowFile.delete();
 
         // Source registrations are only the oracle; the desktop Run used AOT
         // contributions and the real provider's HTTP lowering above.
@@ -525,7 +541,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           environmentRuntime: runtime.lifecycle.environmentRuntime,
           extensions: runtime.extensions,
         )).materialize().tools;
-        final sentTools = (outbound.single['tools']! as List<Object?>)
+        final sentTools = (outbound.first['tools']! as List<Object?>)
             .cast<Map<String, Object?>>();
         for (final sourceTool in sourceTools) {
           final definition = sourceTool.modelDefinition;
@@ -559,18 +575,17 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         }
 
         await sendChat(tester, _prompt);
-        await pumpUntil(
-          tester,
-          () => fixture.status(tester).pendingApproval != null,
-        );
-        rethrowEndpointFailure(endpointFailures);
+        await pumpUntil(tester, () {
+          rethrowEndpointFailure(endpointFailures);
+          return fixture.status(tester).pendingApproval != null;
+        });
         final patchApproval = fixture.status(tester).pendingApproval!;
         expect(patchApproval.toolId, '$filesystemPluginId.apply-patch');
         expect(
           jsonDecode(patchApproval.canonicalArgumentsJson),
           patchArguments,
         );
-        expect(outbound, hasLength(3));
+        expect(outbound, hasLength(4));
         expect(fixture.runIds.values, hasLength(2));
         expect(fixture.runIds.values.toSet(), hasLength(2));
         expect(
@@ -619,7 +634,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           expect(fixture.status(tester).isAdvancing, isFalse);
           expect(runtime.store.runsForSession(session.id), hasLength(1));
           expect(runtime.store.runRecord(fixture.runIds.values.last), isNull);
-          expect(outbound, hasLength(3));
+          expect(outbound, hasLength(4));
         }
 
         await tap(tester, 'Allow once');
@@ -637,7 +652,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         );
         expect(
           outbound,
-          hasLength(3),
+          hasLength(4),
           reason: 'The entire model proposal batch resumes before inference.',
         );
         expect(
@@ -654,7 +669,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await tap(tester, allowCommand ? 'Allow once' : 'Deny');
         await continuationArrived.future.timeout(const Duration(seconds: 15));
         rethrowEndpointFailure(endpointFailures);
-        expect(outbound, hasLength(4));
+        expect(outbound, hasLength(5));
         expect(fixture.status(tester).isAdvancing, isTrue);
         expect((await chat.snapshot(session.id.value)).entries, hasLength(3));
         for (final route in ['project-breadcrumb', 'task-breadcrumb']) {
@@ -674,7 +689,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           expect(fixture.status(tester).isAdvancing, isTrue);
           expect(fixture.status(tester).pendingApproval, same(commandApproval));
           expect(runtime.store.runRecord(fixture.runIds.values.last), isNull);
-          expect(outbound, hasLength(4));
+          expect(outbound, hasLength(5));
         }
         releaseFinal.complete();
         await pumpUntil(tester, () => find.text(answer).evaluate().isNotEmpty);
@@ -718,6 +733,11 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           'apply_patch',
           'run_command',
         ]);
+        expect(
+          retainedActivity.tools.map((tool) => tool.providerCallId),
+          ['read', 'patch', 'command'],
+          reason: 'The prior workflow-read call is input, not new execution.',
+        );
         final native = retainedActivity.models
             .expand((model) => model.outputs)
             .map((output) => output.item)
@@ -763,7 +783,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           )).entries.map((entry) => entry.id),
           canonical.entries.map((entry) => entry.id),
         );
-        expect(outbound, hasLength(4));
+        expect(outbound, hasLength(5));
 
         final sessionRunIds = List<RunId>.of(fixture.runIds.values);
         const retainedDraft = '  Continue after restart:\tkeep this draft  ';
@@ -836,7 +856,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           taskWorktree: worktree,
         );
         expect(fixture.runIds.values, hasLength(4));
-        expect(outbound, hasLength(6));
+        expect(outbound, hasLength(7));
         // The two approval continuations used the second Run's capture;
         // sibling Sessions made independent model selections for their Runs.
         expect(fixture.modelCaptures, [
@@ -1013,7 +1033,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         expect(fixture.status(tester).unavailableReason, isNotNull);
         expect(ids.calls, 0);
         expect(fixture.runIds.values, hasLength(4));
-        expect(outbound, hasLength(6));
+        expect(outbound, hasLength(7));
         expect(
           fresh.lifecycle.environmentRuntime.currentMaterialization(
             environment.id,
@@ -1146,7 +1166,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         }
         expect(ids.calls, 0);
         expect(fixture.runIds.values, hasLength(4));
-        expect(outbound, hasLength(6));
+        expect(outbound, hasLength(7));
         await tester.pumpWidget(const SizedBox.shrink());
         expect(tester.takeException(), isNull);
       }),

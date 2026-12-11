@@ -299,16 +299,19 @@ ToolCatalog readCatalog(RecordingReadTool tool) => ToolCatalog()
   );
 
 final class RecordingReadTool implements ToolExecutable {
-  RecordingReadTool(this.file);
-  final File file;
+  RecordingReadTool(File baseline, {File? details})
+    : _files = {'baseline.txt': baseline, 'details.txt': ?details};
+  final Map<String, File> _files;
   final runIds = <String>[];
+  final _invocations = <(String, String)>{};
 
   @override
   void validateBinding() {}
 
   @override
   CanonicalToolArguments validateAndNormalize(Map<String, Object?> arguments) {
-    expect(arguments, {'path': 'baseline.txt'});
+    expect(arguments.keys, ['path']);
+    expect(_files.keys, contains(arguments['path']));
     return CanonicalToolArguments(arguments);
   }
 
@@ -319,7 +322,7 @@ final class RecordingReadTool implements ToolExecutable {
   ) async => EffectDescription(
     effects: const [ToolEffect.sourceRead],
     targets: const [],
-    summary: 'Read baseline.txt.',
+    summary: 'Read ${arguments.snapshot['path']}.',
   );
 
   @override
@@ -327,14 +330,18 @@ final class RecordingReadTool implements ToolExecutable {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async* {
-    expect(runIds, isNot(contains(context.runId.value)));
+    expect(
+      _invocations.add((context.runId.value, context.toolInvocationId)),
+      isTrue,
+    );
     runIds.add(context.runId.value);
-    yield ToolExecutionProgress(ToolProgress(content: 'Reading baseline.txt.'));
+    final path = arguments.snapshot['path']! as String;
+    yield ToolExecutionProgress(ToolProgress(content: 'Reading $path.'));
     yield ToolExecutionTerminal(
       ToolOutcome(
         disposition: ToolOutcomeDisposition.success,
         effectCertainty: EffectCertainty.knownOccurred,
-        modelContent: 'baseline.txt:\n${await file.readAsString()}',
+        modelContent: '$path:\n${await _files[path]!.readAsString()}',
         hostData: const {'private': 'host-secret'},
       ),
     );

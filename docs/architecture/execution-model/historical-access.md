@@ -59,21 +59,9 @@ and can show safe presentation data omitted here.
 
 ## Chat as a reader
 
-Stock Chat uses its canonical user-entry/Run associations, not Run-ID order.
-After host start and before the first inference, it interleaves the canonical
-conversation with labeled historical assistant observations immediately after
-each associated user entry, skipping the current Run. It freezes that prefix
-for the new Run; continuations and approval resume add current-Run items
-without rereading history. The observations are not new user instructions,
-fresh Environment data, or provider-native tool calls. They do not change Chat's
-durable transcript or replace per-inference instruction-source capture.
-
-A missing or oversized read leaves an explicit incomplete-history notice at
-that entry, not a guessed terminal status. An interrupted read retains its last
-observed state and missing outcomes, even if some model or tool work finished.
-Only a genuinely completed final answer or refusal that matches the immediately
-following canonical assistant entry can refer to that entry instead of repeating
-its text; interrupted text cannot. Host completion alone does not prove that
-Chat committed an answer. The [Chat backend policy](../../../plugins/chat_strategy/packages/backend/README.md#historical-execution-projection)
-and [projection tests](../../../plugins/chat_strategy/packages/backend/test/chat_historical_projection_test.dart)
-own the exact matching, lossless references, notice handling and context limits.
+Stock Chat uses ordered portable conversation items for completed exchanges it
+can match to canonical history. For other Runs it presents historical observations
+or an explicit notice when evidence is unavailable. A historical proposal is model
+input, not authority to execute a tool. Retained provider-native metadata is not
+replayed across Runs. The [Chat backend policy](../../../plugins/chat_strategy/packages/backend/README.md#historical-execution-projection)
+explains how Chat selects and freezes this input.
