@@ -28,8 +28,9 @@ tools, composes policy and obtains any required approval before execution. Neith
 registering a provider nor presenting its output selects a model or authorizes a
 call. The [execution model](execution-model.md) routes by operation: starting or
 closing a Run, capturing inference input, authorizing a tool, accepting Session
-feedback, and reading historical evidence. [Model Presets](profiles-and-configuration/configured-instances.md#model-presets)
-own the saved model choice, not the Run's executable binding.
+feedback, and reading historical evidence. Model Configuration owns the
+[Session's saved preset choice](profiles-and-configuration/configured-instances.md#model-presets),
+not the Run's executable binding.
 
 ## Plugin composition
 

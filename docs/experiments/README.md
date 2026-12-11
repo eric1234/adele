@@ -34,5 +34,5 @@ current diagnostic fixtures kept separate from historical results.
 
 [Phase I runtime findings](phase-1-runtime-findings.md) retain evidence about
 external AOT loading and the shared backend-host approach, with original
-experiment branches and revisions. The historical filename and document remain
-unchanged here; they are retained for their evidence, not as a phase-history log.
+experiment branches and revisions. To check today's development runtime, use the
+[Linux runtime smoke](../development/testing/native.md#native-build-and-runtime-smoke).

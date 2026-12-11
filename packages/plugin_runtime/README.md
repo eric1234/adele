@@ -45,23 +45,19 @@ conflicts. See [prepared snapshot boundaries](../../docs/architecture/plugin-lay
 
 ### Change a frontend descriptor
 
-1. In the [catalog parser](lib/src/prepared_plugin_catalog.dart), follow
-   `_presentation` and `PreparedPresentationDescriptor` for a `role`, or
-   `_extension` and `PreparedFrontendExtension` for a behavioral `kind`.
-   Use the concrete type for constructor validation and `toJson()`. The
-   [stock descriptor maps](../../tools/stock_frontend_descriptors.dart) show
-   both sides: Source Editor's `PreparedMainContentPresentation` declares its
-   Open action; `PreparedMainContentActionCommandExtension` references it
-   without adding another operation or grant.
-2. Check parse, round-trip and rejection cases in the [catalog tests](test/prepared_plugin_catalog_test.dart).
-   For a saved credential presentation, use the [record schema tests](test/prepared_records_schema_test.dart):
-   its descriptor must match a managed slot in the same installation.
-3. Change the [frontend bootstrap](../../app/lib/frontend/application_frontend_bootstrap.dart)
-   if admission or binding changes. For the Source example, the app, not the
-   parser, checks the Command's exact sibling action before registration. The
-   [frontend activation tests](../../app/test/prepared_frontend_activation_test.dart)
-   cover that join and missing entrypoints. Parsing a descriptor neither
-   executes it nor promises the view will render.
+- **Stock metadata:** To change Source Editor's Open action label, use the
+  [stock descriptors](../../tools/stock_frontend_descriptors.dart) and their
+  [publication test](../../test/tools/stock_installation_publication_test.dart).
+  The Command references that action; it adds neither an operation nor a grant.
+- **Accepted shape:** In the [catalog parser](lib/src/prepared_plugin_catalog.dart),
+  follow `_presentation` for a `role` or `_extension` for a behavioral `kind`.
+  Check the concrete type's validation and `toJson()` in the
+  [catalog tests](test/prepared_plugin_catalog_test.dart). The [record schema tests](test/prepared_records_schema_test.dart)
+  cover saved credential presentations: each must match a managed slot in the same installation.
+- **Host admission or binding:** The [frontend bootstrap](../../app/lib/frontend/application_frontend_bootstrap.dart),
+  not the parser, checks the Command's exact sibling action before registration.
+  The [activation tests](../../app/test/prepared_frontend_activation_test.dart) cover
+  that join and missing entrypoints. Parsing neither executes a descriptor nor promises the view will render.
 
 ## Backend connection
 
