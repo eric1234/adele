@@ -37,10 +37,10 @@ before publishing or acknowledging the accepted entry. Nonblank text is not
 trimmed. `appendUserMessage` accepts a message directly and `configureSession`
 replaces only the instructions; neither consumes the draft. Submission does not
 start a Run. For a failed draft save, see [composer recovery](../frontend/README.md#send-and-recovery).
-If scheduling fails after acceptance, **Send** schedules again without submitting
-the text a second time. Ordinary materialization still uses the eligible current
-history tail; only [feedback scheduling](#structured-feedback) targets a specific
-occurrence by receipt.
+If scheduling fails after acceptance, pressing **Send** again in the same pane
+retries scheduling without resubmitting the text. Ordinary materialization uses
+the eligible current history tail; only [feedback scheduling](#structured-feedback)
+targets a specific occurrence by receipt.
 
 ## Sequencing and lifecycle
 
@@ -108,7 +108,8 @@ resume. These reads spend no model invocations and do not rewrite canonical hist
   incomplete or ambiguous exchanges, stay historical observations for the whole
   Run. An observed approval is not a tool outcome; missing outcomes remain missing.
   An unavailable or oversized whole-Run read leaves an explicit incomplete-history
-  notice. Identity and transport errors are not history misses.
+  notice. A response with the wrong Run or Session, or a transport failure,
+  propagates as an error instead.
 
 Historical items are not new instructions or execution authority. A retained
 tool result is not necessarily the full private transcript or current file
