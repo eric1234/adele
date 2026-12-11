@@ -1,0 +1,164 @@
+# Operation-scoped host calls
+
+Role: Canonical architecture for backend access to host services during one operation.
+
+The admitting host captures canonical local authority and opens a fresh
+`PluginHostInvocation` on the exact backend connection. Its opaque token grants
+only the listed services for this operation; never persist it or reuse it on a
+replacement. Neither a route, a plugin ID, nor transported Session, Task,
+Run or Environment IDs grant authority. A lazily acquired facet must come from
+the capture; validate its exact binding rather than looking up a substitute.
+
+| Context | What it selects |
+| --- | --- |
+| `configurationContext` | Backend-local configured service state in one generation; no host authority. |
+| `hostInvocationContext` | The host's explicit service allowlist for this operation on this connection. |
+| `hostInfrastructureContext` | A separate [generation-scoped infrastructure grant](infrastructure-access.md), not execution authority. |
+
+Settlement, cancellation, registration retirement or connection termination revokes
+the grant. Revocation fences new calls and late replies; it does **not** undo a
+write, prove a process stopped, or erase evidence. A missing acknowledgement is
+not grounds for replay. The allowlist restricts host calls; it does not sandbox native code.
+[ADR 0032](../../adr/0032-remote-backend-extensions-use-operation-scoped-host-services.md)
+records why this is not general backend-to-host RPC.
+
+## Contextual unary Capability invocation
+
+A selected provider's ordinary channel carries no invocation authority. A trusted
+host consumer can authorize **one unary call** with its `EnvironmentCapabilitySelection`,
+expected service ID and generated client over `AdeleRequestChannel`; the app need
+not import that client's contract. This native decision is separate from
+[prepared frontend admission](capability-consumption.md#invoke-a-capability-for-the-panes-environment).
+
+1. **Validate the selection.** Check the canonical Session's Environment association
+   (no Task-primary fallback), both exact registrations, their live backend owners
+   and connections, and the callable's service ID. Require its retained same-activation
+   [sibling association or explicit Environment-bound declaration](provider-routing.md#environment-eligibility). Even an otherwise
+   eligible [unowned native endpoint](../../../app/test/core/environment_capability_selection_test.dart)
+   cannot authorize the call.
+2. **Grant one service.** `invokeEnvironmentCapabilityWithRead` grants only
+   `AuthorizedEnvironmentReadService`. `invokeEnvironmentCapabilityWithBufferedProcess`
+   grants only buffered process, not read, shell or streaming; it additionally
+   requires the selected Environment-bound callable's `bufferedProcess` opt-in.
+   Missing permission fails without reselection. The forward request goes to the
+   **callable's backend**. Its reverse request returns on that connection; the host
+   uses the **Environment materialization that established eligibility**, possibly
+   on a different backend. The Environment provider resolves paths and performs I/O;
+   the callable gets no private root, native provider object, peer channel or wider
+   grant. See [host admission](../../../app/lib/core/environment_capability_invocation.dart)
+   and [buffered-process cases](../../../app/test/prepared_environment_buffered_process_integration_test.dart).
+3. **Dispatch once.** The request-only channel binds the exact configured route
+   and fresh invocation on the same connection. The [shared host](../../../packages/plugin_backend_host/lib/src/backend_host.dart)
+   forwards `hostInvocationContext` only as unary envelope metadata. The
+   [configuration router](../../../packages/contract/lib/adele_contract.dart) requires
+   an opted-in `AdeleContextualUnaryDispatcher` and strips the metadata before
+   generated dispatch. Ordinary routes reject it; contextual-only routes reject its
+   absence. `AdeleContextualServiceDispatcher` [creates an implementation and dispatcher](../../../packages/plugin_backend_support/lib/adele_plugin_backend_support.dart)
+   per request with an explicit `AdeleBackendOperationContext`, not a semantic method
+   parameter, Zone or shared current token. Contexts can overlap; the backend owns
+   concurrency in its shared state. The channel is not an `AdeleStreamChannel`:
+   contextual stream opens fail without changing ordinary or reverse streaming.
+4. **Check before publication.** Retirement of either registration or activation,
+   or an observed enclosing lifetime, synchronously revokes the grant. Revalidate
+   at reverse-service entry, on return, and before publishing success. Receipt of
+   a successful or failed unary response closes the invocation before later frames;
+   callback completion or failure also closes it, even if unused. Backend contexts
+   expire on response or wrapper close, before asynchronous cleanup. Revocation
+   need not interrupt an admitted unary call. The [AOT tests](../../../app/test/core/environment_capability_invocation_integration_test.dart)
+   interleave Sessions and retire held reads; the [connection tests](../../../packages/plugin_runtime/test/backend_host_connection_test.dart)
+   deliver a reverse request in the same batch as the terminal response.
+
+## Reverse unary and streaming calls
+
+Reverse requests and stream opens reuse the existing connection. The
+[host](../../../packages/plugin_runtime/lib/src/backend_connection.dart) checks
+context kind, token, generation and service; an infrastructure grant cannot stand
+in for an invocation or vice versa. For bounded unary reads, mutations and orchestration calls, revocation
+settles pending replies without waiting for host code. Queued dispatch still needs
+a check at service entry.
+
+A [streaming invocation](../../../packages/plugin_runtime/lib/src/extension_runtime.dart)
+starts **on listen**. A reverse server stream (e.g. foreground process events) opens
+lazily with one-item credit. Pause withholds credit, not revocation. Cancelling a
+reverse subscription stops that stream only. Enclosing completion, first error,
+cancellation or retirement revokes the invocation and cancels its streams, even
+idle ones. A domain terminal item is not completion. Bounded transport cleanup
+does not guarantee arbitrary producer interruption. See the [credit and cancellation tests](../../../packages/plugin_backend_support/test/host_request_multiplexer_test.dart).
+
+## Remote orchestration strategies
+
+Materialization creates backend state without an invocation. Start and approval
+resume each get a **fresh** grant for the orchestration service on the captured Run
+host. The execution route and snapshot/proposal handles identify retained state,
+not authority. Handles survive a wait; the invocation cannot. A proposal is consumed
+once. Only the host authorizes the real resolution for this resume: the reverse
+call applies it once, without backend-selected approval fields.
+
+The [remote adapter](../../../app/lib/core/remote_orchestration_host.dart) closes
+the grant before accepting the reply. If reverse work is outstanding, it drains
+that work and rejects the reply. Otherwise the reported state must match the
+actual Run, **waiting or terminal**.
+Failure, terminal settlement, explicit close or retirement releases backend state.
+Release gets no grant; it neither resolves a waiting approval nor changes Run
+evidence. If release is not acknowledged, cleanup closes that generation. The
+[host tests](../../../app/test/core/remote_orchestration_host_test.dart) exercise
+detached work, one-use approval and release failure; the [AOT strategy tests](../../../app/test/core/remote_orchestration_integration_test.dart)
+follow a multi-proposal snapshot across a real approval wait.
+
+**Native strategy postcondition gap.** `SessionOrchestrationRun._advance` in the
+[native wrapper](../../../app/lib/core/orchestration_host.dart) disables host
+execution on return and revalidates a nonterminal binding, but does not reject a
+successful callback simply because the Run is still `created` or `running`.
+The [native authority tests](../../../app/test/core/orchestration_authority_test.dart)
+include a returned callback with detached model/tool work: close drains it and
+the Run remains `running`. Callback completion alone does not establish settlement.
+
+## Remote model tools
+
+Materialization captures the exact contribution and coherent Session/Environment facets:
+**declared dependencies, not grants**. Neither materialization, argument validation
+nor effect description receives execution authority. Only execution after host
+policy or approval gets that tool descriptor's validated subset: read, mutation,
+direct process and shell remain independent. An empty subset gets no token.
+Continuations validate the retained bindings, never select by transported IDs.
+
+For shell, a read-only facet describes the selected Environment, not the host OS.
+The backend receives immutable profile data, no token. Only `shell_unavailable`
+means no profile, so direct tools can remain available; other failures propagate.
+Each tool binding keeps its profile, neither durable nor shared across Sessions or
+catalogs. Shell requires an uncertain process-execution effect. The host checks
+the request against that profile; the [provider](../../../plugins/git/packages/backend/lib/src/foreground_process.dart)
+checks its current selection before launch. A fresh catalog may capture a new
+profile; an old catalog never refreshes it. Shell-provider retirement revokes even an idle or paused shell-bound
+execution. See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
+and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
+
+**Native Environment settlement gap.** In the [native Environment facets](../../../app/lib/core/model_tool_host.dart),
+`_SessionEnvironmentAuthority._perform` validates before file reads and mutations
+but does not recheck the binding after `await`. The original provider can return a
+late result; no retargeting is involved. The native direct-process facet likewise
+checks on listen, not on every item or normal close. Shell discovery does recheck
+in `finally`, and shell streams observe provider retirement ([facet tests](../../../app/test/core/model_tool_host_test.dart)).
+Remote tool and contextual unary adapters add settlement checks: the [remote Search test](../../../app/test/core/remote_model_tool_integration_test.dart)
+rejects a held read after Environment retirement.
+
+## Remote inference sources
+
+Inference sources are extensions, not selected Capability providers. The
+[snapshot adapter](../../../app/lib/core/remote_inference_context_host.dart) used
+by `AGENTS.md` grants only Session-bound Environment read. It acquires the facet
+lazily from the host context, checks its Session, and validates its exact binding
+on read settlement and before publishing instructions. Even `not_found` from a
+retired provider is not authoritative absence. The Run-scoped path instead returns
+instructions in one exact-generation preparation request, with no invocation token,
+Environment, process, model-provider or tool grant. Infrastructure grants remain
+separate. Reusing accepted data makes no backend call and renews no authority. See
+[held-read and capture tests](../../../app/test/core/remote_inference_context_integration_test.dart)
+and [inference preparation](../execution-model/inference.md#inference-preparation).
+
+## Context-free Commands
+
+A [remote Command](frontend-backend-access.md#remote-commands) gets a configured
+route but **no invocation**, not even an empty one. Its already-admitted unary
+completion therefore follows the Command's settlement rule, not contextual
+Capability revocation.

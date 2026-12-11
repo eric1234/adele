@@ -1,174 +1,99 @@
 # Source Editor
 
-Source Editor is a frontend-only stock plugin. Its
-`packages/frontend` package, `source_editor_frontend`, imports Flutter and the
-public UI bridges in production, not application code, filesystem I/O, native controllers, or
-CodeForge. It contributes ordinary Main Content panes and an Open Source File
-path form. The stock `dev.adele.source-editor.open-source` Command exposes that
-same form through the global Command Palette. It has no backend, autosave, file
-watcher, or new-file operation.
+Source Editor is a frontend-only plugin for editing existing text files in the
+Session's Environment. It owns the document model and Save/discard policy; the
+Environment provider reads and replaces files. There is no autosave, watcher, new-file
+operation or restart recovery.
 
 ## Ownership
 
-`lib/source_documents.dart` owns document identity (captured Environment plus
-provider-normalized relative path), local order, last saved text, opaque provider
-revision, conservative dirty state, pending Save/Close, and conflict policy.
-Primitive records are held through the public contribution data bridge. The host
-retains native text/undo owners independently of mounted presentation and retains
-the records for the current window; this is not durable workbench persistence.
-Navigation, browser display, pane remount, and repeated initialization do not
-replace document text or undo history. Returning to an Environment projects all
-its retained records in plugin order. Other Environments' records remain hidden.
-Pane titles escape control/directional characters and are limited to 160 code
-units including the dirty marker; the complete normalized resource path remains
-in the document record and is used unchanged for file operations.
+A document is identified by its **captured Environment and provider-normalized
+relative path**, not by a pane, Session or absolute filename.
+[`SourceDocuments`](packages/frontend/lib/source_documents.dart) keeps the
+document's order, saved text and opaque provider revision in
+window-local records. The [host](../../app/README.md#source-editor-hosting)
+retains those records and the native text and undo owners independently of the
+view. Switching Environments or visiting Task Browser hides documents without
+closing them. Returning to the same Environment restores their order, text and
+undo, including across a pane remount. Retention does not extend to other
+windows or guarantee recovery across plugin replacement.
 
-An exact match to a retained normalized path focuses that buffer without a read,
-even if its provider or file is no longer available. Opening another path reads a
-complete existing file before creating a native editor. Only a successful read
-and native initialization publish a record. Alias deduplication occurs after
-provider normalization and again after asynchronous initialization; a losing
-provisional editor is released without replacing the winner. Display results ask
-the host to focus an ID only if the original captured Environment is still shown.
-The form calls the same `display` operation as the public DisplaySourceFile path.
+## Open and save
 
-The palette Command targets the exact prepared Main Content contribution's `open`
-input action, deriving its `Open Source...` label from that action. It is hidden
-before Project opening and in Task Browser, and is enabled in a ready canonical
-Session workspace when no Main Content input is already open. Invocation presents
-`openSourceInput()` only: it does not read a file, create an editor, or start a Run.
-The user submits a relative path through the existing form to invoke `display`.
-The button remains another entry to that same input, not a second file-opening
-implementation. Input and operations retain their host-captured Environment;
-navigation cannot retarget an old input callback or an admitted read.
+In a Session workspace, choose **Open Source...** or the [Command Palette action](../../tools/stock_frontend_descriptors.dart)
+of the same name. Both present the same input; opening the form neither reads a
+file nor starts a Run. Submit an existing Environment-relative path. The form
+and a request from **Open in Source** in Diff use the same `display` operation
+in [`main.dart`](packages/frontend/lib/main.dart). Open and Save are explicit
+[finite file operations](../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#finite-file-operations),
+not filesystem access for widgets. Navigation cannot redirect an operation or
+focus its result in another workspace.
 
-Save captures one native text snapshot and the last accepted provider revision,
-then conditionally replaces the existing file. Only one Save can be pending per
-document. Success advances the baseline to the saved snapshot, not text edited
-during the write. Failure preserves baseline and provider revision, with the
-provider's structured code/message/details available in the record and result.
-There is no automatic retry or claim that a failed write rolled back. Conflicts
-retain native text and expose Close, Discard, then Reopen as explicit recovery.
-A later explicit Open or Save can obtain fresh access to the same captured
-Environment under the [frontend grant](../../docs/architecture/contracts-and-capabilities.md#frontend-behavioral-operations).
-Save still sends the document's last acknowledged provider revision; the host
-neither replaces that revision nor automatically retries a write.
-The provider normalizes paths and enforces file type, encoding, confinement,
-symlink, revision, and size policy. The stock Git plugin's Environment provider
-currently limits complete-text files to one MiB; that is not a universal public
-API file-size bound.
+An exact retained path focuses the buffer without rereading, even if the file
+is now unavailable. For any other path, Source reads the complete file, then
+checks the normalized path for an existing document. A new document is published
+only after native initialization succeeds. If concurrent opens resolve to the
+same document, Source releases the losing provisional editor rather than
+replacing the winner's text or undo.
 
-Native revision counts notifications, including selection and layout, not content
-edits. `Possibly modified` and the title's `*` are deliberately conservative.
-Remount, Save, Close, and exit use actual text snapshots; undoing to the baseline
-therefore does not cause a discard prompt merely because the counter changed.
-Close refuses while saving, otherwise closes unchanged text or asks through
-plugin-owned `SourceDocumentPort.confirmDiscard`. Its adapter supplies all text
-to the public generic `confirmContribution` two-choice dialog; discard policy is
-not host-owned. Exit examines every record, including hidden documents
-while Task Browser is shown, refuses pending saves, and asks one aggregate discard
-confirmation. Accepted exit does not erase records or dispose native editors;
-the host performs final shutdown after all participants accept.
-This does not protect against forced OS termination, crashes, hot plugin
-replacement with unsaved documents, or cross-window/restart recovery.
+**Save** takes one native text snapshot and sends it with the last acknowledged
+provider revision to conditionally replace the existing file. Only one Save can
+be pending per document. Success advances the baseline to the **submitted** text;
+edits made during the write remain unsaved. Failure retains the buffer, prior
+baseline and revision; it does not establish rollback. On a revision conflict,
+copy local changes you need, **Close**, choose **Discard** if prompted, then
+reopen to read the current file. Reopening without closing just focuses the old
+buffer. There is no automatic retry, forced overwrite or merge.
 
-**Complete input composition before Save or departure.** Native snapshots do not
-promise uncommitted IME composition, and the existing native component has known
-selected-composition departure limitations. This plugin adds no composition
-repair or lossless-departure claim. See the
-[native editor evidence](../../docs/experiments/codeforge-correctness.md).
-Highlighting is limited to Dart, JSON, and Python; other suffixes use plain text.
+## Dirty buffers, close and exit
+
+`Possibly modified` and the title's `*` are conservative: a native notification
+revision can change on selection or layout, not just on a text edit. It is
+neither a content revision nor the provider revision used for Save.
+
+- **Close a document:** Close refuses while Save is pending. Otherwise Source
+  compares actual text with the baseline. Undo back to the baseline needs no
+  prompt. For changed text, **Cancel** keeps the buffer; **Discard** releases it
+  only if the text still matches what was confirmed.
+- **Exit the application:** Source checks *all* retained documents, including
+  those in other Environments or hidden while Task Browser is shown. A pending Save
+  or Close, or text that cannot be inspected, prevents Source from accepting.
+  Changed buffers get one aggregate discard prompt. After confirmation, Source
+  checks that the documents and text still match. Its acceptance erases nothing:
+  another participant can still refuse [window exit](../../docs/architecture/plugin-system/main-content.md#main-content-exit-preflight).
+
+**Finish input composition before Save, blur, navigation, Close or exit.** A
+snapshot need not include uncommitted IME composition, and selected composition
+has a known departure limitation. Retention is not a lossless-departure
+guarantee; see the [native editor evidence](../../docs/experiments/codeforge-correctness.md#remaining-limitations).
 
 ## Settings
 
-`settings.schema.json` is the authoritative declaration for
-`dev.adele.source-editor.enable-folding`, including its type, default, and UI
-metadata. Stock preparation copies that asset into the installed plugin. The
-finite `displaySource()` operation reads the host-validated value from its exact
-installation's startup snapshot, then supplies it to native editor construction.
-Source does not supply a fallback or duplicate the schema's validation rules.
-
-Set the literal root key in global `settings.toml` to enable folding:
+To enable folding, set this literal root key in `settings.toml` under the
+[configuration root](../../packages/platform_storage/README.md#paths) (normally
+`~/.config/adele/config/` on Linux):
 
 ```toml
 "dev.adele.source-editor.enable-folding" = true
 ```
 
-The file is under ADELE's resolved configuration root, on Linux normally
-`~/.config/adele/config/settings.toml` (or
-`$XDG_CONFIG_HOME/adele/config/settings.toml`). Other platform locations belong to
-[platform storage](../../packages/platform_storage/README.md). Startup never
-creates the file. Invalid known values fail the owning frontend explicitly rather
-than silently selecting a default; unknown settings are preserved.
-
-Folding is fixed for an editor's lifetime. Configuration changes require a fresh
-application startup; there is no live toggle. Opening an already retained document,
-reordering, and remounting retain its existing editor, text, and undo owner.
-No configuration file or TOML/native settings dependency crosses into production
-frontend code; integration tests use host packages as development dependencies.
-
-## Entrypoints
-
-`packages/frontend/lib/main.dart` supplies the prepared ABI:
-
-| Entry | Purpose |
-| --- | --- |
-| `initializeSource()` | Reconcile the captured Environment's ordered panes without replacing existing pane identities. |
-| `sourcePane()` | Native editor, path/status, Save/Close, and left/right ordering controls. |
-| `openSourceInput()` | Existing relative-path input widget. |
-| `displaySource()` | Finite `display` operation, with `arguments.path`. |
-| `saveSource()` | Finite `save` operation, with `arguments.id`. |
-| `closeSource()` | Finite `close` operation, with `arguments.id`. |
-| `closeSources()` | Finite `exit` operation without an Environment; returns `accepted`. |
-
-Finite operations receive immutable host-captured context. Environment keys and
-document IDs are identity data, never authority to select another Environment.
-`main_content_bridge.dart` supplies Session/Environment context, pane IDs, and
-collection changes; `contribution_bridge.dart` supplies operation arguments,
-retained records/resources, installation-bound scalar settings, and generic
-confirmation. Only finite operations use
-`environment_access_bridge.dart` for captured file access. Session-less exit reads
-all retained records without inventing a current Environment.
-`code_editor_bridge.dart` gives each view a fresh native presentation handle.
-Bridge notifications refresh copied data rather than transmitting text. The
-implementation uses the repository's conservative interpreted Flutter subset:
-external TextField labels, non-null button callbacks, explicit Expanded flex,
-and simple map/list policy with no plugin-owned text controller.
+[`settings.schema.json`](settings.schema.json) declares the default. Source
+reads its installation's validated startup snapshot when constructing an editor;
+folding is fixed for that editor's lifetime. Save edits before restarting to
+pick up a changed setting.
+Reopening a retained path, reordering panes or remounting does not rebuild the
+editor with a different policy.
 
 ## Validation
 
-`packages/frontend/test/source_documents_test.dart` exercises document policy
-through an explicit in-memory implementation of the public port shape. It does
-not substitute for prepared-EVC/native integration, authority, or catalog checks.
-`packages/frontend/test/source_editor_host_test.dart` owns the real compiled
-Source EVC/native integration suite, including retained documents, native undo,
-Command-to-input invocation without reads, submitted display with captured
-Environment authority, provider recovery, conditional Save/conflicts, and
-Close/exit lifecycle races. Folding tests discover the actual published schema,
-resolve isolated global configuration, and inspect CodeForge's rendered option
-while preserving retained native text/controller/undo and document identity.
-Both suites run through `dart tools/adele.dart test --target source_editor_frontend`
-from the repository root, including maintained native editor preparation.
-The [Diff/Git review suite](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
-in `adele_plugin_interactions` checks Open in Source against a real nonprimary
-Git Environment, including focus, retained dirty text, and native undo. See
-[focused Diff checks](../../docs/development/testing.md#focused-diff-checks) to run it independently.
-The [normal product workbench interaction](../../docs/development/testing.md#focused-normal-product-workbench-checks)
-checks the stock Command through the application palette and real Git worktrees:
-hidden before Session selection, enabled in a Session, with retained documents
-even when Chat is absent. Its exit case keeps a hidden dirty Source document and
-the original Chat Run alive through both Source cancellation and a later veto by
-an independent synthetic Review contribution, not the stock Diff Viewer.
-The app-side compiler and native/host bridges remain outside this plugin and are
-used through development-only integration dependencies; descriptors and repository
-discovery also remain with repository tooling. Follow the
-[testing guide](../../docs/development/testing.md) and
-[toolchain policy](../../docs/development/toolchain.md).
-The [disposable-worktree manual workflow](../../docs/development/testing.md#manual-source-workflow)
-covers Open, Edit, Save, Environment navigation, conflict, and Close/exit
-cancellation through the normal application. Automated launch is not human
-keyboard or IME validation.
+Use the [maintained target](../../docs/development/testing.md#maintained-test-targets)
+`source_editor_frontend`. Start with the [document policy tests](packages/frontend/test/source_documents_test.dart)
+for alias races, conditional saves and discard decisions, or the [prepared
+frontend/native tests](packages/frontend/test/source_editor_host_test.dart) for
+captured file access, folding, retained undo and hidden exit checks.
 
-Global boundaries belong to the [UI package](../../packages/ui/README.md),
-[plugin architecture](../../docs/architecture/plugin-system.md), and
-[dependency rules](../../docs/architecture/dependency-rules.md).
+For cross-plugin behavior, the [Diff/Git interaction](../../app/plugin_interactions_test/review/prepared_diff_git_integration_test.dart)
+checks Open in Source in a nonprimary Environment. The [workbench Source cases](../../app/plugin_interactions_test/workbench/source_workbench_cases.dart)
+exercise the palette and hidden dirty buffers when exit is cancelled. Use the
+[manual Source workflow](../../docs/development/testing/native.md#manual-source-workflow)
+to check real desktop input and conflicts in a disposable Task worktree.

@@ -10,13 +10,9 @@ incomplete, and public/plugin-facing APIs remain experimental.
 
 ## Read next
 
-The normal orientation path is:
-
-1. [Documentation map and authority policy](docs/README.md)
-2. [System architecture overview](docs/architecture/overview.md)
-3. Task-relevant architecture, local READMEs, and source/tests
-
-Read [AGENTS.md](AGENTS.md) for repository working guidance before making changes.
+Start with [AGENTS.md](AGENTS.md) for repository work. For a system-level
+question, use the [architecture overview](docs/architecture/overview.md); for
+document roles and authority, use the [documentation map](docs/README.md).
 
 ## Repository map
 
@@ -42,7 +38,7 @@ Bootstrap prepares the pinned CodeForge and AppFlowy editor sources before
 workspace resolution;
 run it before direct IDE/Flutter consumers. Source preparation needs `curl`, Git,
 GNU `tar`, and `sha256sum` on the maintained Linux path, but not Rust. App native
-builds/tests additionally need the [pinned Rust toolchain](docs/development/toolchain.md#native-editor-preparation).
+builds/tests additionally need the [Linux native prerequisites](docs/development/toolchain/native-dependencies.md#linux-native-prerequisites).
 
 The maintained entrypoint is [`tools/adele.dart`](tools/adele.dart).
 See [toolchain and generation](docs/development/toolchain.md),

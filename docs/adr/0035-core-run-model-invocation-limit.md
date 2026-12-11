@@ -20,9 +20,9 @@ the next model call would let Chat perform work that it already knows it cannot
 continue. Forbidding all tools after the last call would instead prohibit valid
 strategies that can finish without another inference. The host therefore also
 offers a non-consuming availability check. Chat checks before a proposal batch;
-other strategies decide whether their sequencing needs that guarantee. Neither
+other strategies decide whether they need the check. Neither
 this check nor the limit grants authority to execute tools.
 
-See [configuration](../architecture/profiles-and-configuration.md#run-model-invocation-limit)
-for the setting and its apply boundary, and [execution](../architecture/execution-model.md#per-run-model-invocation-limit)
+See [configuration](../architecture/profiles-and-configuration/settings.md#run-invocation-limit)
+for the setting and its apply boundary, and [execution](../architecture/execution-model/inference.md#per-run-invocation-ceiling)
 for admission and failure semantics.

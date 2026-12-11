@@ -5,7 +5,7 @@ ADELE's global configuration, local state, local data, and disposable cache root
 It depends only on the pure-Dart `path` package. It is not a plugin-facing API,
 persistence store, Settings model, Profile resolver, or credential store.
 See [dependency rules](../../docs/architecture/dependency-rules.md) and
-[configuration boundaries](../../docs/architecture/profiles-and-configuration.md).
+[configuration persistence boundaries](../../docs/architecture/profiles-and-configuration/persistence.md).
 
 ## API
 

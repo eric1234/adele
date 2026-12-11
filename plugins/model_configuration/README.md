@@ -1,120 +1,78 @@
 # Model Configuration
 
-`dev.adele.plugin.model-configuration` contributes the **Model Presets** collection
-to Global Settings. The host discovers its version-1 [record schema](records.schema.json)
-independently of backend activation, so editing does not require a running
-backend. Its [prepared frontend](packages/frontend/README.md) supplies the model
-reference editor, preset form behavior, and a separate Session selector. The
-selector changes the Session's choice; the [AOT backend](packages/backend/README.md)
-resolves that choice when a new Run is prepared.
+A **Model Preset** names a model on one configured provider, with an optional
+reasoning effort. Define presets in Global Settings, then choose one in each
+Session that needs a model. Saving a provider or preset does not select it.
 
 ## Choosing a Model Preset
 
-For stock Chat, first configure the account in **Global Settings > Providers**:
-save an **OpenAI API** provider and attach its API key, or save a **ChatGPT**
-provider and [connect the account with plan access](../openai/packages/frontend/README.md#configured-chatgpt-authentication).
-No provider environment variable is needed. One provider can serve several
-presets; the Session chooses a preset, not an account by display name.
+For stock Chat, [set up an OpenAI API or ChatGPT provider](../openai/README.md)
+for the account you want to use. Several presets can use the same account. You
+can also author a preset offline if you know the exact provider and model IDs.
 
-1. Open **Global Settings → Model Presets**. Choose **Add** or edit an existing
-   preset. Enter a **Name**. Choose **Browse models...** to see models across
-   configured providers. Search the loaded results, filter by provider, or
-   click a column header to change the sort. The same model on Work and
-   Personal is two choices. Select a row and choose **Use model**. This changes
-   the unsaved pair; canceling the browser leaves it alone. Leave **Reasoning Effort**
-   at **Provider default** or choose an explicit effort. **Create** or **Save**
-   stores the draft; neither selects it for a Session.
-2. In a Session that shows execution configuration, open **Model Preset** and
-   choose the saved preset. Opening the choices reads the current catalog.
-   **Refresh** rereads both the definitions and this Session's selection, for
-   example after a change in another window. The displayed configuration is what
-   the record requests, not a check that the provider or model is available.
-3. To switch, choose a different preset. To clear, choose **No Model Preset**.
-   In the normal desktop this leaves the Session with **no selected model**.
-   Select a preset before starting another Run. Changes apply to newly prepared
-   Runs, not to an active Run awaiting approval.
+1. **Start a draft.** Open **Global Settings > Model Presets**. Choose **Add**
+   and enter a **Name**, or open an existing preset and choose **Edit**.
+2. **Choose the model and account together.** **Browse models...** reads each
+   provider's associated catalog without running a model. Search, filter by
+   provider, or sort the loaded rows. If the same model appears on Work and
+   Personal, choose the row for the intended account and click **Use model**.
+   This changes the draft, not the file. **Cancel** leaves it alone.
+3. **Set Reasoning Effort**, or leave **Provider default** to omit the effort.
+   **None** explicitly requests no reasoning effort. Choose **Create** or
+   **Save** to store the preset.
+4. **Select it for a Session.** Open **Model Preset** in the Session's execution
+   controls and choose the saved preset. The details show the requested provider,
+   model and effort, not a readiness check. Choose a different preset to switch,
+   or **No Model Preset** to clear. The normal desktop has no implicit model;
+   select a preset before starting another Run.
 
-Only explicit browsing and refresh request catalogs. One provider's missing or
-failed catalog does not prevent using a healthy sibling. If the provider has no
-catalog, choose **Enter manually**, choose the configured instance and enter the
-exact model ID. **Enter provider ID instead** also works for unresolved or
-offline references. A syntax error identifies the invalid property and leaves
-the browser open for correction or Cancel, without changing the accepted pair
-or effort choices. Confirmation does not verify model support or authentication.
-If the plugin frontend is unavailable, Settings does not
-substitute a native control; unrelated fields and an existing valid reference
-remain intact.
+**If a model is not listed:** a provider can run models without publishing a
+catalog. **Provider status** shows which catalogs answered; one unavailable
+catalog does not hide another provider's results. **Refresh**
+requests new catalogs; searching does not. For manual entry, choose **Enter
+manually**, pick the configured provider (or **Enter provider ID instead**), enter
+the exact model ID and choose **Use reference**. Correct any invalid property in
+the dialog. Saving checks the field syntax, not authentication or model support.
 
-The effort dropdown stays disabled until you select a model. A catalog row can
-report supported efforts, including an empty list (Provider default only).
-Manual references, saved presets reopened without a fresh observation, and
-catalog rows without effort information allow all declared efforts, marked
-unverified. Browse and confirm the same pair to obtain its current observation.
-If the current effort is not supported, the form warns but retains it; you can
-leave it unchanged, choose a supported effort, or choose Provider default. Only
-changing to a **different** pair known not to support that effort resets it to
-Provider default, with an explanation. Cancel discards the change.
+**If effort choices differ:** the dropdown is disabled until there is a model.
+If a row reports supported efforts, the dropdown offers those choices plus
+Provider default; an empty list offers only the default. A manual pair, a
+reopened preset or a row without effort data allows all declared choices as
+unverified. Confirming the same pair with new evidence warns about an
+unsupported current effort but retains it. Switching to a different pair known
+not to support it resets the draft to Provider default.
 
-**Missing Model Preset** means a complete catalog did not contain the selected
-ID. **Unresolved Model Preset** means the catalog was incomplete or unavailable
-and could not establish whether the ID exists. Neither changes the stored choice.
-Refresh, select another visible preset, or clear the choice. Clearing needs a
-readable selection, but not a readable catalog. If the selection itself is
-unavailable, Refresh before making a change. If a change is **not confirmed**,
-Refresh to see what was actually saved; the selector will not retry the write.
+**If the Session choice looks stale:** open the choices to reread saved presets;
+use **Refresh** to reread both the presets and this Session's selection.
+**Missing Model Preset** means a complete list lacked that ID. **Unresolved
+Model Preset** means the list was incomplete or unavailable. Neither clears the
+selection. Each change requires the revision the selector read. You can select
+a preset visible in a partial list, or clear a readable selection with no list
+at all. If the selection itself is unavailable, refresh before making a change.
+After **Change not confirmed**, refresh to see what was stored; the selector
+does not retry the write.
 
 ## Records and persistence
 
-Each `dev.adele.plugin.model-configuration.preset` record in `model-presets`
-has an immutable record ID, distinct from its editable provider and model IDs.
-Settings generates the preset ID independently of the Name. A new preset named
-`Fast` starts at `model-presets/fast.toml`; if that filename is occupied, choose
-a different Name. Editing a saved Name never moves the file, so presets in
-different files can share a display name. The Session references the preset's
-`recordId` from the TOML header, not its Name or filename. See the
-[record editing guide](../../docs/architecture/profiles-and-configuration.md#creating-and-editing-records)
-for draft retention and recovery.
+The [record schema](records.schema.json) declares an initially empty collection;
+Settings does not need a running Model Configuration backend to edit it. For
+each Session, the plugin stores only a stable preset record ID (or null) and a
+revision in Project storage, not a name, filename or model details. Renaming a
+preset preserves the choice; deleting it and creating another with the same name
+does not repair it. See [record editing](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records)
+for filename conflicts and draft recovery.
 
-| Field | Presence | Meaning |
-| --- | --- | --- |
-| `name` | Required string | Nonblank display name without ASCII controls. |
-| `description` | Optional string | Purpose or guidance. |
-| `model` | Required struct | `provider-id` and `model-id`, both required strings. The pair is edited and validated as one field. |
-| `reasoning-effort` | Optional enum | Requested `ModelReasoningEffort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
+For each new Run the [preference contributor](packages/backend/lib/src/model_preset_run_preference_backend.dart) reads the Session's
+choice and, for a selected ID, its current **preset definition**, not the
+provider's catalog of models. Only a confirmed null means no preference. If the
+expected contributor is missing, capture fails, or the host cannot bind the
+exact provider, preparation stops; there is no substitute. The host retains
+the binding, model and effort through tool turns and approval waits. Editing,
+switching or clearing a preset affects future Runs only. See
+[Model Preset ownership](../../docs/architecture/profiles-and-configuration/configured-instances.md#model-presets)
+and [Run model preferences](../../docs/architecture/execution-model/inference.md#run-model-preferences).
 
-Provider default omits `reasoning-effort`; `none` is an explicit request.
-The pair is persisted under `[values.model]`, distinct from the preset's own
-identity. Old top-level `provider-id` and `model-id` fields are not an alternative
-representation: a record without `model` is invalid, not silently migrated.
-The provider ID must be an ADELE public ID, and the model ID must be nonblank
-and free of ASCII controls. Each is limited to 1,024 UTF-16 code units; neither
-is normalized. Settings validates these declarations, not whether
-a provider is running, a model exists, or an effort is supported. Saving does
-not read credentials, choose a preset for a Session, or run inference.
-
-The collection starts empty. Discovery and reads do not create preset files,
-and deleting the last preset leaves it empty. Each catalog read projects a
-fresh host-authorized observation in record-ID order, without changing Settings
-edit baselines. A partial observation can confirm the IDs it contains; only a
-complete observation can establish that an ID is missing. A failed observation
-is not an empty catalog.
-
-The backend stores only the selected preset ID (or null) and revision for each
-Session in its own Project storage table. An untouched Session has no row and
-revision zero. Explicit updates, including reselecting or clearing, advance
-the revision conditionally. Clearing and reading work without the catalog.
-Deleting a definition leaves the stored ID intact. Creating a new preset with
-the same Name in Settings generates a new ID and does not repair that selection.
-Durable Project storage survives reopen; volatile storage
-has only its Project lifetime.
-
-The plugin's [catalog and selection services](packages/contract/README.md) are
-not provider Capabilities. Its separate Run preference service returns null only
-after reading an unselected Session. Otherwise it reads the current catalog
-once and returns the visible preset's exact provider/model/effort. Invalid
-data, an unresolved reference, or unavailable storage fails capture. Installing
-Model Configuration declares an expected source: an unavailable backend blocks
-Run preparation, not Global Settings. The host binds the provider and reuses the
-captured configuration across model/tool turns and approval waits. Editing or
-clearing a preset cannot switch the active Run to another model. See
-[Model Presets](../../docs/architecture/profiles-and-configuration.md#model-presets).
+For implementation and focused tests, see the [editor and selector](packages/frontend/README.md),
+the [catalog and selection contract](packages/contract/README.md), and the
+tests for [conditional selection](packages/backend/test/model_preset_selection_test.dart)
+and [Run capture](packages/backend/test/model_preset_run_preference_test.dart).

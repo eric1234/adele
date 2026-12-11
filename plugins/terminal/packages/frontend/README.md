@@ -40,5 +40,5 @@ The package participates in workspace membership and maintained `terminal_fronte
 analysis/test discovery. [`terminal_frontend_test.dart`](test/terminal_frontend_test.dart)
 targets actual EVC policy transfer, safe failure, and content-only mounting.
 For stock Terminal creating real Git shells or coexisting with Command Output,
-run the [normal workbench interaction](../../../../docs/development/testing.md#focused-normal-product-workbench-checks),
+run the [normal workbench interaction](../../../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart),
 not the standalone frontend target.

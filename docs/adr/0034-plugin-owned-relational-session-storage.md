@@ -166,10 +166,10 @@ browsers, navigation or automatic selection/resume, Profiles, general settings,
 configured-provider/credential management, workbench/window state, cloud sync, and
 arbitrary malicious-plugin sandboxing.
 
-Canonical details live in the [product model](../architecture/product-model.md#project-storage),
-[plugin state boundary](../architecture/plugin-system.md#plugin-owned-state-and-persistence),
-[contracts and authority](../architecture/contracts-and-capabilities.md#generation-scoped-infrastructure-access),
+Canonical details live in [Project storage and publication](../architecture/product-model/project-storage.md),
+[plugin state boundary](../architecture/plugin-system/persistence.md),
+[contracts and authority](../architecture/contracts-and-capabilities/infrastructure-access.md#project-relational-storage),
 and [dependency rules](../architecture/dependency-rules.md).
-[Testing guidance](../development/testing.md#application-validation-map) maps the
+[Project storage validation](../../packages/project_storage/README.md#validation) maps the
 focused lifecycle, storage-host, Chat, and real-AOT integration checks; this record
 does not claim test results or complete runtime restoration.

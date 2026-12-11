@@ -1,28 +1,32 @@
 # ADELE Model Tools
 
-Public, Flutter-free model-tool contribution and execution contracts. The package
-owns tool definitions, materialized registrations, canonical arguments, effect
-descriptions, outcomes and their generated remote transport. Concrete tool behavior
-belongs to plugins; execution admission, policy composition, approvals and live authority belong
-to the host. See the [execution model](../../docs/architecture/execution-model.md)
-and [dependency rules](../../docs/architecture/dependency-rules.md).
+Public, Flutter-free model-tool contracts and their generated remote transport.
+Plugins own tool behavior; the host owns [execution admission, policy and approval](../../docs/architecture/execution-model/tools-and-authorization.md)
+and [operation-scoped Environment authority](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-model-tools).
 
 ## Entrypoints
 
-- `adele_model_tool.dart`: native contributions, Session host context, executable
-  registrations and provider-neutral tool semantics.
-- `remote_model_tool.dart`: annotated transport DTOs and `RemoteModelToolService`,
-  with generated clients and dispatchers in its ignored sibling part.
+- **Native:** register a `ModelToolContribution` at `modelToolContributions`.
+  Materialize `ToolRegistration`s for the supplied Session, pairing a semantic
+  `ToolId` and model-visible alias/schema with an exact `ToolExecutable`. See the
+  [public contract](lib/adele_model_tool.dart) and [Command Tools registration](../../plugins/command_tools/lib/command_tools_plugin.dart).
+- **Remote:** implement [`RemoteModelToolService`](lib/remote_model_tool.dart).
+  Materialize descriptors with an opaque executable route, not just a model alias.
+  The [Command Tools backend](../../plugins/command_tools/packages/backend/lib/command_tools_backend.dart)
+  adapts the same tool semantics to the generated service.
+
+The schema guides the model; `validateAndNormalize` produces the authoritative
+`CanonicalToolArguments`. Do not classify transport or binding failures as bad
+arguments. `describe` predicts effects and targets without performing them. Once
+admitted, `execute` streams optional progress and one terminal `ToolOutcome`.
+Keep model content separate from host diagnostics and report whether effects
+are known to have occurred.
 
 ## Remote materialization
 
-`RemoteModelToolService.materialize` receives a
-`RemoteModelToolMaterialization`, not a Session ID string. Its required fields are
-`sessionId`, nullable `environmentId` and nullable `shellProfile`. The identities
-use canonical product validation, and a non-null profile requires an Environment
-ID. This is immutable data scoped to the exact host-captured Session, Environment
-and tool materialization, not durable state, an authority token, or permission to
-resolve a different binding.
+`RemoteModelToolMaterialization` describes the captured Session and optional
+Environment. A supplied `shellProfile` requires an Environment ID. This snapshot
+does not authorize execution or a new binding lookup.
 
 The generic host requests shell discovery only for an exposure declaring
 `authorizedEnvironmentShellServiceId`. A null profile means that the exposure
@@ -30,26 +34,16 @@ requested no shell description or the captured Environment explicitly reported
 `shell_unavailable`. Unexpected discovery failures must remain failures, not a
 silent null profile or fallback interpreter.
 
-`RemoteEnvironmentShellProfile` is a local wire projection of
-`adele_environment.EnvironmentShellProfile`, because generated schemas do not
-import another schema's value declarations. Its `profileId`, `interpreter` and
-open `dialect` token retain the Environment contract's exact values and bounds;
-construction delegates validation to that canonical type. `fromLocal` and
-`toLocal` convert without choosing or normalizing an interpreter. The
-`adele_environment` dependency serves this public semantic boundary, not a host
-implementation dependency.
+Use `RemoteEnvironmentShellProfile.fromLocal` / `toLocal` to preserve the
+provider's exact [Environment shell profile](../environment/lib/adele_environment.dart).
 
 Materialization, argument validation and effect description receive no invocation
-authority. Only execution receives the host-issued operation context. Consumers
-that do not need shell metadata may ignore it; existing stock tools preserve their
-descriptors, routes, schemas and descriptions.
+authority. Only execution can receive the host-issued operation context; an empty
+service set needs no token.
 
 ## Validation
 
-After repository bootstrap, `dart tools/adele.dart test --target adele_model_tool`
-regenerates contracts and runs the maintained package target. Focused transport
-coverage lives in `test/remote_model_tool_test.dart`, including strict generated
-materialization decoding, semantic validation and authority-free snapshots. See
-[testing and validation](../../docs/development/testing.md) for direct local
-iteration and [generation policy](../../docs/development/toolchain.md#generated-contract-artifacts)
-for ignored generated parts.
+See the [native value tests](test/model_tool_test.dart) and [remote contract tests](test/remote_model_tool_test.dart)
+for materialization, failure translation and execution streams. After bootstrap,
+`dart tools/adele.dart test --target adele_model_tool` regenerates contracts and
+runs this package's tests.

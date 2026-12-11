@@ -1,11 +1,10 @@
 # Conservative Tool Policy
 
-`conservative_tool_policy_backend` is the pure-Dart backend package in
-[`packages/backend/`](packages/backend/). It supplies an independent stock
-authorization opinion using only the public
+[`conservative_tool_policy_backend`](packages/backend/) supplies one stock
+authorization opinion about a proposed tool invocation. It is a pure-Dart
+backend that implements the public
 [`RemoteToolAuthorizationPolicyService`](../../packages/orchestration/lib/remote_tool_authorization.dart)
-contract. Its production code does not import the application, kernel, internal
-host, or Flutter.
+contract; it neither executes tools nor asks the user for approval.
 
 ## Identity and installation
 
@@ -17,46 +16,34 @@ host, or Flutter.
 | Service | `remoteToolAuthorizationPolicyServiceId` (`toolAuthorizationPolicy`) |
 | Route | `conservative` |
 
-[`bin/conservative_tool_policy_backend.dart`](packages/backend/bin/conservative_tool_policy_backend.dart)
-is the ordinary shared-host AOT entrypoint. Normal preparation publishes
-`installations/conservative-tool-policy/backend.aot` in the prepared snapshot as a
-backend-only installation.
 [`publishStockPluginInstallation`](../../tools/backend_artifacts.dart) publishes
-the boolean setting schema and an installation-level `authorizationPolicies`
-declaration binding this Extension ID to its `enabledSettingId`. Discovery reads
-the declaration independently of backend availability. It is neither a live
-registration nor execution authority.
-
-When enabled, readiness advertises exactly one `AdeleExtensionExposure`, bound to
-the supplied default configuration context, with only `{'routeId': 'conservative'}` metadata.
-Plugin identity belongs to the installation and connection, not the exposure.
-Generic activation and the remote policy adapter register and retire its exact
-generation; there is no special activation table or fallback implementation.
-
-There is no frontend, capability advertisement, startup argument, configuration
-record, or requested host service. See [plugin layout](../../docs/architecture/plugin-layout.md#expected-authorization-participation)
-for the installation boundary.
+the setting schema and an `authorizationPolicies` declaration linking the
+Extension ID to its `enabledSettingId`. The host can therefore determine
+[expected participation](../../docs/architecture/plugin-layout.md#expected-authorization-participation)
+without starting the backend. When enabled, the [AOT entrypoint](packages/backend/bin/conservative_tool_policy_backend.dart)
+advertises the `conservative` route in the default configuration context.
 
 ## Global setting
 
 In **Global Settings / Agents / Tool Authorization**, **Enable Conservative Tool
-Authorization** (`dev.adele.plugin.conservative-tool-policy.enabled`) defaults to
-`true`. Save the change and restart ADELE to apply it. The running backend and
-host use the same captured value for the lifetime of that startup.
+Authorization** ([`dev.adele.plugin.conservative-tool-policy.enabled`](settings.schema.json))
+defaults to `true`. Save the change and restart ADELE to apply it. Until then,
+even new Runs use the existing startup snapshot.
 
-With `false` the backend starts normally but does not advertise this evaluator or
-serve its route. Its Ask and Deny decisions no longer apply. Other active policies
-still participate. **If no policies remain, tool operations may execute without
-approval.** This does not grant filesystem or process access, repair a stale
-tool binding, or waive a tool's preconditions. Disabling the setting is distinct
-from a failed backend: if the policy is enabled and unavailable, new requests
-fail without executing. A missing or invalid startup value is not `false`.
+With `false`, the host does not expect this policy. The backend starts normally
+but neither advertises nor serves the route. Omitting the optional installation
+also contributes no policy or expectation. Other policies still apply. **If no
+policies remain, tools may execute without approval.**
+
+An enabled policy that fails to start or loses its registration is still
+expected. New authorization requests fail without executing the tool; this is
+not a Deny vote. A missing or invalid resolved startup value is not an opt-out.
 
 ## Decisions
 
 [`ConservativeToolPolicyBackend`](packages/backend/lib/conservative_tool_policy_backend.dart)
-uses `request.toLocal()` for shared semantic validation and effect conversion.
-Its decision depends only on the complete effect set and uncertainty:
+decides from the complete effect set and the uncertainty of the tool's
+prediction, not from its name, arguments, target URIs, IDs, or descriptive text.
 
 | Effect set | Uncertainty | Decision |
 | --- | --- | --- |
@@ -64,45 +51,31 @@ Its decision depends only on the complete effect set and uncertainty:
 | Exactly `resourceInspection` | `none` | Allow |
 | Exactly `sourceMutation` | `none` | Ask |
 | Exactly `processExecution` | `none` or `uncertain` | Ask |
-| Any other combination, including empty or mixed sets | Either | Deny |
+| Exactly one of `sourceRead`, `resourceInspection`, `sourceMutation` | `uncertain` | Deny |
+| Any other valid effect set, including empty or mixed sets | `none` or `uncertain` | Deny |
 
-Uncertain reads, inspections, and mutations are denied. The policy never returns
-Abstain. Tool names, canonical arguments, target URIs, effect summaries, and
-Run/Session/Project/invocation IDs do not override the table. Unknown routes throw;
-malformed requests and evaluator errors remain failures, not authorization
-decisions. Shared generated dispatch rejects malformed payloads without inventing
-defaults or coercing effect values.
+The policy never returns Abstain. The table applies only to valid requests:
+an unknown effect value, malformed request, unknown route, or evaluator error
+is a failure, not an authorization decision.
 
 ## Authority
 
-The backend receives immutable request data, not executable tools, approval
-tokens, host invocation contexts, or Environment filesystem/process/shell access.
-It makes no host-service requests and performs no proposed effects. IDs and
-target URIs are data, not access grants. An Allow opinion is not execution
-authority: the host still owns composition, approvals, binding validation, and
-execution. This is an ADELE-mediated authority boundary, not an OS sandbox.
-
-Omitting this optional installation contributes neither a policy nor an expectation;
-the app does not recreate Conservative behavior. See the host's rules for
-[authorization composition](../../docs/architecture/execution-model.md#authorization-composition).
+The evaluator receives immutable data, not an executable tool or Environment
+access. An Allow opinion does not grant filesystem or process access, make a
+stale binding live, or waive a tool's preconditions. The host owns
+[authorization composition](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition),
+approval, and execution; it has no fallback Conservative policy.
 
 ## Validation
 
 After bootstrap, run `dart tools/adele.dart test --target conservative_tool_policy_backend`
 from the repository root. The [backend tests](packages/backend/test/conservative_tool_policy_backend_test.dart)
-cover the decision table, generated dispatch and canonical conversion, and
-entrypoint readiness/routing without host-service authority. The package also
-owns the [prepared Policy integration test](packages/backend/test/prepared_conservative_tool_policy_integration_test.dart):
-it checks the actual AOT contribution's opinions and service failures through
-the desktop adapter under `dart test`, without a Flutter engine.
+check the decision table directly and through generated dispatch, plus enabled
+and disabled routing. The [prepared integration test](packages/backend/test/prepared_conservative_tool_policy_integration_test.dart)
+checks the same opinions and service failures against the compiled backend.
 
-Expected-participation failures, composition with independent policies, and
-registration retirement belong to the host.
-Approval, execution and continuation in a normal Chat Run, including the effect
-of a Settings change across restart, belong to the Chat/Policy interaction.
-See [focused commands and native prerequisites](../../docs/development/testing.md#focused-tool-authorization-checks).
-
-The stock publication and catalog-discovery checks in
-[`stock_installation_publication_test.dart`](../../test/tools/stock_installation_publication_test.dart)
-cover the exact installed declaration, unrelated/optional absence, and retained
-expectations with missing or invalid backend components without activating code.
+For a participation problem, use the [publication test](../../test/tools/stock_installation_publication_test.dart)
+for the installed declaration, the [host integration test](../../app/test/core/conservative_tool_policy_integration_test.dart)
+for missing expected registrations and independent policies, and the
+[Chat/Policy interaction test](../../app/plugin_interactions_test/execution/conservative_tool_policy_chat_interaction_test.dart)
+for approval and the effect of a settings change across restart.

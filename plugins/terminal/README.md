@@ -1,84 +1,56 @@
 # Terminal
 
-Role: Local stock plugin map
+In a Session, choose **New Terminal** from the Console **+** menu or the
+[Command Palette](../../app/README.md#command-palette). The palette works even
+when the Console is collapsed: it reveals the Console and invokes the **same
+creation action** as the menu. Both open a new, numbered tab in the admitted
+Session's canonical Environment, never a Task-primary fallback. Without a
+presented canonical Session the Command is hidden; if the Session's Environment
+association is unavailable or the action is already pending, it is disabled.
 
-Terminal is a frontend-only stock console contribution, prepared as interpreted
-EVC under `dev.adele.plugin.terminal`. Its
-[`terminal_frontend`](packages/frontend/README.md) package depends on Flutter and
-public UI APIs, not the app, a concrete Environment provider, or a PTY library in
-production. The [build-side descriptors](../../tools/stock_frontend_descriptors.dart)
-register `dev.adele.plugin.terminal.console` with the `New Terminal` creation action
-and terminal content entrypoint, plus the stable semantic Command
-`dev.adele.plugin.terminal.new-terminal` under registration
-`dev.adele.plugin.terminal.command.new-terminal`. There is no Terminal backend or
-model tool.
-
-The host owns the shared tab strip, creation menu, selection, visibility,
-confirmation, and forced cleanup. Terminal supplies independent content and its
-policy, not a replacement console panel or nested tab system. The
-[console architecture](../../docs/architecture/plugin-system.md#shared-console)
-and [public UI contract](../../packages/ui/README.md#shared-console) define that
-boundary; the [app map](../../app/README.md#session-console) locates native hosting.
+Terminal supplies interactive content and its title and close policy. It has no
+backend or model tool. The [frontend](packages/frontend/README.md) requests the
+provider's default interactive shell. It cannot choose the Environment,
+executable or working directory, or obtain a process handle. For launch
+problems, see the
+[Environment terminal contract](../../packages/environment/README.md#interactive-terminals)
+and [Git PTY prerequisites and shell behavior](../git/processes.md#interactive-terminals).
+To inspect a `run_command` invocation instead, open its read-only
+[Command Output](../command_tools/output-presentation.md).
 
 ## Terminal policy
 
-The Command Palette and Console `+` menu invoke the same exact creation action
-and `newTerminal` operation, sharing numbering, policy, and resource ownership.
-The Command is hidden without a presented canonical Session, disabled when its
-canonical Environment association is unavailable or that exact action is pending,
-and otherwise enabled even when the console is collapsed. Invocation reveals the
-console before admission and selects the created terminal through normal Console
-behavior. Retiring the Console contribution also retires its dependent Command;
-retiring only the Command leaves the `+` action usable. The descriptor grants no
-new Session/Environment access and carries no independent label or entrypoint.
+- **Switching views:** Hiding the Console, changing tabs or visiting Task Browser
+  does not stop the shell or its output. Sessions sharing the Environment can
+  revisit the same resource. A newly mounted view gets fresh surface access,
+  not a second shell. Restart does not restore terminals.
+- **Reading the tab:** `Terminal N` is the fallback title. A usable process title
+  can replace it even while hidden. Treat it as untrusted display text, not an
+  indication of activity, exit or cleanup.
+- **Closing a live tab:** An opening or running shell may have work in progress,
+  even at an idle-looking prompt. Decline confirmation to keep it running;
+  confirm to remove the tab and request cleanup. A cleanup failure or timeout
+  produces a warning, not proof that the process stopped.
+- **Automatic removal:** Requires actual shell exit (including nonzero exit)
+  **and** successful cleanup. A disconnect, stream EOF or explicit close is not
+  exit evidence. A launch failure or disconnection leaves the tab for inspection.
+  A proven failure before any terminal request, with cleanup settled successfully,
+  needs no dismissal confirmation; uncertain termination does.
 
-`newTerminal` asks the host to create a default interactive shell in the admitted
-Session's canonical Environment association, never a Task-primary fallback. The
-host captures that scope; the frontend cannot choose an Environment, executable,
-working directory, or process handle. Shell selection and normal interactive
-startup belong to the [Environment contract](../../packages/environment/README.md#interactive-terminals)
-and [Git provider](../git/README.md#interactive-terminals), not Terminal.
-
-The action supplies a fallback label, conservative live-close message, title-follow
-policy, and actual-exit removal policy. Native hosting copies validated values out
-of that short-lived EVC operation. They survive hidden/unmounted views without
-retaining evaluator callbacks. Each later `buildTerminal` gets fresh revocable
-surface access to the same runtime-owned resource.
-
-- Fallback titles are `Terminal N`. A usable normalized process title replaces
-  the fallback, including while hidden. Title text is untrusted display metadata,
-  not identity, shell activity, completion, or cleanup evidence. Host chrome shows
-  lifecycle status separately from that title.
-- Opening and live shells require confirmation because activity is unknown; an
-  idle-looking screen is not proof that closing is harmless.
-- Automatic removal requires actual shell exit **and** settled successful cleanup.
-  Nonzero exit is still exit. EOF, disconnect, explicit closure, and title changes
-  are not substitutes for that evidence.
-- Launch failures and disconnections remain visible rather than auto-removing.
-  A proven failure before any terminal request needs no close confirmation;
-  uncertain termination or cleanup failure receives conservative dismissal advice.
-- User-confirmed close requests resource cleanup. Failure or bounded cleanup
-  timeout removes the tab with a safe warning, not a claim of successful process
-  termination. Host close and contribution retirement force cleanup without a
-  plugin veto or a mounted view.
-
-Hiding the console, changing tabs, or visiting Task Browser does not stop output,
-title observation, or resource lifetime. Task Browser exposes no console panel,
-toggle, or creation actions. Sessions sharing the Environment can revisit the same
-resources with fresh view access. Restart restores neither terminals nor console
-state.
+The [stock descriptors](../../tools/stock_frontend_descriptors.dart) bind both
+creation routes to `newTerminal`. For the policy values and `buildTerminal`
+entrypoint, see the [Terminal frontend source](packages/frontend/lib/terminal_frontend.dart);
+for tab hosting and forced cleanup, see the [shared Console](../../docs/architecture/plugin-system/presentation.md#shared-console).
 
 ## Validation
 
-The [hosted Terminal policy suite](packages/frontend/test/desktop/prepared_terminal_host_test.dart)
-installs the stock Terminal EVC with a gated fake Environment provider. It checks
-that the Command and Console action share numbering and request the default shell
-in the Session's canonical Environment. Declining close preserves write access;
-accepting releases the owner once. A hidden tab follows title changes and remains
-until exit cleanup succeeds. No shell or Git PTY runs in this fixture.
-
-After bootstrap, run the hosted file or the complete frontend target from the
-repository root:
+The [hosted Terminal policy test](packages/frontend/test/desktop/prepared_terminal_host_test.dart)
+runs the stock compiled frontend with native resource hosting and a gated fake
+Environment provider. It checks which Environment receives the default-shell
+request, shared numbering, declined versus accepted close, and hidden title and
+exit changes while cleanup is pending. It does not launch a shell. After
+[bootstrap with the native test prerequisites](../../docs/development/testing/native.md),
+run the hosted file or the complete frontend target from the repository root:
 
 ```sh
 (cd plugins/terminal/packages/frontend && \
@@ -86,10 +58,8 @@ repository root:
 dart tools/adele.dart test --target terminal_frontend
 ```
 
-[Command Output](../command_tools/README.md) is a read-only projection, not a
-Terminal child. The [Console residency interaction](../../app/plugin_interactions_test/console/prepared_console_residency_interaction_test.dart)
-checks that the stock Terminal stays live when resident Command readers lose
-their Session presentation or exact backend. Use the [normal product workbench](../../docs/development/testing.md#focused-normal-product-workbench-checks)
-for real Git PTYs alongside foreground Command capture (T3b) and for the stock
-palette/`+` path through Session navigation and shutdown (T2). Generic host
-admission and cleanup remain in the [desktop Console tests](../../docs/development/testing.md#focused-console-checks).
+Use the [desktop Console tests](../../app/test/prepared_console_host_test.dart)
+for generic admission and cleanup. For real Git PTYs through the palette and
+**+** menu, or alongside read-only Command Output, use the
+[normal workbench interaction](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart)
+(`adele_plugin_interactions`), not the frontend target.

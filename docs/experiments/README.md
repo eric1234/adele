@@ -24,7 +24,15 @@ compatibility and small correctness patches, supported-SDK defect evidence, and
 known limitations. Current regression links are separate from deferred composition
 reproduction; the full investigation remains in linked PR history.
 
+[OpenAI SIWC live proofs](openai-siwc-live-proofs.md) record what local sign-in,
+streamed text, tool continuation, renewal and catalog discovery demonstrated,
+including a credential-size sample and what the live runs did not exercise.
+
+[Portable Git measurements](portable-git-measurements.md) retain local and
+independent AOT/EVC inspection timings and whole-layer index review costs, with
+current diagnostic fixtures kept separate from historical results.
+
 [Phase I runtime findings](phase-1-runtime-findings.md) retain evidence about
 external AOT loading and the shared backend-host approach, with original
-experiment branches and revisions. The historical filename and document remain
-unchanged here; they are retained for their evidence, not as a phase-history log.
+experiment branches and revisions. To check today's development runtime, use the
+[Linux runtime smoke](../development/testing/native.md#native-build-and-runtime-smoke).

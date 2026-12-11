@@ -2,13 +2,9 @@
 
 Role: Canonical documentation map and maintenance policy.
 
-Read this guide before architecture work or creating/updating documentation.
-Documentation should convey information that cannot efficiently be reconstructed
-from one source file: cross-system ownership, architectural invariants and
-boundaries, durable decision rationale, product/UX direction, reviewed future
-technical direction, research and experimental evidence, repository-development
-workflow, and local component ownership/maps. It should not become a duplicate
-source listing or a development-history journal.
+Use this guide to place a document, decide whether a change needs prose, or
+resolve an apparent conflict between sources. For ordinary repository work,
+start with [AGENTS.md](../AGENTS.md).
 
 ## Authority
 
@@ -17,7 +13,7 @@ Document role determines how to read a claim, not just its directory or filename
 | Role / home | Authority |
 | --- | --- |
 | Current implementation: source and tests | Authoritative for what exists and behaves today. Local READMEs must describe their current component accurately, but source/tests win when those descriptions are stale. |
-| [Architecture](architecture/) | Accepted cross-system architecture: ownership, semantic boundaries, lifecycle, authority, dependency direction, identities, and invariants future implementation must preserve. |
+| [Architecture](architecture/overview.md) | Accepted cross-system architecture: ownership, semantic boundaries, lifecycle, authority, dependency direction, identities, and invariants future implementation must preserve. |
 | [ADRs](adr/README.md) | Why durable decisions were made, with their historical context. Not the canonical description of current architecture; later decisions explicitly supersede or amend earlier records rather than rewrite history. |
 | [Product](product/README.md) | Intended product/user experience, which may deliberately be ahead of implementation. Implementation progress alone is not a reason to change product direction. |
 | [Direction](direction/README.md) | Reviewed technical/design hypotheses useful enough to guide future work, but explicitly open to change under implementation pressure. |
@@ -40,25 +36,16 @@ one category always wins.
 
 ## Reading path
 
-The normal orientation path is:
-
-```text
-README.md
-    -> docs/README.md
-    -> docs/architecture/overview.md
-    -> task-relevant architecture/direction/product docs
-    -> relevant package/plugin README(s)
-    -> source and tests
-```
-
-Start with the [repository introduction](../README.md), this guide, and the
-[architecture overview](architecture/overview.md). Consult ADRs, research,
-experiments, and development docs according to the question, not exhaustively.
+Use progressive disclosure: give readers enough information to decide their
+next step, not a chain of required reading. `AGENTS.md` holds universal working
+constraints and routes by task. A reader who knows the owner can go straight to
+source/tests. A reader who needs context should be able to choose a focused
+document, directory, symbol, or test from a brief summary of what it answers.
 
 | Question | Read |
 | --- | --- |
-| What does ADELE currently implement? | Source/tests and local READMEs, reached through the [architecture source map](architecture/overview.md#source-map) |
-| Who owns a concept / what boundary must be preserved? | [Architecture](architecture/) |
+| What does ADELE currently implement? | The owner's source and tests; use the [source map](architecture/overview.md#source-map) if the owner is unclear |
+| Who owns a concept / what boundary must be preserved? | [Architecture overview](architecture/overview.md) |
 | Who owns Project, Task, Environment, Session, and Run semantics? | [Product model](architecture/product-model.md) |
 | How do plugins participate, compose, and retain live bindings? | [Plugin system](architecture/plugin-system.md) |
 | What must Run/model/tool/policy/approval execution preserve? | [Execution model](architecture/execution-model.md) |
@@ -67,13 +54,14 @@ experiments, and development docs according to the question, not exhaustively.
 | What future technical shape are we considering? | [Direction](direction/README.md) |
 | What evidence informed a design? | [Research](research/README.md) / [experiments](experiments/README.md) |
 | How do I build/test/generate/run the checkout? | [Development](development/README.md) |
-| How do I configure a provider and choose a model for Chat? | [Desktop configuration](../app/README.md#model-selection-for-a-session) and [choosing a Model Preset](../plugins/model_configuration/README.md#choosing-a-model-preset) |
-| How does one package/plugin work locally? | Its README, then source/tests |
+| How do I configure a provider and choose a model for Chat? | [Save an OpenAI API or ChatGPT provider](../plugins/openai/README.md), then [choose a Model Preset](../plugins/model_configuration/README.md#choosing-a-model-preset) in the [desktop Session](../app/README.md#model-selection-for-a-session) |
+| How does one package/plugin work locally? | Its source and tests; its README for local ownership and workflows |
 
 ## Placement and updates
 
-Choose the document role before writing. Implementation PRs should not reflexively
-update every global document.
+An implementation PR needs no Markdown changes if it leaves maintained claims,
+accepted boundaries, intended behavior, useful procedures and navigation intact.
+The amount of prose edited is not a measure of implementation completeness.
 
 | Need to document | Home | Create/update when |
 | --- | --- | --- |
@@ -88,8 +76,10 @@ update every global document.
 | One implementation detail obvious from source | Usually no documentation | Keep the explanation with source if needed. |
 | A record that a phase/PR happened | Git/PR history, not maintained docs | Do not create a maintained phase-summary document. |
 
-Progress from "not implemented" to "implemented" does not by itself require a
-product/direction update unless the design itself changed.
+Implementation progress alone changes neither product intent nor technical
+direction. Keep explicit claims about today's behavior accurate; remove a
+feature-status inventory if a link to the owner answers the question. Do not
+weaken an accepted constraint or delete an intention just because it is not yet implemented.
 
 ## Maintenance rules
 
@@ -102,17 +92,40 @@ product/direction update unless the design itself changed.
   class/type and method/function names, or extension-point/capability identities.
   Avoid source line numbers. References help navigation; they do not replace an
   explanation of the cross-system concept.
-- **Maps, not source narration.** Architecture explains relationships and
-  invariants, then points to code anchors. Do not reproduce algorithms or
-  exhaustively narrate functions/classes understandable from one local source file.
-- **History in its proper home.** Use ADRs for durable decision history,
-  research/experiments for retained evidence, and Git/PR history for implementation
-  chronology. Do not maintain a general phase-history documentation stream.
+- **Prose must earn its place.** Keep what helps a future reader decide or act:
+  ownership across files, accepted invariants, rationale, security warnings,
+  operational prerequisites or evidence costly to reproduce. Point to source
+  and tests for exact fields, schemas, APIs, algorithms and limits when they
+  answer the question directly. An implementation is not a substitute for the
+  constraint it must preserve.
+- **Correct before adding.** Ask what changed *for the reader of this document*.
+  If the answer is "nothing", leave it alone. Otherwise replace stale guidance
+  rather than appending another explanation. A short routing summary can appear
+  at multiple entrypoints; the full explanation should not.
+- **History in its proper home.** Use ADRs for decision rationale and
+  research/experiments for retained evidence. Put implementation chronology,
+  routine change summaries and detailed validation reports in the PR and Git history.
 
 Avoid phase-completion logs, PR summaries copied into architecture, current test
 counts, transient artifact/provider/plugin counts unless the number itself is an
 invariant, duplicated descriptions with competing canonical homes, and broad
 "Deferred" inventories repeated across documents.
+
+### Reviewing a change
+
+In ordinary review, ask whether changed prose is needed for this document's role
+and adds something source and tests do not. Is it in the canonical home? Has
+obsolete material been removed? Can the reader still take the shortest useful
+path? Question unexplained growth as you would unnecessary complexity in code.
+
+### Size as a review signal
+
+Aim for roughly 1,000–1,500 tokens in `AGENTS.md`, 1,500–3,000 in common workflow
+guides, 1,000–3,000 in the architecture overview and local component maps, and
+2,000–5,000 in focused secondary documents. These are review heuristics, not
+minimums or hard limits. Cut duplication before splitting; keep a longer
+document if the task needs it. Historical records and evidence do not need the
+same budgets.
 
 ## Role headers
 
