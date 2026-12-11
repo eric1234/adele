@@ -11,6 +11,7 @@ it is implemented. See the [documentation policy](../README.md).
 ## Current contents
 
 - [Agent tooling](agent-tooling.md): model-callable tools, execution, and presentation direction.
+- [Asynchronous execution](asynchronous-execution.md): when to join foreground work, deliver a later observation, or wake a waiting Run.
 - [Stock plugin topology](stock-plugin-topology.md): reviewed hypothesis for default plugin division and composition.
 
 New reviewed technical hypotheses belong in `docs/direction/`; accepted cross-system
