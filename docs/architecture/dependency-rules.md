@@ -163,5 +163,6 @@ credential identity-only restriction; they do not lint the whole repository's
 transitive graph or every Dart part. Review uncovered edges directly.
 
 For new packages, check [workspace membership](../../pubspec.yaml) (including
-nested manifests) and maintained [analysis/test discovery](../../test/tools/adele_test.dart).
+nested manifests), `analysisTargets` and `testTargets` in the
+[launcher](../../tools/adele.dart), and the [discovery tests](../../test/tools/adele_test.dart).
 Passing a direct package test does not establish repository integration.

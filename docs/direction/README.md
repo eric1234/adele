@@ -15,4 +15,4 @@ it is implemented. See the [documentation policy](../README.md).
 - [Stock plugin topology](stock-plugin-topology.md): reviewed hypothesis for default plugin division and composition.
 
 New reviewed technical hypotheses belong in `docs/direction/`; accepted cross-system
-constraints belong in [architecture](../architecture/).
+constraints belong in [architecture](../architecture/overview.md).

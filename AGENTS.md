@@ -19,7 +19,7 @@ ADELE is an experimental desktop environment for building and running agent syst
 - Make the smallest coherent change that satisfies the request. Use existing owners, extension points, lifecycle mechanisms, and conventions. Do not broaden the task to add general infrastructure or resolve deferred design questions. Record worthwhile follow-ups separately.
 - Preserve explicit boundaries and failure semantics: no silent fallback, substitution, or cross-layer access for convenience. Plugins use deliberately public APIs; they must not depend on application code or internal host implementations such as `agent_kernel` in production.
 - ADELE is unreleased. Prefer one current internal design; do not add decoders, migrations, adapters, or version negotiation just to preserve old internal interfaces or development data. Preserve current behavior and validation, security and authorization boundaries, operational state revisions, and external protocol requirements.
-- Keep each fact in its authoritative home. Extend existing configuration and registries. Update prose only if its role calls for a change; correct the canonical explanation and link to it rather than duplicating it. Local maps do not redefine global architecture. Do not maintain phase histories or update product/direction just because implementation advanced.
+- Extend existing configuration and registries. An implementation PR can have no Markdown changes. If a claim, boundary, procedure or route changes, correct its canonical home rather than adding a second account. Implementation progress alone does not change product or technical direction.
 
 ## Generation and validation
 

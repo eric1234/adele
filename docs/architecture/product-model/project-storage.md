@@ -67,9 +67,10 @@ retirement after successful publication does not invalidate the Project. See the
 
 Opening reads the graph without allocating replacement IDs, resolving stored
 strategies, initializing plugin state or asking Environment providers to restore.
-It does not select a Task, repair a checkout or resume a Run. Lifecycle close
-stops admission, rejects late publication and joins accepted Project opens and
-database cleanup with backend teardown; teardown starts without waiting for preparation.
+It does not select a Task, repair a checkout or resume a Run. Product lifecycle
+close stops admission, rejects late publication and drains accepted Project
+opens before closing the databases. [Runtime close](../../../app/lib/core/adele_runtime.dart)
+starts backend teardown without waiting for those opens and waits for both cleanups.
 This does not force a picker closed or promise bounded cancellation.
 
 ## Storage scope and limits
