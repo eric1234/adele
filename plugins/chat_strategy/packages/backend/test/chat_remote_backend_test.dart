@@ -2292,7 +2292,12 @@ final class _Host implements RemoteOrchestrationHostService {
   RemoteOrchestrationFailure? failure;
 
   @override
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId) async {
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  ) async {
+    expect((readId, offset), (null, 0));
     events.add('history-$runId');
     throw const RemoteHistoricalRunEvidenceFailure(
       code: 'unavailable',

@@ -16,6 +16,7 @@ import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_orchestration/remote_orchestration.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
@@ -42,6 +43,8 @@ const _reads = [
   'oversize-depth',
   'interrupted-running',
   'interrupted-waiting',
+  'paged-terminal',
+  'paged-interrupted',
   'interrupted-foreign',
   'interrupted-oversize-bytes',
   'interrupted-oversize-nodes',
@@ -147,6 +150,7 @@ void main() {
         'package:adele_orchestration/remote_orchestration.dart',
         'package:adele_orchestration/remote_orchestration_backend.dart',
         'package:adele_plugin_backend_support/adele_plugin_backend_support.dart',
+        'package:crypto/crypto.dart',
       },
     );
   });
@@ -205,6 +209,16 @@ void main() {
       expect(model.requests, hasLength(2));
       final rich = _richActivity(session.id);
       _retain(original, rich);
+      _retain(original, _richActivity(session.id, paged: true));
+      original.lifecycle.checkpointRunActivity(
+        session,
+        _interrupted(
+          session.id,
+          RunState.waiting,
+          id: 'paged-interrupted',
+          paged: true,
+        ),
+      );
       _retain(original, _empty('empty', session.id));
       final sibling = original.lifecycle.createSession(
         taskId: session.taskId,
@@ -262,10 +276,12 @@ void main() {
           )
           .map((row) => Map<String, Object?>.from(row))
           .toList();
-      expect(rows, hasLength(9));
+      expect(rows, hasLength(10));
       expect(
-        inspection.select('SELECT * FROM adele_execution_run_activity'),
-        hasLength(rows.length + 6),
+        inspection
+            .select('SELECT count(*) AS n FROM adele_execution_run_activity')
+            .single['n'],
+        rows.length + 7,
       );
       await original.close();
 
@@ -387,6 +403,34 @@ void main() {
       expect(empty.activity.models, isEmpty);
       expect(empty.activity.tools, isEmpty);
       expect(empty.activity.rejectedProposals, isEmpty);
+      for (final id in ['paged-terminal', 'paged-interrupted']) {
+        final native = await nativeReader.readHistoricalRun(RunId(id));
+        final bytes = utf8.encode(jsonEncode(native.toJson()));
+        expect(bytes.length, greaterThan(512 * 1024));
+        final terminal = id == 'paged-terminal';
+        expect(
+          native.status,
+          terminal
+              ? HistoricalRunStatus.terminal
+              : HistoricalRunStatus.interrupted,
+        );
+        expect(native.record?.id, terminal ? RunId(id) : null);
+        expect(
+          native.activity.state,
+          terminal ? RunState.failed : RunState.waiting,
+        );
+        final outputs = native.activity.models.first.outputs;
+        expect((outputs.first.item as ModelTextOutput).content, _largeText);
+        final proposal =
+            (outputs.last.item as ModelToolProposalOutput).proposal;
+        expect((proposal.arguments['values'] as List).length, 105000);
+        expect(results.singleWhere((r) => r['id'] == id), {
+          'id': id,
+          'state': native.activity.state.name,
+          'digest': sha256.convert(bytes).toString(),
+          'sanitized': true,
+        });
+      }
       for (final id in [
         'unknown',
         'foreign-session',
@@ -492,6 +536,17 @@ void main() {
         fresh.store.runRecord(reader.run.id)!.state,
         RunTerminalState.completed,
       );
+      expect(
+        inspection
+            .select(
+              'SELECT id, session_id, terminal_state FROM adele_product_runs WHERE id != ? ORDER BY id',
+              [reader.run.id.value],
+            )
+            .map((row) => Map<String, Object?>.from(row)),
+        rows,
+        reason:
+            'History reads must not settle an interrupted Run or alter older terminal records.',
+      );
       expect(provider.environmentCalls, 0);
       expect(
         fresh.lifecycle.environmentRuntime.currentMaterialization(environment),
@@ -503,17 +558,43 @@ void main() {
         {'phase': 'materialize', 'runId': 'reader', 'denied': true},
         {'phase': 'close', 'runId': 'reader', 'denied': true},
       ]);
-      final historyCalls = (snapshot['requests'] as List)
+      final calls = (snapshot['requests'] as List)
           .cast<Map<Object?, Object?>>()
-          .where(
-            (call) =>
-                call['method'] ==
-                remoteOrchestrationHostServiceReadHistoricalRunId,
-          )
-          .toList();
-      expect(historyCalls.map((call) => call['payload']), [
-        for (final id in _reads) {'runId': id},
-      ]);
+          .iterator;
+      for (final id in _reads) {
+        String? readId;
+        var offset = 0;
+        int? totalBytes;
+        do {
+          expect(calls.moveNext(), isTrue, reason: '$id at $offset');
+          final call = calls.current;
+          expect(call['request'], {
+            'runId': id,
+            'readId': readId,
+            'offset': offset,
+          });
+          final page = call['page'] as Map?;
+          if (page == null) {
+            expect(offset, 0);
+            expect(
+              results.firstWhere((r) => r['id'] == id)['failure'],
+              isNotNull,
+            );
+            break;
+          }
+          readId ??= page['readId'] as String;
+          totalBytes ??= page['totalBytes'] as int;
+          final length = page['length'] as int;
+          expect(page['readId'], readId);
+          expect(page['offset'], offset);
+          expect(page['totalBytes'], totalBytes);
+          expect(length, inInclusiveRange(1, 192 * 1024));
+          offset += length;
+          expect(offset, lessThanOrEqualTo(totalBytes));
+        } while (offset < totalBytes);
+        if (id.startsWith('paged-')) expect(offset, greaterThan(512 * 1024));
+      }
+      expect(calls.moveNext(), isFalse);
       expect(await _control(connection, 'lateRead'), {'denied': true});
       expect(connection.isClosed, isFalse);
       await reader.close();
@@ -642,8 +723,9 @@ RunActivitySnapshot _interrupted(
   SessionId sessionId,
   RunState state, {
   String? id,
+  bool paged = false,
 }) {
-  final rich = _richActivity(sessionId);
+  final rich = _richActivity(sessionId, paged: paged);
   final running = state == RunState.running;
   final effects = rich.tools.first.effects!;
   return RunActivitySnapshot(
@@ -724,12 +806,13 @@ RunActivitySnapshot _interrupted(
   );
 }
 
-RunActivitySnapshot _richActivity(SessionId sessionId) {
+final _largeText = 'retained\n\u{1f642}\\"' * 50000;
+
+RunActivitySnapshot _richActivity(SessionId sessionId, {bool paged = false}) {
   final native = ModelNativeEnvelope(
     kind: 'test.native',
     compatibility: {'private': 'SECRET compatibility'},
-    // Excluded native data must not count against the sanitized result bound.
-    data: {'opaque': 'SECRET ${'x' * HistoricalRunEvidenceLimits.maxBytes}'},
+    data: {'opaque': 'SECRET native'},
   );
   final failure = ActivityFailure(
     kind: 'transport',
@@ -743,7 +826,11 @@ RunActivitySnapshot _richActivity(SessionId sessionId) {
       ProviderToolProposal(
         providerCallId: 'call-$i',
         alias: 'tool-$i',
-        arguments: {'raw': i},
+        arguments: {
+          'raw': i,
+          if (paged && i == 5)
+            'values': List<int>.generate(105000, (index) => index),
+        },
       ),
   ];
   final effects = EffectDescription(
@@ -831,7 +918,7 @@ RunActivitySnapshot _richActivity(SessionId sessionId) {
     );
   }
   return RunActivitySnapshot(
-    runId: RunId('rich'),
+    runId: RunId(paged ? 'paged-terminal' : 'rich'),
     sessionId: sessionId,
     state: RunState.failed,
     sequence: 90,
@@ -852,7 +939,17 @@ RunActivitySnapshot _richActivity(SessionId sessionId) {
         settlement: ModelSettlement.completed,
         metadata: ModelTerminalMetadata(
           effectiveModel: 'SECRET model',
-          providerNativeState: native,
+          // One omitted field alone exceeds the entire logical byte ceiling.
+          providerNativeState: paged
+              ? ModelNativeEnvelope(
+                  kind: 'large-native',
+                  compatibility: const {},
+                  data: {
+                    'opaque':
+                        'SECRET ${'x' * HistoricalRunEvidenceLimits.maxBytes}',
+                  },
+                )
+              : native,
           usage: ModelUsage(
             inputTokens: 9,
             providerDetails: {'private': 'SECRET usage'},
@@ -862,7 +959,7 @@ RunActivitySnapshot _richActivity(SessionId sessionId) {
           ModelOutputActivity(
             sequence: 3,
             item: ModelTextOutput(
-              'Retained text',
+              paged ? _largeText : 'Retained text',
               providerItemId: 'text-item',
               providerNativeMetadata: native,
             ),

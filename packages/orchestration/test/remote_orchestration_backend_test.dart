@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -317,7 +318,7 @@ void main() {
         expect(fixture.host.handles, isEmpty);
         expect(fixture.host.history!.activity.state, state);
         expect(fixture.host.history!.record, isNull);
-        expect(fixture.calls[1].payload, {'runId': 'history'});
+        expect(fixture.calls[1].payload, _initialRead);
         expect(
           fixture.calls.every((call) => call.context == 'read-token'),
           isTrue,
@@ -358,7 +359,13 @@ void main() {
           case 'interrupted with terminal state':
             payload['state'] = 'completed';
         }
-        fixture.historyResponse = {'payload': payload};
+        final bytes = utf8.encode(jsonEncode(payload));
+        fixture.historyResponse = (_) => {
+          'readId': 'snapshot',
+          'offset': 0,
+          'totalBytes': bytes.length,
+          'data': base64.encode(bytes),
+        };
         fixture.onStart = (host) async {
           host.start();
           await expectLater(
@@ -434,7 +441,7 @@ void main() {
           .where(
             (call) =>
                 call.method ==
-                remoteOrchestrationHostServiceReadHistoricalRunId,
+                remoteOrchestrationHostServiceReadHistoricalRunPageId,
           )
           .toList();
       expect(reads.map((call) => call.context), [
@@ -444,11 +451,8 @@ void main() {
         'resume',
       ]);
       expect(
-        reads.every(
-          (call) =>
-              call.payload.length == 1 && call.payload['runId'] == 'history',
-        ),
-        isTrue,
+        reads.map((call) => call.payload),
+        everyElement(equals(_initialRead)),
       );
       expect(fixture.executions.single.closeCount, 1);
       final afterClose = fixture.calls.length;
@@ -470,7 +474,8 @@ void main() {
         final fixture = _Fixture();
         addTearDown(fixture.close);
         fixture.rpcFailure = primary;
-        fixture.failMethod = remoteOrchestrationHostServiceReadHistoricalRunId;
+        fixture.failMethod =
+            remoteOrchestrationHostServiceReadHistoricalRunPageId;
         fixture.onStart = (host) async {
           host.start();
           await expectLater(
@@ -491,6 +496,126 @@ void main() {
       },
     );
   }
+
+  for (final fault in ['declared miss', 'malformed reply', 'lost channel']) {
+    test(
+      'second page $fault cannot return evidence or leave proxy usable',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.close);
+        fixture.host.history = _multipageHistory();
+        const pageBytes = RemoteHistoricalRunPage.maxPageBytes;
+        const rpcFailure = _RpcFailure();
+        if (fault == 'declared miss') {
+          fixture.host.historyFailureOffset = pageBytes;
+          fixture.host.historyFailure =
+              const RemoteHistoricalRunEvidenceFailure(
+                code: 'unavailable',
+                message: 'Previously admitted snapshot disappeared.',
+              );
+        } else {
+          fixture.historyResponse = (request) {
+            if (request['offset'] == 0) return null; // valid dispatcher page
+            if (fault == 'lost channel') throw rpcFailure;
+            return {'data': 'not a page'};
+          };
+        }
+        final expected = throwsA(
+          fault == 'lost channel'
+              ? same(rpcFailure)
+              : isA<AdeleProtocolException>(),
+        );
+        fixture.onStart = (host) async {
+          host.start();
+          await expectLater(host.readHistoricalRun(RunId('history')), expected);
+          expect(host.validateBinding, expected);
+          await expectLater(host.invokeModel(_material()), expected);
+          expect(host.complete, expected);
+        };
+        await expectLater(
+          fixture.backend.start(await fixture.materialize(), 'read-token'),
+          expected,
+        );
+        expect(fixture.calls.skip(1).map((call) => call.payload), [
+          _initialRead,
+          {..._initialRead, 'readId': 'snapshot', 'offset': pageBytes},
+        ]);
+        expect(fixture.host.state, RemoteRunState.running);
+        expect(fixture.host.failure, isNull);
+        expect(fixture.backend.executionCount, 0);
+        expect(fixture.executions.single.closeCount, 1);
+      },
+    );
+  }
+
+  test(
+    'returning with a page in flight revokes the read before another fetch',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.host.history = _multipageHistory();
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      final detached = Completer<void>();
+      fixture.historyResponse = (request) {
+        if (request['offset'] == 0) return null;
+        expect(request['offset'], RemoteHistoricalRunPage.maxPageBytes);
+        entered.complete();
+        return gate.future.then(
+          (_) => {
+            'readId': 'snapshot',
+            'offset': RemoteHistoricalRunPage.maxPageBytes,
+            'totalBytes': utf8
+                .encode(jsonEncode(fixture.host.history!.toJson()))
+                .length,
+            'data': base64.encode(
+              List<int>.filled(RemoteHistoricalRunPage.maxPageBytes, 32),
+            ),
+          },
+        );
+      };
+      fixture.onStart = (host) async {
+        host.start();
+        detached.complete(
+          expectLater(
+            host.readHistoricalRun(RunId('history')),
+            throwsA(isA<InvalidRunOperation>()),
+          ),
+        );
+        await entered.future;
+        // The full read, not just its first page, occupies the proxy operation.
+        await expectLater(
+          host.invokeModel(_material()),
+          throwsA(isA<InvalidRunOperation>()),
+        );
+      };
+      final id = await fixture.materialize();
+      final rejected = expectLater(
+        fixture.backend.start(id, 'read-token'),
+        throwsA(isA<InvalidRunOperation>()),
+      );
+      await entered.future;
+      try {
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          fixture.proxies.single.validateBinding,
+          throwsA(isA<InvalidRunOperation>()),
+        );
+      } finally {
+        gate.complete();
+      }
+      await rejected;
+      await detached.future;
+      expect(fixture.calls.map((call) => call.method), [
+        remoteOrchestrationHostServiceTransitionId,
+        remoteOrchestrationHostServiceReadHistoricalRunPageId,
+        remoteOrchestrationHostServiceReadHistoricalRunPageId,
+      ]);
+      expect(fixture.host.events, ['start', 'history:history']);
+      expect(fixture.backend.executionCount, 0);
+      expect(fixture.executions.single.closeCount, 1);
+    },
+  );
 
   test(
     'synchronous lifecycle queues flush in order and complete before response',
@@ -1116,6 +1241,33 @@ void main() {
   });
 }
 
+const _initialRead = {'runId': 'history', 'readId': null, 'offset': 0};
+
+HistoricalRunEvidence _multipageHistory() => HistoricalRunEvidence.fromActivity(
+  status: HistoricalRunStatus.interrupted,
+  record: null,
+  activity: RunActivitySnapshot(
+    runId: RunId('history'),
+    sessionId: SessionId('session'),
+    state: RunState.running,
+    sequence: 2,
+    models: [
+      ModelInvocationActivity(
+        id: ModelInvocationId('model'),
+        startSequence: 1,
+        outputs: [
+          ModelOutputActivity(
+            sequence: 2,
+            item: ModelTextOutput(
+              'a' * (2 * RemoteHistoricalRunPage.maxPageBytes),
+            ),
+          ),
+        ],
+      ),
+    ],
+  ),
+);
+
 RemoteOrchestrationSession _session() => RemoteOrchestrationSession(
   sessionId: 'session',
   taskId: 'task',
@@ -1186,7 +1338,7 @@ final class _Fixture {
   Object? closeFailure;
   Object? channelFailure;
   Object? rpcFailure;
-  Object? historyResponse;
+  Object? Function(Map<String, Object?> request)? historyResponse;
   String? failMethod;
   Future<void> Function(OrchestrationExecutionHost) onStart = (host) async {
     host.start();
@@ -1247,30 +1399,42 @@ final class _Host implements RemoteOrchestrationHostService {
   RemoteRunState state = RemoteRunState.created;
   RemoteOrchestrationFailure? failure;
   RemoteHistoricalRunEvidenceFailure? historyFailure;
+  int historyFailureOffset = 0;
   HistoricalRunEvidence? history;
   Object? modelFailure;
   bool wait = false;
   bool wrongTransition = false;
 
   @override
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId) async {
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  ) async {
+    expect(readId, offset == 0 ? isNull : 'snapshot');
     events.add('history:$runId');
-    if (historyFailure != null) throw historyFailure!;
-    return RemoteHistoricalRunEvidence.fromLocal(
-      history ??
-          HistoricalRunEvidence.fromActivity(
-            record: RunRecord(
-              id: RunId(runId),
-              sessionId: SessionId('session'),
-              state: RunTerminalState.completed,
-            ),
-            activity: RunActivitySnapshot(
-              runId: RunId(runId),
-              sessionId: SessionId('session'),
-              state: RunState.completed,
-              sequence: 0,
-            ),
+    if (historyFailure != null && offset == historyFailureOffset) {
+      throw historyFailure!;
+    }
+    final evidence =
+        history ??
+        HistoricalRunEvidence.fromActivity(
+          record: RunRecord(
+            id: RunId(runId),
+            sessionId: SessionId('session'),
+            state: RunTerminalState.completed,
           ),
+          activity: RunActivitySnapshot(
+            runId: RunId(runId),
+            sessionId: SessionId('session'),
+            state: RunState.completed,
+            sequence: 0,
+          ),
+        );
+    return RemoteHistoricalRunPage.fromBytes(
+      readId: 'snapshot',
+      offset: offset,
+      bytes: utf8.encode(jsonEncode(evidence.toJson())),
     );
   }
 
@@ -1369,9 +1533,9 @@ final class _Channel implements AdeleRequestChannel {
   Future<Object?> request(String method, Map<String, Object?> payload) async {
     fixture.calls.add((context: context, method: method, payload: payload));
     if (method == fixture.failMethod) throw fixture.rpcFailure!;
-    if (method == remoteOrchestrationHostServiceReadHistoricalRunId &&
-        fixture.historyResponse != null) {
-      return fixture.historyResponse;
+    if (method == remoteOrchestrationHostServiceReadHistoricalRunPageId) {
+      final injected = fixture.historyResponse?.call(payload);
+      if (injected != null) return injected;
     }
     final response = await fixture.dispatcher.dispatch({
       'kind': 'request',

@@ -885,7 +885,7 @@ void main() {
       const partial =
           'The first read succeeded, but the investigation is unfinished.';
       const secondNarration = 'I will check the updated baseline.';
-      const baselineText = 'Continuation read content.\n';
+      final baselineText = largeChatManifest();
       const detailsText = '  Details:\n\tfirst line\r\n\nlast line  \n';
       const currentText = 'New content after reopen.\n';
       const finalAnswer = 'The continued investigation is complete.';
@@ -1070,6 +1070,13 @@ void main() {
         _snapshot(saved),
       );
       expect(_inspect(source, _chatRows), savedRows);
+      final restoredEvidence = HistoricalRunEvidence.fromActivity(
+        record: reopened.store.runRecord(second.run.id),
+        activity: reopened.lifecycle.runActivity(second.run.id)!,
+      );
+      final evidenceBytes = utf8.encode(jsonEncode(restoredEvidence)).length;
+      expect(evidenceBytes, greaterThan(512 * 1024));
+      expect(evidenceBytes, lessThan(HistoricalRunEvidenceLimits.maxBytes));
       expect(
         reopened.lifecycle.runActivity(first.run.id),
         isNot(same(firstActivity)),
@@ -1154,6 +1161,7 @@ void main() {
       ];
       final initial = thirdModel.requests.single;
       expect(initial.instructions, contains(instructions));
+      expect(initial.input, hasLength(prefix.length));
       expect(initial.input.map(_portableInput), prefix);
 
       await approve(third);
@@ -1503,8 +1511,9 @@ void main() {
             )
             .connection!,
       );
-      // Each read fits M1's 512 KiB bound. Eighteen prior records fit the
-      // existing 8 MiB frame; nineteen exceed it without any oversized read.
+      // Each logical history fits by itself. Eighteen projected histories fit
+      // in the inference frame; the nineteenth exceeds its independent 8 MiB
+      // limit without any oversized historical read.
       final partial = 'x' * (448 * 1024);
       for (var index = 0; index < 19; index++) {
         await chat.appendUserMessage(sessionId.value, 'Task $index.');
@@ -1530,7 +1539,7 @@ void main() {
           expect(history.content, isNot(contains('result_too_large')));
         }
         final activity = runtime.lifecycle.runActivity(run.run.id)!;
-        // Verify these are valid individually bounded M1 reads, not notices.
+        // Verify these are valid individual history reads, not notices.
         HistoricalRunEvidence.fromActivity(
           record: runtime.store
               .runsForSession(sessionId)

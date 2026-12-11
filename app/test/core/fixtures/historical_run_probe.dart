@@ -7,6 +7,7 @@ import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_orchestration/remote_orchestration.dart';
 import 'package:adele_orchestration/remote_orchestration_backend.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
+import 'package:crypto/crypto.dart';
 
 Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final bootstrap = bootstrapMessage! as Map;
@@ -122,9 +123,20 @@ final class _ObservedChannel implements AdeleRequestChannel {
   final List<Map<String, Object?>> requests;
 
   @override
-  Future<Object?> request(String method, Map<String, Object?> payload) {
-    requests.add({'method': method, 'payload': payload});
-    return delegate.request(method, payload);
+  Future<Object?> request(String method, Map<String, Object?> payload) async {
+    if (method != remoteOrchestrationHostServiceReadHistoricalRunPageId) {
+      return delegate.request(method, payload);
+    }
+    final call = <String, Object?>{'request': payload};
+    requests.add(call);
+    final response = await delegate.request(method, payload) as Map;
+    call['page'] = {
+      'readId': response['readId'],
+      'offset': response['offset'],
+      'totalBytes': response['totalBytes'],
+      'length': base64.decode(response['data'] as String).length,
+    };
+    return response;
   }
 }
 
@@ -154,7 +166,14 @@ final class _Execution implements OrchestrationExecution {
           results.add({
             'id': id,
             'state': activity.state.name,
-            'evidence': evidence.toJson(),
+            // Compare the whole projection without embedding a second large
+            // payload into the independent model request or probe channel.
+            if (id.startsWith('paged-'))
+              'digest': sha256
+                  .convert(utf8.encode(jsonEncode(evidence.toJson())))
+                  .toString()
+            else
+              'evidence': evidence.toJson(),
             // Inspect the typed value too, not only its transport encoder.
             'sanitized':
                 activity.models.every(

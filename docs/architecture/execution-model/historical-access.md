@@ -27,14 +27,20 @@ on that exact generation, not a Session-wide token or storage grant.
 | Unsealed evidence recovered on Project reopening in scope | `interrupted`: no terminal record; activity preserves the last observed nonterminal state, including `waiting`. It does not expose a pending approval. |
 | Current Run | `current_run`; it is explicitly ineligible. |
 | Unknown or foreign Run, live nonterminal checkpoint, missing or inconsistent retained evidence | `unavailable`, without disclosing membership or content. Absence is not empty success. |
-| Complete projection would exceed a read bound | `result_too_large`, never a partial result. |
+| Capturing the complete projection would exceed a read bound | `result_too_large`, never a partial result. |
 
-Native and remote reads enforce the same byte, node and nesting limits. There
-is no enumeration, paging, truncation, summarization or fallback read. A strategy
-can handle a declared read failure without failing its Run. Revocation and
-lifecycle, infrastructure or transport errors are not converted into a history
-miss. The [public evidence declaration](../../../packages/orchestration/lib/src/historical_run.dart)
-owns exact bounds and transport fields; the [installed-backend test](../../../app/test/core/historical_run_integration_test.dart)
+Native and installed strategies receive the same complete, validated result,
+subject to the same [logical read limits](../../../packages/orchestration/lib/src/historical_run.dart).
+The remote host transfers one immutable projection in bounded sequential portions
+under the same live grant. An unfinished read admits no other host operation.
+Temporary state belongs to the advance; it cannot survive settlement or revocation,
+select a different snapshot, or authorize a fallback read. No partial result,
+truncation or summary stands in for the selected Run.
+
+A strategy can handle a declared read failure without failing its Run. A broken
+transfer, revocation or lifecycle failure is not a history miss. Successful
+retrieval does not guarantee that the next inference request will fit. The
+[installed-backend test](../../../app/test/core/historical_run_integration_test.dart)
 checks scope, failures and parity with native reads.
 
 ## What crosses the boundary

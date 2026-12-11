@@ -748,7 +748,7 @@ final class _TestHost implements OrchestrationExecutionHost {
       throw UnimplementedError();
 
   @override
-  void validateBinding() {
+  void validateBinding({bool forHistoricalRead = false}) {
     validations++;
     if (bindingFailure case final Object error) throw error;
   }

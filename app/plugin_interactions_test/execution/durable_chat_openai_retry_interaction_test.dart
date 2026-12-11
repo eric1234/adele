@@ -34,12 +34,14 @@ void main() {
   setUpAll(prepared.prepare);
 
   test(
-    'configured OpenAI retries continuation EOF without replaying approved tool work',
+    'configured OpenAI replays oversized durable history after reopen and retries continuation EOF without repeating tools',
     () async {
       const recordId = 'retry-openai';
       const apiKey = 'test-durable-retry-key';
       const modelId = 'fixture-retry-model';
       const path = '/v1/responses';
+      const priorPrompt = 'Inspect the baseline manifest.';
+      const priorAnswer = 'The baseline manifest is available.';
       const prompt = 'Read baseline.txt once after approval, then answer.';
       const answer = 'The already completed read was not repeated.';
       const bound = Duration(seconds: 15);
@@ -72,8 +74,42 @@ void main() {
       });
       late ProviderStorage storage;
       final source = await createChatRepository();
-      final backends = await prepared.start(
+      final original = await prepared.start(
         MonotonicProductIdSource(seed: 'retry'),
+      );
+      final initialChat = chatClient(
+        (await original.activate(chatPluginId)).connection,
+      );
+      final product = await createChatSession(original.runtime, source);
+      final sessionId = product.session.id;
+      final baseline = File.fromUri(
+        source.uri.resolve(
+          '${product.environment.providerState!['worktreeRelativePath']}/baseline.txt',
+        ),
+      );
+      final priorManifest = largeChatManifest();
+      await baseline.writeAsString(priorManifest);
+      final tool = RecordingReadTool(baseline);
+      await initialChat.configureSession(sessionId.value, prompt);
+      await initialChat.appendUserMessage(sessionId.value, priorPrompt);
+      final seed = await createChatRun(
+        original.runtime,
+        sessionId,
+        'before-retry',
+        _PriorReadModel(priorAnswer),
+        toolCatalog: readCatalog(tool),
+        policy: CountingToolPolicy(),
+      );
+      await seed.start().timeout(bound);
+      expect(seed.run.state, RunState.completed);
+      expect(tool.runIds, [seed.run.id.value]);
+      await seed.close();
+      await original.close();
+
+      // The new runtime must use the retained result, not the current file.
+      await baseline.writeAsString('New baseline after reopen.\n');
+      final backends = await prepared.start(
+        MonotonicProductIdSource(seed: 'reopened'),
         maxModelInvocations: 2,
         startInstalled: (bootstrap) async {
           storage = await configureOpenaiApiKeyFixture(
@@ -112,26 +148,40 @@ void main() {
         adapters: RemoteExtensionAdapterRegistry([observer]),
       );
       final runtime = backends.runtime;
-      final product = await createChatSession(runtime, source);
-      final sessionId = product.session.id;
-      final chat = chatClient(chatBackend.connection);
-      await chat.configureSession(sessionId.value, prompt);
-      await chat.appendUserMessage(
-        sessionId.value,
-        'Remember the prior answer.',
-      );
-      final seed = await createChatRun(
-        runtime,
-        sessionId,
-        'before-retry',
-        DeterministicChatModel(
-          await chat.snapshot(sessionId.value),
-          'Prior answer.',
+      await runtime.lifecycle.openProject(
+        sourceLocation: source.uri,
+        provider: runtime.lifecycle.resolveProjectProvider(
+          localDirectoryProviderId,
         ),
       );
-      await seed.start().timeout(bound);
-      expect(seed.run.state, RunState.completed);
-      await seed.close();
+      final restored = HistoricalRunEvidence.fromActivity(
+        record: runtime.store.runRecord(seed.run.id),
+        activity: runtime.lifecycle.runActivity(seed.run.id)!,
+      );
+      final evidenceBytes = utf8.encode(jsonEncode(restored)).length;
+      expect(evidenceBytes, greaterThan(512 * 1024));
+      expect(evidenceBytes, lessThan(HistoricalRunEvidenceLimits.maxBytes));
+      final historicalTool = restored.activity.tools.single;
+      final content = historicalTool.outcome!.modelContent;
+      expect(content, 'baseline.txt:\n$priorManifest');
+      expect(
+        historicalTool.changes
+            .singleWhere((change) => change.kind == ToolActivityKind.completed)
+            .outcome!
+            .modelContent,
+        content,
+      );
+      // Even retaining all the bookkeeping, one copy rather than two would
+      // have fit the former whole-response ceiling. Keep the quotes in both.
+      expect(
+        evidenceBytes - (utf8.encode(jsonEncode(content)).length - 2),
+        lessThan(512 * 1024),
+      );
+      final chat = chatClient(chatBackend.connection);
+      expectChatHistory(await chat.snapshot(sessionId.value), [
+        ('user', priorPrompt),
+        ('assistant', priorAnswer),
+      ], instructions: prompt);
       await chat.appendUserMessage(sessionId.value, prompt);
 
       var captures = 0;
@@ -153,12 +203,6 @@ void main() {
         ),
       );
       addTearDown(contextSource.close);
-      final worktree = Directory.fromUri(
-        source.uri.resolve(
-          product.environment.providerState!['worktreeRelativePath']! as String,
-        ),
-      );
-      final tool = RecordingReadTool(File('${worktree.path}/baseline.txt'));
       final policy = CountingToolPolicy(askAt: {1});
       final outbound = <String>[];
       final failures = <(Object, StackTrace)>[];
@@ -178,17 +222,30 @@ void main() {
           final body = jsonDecode(outbound.last) as Map<String, Object?>;
           expect(body['model'], modelId);
           final input = (body['input']! as List).cast<Map<String, Object?>>();
-          expect(input.take(3).map((item) => item['role']), [
-            'user',
-            'assistant',
-            'user',
+          expect(utf8.encode(outbound.last).length, lessThan(512 * 1024));
+          // Check the entire ordered request, not merely the presence of the
+          // outcome. No notice, partial batch, duplicate final or native ID.
+          expect(input, hasLength(outbound.length == 1 ? 6 : 8));
+          expect(input, [
+            _message('user', priorPrompt),
+            _message('assistant', _PriorReadModel.narration),
+            _readCall('prior-read'),
+            {
+              'type': 'function_call_output',
+              'call_id': 'prior-read',
+              'output': 'baseline.txt:\n$priorManifest',
+            },
+            _message('assistant', priorAnswer),
+            _message('user', prompt),
+            if (outbound.length > 1) ...[
+              _readCall('read-call', itemId: 'read-item'),
+              {
+                'type': 'function_call_output',
+                'call_id': 'read-call',
+                'output': 'baseline.txt:\nNew baseline after reopen.\n',
+              },
+            ],
           ]);
-          expect(
-            input
-                .take(3)
-                .map((item) => (item['content'] as List).single['text']),
-            ['Remember the prior answer.', 'Prior answer.', prompt],
-          );
           request.response.headers.contentType = ContentType(
             'text',
             'event-stream',
@@ -199,33 +256,16 @@ void main() {
           event({'type': 'response.created'});
           if (outbound.length == 1) {
             expect(body['instructions'], contains('Context capture 1.'));
-            expect(tool.runIds, isEmpty);
+            expect(tool.runIds, [seed.run.id.value]);
             event({
               'type': 'response.output_item.done',
-              'item': {
-                'type': 'function_call',
-                'id': 'read-item',
-                'call_id': 'read-call',
-                'name': 'read_fixture',
-                'arguments': jsonEncode({'path': 'baseline.txt'}),
-                'status': 'completed',
-              },
+              'item': _readCall('read-call', itemId: 'read-item'),
             });
           } else {
             expect(outbound.length, lessThanOrEqualTo(3));
             expect(body['instructions'], contains('Context capture 2.'));
-            expect(tool.runIds, [run.run.id.value]);
+            expect(tool.runIds, [seed.run.id.value, run.run.id.value]);
             expect(policy.calls, 1);
-            expect(
-              input.where((item) => item['type'] == 'function_call_output'),
-              [
-                {
-                  'type': 'function_call_output',
-                  'call_id': 'read-call',
-                  'output': 'baseline.txt:\nDurable Chat fixture.\n',
-                },
-              ],
-            );
             if (outbound.length == 2) {
               // Valid HTTP/SSE, but EOF before semantic output or a terminal.
               // The earlier tool outcome has already crossed the real Chat RPC.
@@ -283,7 +323,7 @@ void main() {
       });
       await run.start().timeout(bound);
       expect(run.run.state, RunState.waiting);
-      expect(tool.runIds, isEmpty);
+      expect(tool.runIds, [seed.run.id.value]);
       expect(policy.calls, 1);
       expect(captures, 1);
       expect(storage.readReferences, [reference]);
@@ -306,8 +346,7 @@ void main() {
       expect(model.invocationCount, 2);
       expect(storage.readReferences, [reference, reference]);
       expect(captures, 2);
-      expect(observer.hosts, hasLength(2));
-      expect(observer.hosts.last.historyReads, [seed.run.id]);
+      expect(observer.hosts.single.historyReads, [seed.run.id]);
       expect(runtime.store.runRecord(run.run.id), isNull);
       final waiting = await chat.snapshot(sessionId.value);
       expect(waiting.entries.map((entry) => entry.runId), [
@@ -323,9 +362,8 @@ void main() {
       expect(run.run.interruptions, isEmpty);
       expect(model.invocationCount, 2);
       expect(captures, 2);
-      expect(observer.hosts, hasLength(2));
-      expect(observer.hosts.last.historyReads, [seed.run.id]);
-      expect(tool.runIds, [run.run.id.value]);
+      expect(observer.hosts.single.historyReads, [seed.run.id]);
+      expect(tool.runIds, [seed.run.id.value, run.run.id.value]);
       expect(policy.calls, 1);
       expect(outbound, hasLength(3));
       expect(failures, isEmpty);
@@ -357,8 +395,8 @@ void main() {
       );
       final completed = await chat.snapshot(sessionId.value);
       expectChatHistory(completed, [
-        ('user', 'Remember the prior answer.'),
-        ('assistant', 'Prior answer.'),
+        ('user', priorPrompt),
+        ('assistant', priorAnswer),
         ('user', prompt),
         ('assistant', answer),
       ], instructions: prompt);
@@ -368,6 +406,60 @@ void main() {
       );
     },
   );
+}
+
+Map<String, Object?> _message(String role, String text) => {
+  'type': 'message',
+  'role': role,
+  'content': [
+    {
+      'type': role == 'user' ? 'input_text' : 'output_text',
+      'text': text,
+      if (role == 'assistant') 'annotations': <Object?>[],
+    },
+  ],
+  if (role == 'assistant') 'status': 'completed',
+};
+
+Map<String, Object?> _readCall(String callId, {String? itemId}) => {
+  'type': 'function_call',
+  'id': ?itemId,
+  'call_id': callId,
+  'name': 'read_fixture',
+  'arguments': jsonEncode({'path': 'baseline.txt'}),
+  'status': 'completed',
+};
+
+final class _PriorReadModel implements ModelPort {
+  _PriorReadModel(this.answer);
+  final String answer;
+  static const narration = 'I will read the baseline manifest.';
+  var calls = 0;
+
+  @override
+  Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
+    expect(++calls, lessThanOrEqualTo(2));
+    for (final item in [
+      if (calls == 1) ...[
+        ModelTextOutput(narration),
+        ModelToolProposalOutput(
+          ProviderToolProposal(
+            providerCallId: 'prior-read',
+            alias: 'read_fixture',
+            arguments: const {'path': 'baseline.txt'},
+          ),
+          providerItemId: 'prior-native-item',
+        ),
+      ] else
+        ModelTextOutput(answer),
+    ]) {
+      yield ModelOutputItemCompleted(
+        invocationId: request.invocationId,
+        item: item,
+      );
+    }
+    yield ModelInvocationSettledEvent(invocationId: request.invocationId);
+  }
 }
 
 /// Observe history reads without replacing the real AOT strategy or host work.
@@ -416,7 +508,8 @@ final class _HistoryReadObservingHost implements OrchestrationExecutionHost {
   @override
   RunState get state => delegate.state;
   @override
-  void validateBinding() => delegate.validateBinding();
+  void validateBinding({bool forHistoricalRead = false}) =>
+      delegate.validateBinding(forHistoricalRead: forHistoricalRead);
   @override
   void start() => delegate.start();
   @override
