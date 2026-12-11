@@ -108,10 +108,11 @@ requires neither a particular storage shape nor a separate `Subtask` identity.
 
 A Run is a bounded execution attempt in a Session, not a message, model call or
 unit of strategy history. It may span multiple invocations, tool turns and
-approval waits. The strategy chooses sequencing and limits; core owns execution
-lifecycle and public evidence. In the window, one Session may have at most one
-active Run, including while waiting for approval. Other Sessions can run
-independently; changing the presented Session does not transfer or stop execution.
+approval waits. The strategy chooses sequencing and completion; core owns the
+execution lifecycle, public evidence and the [per-Run invocation ceiling](execution-model/inference.md#per-run-invocation-ceiling).
+In the window, one Session may have at most one active Run, including while
+waiting for approval. Other Sessions can run independently; changing the
+presented Session does not transfer or stop execution.
 See [Run lifecycle](execution-model/lifecycle.md) for execution and binding lifetimes.
 
 ### Terminal Run history

@@ -90,9 +90,7 @@ final class HostedChatBatchFixture {
       failure: modelFailure,
     );
     final ExtensionRegistry extensions = ExtensionRegistry();
-    final ChatStrategyPlugin chat = ChatStrategyPlugin(
-      maxModelInvocations: maxModelInvocations,
-    );
+    final ChatStrategyPlugin chat = ChatStrategyPlugin();
     addTearDown(chat.activate(extensions).close);
     final OrchestrationTestLifecycle topology =
         await OrchestrationTestLifecycle.create(
@@ -104,6 +102,7 @@ final class HostedChatBatchFixture {
       ..appendUserMessage('Perform steps.');
     final SessionOrchestrationRun strategy =
         await createSessionOrchestrationRun(
+          maxModelInvocations: maxModelInvocations,
           lifecycle: topology.lifecycle,
           contextComposer: InferenceContextComposer(extensions),
           sessionId: productSession.id,

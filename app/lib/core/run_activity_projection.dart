@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 
+import 'model_invocation_limit.dart';
+
 /// App-owned translation of internal journal evidence into public read values.
 /// The exposed source is a separate object with no execution or journal API.
 /// Consumes the model-driven host journal, including explicit proposal origins.
@@ -80,7 +82,12 @@ final class RunActivityProjection {
       }
       switch (event) {
         case RunFailed(:final error):
-          failure = _failure(error, 'Run failed.');
+          failure = error is ModelInvocationLimitReached
+              ? ActivityFailure(
+                  kind: 'modelInvocationLimit',
+                  message: error.summary,
+                )
+              : _failure(error, 'Run failed.');
         case ModelInvocationStarted(:final invocationId):
           _models[invocationId] = _ModelActivity(invocationId, sequence);
         case ModelOutputObserved(:final invocationId, :final item):

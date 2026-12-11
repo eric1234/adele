@@ -36,11 +36,10 @@ compatibility and handles a mixed set that needs approvals is open.
 Today stock Chat processes a completed turn's proposals **sequentially in
 model order**, including across an approval wait. A provider option such as
 OpenAI's `parallel_tool_calls` permits multiple proposals in model output; it
-does not run host tools concurrently. For the existing rules on continuing
-after a denial or failed proposal, draining the batch and reserving a model
-slot for its results, see [Chat sequencing](../../plugins/chat_strategy/packages/backend/README.md#sequencing-and-lifecycle),
-[invocation budget](../../plugins/chat_strategy/packages/backend/README.md#invocation-budget-and-tool-narration)
-and [hosted batch tests](../../plugins/chat_strategy/packages/backend/test/hosted_chat_batch_test.dart).
+does not run host tools concurrently. Before starting a batch, Chat checks
+that another model call is available for the results; it does not reserve one.
+See [Chat sequencing](../../plugins/chat_strategy/packages/backend/README.md#sequencing-and-lifecycle)
+and the [hosted batch tests](../../plugins/chat_strategy/packages/backend/test/hosted_chat_batch_test.dart).
 Parallel scheduling is not a suggestion to issue overlapping calls on today's
 [strategy host facade](../../packages/orchestration/README.md#advance-wait-resume-release).
 

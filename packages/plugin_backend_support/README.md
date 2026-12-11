@@ -67,12 +67,11 @@ stays with the host.
 
 ## Bootstrap Settings
 
-Read resolved scalar values with [`AdeleBackendSettings.fromBootstrap`](lib/adele_backend_settings.dart).
-For example, [Chat Strategy](../../plugins/chat_strategy/packages/backend/bin/chat_strategy_backend.dart)
-calls `read<int>(chatMaxModelInvocationsSettingId)`. A missing or wrongly typed
-value fails; there is no coercion, lookup or default here. The reader requires
-an explicit settings map (possibly empty) and copies its bool, int and String
-values. Host resolution happens before startup; this snapshot never changes.
+Use [`AdeleBackendSettings.fromBootstrap`](lib/adele_backend_settings.dart) to
+read this installation's resolved scalars. The [Conservative policy backend](../../plugins/conservative_tool_policy/packages/backend/bin/conservative_tool_policy_backend.dart)
+reads its enable flag with `read<bool>`. The reader requires an explicit map
+(possibly empty) and freezes its bool, int and String values. A missing or wrongly typed
+value fails; there is no fallback or live lookup.
 
 ## Bootstrap Records
 

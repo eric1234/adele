@@ -92,11 +92,11 @@ and its [ordering and retirement tests](../../../packages/orchestration/test/inf
 
 ## Model invocation
 
-Only after context is complete does the [host](../../../app/lib/core/orchestration_host.dart)
-recheck strategy authority, allocate a Run-local `ModelInvocationId`, take the
-[tool snapshot](tools-and-authorization.md#identity-and-materialization), record
-model start, and invoke the provider. New inferences prepare new requests; an
-issued request's semantic input and tool definitions are immutable.
+After composing context, the host rechecks strategy authority and takes the
+[tool snapshot](tools-and-authorization.md#identity-and-materialization). It
+then allocates a Run-local `ModelInvocationId`, records model start and invokes
+the provider. New inferences prepare new requests; an issued request's semantic
+input and tool definitions are immutable.
 
 The [streaming adapter](../../../app/lib/core/model_provider_host.dart) separates
 nonterminal observations (such as text deltas) from authoritative, ordered output
@@ -120,6 +120,24 @@ results. Core does not inject history as instructions, and a provider cache
 cannot replace semantic input. [ADR 0024](../../adr/0024-common-model-provider-capability.md)
 and [ADR 0025](../../adr/0025-ordered-provider-native-model-items.md) explain the
 streaming and item boundaries.
+
+## Per-Run invocation ceiling
+
+The [application host](../../../app/lib/core/orchestration_host.dart) enforces one
+[configured ceiling](../profiles-and-configuration/settings.md#run-invocation-limit)
+for native and remote strategies alike. Each Run starts with a fresh allowance
+and keeps it through continuations and approval waits. Every admitted model
+invocation uses a slot, even if it fails, is refused or settles incompletely.
+Tool operations use no slots, nor does a request rejected before model start.
+
+Using the last slot is not itself a failure: a strategy may process authorized
+tools and finish without further inference. If work depends on another model
+turn, the strategy can ask the host to check capacity first. The check does not
+reserve a slot. When none remains, either the check or a request for inference
+terminally fails the Run without dispatching another request or recording a
+fictitious invocation. See the [host admission
+tests](../../../app/test/core/orchestration_host_test.dart) and [remote strategy
+tests](../../../app/test/core/remote_orchestration_integration_test.dart).
 
 ## Session routing affinity and Run-local state
 

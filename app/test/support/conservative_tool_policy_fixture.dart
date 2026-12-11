@@ -94,9 +94,9 @@ final class PolicyArtifacts {
   }
 
   Future<PolicyFixture> createRuntime() async {
-    final runtime = AdeleRuntime();
+    final runtime = AdeleRuntime(maxModelInvocations: 2);
     addTearDown(runtime.close);
-    final chat = ChatStrategyPlugin(maxModelInvocations: 2);
+    final chat = ChatStrategyPlugin();
     addTearDown(chat.activate(runtime.extensions).close);
     final tool = PolicyTool();
     final channels = PolicyChannels();

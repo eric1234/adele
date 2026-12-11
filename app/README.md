@@ -101,8 +101,8 @@ bytes, never compiles plugin source at startup. To debug a harness, [reproduce a
 
 ### Prepared settings
 
-[`PreparedSettingsSnapshot`](lib/core/prepared_settings.dart) projects resolved
-scalars to their declaring components at startup. Restart to apply scalar edits.
+[`PreparedSettingsSnapshot`](lib/core/prepared_settings.dart) captures core and
+plugin scalars at startup. Plugins receive only their own settings.
 Saving a record, [applying it at runtime](../docs/architecture/profiles-and-configuration/configured-instances.md#applying-confirmed-record-changes)
 and authenticating with a provider are separate outcomes.
 
@@ -220,6 +220,14 @@ for output cards or tabs cannot send input to a shell.
 | Advance a Run | [`SessionExecutionController`](lib/ui/execution/session_execution_controller.dart) and [`KernelOrchestrationHost`](lib/core/orchestration_host.dart) bind the strategy and adapt [public orchestration](../packages/orchestration/README.md) to internal kernel mechanics. [Chat](../plugins/chat_strategy/README.md) owns sequencing and history. |
 | Model, tools and context | [`ModelProviderCapabilityAdapter`](lib/core/model_provider_host.dart) and the [Session tool catalog](lib/core/model_tool_host.dart) retain exact bindings for a Run. Tools use the Session-authorized Environment; [inference context](lib/core/inference_context_host.dart) gets fresh read-only access per inference. |
 | Policy and approval | [`ToolAuthorizationPolicyComposer`](lib/core/tool_authorization_policy_composer.dart) composes registered policies. An unavailable expected policy blocks authorization. The [host approval controls](lib/ui/execution/run_execution_status.dart) act only on the exact pending invocation; plugins own policy decisions. |
+
+If the [per-Run invocation ceiling](../docs/architecture/execution-model/inference.md#per-run-invocation-ceiling)
+stops a Chat Run, send a new message such as `Continue` in the same Session.
+This starts a fresh Run; it does not resume the failed Run or replay its tools.
+If this happens often, raise the [Run invocation limit](../docs/architecture/profiles-and-configuration/settings.md#run-invocation-limit) and restart ADELE.
+
+[Standalone hosts and tests](test/core/orchestration_host_test.dart) pass a
+positive `maxModelInvocations` to `KernelOrchestrationHost`, not to the strategy.
 
 [Binding validation](../docs/architecture/execution-model/lifecycle.md#generation-bound-execution)
 is operation-specific. Some native Environment reads validate before, not after,

@@ -1024,7 +1024,7 @@ void main() {
 
       late final PluginBackendActivation gitA;
       final searchA = await remote.start(RemoteToolBackend.search);
-      final chat = ChatStrategyPlugin(maxModelInvocations: 8);
+      final chat = ChatStrategyPlugin();
       addTearDown(chat.activate(remote.extensions).close);
       final store = InMemoryProductStore();
       final lifecycle = ProductLifecycleCoordinator.generated(

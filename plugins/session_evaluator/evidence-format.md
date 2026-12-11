@@ -24,8 +24,12 @@ databases or older shapes with the same version number.
 `conversation.status` distinguishes `available` (including a valid empty history),
 `uninitialized` (Chat schema exists, this Session has no state), `unavailable`
 (Chat tables and owner version absent), and `unsupported_strategy` (not Chat).
-Current instructions are not historical per-Run configuration. The unsent draft
-and backend invocation budget are not exported.
+Current instructions are not historical per-Run configuration. The [collector](packages/backend/lib/src/session_evidence_collector.dart)
+omits the unsent draft and exports no Session or per-Run setting for the
+[invocation ceiling](../../docs/architecture/execution-model/inference.md#per-run-invocation-ceiling).
+If the ceiling stops a Run, `evidence.json` retains `failure_kind: "modelInvocationLimit"`
+and a `failure_message` with the actual limit in `runs[].evidence.root`, not an
+extra model invocation.
 
 Within one Run, follow a tool's `model_invocation_id` to the originating model
 and `proposal_sequence` to its output occurrence. A model proposal is not a

@@ -17,7 +17,7 @@ void main() {
   });
 
   test(
-    'OpenAI API key searches and reads the real ADELE strategy source',
+    'OpenAI API key searches and reads a maintained ADELE setting declaration',
     () async {
       final SourceCodingLiveHarness harness =
           await SourceCodingLiveHarness.start(
@@ -28,7 +28,7 @@ void main() {
           );
       addTearDown(harness.close);
       final checkout = File(
-        '${artifacts.repository}/$sourceCodingStrategyPath',
+        '${artifacts.repository}/$sourceCodingSettingsPath',
       );
       final original = await checkout.readAsString();
 
@@ -43,11 +43,11 @@ void main() {
       );
       expect(harness.taskWorktreePath, isNot(harness.projectSourcePath));
       expect(
-        await harness.readTaskWorktreeFile(sourceCodingStrategyPath),
+        await harness.readTaskWorktreeFile(sourceCodingSettingsPath),
         original,
       );
       expect(
-        await harness.readProjectSourceFile(sourceCodingStrategyPath),
+        await harness.readProjectSourceFile(sourceCodingSettingsPath),
         original,
       );
       expect(await checkout.readAsString(), original);

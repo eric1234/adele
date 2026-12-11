@@ -1,35 +1,8 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:adele_contract/adele_contract.dart';
 import 'package:chat_strategy_contract/chat_strategy_contract.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('authoritative schema declares the positive unbounded Run budget', () {
-    final schema = jsonDecode(
-      File('../../settings.schema.json').readAsStringSync(),
-    );
-    expect(schema, {
-      'schemaVersion': 1,
-      'definitions': [
-        {
-          'id': chatMaxModelInvocationsSettingId,
-          'type': 'integer',
-          'default': 40,
-          'minimum': 1,
-          'label': 'Maximum Model Invocations per Run',
-          'category': 'Agents',
-          'section': 'Execution',
-        },
-      ],
-    });
-    expect(
-      chatMaxModelInvocationsSettingId,
-      'dev.adele.plugin.chat-strategy.max-model-invocations',
-    );
-  });
-
   test(
     'public semantic identities and occurrence value equality are stable',
     () {

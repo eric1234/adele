@@ -5,9 +5,9 @@ values delivered to runtime consumers.
 
 ## Ordinary configuration resolution
 
-A plugin declares what a setting means; ADELE owns validation, resolution and
-persistence. A declaration is immutable data: a stable setting ID under an owner
-namespace, a type and valid default, and product-facing labels and grouping.
+Core or a plugin declares what a setting means; ADELE owns validation,
+resolution and persistence. A declaration is immutable data: a stable setting ID
+under an owner namespace, a type and valid default, and product-facing labels and grouping.
 The ID, not the label or category, identifies the persisted preference. The host
 does not execute plugin code to compute a default, validate a value or draw an
 ordinary editor. See [`SettingDefinition` and `SettingsCatalog`](../../../packages/settings/lib/adele_settings.dart)
@@ -32,11 +32,11 @@ for the decision behind this distinction.
 
 ## Settings ownership and UX
 
-Open **Global Settings > Preferences** to edit a scalar. The host uses the
-application's prepared catalog; it needs neither an open Project or Session nor
-a running component from the declaring plugin. Categories and sections describe
-product concepts, not plugin boundaries. Search and section navigation preserve
-unsaved drafts. A custom editor must use the same host validation and persistence
+Open **Global Settings > Preferences** to edit a scalar. The application's
+catalog combines core declarations with those of prepared plugins. The editor
+needs no open Project, Session or running plugin component. Categories and
+sections describe product concepts, not plugin boundaries. Search and section
+navigation preserve unsaved drafts. A custom editor must use the same host validation and persistence
 semantics; it is not a second settings store. [Record forms](records.md#creating-and-editing-records)
 are a separate surface in this dialog, not collections of scalar overrides.
 
@@ -44,7 +44,7 @@ The editor reads current persisted configuration on open. It keeps the last
 resolved value and provenance distinct from the draft. **Save** validates and
 writes that setting's explicit global override; **Reset** removes a supported
 override. **Reload** rereads Preferences and discards its scalar drafts. None
-of these actions replaces the startup values already in use by plugins.
+of these actions replaces the startup values already in use.
 
 A malformed file or I/O failure is not an empty configuration. An invalid
 known override has no effective value to display; reset it if its stored shape
@@ -68,8 +68,8 @@ aggregation rather than letting discovery order decide. See the
 [prepared schema tests](../../../packages/plugin_runtime/test/prepared_settings_schema_test.dart).
 
 At desktop startup the host resolves the scalar catalog once through its Settings
-worker. Independently activated frontends and backends consume the **same**
-[`PreparedSettingsSnapshot`](../../../app/lib/core/prepared_settings.dart).
+worker. Core and independently activated plugin components read their own values
+from the **same** [`PreparedSettingsSnapshot`](../../../app/lib/core/prepared_settings.dart).
 The frontend can read its declared scalars through a read-only bridge; backend
 bootstrap receives a [copied immutable map](../../../packages/plugin_backend_support/lib/adele_backend_settings.dart)
 of its resolved values. Both projections require the **exact prepared
@@ -77,8 +77,8 @@ installation and its declarations**. A matching ID prefix or a rediscovered
 installation with the same ID confers no access. Neither consumer gets native
 documents, filesystem access, other plugins' values or a settings mutation API.
 
-An invalid known override prevents the owner's components from activating, not
-unrelated healthy components. If the whole file cannot be read or the scalar
+An invalid value for a declared plugin setting prevents only that plugin's
+components from activating. If the whole file cannot be read or the scalar
 catalog cannot be aggregated, components with declarations cannot obtain their
 snapshot; components with no declarations can still start. A missing or invalid
 schema is not by itself an executable failure, but a consumer requiring an
@@ -96,15 +96,19 @@ active or a particular tool call is allowed. [Authorization composition](../exec
 owns those invocation decisions. Named records may instead have an explicit
 [targeted apply boundary](configured-instances.md#applying-confirmed-record-changes).
 
-## Chat invocation budget
+## Run invocation limit
 
-**Agents / Execution > Maximum Model Invocations per Run** is Chat's own
-[positive integer setting](../../../plugins/chat_strategy/settings.schema.json),
-with default `40`. The [Chat backend](../../../plugins/chat_strategy/packages/backend/bin/chat_strategy_backend.dart)
-requires the resolved startup value. Chat captures it when materializing each
-Run and retains it through continuations and approval waits. Editing the global
-override changes neither active Runs nor later Runs on the same application
-snapshot: restart ADELE to use the new budget. It is not Session state, a
-persisted Run preference or a generic kernel limit. The [execution model](../execution-model.md#strategy-sequencing-and-host-mechanics)
-and [Chat sequencing tests](../../../plugins/chat_strategy/packages/backend/test/chat_strategy_plugin_test.dart)
-own the behavior at exhaustion.
+In **Global Settings > Preferences > Agents / Execution**, **Maximum Model
+Invocations per Run** sets the [per-Run invocation ceiling](../execution-model/inference.md#per-run-invocation-ceiling).
+The [core declaration](../../../app/lib/core/prepared_settings.dart),
+`dev.adele.core.execution.max-model-invocations`, accepts a positive integer and
+defaults to `80`. It is available even with no plugins installed.
+
+The host captures the effective value at startup. An invalid or unavailable
+limit prevents Run admission rather than allowing unbounded execution. Changes
+require restarting ADELE, even for later Runs. The limit is neither Chat Session
+state nor a persisted per-Run preference.
+
+If you saved an override for `dev.adele.plugin.chat-strategy.max-model-invocations`,
+reapply it under the core setting. The retired key remains unknown settings-file
+content, not an alias.

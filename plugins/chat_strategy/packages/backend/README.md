@@ -54,15 +54,19 @@ For the next model request, [`_ChatExecution`](lib/chat_strategy_backend.dart)
 combines the [frozen history prefix](#historical-execution-projection) with the
 current Run's ordered model output and correlated tool results. It preserves
 text, proposals and opaque provider-native items in their returned order for
-continuation. For a completed turn with proposals, Chat submits them **one at a
-time against that turn's exact tool snapshot**. An approval wait retains the
-remaining batch. On resume, Chat passes the supplied resolution to the host,
-appends the returned outcome and drains the remainder before invoking the model
-again. Approval of one proposal does not authorize the next. The public
+continuation. Before processing a completed turn's proposals, Chat awaits
+`host.requireModelInvocationAvailable()` so it can return their results
+to the model. If the turn used the last invocation, the [host fails the Run](../../../../docs/architecture/execution-model/inference.md#per-run-invocation-ceiling)
+before any proposal reaches policy, approval or execution. Otherwise Chat submits
+proposals **one at a time against that turn's exact tool snapshot**. An approval
+wait retains the remaining batch. On resume, Chat passes the resolution to the
+host, appends the outcome and drains the batch before invoking the model again.
+Approval of one proposal does not authorize the next. The public
 [advance and resume API](../../../../packages/orchestration/README.md#advance-wait-resume-release) defines the host calls; Chat owns this order.
 
-A completed turn without proposals, or a refusal, needs nonblank assistant text;
-Chat joins the text items in output order. A refusal never processes proposals.
+A completed turn without proposals, or a refusal, can finish on the last invocation.
+Chat requires nonblank assistant text and joins the text items in output order.
+A refusal never processes proposals.
 Incomplete settlement fails with `ModelInvocationIncomplete`; model failure keeps
 its original error. Neither produces a substitute answer. On the installed path,
 `ChatRemoteOrchestrationBackend` stages the candidate final entry. It publishes
@@ -71,17 +75,7 @@ write succeeds. A rejected acknowledgement discards the candidate. A failed Chat
 write after host completion propagates the failure; it neither rolls back the Run
 nor fabricates a canonical assistant entry. See the [remote settlement tests](test/chat_remote_backend_test.dart).
 
-## Invocation budget and tool narration
-
-**Maximum Model Invocations per Run** is a Chat-owned [startup setting](../../settings.schema.json)
-(default **40**, minimum **1**, no declared maximum), not a core limit or Session
-field. The installed backend requires the resolved value. Each Run captures it at
-materialization, including across approval waits. **Restart ADELE** after saving
-a change in [Global Settings](../../../../docs/architecture/profiles-and-configuration/settings.md#chat-invocation-budget);
-starting another Run on the same startup snapshot does not apply it. The final
-slot can return an answer or refusal. If it returns a completed turn with
-proposals, Chat fails with `ModelInvocationLimitExceeded` **before the first
-proposal**: there would be no slot to follow up on the tool results.
+## Tool narration
 
 At materialization Chat prepends [`chatToolNarrationGuidance`](lib/chat_strategy_backend.dart):
 
@@ -92,7 +86,7 @@ instructions still receive the guidance. Every continuation uses the same
 composed instructions; independent [inference sources](../../../../docs/architecture/execution-model/inference.md#inference-preparation)
 do not rewrite Chat's input. This is guidance for the model, not enforced or
 synthesized narration. Neither the guidance nor a model's tool-batch narration
-adds a canonical entry. See the [budget and narration tests](test/chat_strategy_plugin_test.dart).
+adds a canonical entry. See the [narration tests](test/chat_strategy_plugin_test.dart).
 
 ## Historical execution projection
 
@@ -187,8 +181,8 @@ Choose the smallest test that can observe the boundary you need:
 
 | Boundary | Test |
 | --- | --- |
-| Strategy semantics | [Scripted host](test/chat_strategy_plugin_test.dart) for turn order, budget and narration; [historical projection](test/chat_historical_projection_test.dart) for exact inference material over generated host transport. |
+| Strategy semantics | [Scripted host](test/chat_strategy_plugin_test.dart) for turn order, the pre-batch check and narration; [historical projection](test/chat_historical_projection_test.dart) for exact inference material over generated host transport. |
 | Storage or backend acknowledgement | [Durable state](test/chat_durable_state_test.dart) and [feedback](test/chat_feedback_test.dart) use test-owned SQLite. The [standalone entrypoint](test/chat_remote_backend_test.dart) exercises routing, held commits, terminal acknowledgement and replacement. |
 | Chat on the real desktop Run host | [Continuation](test/hosted_chat_continuation_test.dart) and [proposal batches](test/hosted_chat_batch_test.dart) use in-process Chat with volatile state, not an installed backend or Project database. |
-| Installed Chat and durable Project reopen | [Hosted durable Chat](../frontend/test/desktop/durable_chat_session_integration_test.dart) tests the prepared backend, including startup settings, restored entries and interrupted history. Its target is `chat_strategy_frontend` for the Flutter host; it does not test Chat widgets. For the prepared pane and native editor, use [draft navigation](../frontend/test/desktop/chat_draft_navigation_integration_test.dart). |
+| Installed Chat and durable Project reopen | [Hosted durable Chat](../frontend/test/desktop/durable_chat_session_integration_test.dart) tests the host's configured ceiling, restored entries and interrupted history. Its target is `chat_strategy_frontend` for the Flutter host; it does not test Chat widgets. For the prepared pane and native editor, use [draft navigation](../frontend/test/desktop/chat_draft_navigation_integration_test.dart). |
 | Stock plugins together | `adele_plugin_interactions`: [Diff delivery and durable Chat receipts](../../../../app/plugin_interactions_test/review/durable_review_feedback_interaction_test.dart), [actual OpenAI request input across approval and interruption](../../../../app/plugin_interactions_test/workbench/chat_execution_workbench_cases.dart) or [Evaluator reading retained Chat evidence](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart). |

@@ -763,6 +763,9 @@ final class _TestHost implements OrchestrationExecutionHost {
   void fail(Object error) => state = RunState.failed;
 
   @override
+  Future<void> requireModelInvocationAvailable() => throw UnimplementedError();
+
+  @override
   Future<StrategyModelTurn> invokeModel(StrategyInferenceMaterial material) =>
       throw UnimplementedError();
 

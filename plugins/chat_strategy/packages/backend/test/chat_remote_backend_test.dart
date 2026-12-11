@@ -13,63 +13,6 @@ import '../bin/chat_strategy_backend.dart' as entrypoint;
 import 'support/chat_storage.dart';
 
 void main() {
-  for (final (label, fields, matcher)
-      in <(String, Map<String, Object?>, Matcher)>[
-        ('missing map', {}, throwsFormatException),
-        ('missing setting', {'settings': <String, Object>{}}, throwsStateError),
-        (
-          'string value',
-          {
-            'settings': {chatMaxModelInvocationsSettingId: '40'},
-          },
-          throwsStateError,
-        ),
-        (
-          'boolean value',
-          {
-            'settings': {chatMaxModelInvocationsSettingId: true},
-          },
-          throwsStateError,
-        ),
-        (
-          'zero value',
-          {
-            'settings': {chatMaxModelInvocationsSettingId: 0},
-          },
-          throwsArgumentError,
-        ),
-        (
-          'negative value',
-          {
-            'settings': {chatMaxModelInvocationsSettingId: -1},
-          },
-          throwsArgumentError,
-        ),
-      ]) {
-    test('entrypoint rejects $label before advertising readiness', () async {
-      final bootstrap = ReceivePort();
-      final responses = ReceivePort();
-      addTearDown(bootstrap.close);
-      addTearDown(responses.close);
-      final ready = <Object?>[];
-      final calls = <Object?>[];
-      bootstrap.listen(ready.add);
-      responses.listen(calls.add);
-      await expectLater(
-        entrypoint.main([], {
-          'bootstrapPort': bootstrap.sendPort,
-          'responsePort': responses.sendPort,
-          'defaultConfigurationContext': 'configured-default',
-          'hostInfrastructureContext': 'infrastructure-token',
-          ...fields,
-        }),
-        matcher,
-      );
-      expect(ready, isEmpty);
-      expect(calls, isEmpty);
-    });
-  }
-
   test(
     'standalone entrypoint routes private service and advertises only strategy',
     () async {
@@ -907,6 +850,7 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
         expect(backend.host.events, [
           'start',
           'model',
+          'require-available',
           'proposal-one',
           'approval',
           'proposal-two',
@@ -950,20 +894,21 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
 
   for (final phase in ['tool', 'approval']) {
     test(
-      'remote budget survives $phase wait and next backend uses its own limit',
+      'after a $phase wait a later Run checks its own host for availability',
       () async {
         final storage = ChatTestStorage();
         final store = ChatSessionStore(storage: storage);
         final service = ChatSessionBackend(store);
         final host = _Host()..batch = true;
-        final nextHost = _Host()..batch = true;
+        final nextHost = _Host()
+          ..batch = true
+          ..available = false;
         final dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
         final nextDispatcher = RemoteOrchestrationHostServiceDispatcher(
           nextHost,
         );
         final backend = ChatRemoteOrchestrationBackend(
           sessions: store,
-          maxModelInvocations: 2,
           hostChannel: (_) => _DirectHostChannel(dispatcher),
         );
         final gate = Completer<void>();
@@ -990,7 +935,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
         }
         final nextBackend = ChatRemoteOrchestrationBackend(
           sessions: store,
-          maxModelInvocations: 1,
           hostChannel: (_) => _DirectHostChannel(nextDispatcher),
         );
         addTearDown(nextBackend.close);
@@ -1022,9 +966,18 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
           'run-2',
           null,
         );
-        expect(await nextBackend.start(next, 'next'), RemoteRunState.failed);
+        await expectLater(
+          nextBackend.start(next, 'next'),
+          throwsA(isA<AdeleRemoteFailure>()),
+        );
+        expect(nextHost.state, RemoteRunState.failed);
         expect(nextHost.materials, hasLength(1));
-        expect(nextHost.events, ['start', 'history-run', 'model', 'fail']);
+        expect(nextHost.events, [
+          'start',
+          'history-run',
+          'model',
+          'require-available',
+        ]);
         expect(
           nextHost.materials.single.input.cast<SemanticMessageInput>().map(
             (item) => item.content,
@@ -1036,7 +989,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
             'Next prompt.',
           ],
         );
-        expect(nextHost.failure!.message, contains('1 model invocations'));
         expect(
           (await service.snapshot(
             'session',
@@ -1197,12 +1149,11 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
     'close waiting',
   ]) {
     test('$mode releases Session without inventing a final entry', () async {
-      final backend = await _RunningBackend.start(
-        maxModelInvocations: mode == 'limit' ? 1 : 8,
-      );
+      final backend = await _RunningBackend.start();
       addTearDown(backend.close);
       backend.host.batch = mode != 'model error';
       backend.host.modelError = mode == 'model error';
+      backend.host.available = mode != 'limit';
       await backend.chat.appendUserMessage('session', 'Prompt.');
       final execution = await backend.materialize();
       if (mode == 'model error') {
@@ -1211,11 +1162,12 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
           throwsA(isA<AdeleRemoteFailure>()),
         );
       } else if (mode == 'limit') {
-        expect(
-          await backend.orchestration.start(execution, 'token'),
-          RemoteRunState.failed,
+        await expectLater(
+          backend.orchestration.start(execution, 'token'),
+          throwsA(isA<AdeleRemoteFailure>()),
         );
-        expect(backend.host.events, ['start', 'model', 'fail']);
+        expect(backend.host.state, RemoteRunState.failed);
+        expect(backend.host.events, ['start', 'model', 'require-available']);
       } else {
         if (mode == 'close waiting') {
           expect(
@@ -1276,7 +1228,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
       );
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (context) => _DirectHostChannel(
           context == 'first' ? firstDispatcher : secondDispatcher,
         ),
@@ -1454,7 +1405,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
           final dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
           final backend = ChatRemoteOrchestrationBackend(
             sessions: store,
-            maxModelInvocations: 8,
             hostChannel: (_) => _DirectHostChannel(dispatcher),
           );
           addTearDown(() async {
@@ -1538,7 +1488,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
       final service = ChatSessionBackend(store);
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) =>
             throw StateError('Materialization has no host authority.'),
       );
@@ -1577,7 +1526,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
           final dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
           final backend = ChatRemoteOrchestrationBackend(
             sessions: store,
-            maxModelInvocations: 8,
             hostChannel: (_) => _DirectHostChannel(dispatcher),
           );
           final entered = Completer<void>();
@@ -1729,7 +1677,6 @@ BEGIN SELECT RAISE(ABORT, 'association rejected'); END;
         final dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
         final backend = ChatRemoteOrchestrationBackend(
           sessions: store,
-          maxModelInvocations: 8,
           hostChannel: (_) => _DirectHostChannel(dispatcher),
         );
         addTearDown(() async {
@@ -1890,7 +1837,6 @@ UPDATE adele_chat_sessions SET next_entry = 2 WHERE session_id = 'session';
         final service = ChatSessionBackend(store);
         final backend = ChatRemoteOrchestrationBackend(
           sessions: store,
-          maxModelInvocations: 8,
           hostChannel: (_) =>
               throw StateError('Materialization must not start.'),
         );
@@ -1959,7 +1905,6 @@ UPDATE adele_chat_sessions SET next_entry = 2 WHERE session_id = 'session';
       final store = ChatSessionStore(storage: storage);
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No invocation authority.'),
       );
       final gate = Completer<void>();
@@ -2001,7 +1946,6 @@ UPDATE adele_chat_sessions SET next_entry = 2 WHERE session_id = 'session';
       final service = ChatSessionBackend(store);
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No invocation authority.'),
       );
       addTearDown(backend.close);
@@ -2136,16 +2080,12 @@ final class _RunningBackend {
   bool stopped = false;
   bool closed = false;
 
-  static Future<_RunningBackend> start({
-    ChatTestStorage? storage,
-    int maxModelInvocations = 8,
-  }) async {
+  static Future<_RunningBackend> start({ChatTestStorage? storage}) async {
     final bootstrap = ReceivePort();
     final responses = ReceivePort();
     final isolate = await Isolate.spawn(_runBackend, [
       bootstrap.sendPort,
       responses.sendPort,
-      <String, Object>{chatMaxModelInvocationsSettingId: maxModelInvocations},
     ]);
     try {
       final ready = await bootstrap.first.timeout(const Duration(seconds: 5));
@@ -2284,7 +2224,6 @@ Future<void> _runBackend(List<Object> ports) => entrypoint.main([], {
   'responsePort': ports[1],
   'defaultConfigurationContext': 'configured-default',
   'hostInfrastructureContext': 'infrastructure-token',
-  'settings': ports[2],
 });
 
 final class _Channel implements AdeleRequestChannel {
@@ -2342,6 +2281,7 @@ final class _Host implements RemoteOrchestrationHostService {
   Completer<void>? completeGate;
   Completer<void>? proposalGate;
   bool batch = false;
+  bool available = true;
   bool approved = false;
   bool modelError = false;
   bool completeError = false;
@@ -2379,6 +2319,16 @@ final class _Host implements RemoteOrchestrationHostService {
       RemoteRunTransition.fail => RemoteRunState.failed,
     };
     return state;
+  }
+
+  @override
+  Future<void> requireModelInvocationAvailable() async {
+    expect(state, RemoteRunState.running);
+    events.add('require-available');
+    if (!available) {
+      state = RemoteRunState.failed;
+      throw const InvalidRunOperation('No further invocation available.');
+    }
   }
 
   @override

@@ -66,6 +66,7 @@ Future<void> main(List<String> arguments) async {
     strategyId: _strategy,
   );
   final run = await createSessionOrchestrationRun(
+    maxModelInvocations: 8,
     lifecycle: runtime.lifecycle,
     sessionId: session.id,
     runId: RunId('run-killed'),

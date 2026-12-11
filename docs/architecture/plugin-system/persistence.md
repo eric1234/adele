@@ -133,7 +133,7 @@ loads and validates canonical state on first access. Defaults apply only when
 state is absent. The durable source is SQL, not a generation's cache. For an
 explicitly volatile Session, ordinary Chat state stays in memory; structured
 feedback has no volatile substitute. Instructions and the exact draft belong
-to the Session; the [invocation budget](../profiles-and-configuration/settings.md#chat-invocation-budget)
+to the Session; the host's [Run invocation limit](../profiles-and-configuration/settings.md#run-invocation-limit)
 does not. Draft submission commits one user entry, advances its counter and
 clears the draft together, before publishing to the cache; it does not start a Run.
 

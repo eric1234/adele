@@ -56,6 +56,7 @@ void main() {
   Future<void> installProbe(
     String id, {
     bool declaresSetting = false,
+    String? declaredId,
     Uint8List? artifactBytes,
     List<Map<String, Object?>> presentations = const [],
   }) async {
@@ -69,7 +70,7 @@ void main() {
           'schemaVersion': 1,
           'definitions': [
             {
-              'id': '$id.enabled',
+              'id': declaredId ?? '$id.enabled',
               'type': 'boolean',
               'default': true,
               'label': 'Enabled',
@@ -139,7 +140,7 @@ void main() {
     persistence = ConfigurationStore(roots);
     settings = GlobalSettingsStore(
       store: persistence,
-      catalog: catalog.settings,
+      catalog: applicationSettingsCatalog(catalog),
     );
     file = File(persistence.filePath);
   });
@@ -231,7 +232,7 @@ void main() {
 
       final reconstructed = GlobalSettingsStore(
         store: ConfigurationStore(roots),
-        catalog: catalog.settings,
+        catalog: applicationSettingsCatalog(catalog),
       );
       final restored = reconstructed.load().resolve<bool>(SettingId(_folding));
       expect(restored.value, true);
@@ -495,6 +496,19 @@ Widget settingsPane() {
     'setting reads require exact declared owner, not a namespace prefix',
     () async {
       final snapshot = await load();
+      final core = coreMaxModelInvocationsSetting;
+      expect(core.id.value, 'dev.adele.core.execution.max-model-invocations');
+      expect(core.owner, SettingOwnerId('dev.adele.core'));
+      final type = core.type as IntegerSettingType;
+      expect(type.minimum, 1);
+      expect(type.maximum, isNull);
+      expect(snapshot.maxModelInvocationsFor(catalog), 80);
+      for (final installation in catalog.installations) {
+        expect(
+          () => snapshot.read(installation, core.id.value),
+          throwsStateError,
+        );
+      }
       final ownValues = snapshot.valuesForInstallation(source);
       expect(ownValues, {_folding: false});
       expect(() => ownValues[_folding] = true, throwsUnsupportedError);
@@ -522,6 +536,39 @@ Widget settingsPane() {
         throwsFormatException,
       );
       expectNoWriteArtifacts();
+    },
+  );
+
+  test(
+    'a colliding installation cannot replace or read the core declaration',
+    () async {
+      final id = coreMaxModelInvocationsSetting.id;
+      await installProbe(
+        'dev.adele.core.execution',
+        declaresSetting: true,
+        declaredId: id.value,
+      );
+      catalog = await PreparedPluginCatalog.discover(installations.path);
+      expect(catalog.issues, isEmpty);
+      final plugin = catalog.installations.singleWhere(
+        (i) => i.metadata.id.value == 'dev.adele.core.execution',
+      );
+      expect(plugin.settingsSchema!.definitions.single.defaultValue, true);
+      expect(
+        () => applicationSettingsCatalog(catalog),
+        throwsA(isA<DuplicateSettingId>()),
+      );
+      final snapshot = await load();
+      expect(snapshot.maxModelInvocationsFor(catalog), isNull);
+      expect(
+        () => snapshot.valuesForInstallation(plugin),
+        throwsA(isA<DuplicateSettingId>()),
+      );
+      final independent = catalog.installations.singleWhere(
+        (i) => i.metadata.id.value == _healthyPlugin,
+      );
+      expect(snapshot.valuesForInstallation(independent), isEmpty);
+      expect(file.existsSync(), isFalse);
     },
   );
 

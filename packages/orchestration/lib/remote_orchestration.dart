@@ -91,6 +91,29 @@ final class RemoteHistoricalRunEvidenceFailure implements Exception {
   final Map<String, Object?> details;
 }
 
+/// A refused model operation on a Run the host confirms has failed. This is
+/// lifecycle information only, not the reason, limit, or presentation to show.
+@AdeleFailure('orchestration.hostRunFailed')
+final class RemoteHostRunFailed implements Exception {
+  RemoteHostRunFailed({
+    required this.code,
+    required this.message,
+    this.details = const {},
+  }) {
+    if (code != _code || message != _message || details.isNotEmpty) {
+      throw const FormatException('Invalid host Run failure acknowledgment.');
+    }
+  }
+
+  static const _code = 'host_run_failed';
+  static const _message = 'The host Run failed.';
+  static final confirmed = RemoteHostRunFailed(code: _code, message: _message);
+
+  final String code;
+  final String message;
+  final Map<String, Object?> details;
+}
+
 @AdeleValue('orchestration.session')
 final class RemoteOrchestrationSession {
   RemoteOrchestrationSession({
@@ -648,6 +671,9 @@ abstract interface class RemoteOrchestrationHostService {
     RemoteRunTransition transition,
     RemoteOrchestrationFailure? failure,
   );
+
+  @AdeleMethod('requireModelInvocationAvailable')
+  Future<void> requireModelInvocationAvailable();
 
   @AdeleMethod('invokeModel')
   Future<RemoteStrategyModelTurn> invokeModel(

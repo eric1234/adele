@@ -17,6 +17,324 @@ import '../support/hosted_chat_fixture.dart';
 import '../support/orchestration_test_lifecycle.dart';
 
 void main() {
+  group('native strategy model invocation limit', () {
+    final strategyId = OrchestrationStrategyId('dev.adele.test.bounded');
+    final material = StrategyInferenceMaterial(input: []);
+    final denied = throwsA(isA<InvalidRunOperation>());
+    late ExtensionRegistry extensions;
+    late OrchestrationTestLifecycle topology;
+    late Session session;
+    late _ScriptedExecution execution;
+    late HostedChatModel model;
+    late InspectionExecutable tool;
+
+    setUp(() async {
+      extensions = ExtensionRegistry();
+      addTearDown(
+        extensions
+            .register(
+              point: orchestrationStrategyContributions,
+              id: ExtensionId(strategyId.value),
+              value: OrchestrationStrategyContribution(
+                strategyId: strategyId,
+                materialize: (context) =>
+                    execution = _ScriptedExecution(context.host),
+              ),
+            )
+            .close,
+      );
+      topology = await OrchestrationTestLifecycle.create(
+        extensions,
+        SessionId('bounded-session'),
+      );
+      addTearDown(topology.lifecycle.close);
+      session = topology.createSession(strategyId);
+      model = HostedChatModel();
+      tool = InspectionExecutable();
+    });
+
+    Future<SessionOrchestrationRun> create(
+      String id,
+      int maximum, {
+      OrchestrationTestLifecycle? otherTopology,
+      Session? otherSession,
+    }) async {
+      final run = await createSessionOrchestrationRun(
+        runId: RunId(id),
+        maxModelInvocations: maximum,
+        lifecycle: (otherTopology ?? topology).lifecycle,
+        sessionId: (otherSession ?? session).id,
+        contextComposer: InferenceContextComposer(extensions),
+        model: model,
+        toolCatalog: inspectionToolCatalog(tool),
+        policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+      );
+      addTearDown(run.close);
+      return run;
+    }
+
+    test(
+      'nonpositive limits reject construction before materialization',
+      () async {
+        for (final limit in [0, -1]) {
+          await expectLater(create('invalid', limit), throwsRangeError);
+          expect(topology.lifecycle.hasSessionExecution(session), isFalse);
+        }
+        expect(model.requests, isEmpty);
+      },
+    );
+
+    for (final proactive in [false, true]) {
+      test(
+        '${proactive ? 'check' : 'direct invoke'} terminally refuses N+1',
+        () async {
+          final run = await create('bounded', 2);
+          var preparations = 0;
+          addTearDown(
+            extensions
+                .register(
+                  point: inferenceContextSources,
+                  id: ExtensionId('dev.adele.test.bounded.source'),
+                  value: InferenceContextSourceContribution(
+                    failureMode: InferenceContextFailureMode.required,
+                    snapshot: (_) async {
+                      preparations++;
+                      return [];
+                    },
+                  ),
+                )
+                .close,
+          );
+
+          final host = execution.host;
+          late InvalidRunOperation refusal;
+          execution.onStart = () async {
+            host.start();
+            for (var i = 0; i < 2; i++) {
+              if (proactive) {
+                await host.requireModelInvocationAvailable();
+                await host.requireModelInvocationAvailable();
+              }
+              await host.invokeModel(material);
+            }
+            try {
+              if (proactive) {
+                await host.requireModelInvocationAvailable();
+              } else {
+                await host.invokeModel(material);
+              }
+              fail('Over-budget operations must refuse before returning.');
+            } on InvalidRunOperation catch (error) {
+              refusal = error;
+            }
+            expect(host.state, RunState.failed);
+            expect(host.complete, denied);
+            host.fail(StateError('Secondary strategy error.'));
+            await expectLater(host.invokeModel(material), denied);
+          };
+          await run.start();
+          expect(preparations, 2);
+          expect(model.requests.map((r) => r.invocationId.value), [
+            'bounded-model-1',
+            'bounded-model-2',
+          ]);
+          final events = journalEvents(run.run);
+          expect(events.whereType<ModelInvocationStarted>(), hasLength(2));
+          expect(events.whereType<ModelInvocationFailed>(), isEmpty);
+          expect(
+            events.whereType<RunFailed>().single.error,
+            same(run.run.failure),
+          );
+          expect(
+            run.run.failure,
+            isA<ModelInvocationLimitReached>().having(
+              (e) => e.maximum,
+              'maximum',
+              2,
+            ),
+          );
+          final stored = topology.lifecycle.runActivity(run.run.id)!;
+          expect(stored.state, RunState.failed);
+          expect(stored.models, hasLength(2));
+          expect(tool.executions, 0);
+
+          // The refusal visible to strategy code cannot author host evidence in
+          // an otherwise untouched Run.
+          final replay = await create('replay', 2);
+          execution.onStart = () async {
+            execution.host
+              ..start()
+              ..fail(refusal);
+          };
+          await replay.start();
+          expect(replay.run.failure, same(refusal));
+          expect(replay.run.failure, isNot(isA<ModelInvocationLimitReached>()));
+        },
+      );
+    }
+
+    test(
+      'availability checks require idle, running strategy authority',
+      () async {
+        final run = await create('in-flight', 1);
+        final host = execution.host;
+        await expectLater(host.requireModelInvocationAvailable(), denied);
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        model.beforeSettlement = () {
+          entered.complete();
+          return release.future;
+        };
+        execution.onStart = () async {
+          await expectLater(host.requireModelInvocationAvailable(), denied);
+          host.start();
+          final invoking = host.invokeModel(material);
+          await entered.future;
+          try {
+            await expectLater(host.requireModelInvocationAvailable(), denied);
+            expect(host.state, RunState.running);
+          } finally {
+            release.complete();
+          }
+          await invoking;
+          host.complete();
+        };
+        await run.start();
+        expect(run.run.state, RunState.completed);
+        expect(model.invocations, 1);
+        await expectLater(host.requireModelInvocationAvailable(), denied);
+      },
+    );
+
+    for (final settlement in [
+      null,
+      ModelSettlement.refused,
+      ModelSettlement.incomplete,
+    ]) {
+      final terminal = settlement?.name ?? 'failed';
+      test('$terminal model invocations consume a slot', () async {
+        final error = StateError('Provider failed.');
+        model = HostedChatModel(
+          settlement: settlement ?? ModelSettlement.completed,
+        );
+        if (settlement == null) {
+          model.beforeSettlement = () async => throw error;
+        }
+        final run = await create('provider-$terminal', 1);
+        execution.onStart = () async {
+          final host = execution.host..start();
+          final turn = await host.invokeModel(material);
+          expect(turn.failure, settlement == null ? same(error) : isNull);
+          expect(turn.settlement, settlement);
+          await host.invokeModel(material);
+        };
+        await expectLater(run.start(), denied);
+        expect(model.invocations, 1);
+        expect(run.run.failure, isA<ModelInvocationLimitReached>());
+        expect(run.activity.snapshot.models, hasLength(1));
+      });
+    }
+
+    for (final continueInference in [true, false]) {
+      test(
+        'final-slot approval allows tools, ${continueInference ? 'but no further model call' : 'then completion'}',
+        () async {
+          final run = await create('approval', 1);
+          final host = execution.host;
+          execution.onStart = () async {
+            host.start();
+            final turn = await host.invokeModel(material);
+            final proposal =
+                (turn.output.single as ModelToolProposalOutput).proposal;
+            await host.processProposal(tools: turn.tools, proposal: proposal);
+          };
+          execution.onResume = (resolution) async {
+            // Waiting itself does not authorize an exhausted check or fail the Run.
+            await expectLater(host.requireModelInvocationAvailable(), denied);
+            expect(host.state, RunState.waiting);
+            await host.resolveApproval(resolution);
+            if (continueInference) await host.invokeModel(material);
+            host.complete();
+          };
+          await run.start();
+          expect(run.run.state, RunState.waiting);
+          expect(tool.executions, 0);
+          final resumed = run.resolveApproval(approvePendingTool(run.run));
+          if (continueInference) {
+            await expectLater(resumed, denied);
+            expect(run.run.failure, isA<ModelInvocationLimitReached>());
+          } else {
+            await resumed;
+            expect(run.run.state, RunState.completed);
+          }
+          expect(model.invocations, 1);
+          expect(tool.executions, 1);
+          expect(
+            run.activity.snapshot.tools.single.outcome!.disposition,
+            ToolOutcomeDisposition.success,
+          );
+        },
+      );
+    }
+
+    test(
+      'concurrent Sessions and subsequent Runs have fresh ordinals',
+      () async {
+        final held = await create('held', 1);
+        final heldHost = execution.host;
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        execution.onStart = () async {
+          heldHost.start();
+          await heldHost.invokeModel(material);
+          entered.complete();
+          await release.future;
+          await heldHost.invokeModel(material);
+        };
+        final refused = expectLater(held.start(), denied);
+        await entered.future;
+        final other = await OrchestrationTestLifecycle.create(
+          extensions,
+          SessionId('other'),
+        );
+        addTearDown(other.lifecycle.close);
+        Future<void> completeOne(SessionOrchestrationRun run) async {
+          final host = execution.host;
+          execution.onStart = () async {
+            host.start();
+            await host.invokeModel(material);
+            host.complete();
+          };
+          await run.start();
+          expect(run.run.state, RunState.completed);
+          expect(
+            run.activity.snapshot.models.single.id.value,
+            '${run.run.id.value}-model-1',
+          );
+        }
+
+        try {
+          await completeOne(
+            await create(
+              'sibling',
+              1,
+              otherTopology: other,
+              otherSession: other.createSession(strategyId),
+            ),
+          );
+        } finally {
+          release.complete();
+        }
+        await refused;
+        final terminal = topology.lifecycle.runActivity(held.run.id)!;
+        expect(terminal.state, RunState.failed);
+        await completeOne(await create('next', 1));
+        expect(model.invocations, 3);
+        expect(topology.lifecycle.runActivity(held.run.id), same(terminal));
+      },
+    );
+  });
+
   group('historical Run evidence', () {
     final strategyId = OrchestrationStrategyId('dev.adele.test.history');
     final extensionId = ExtensionId('dev.adele.test.history.registration');
@@ -24,7 +342,7 @@ void main() {
     late ExtensionRegistration registration;
     late OrchestrationTestLifecycle topology;
     late Session session;
-    late _HistoryExecution execution;
+    late _ScriptedExecution execution;
     Future<void> Function(OrchestrationExecutionHost)? duringMaterialize;
 
     setUp(() async {
@@ -37,7 +355,7 @@ void main() {
           strategyId: strategyId,
           materialize: (context) async {
             await duringMaterialize?.call(context.host);
-            return execution = _HistoryExecution(context.host);
+            return execution = _ScriptedExecution(context.host);
           },
         ),
       );
@@ -52,6 +370,7 @@ void main() {
 
     Future<SessionOrchestrationRun> create({bool registerClose = true}) async {
       final result = await createSessionOrchestrationRun(
+        maxModelInvocations: 2,
         lifecycle: topology.lifecycle,
         sessionId: session.id,
         runId: RunId('history-current'),
@@ -227,6 +546,7 @@ void main() {
 
     test('a current-process checkpoint is not interrupted history', () async {
       final live = await createSessionOrchestrationRun(
+        maxModelInvocations: 1,
         lifecycle: topology.lifecycle,
         sessionId: session.id,
         runId: RunId('live-checkpoint'),
@@ -447,6 +767,7 @@ void main() {
           sessionId: session.id,
         );
         final host = KernelOrchestrationHost(
+          maxModelInvocations: 1,
           run: run,
           lifecycle: topology.lifecycle,
           session: Session(
@@ -491,7 +812,7 @@ void main() {
                     strategyId: strategyId,
                     materialize: (context) {
                       replacements++;
-                      return _HistoryExecution(context.host);
+                      return _ScriptedExecution(context.host);
                     },
                   ),
                 )
@@ -1192,9 +1513,7 @@ void main() {
     'opaque snapshots reject cross-run, forged, wrong-turn and duplicate proposals',
     () async {
       final ExtensionRegistry extensions = ExtensionRegistry();
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       addTearDown(chat.activate(extensions).close);
       final OrchestrationTestLifecycle topology =
           await OrchestrationTestLifecycle.create(
@@ -1206,6 +1525,7 @@ void main() {
       final ToolCatalog catalog = inspectionToolCatalog(executable);
       final HostedChatModel model = HostedChatModel();
       KernelOrchestrationHost host(AgentRun run) => KernelOrchestrationHost(
+        maxModelInvocations: 2,
         run: run,
         lifecycle: topology.lifecycle,
         session: session,
@@ -1438,6 +1758,7 @@ void main() {
       final runId = RunId('unpublished');
       final model = HostedChatModel();
       final pending = createSessionOrchestrationRun(
+        maxModelInvocations: 1,
         lifecycle: topology.lifecycle,
         sessionId: session.id,
         runId: runId,
@@ -2032,9 +2353,7 @@ void main() {
     'canonical Session stored strategy selects the contribution without fallback',
     () async {
       final ExtensionRegistry extensions = ExtensionRegistry();
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       addTearDown(chat.activate(extensions).close);
       final OrchestrationStrategyId selectedId = OrchestrationStrategyId(
         'dev.adele.strategy.selected',
@@ -2066,6 +2385,7 @@ void main() {
       final InspectionExecutable executable = InspectionExecutable();
       final SessionOrchestrationRun execution =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 1,
             lifecycle: topology.lifecycle,
             contextComposer: InferenceContextComposer(extensions),
             sessionId: session.id,
@@ -2129,6 +2449,7 @@ void main() {
         ResolvedOrchestrationStrategy binding, {
         SessionId? id,
       }) => createSessionOrchestrationRun(
+        maxModelInvocations: 1,
         lifecycle: topology.lifecycle,
         sessionId: id ?? session.id,
         runId: RunId('pinned-run-${nextRun++}'),
@@ -2230,6 +2551,7 @@ void main() {
         );
         final session = topology.createSession(id);
         final pending = createSessionOrchestrationRun(
+          maxModelInvocations: 1,
           lifecycle: topology.lifecycle,
           sessionId: session.id,
           runId: RunId('pending-run'),
@@ -2275,9 +2597,7 @@ void main() {
       'canonical Run rejects ${ambiguous ? 'ambiguous' : 'unavailable'} stored strategy without fallback',
       () async {
         final ExtensionRegistry extensions = ExtensionRegistry();
-        final ChatStrategyPlugin chat = ChatStrategyPlugin(
-          maxModelInvocations: 8,
-        );
+        final ChatStrategyPlugin chat = ChatStrategyPlugin();
         addTearDown(chat.activate(extensions).close);
         final OrchestrationStrategyId selectedId = OrchestrationStrategyId(
           'dev.adele.strategy.selected',
@@ -2322,6 +2642,7 @@ void main() {
         final InspectionExecutable executable = InspectionExecutable();
         Future<SessionOrchestrationRun> create(SessionId id) =>
             createSessionOrchestrationRun(
+              maxModelInvocations: 1,
               lifecycle: topology.lifecycle,
               contextComposer: InferenceContextComposer(extensions),
               sessionId: id,
@@ -2600,8 +2921,8 @@ void _expectContextPreparationFailed(HostedChatFixture fixture) {
 
 final class _ForgedToolSnapshot implements StrategyToolSnapshot {}
 
-final class _HistoryExecution implements OrchestrationExecution {
-  _HistoryExecution(this.host);
+final class _ScriptedExecution implements OrchestrationExecution {
+  _ScriptedExecution(this.host);
 
   final OrchestrationExecutionHost host;
   late Future<void> Function() onStart;

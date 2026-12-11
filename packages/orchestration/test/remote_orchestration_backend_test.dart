@@ -42,6 +42,10 @@ void main() {
                 throwsA(isA<InvalidRunOperation>()),
               );
               await expectLater(
+                proxy.requireModelInvocationAvailable(),
+                throwsA(isA<InvalidRunOperation>()),
+              );
+              await expectLater(
                 proxy.invokeModel(_material()),
                 throwsA(isA<InvalidRunOperation>()),
               );
@@ -103,6 +107,104 @@ void main() {
       expect(backend.executionCount, 0);
     },
   );
+
+  test('availability uses only the active running host operation', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    fixture.onStart = (host) async {
+      host.start();
+      final check = host.requireModelInvocationAvailable();
+      expect(host.complete, throwsA(isA<InvalidRunOperation>()));
+      await expectLater(
+        host.invokeModel(_material()),
+        throwsA(isA<InvalidRunOperation>()),
+      );
+      await check;
+      host.complete();
+    };
+    final id = await fixture.materialize();
+    expect(await fixture.backend.start(id, 'check'), RemoteRunState.completed);
+    expect(fixture.host.events, ['start', 'availability', 'complete']);
+    await expectLater(
+      fixture.proxies.single.requireModelInvocationAvailable(),
+      throwsA(isA<InvalidRunOperation>()),
+    );
+    expect(fixture.calls.map((call) => call.context), [
+      'check',
+      'check',
+      'check',
+    ]);
+  });
+
+  test(
+    'waiting proxy cannot check capacity before applying approval',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.waitOnStart();
+      fixture.onResume = (host, resolution) async {
+        await host.requireModelInvocationAvailable();
+      };
+      final id = await fixture.materialize();
+      expect(await fixture.backend.start(id, 'start'), RemoteRunState.waiting);
+      await expectLater(
+        fixture.backend.resolveApproval(id, _approval(), 'resume'),
+        throwsA(isA<InvalidRunOperation>()),
+      );
+      expect(fixture.host.events, ['start', 'model', 'proposal:one']);
+      expect(fixture.backend.executionCount, 0);
+    },
+  );
+
+  for (final method in [
+    remoteOrchestrationHostServiceRequireModelInvocationAvailableId,
+    remoteOrchestrationHostServiceInvokeModelId,
+  ]) {
+    for (final response in ['confirmed', 'undeclared', 'malformed']) {
+      test(
+        '$method refusal updates state only on confirmation: $response',
+        () async {
+          final fixture = _Fixture();
+          addTearDown(fixture.close);
+          final wireFailure = _WireFailure({
+            if (response != 'undeclared')
+              'declaredFailureType': remoteHostRunFailedTypeId,
+            'code': RemoteHostRunFailed.confirmed.code,
+            'message': RemoteHostRunFailed.confirmed.message,
+            'details': {if (response == 'malformed') 'maximum': 1},
+          });
+          fixture.failMethod = method;
+          fixture.rpcFailure = wireFailure;
+          final expected = throwsA(switch (response) {
+            'confirmed' => isA<InvalidRunOperation>(),
+            'malformed' => isA<AdeleProtocolException>(),
+            _ => same(wireFailure),
+          });
+          fixture.onStart = (host) async {
+            host.start();
+            await expectLater(
+              method ==
+                      remoteOrchestrationHostServiceRequireModelInvocationAvailableId
+                  ? host.requireModelInvocationAvailable()
+                  : host.invokeModel(_material()),
+              expected,
+            );
+            expect(
+              host.state,
+              response == 'confirmed' ? RunState.failed : RunState.running,
+            );
+            expect(host.complete, expected);
+          };
+          await expectLater(
+            fixture.backend.start(await fixture.materialize(), 'token'),
+            expected,
+          );
+          expect(fixture.host.events, ['start']);
+          expect(fixture.backend.executionCount, 0);
+        },
+      );
+    }
+  }
 
   for (final code in ['unavailable', 'current_run', 'result_too_large']) {
     test(
@@ -1189,6 +1291,12 @@ final class _Host implements RemoteOrchestrationHostService {
       RemoteRunTransition.fail => RemoteRunState.failed,
     };
     return wrongTransition ? RemoteRunState.created : state;
+  }
+
+  @override
+  Future<void> requireModelInvocationAvailable() async {
+    expect(state, RemoteRunState.running);
+    events.add('availability');
   }
 
   @override

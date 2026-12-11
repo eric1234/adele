@@ -13,7 +13,6 @@ import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_product/adele_product.dart';
-import 'package:adele_settings/adele_settings.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:chat_strategy_contract/chat_strategy_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,17 +25,18 @@ import '../../../test/support/fixed_tool_policy.dart';
 import '../../../test/support/git_worktree_fixture.dart';
 import '../../../test/support/openai_provider_fixture.dart';
 
-const String sourceCodingStrategyPath =
-    'plugins/chat_strategy/settings.schema.json';
+const String sourceCodingSettingsPath =
+    'plugins/source_editor/settings.schema.json';
+const String sourceCodingSettingId = 'dev.adele.source-editor.enable-folding';
 const String sourceCodingPrompt =
     'Locate the maintained ADELE file that declares '
-    'the dev.adele.plugin.chat-strategy.max-model-invocations setting. '
+    'the $sourceCodingSettingId setting. '
     'Use search to locate it, then use '
     'read_file on the returned relative path. Report the exact relative '
     'path and the declared default value. You must inspect the '
     'source rather than answer from memory.';
 const String sourceCodingInstructions =
-    'You must call search for "dev.adele.plugin.chat-strategy.max-model-invocations", '
+    'You must call search for "$sourceCodingSettingId", '
     'then call read_file with the relative path returned by search before '
     'answering.';
 const _recordId = 'agent-test';
@@ -105,7 +105,6 @@ final class SourceCodingLiveArtifacts {
     required Directory container,
     ({String apiKey, String endpoint})? openai,
     bool enableCommandTools = false,
-    int? maxModelInvocations,
   }) async {
     final installations = Directory('${container.path}/installations');
     var index = 0;
@@ -127,12 +126,7 @@ final class SourceCodingLiveArtifacts {
       await entry.value.copy('${installation.path}/backend.aot');
     }
     runtime.plugins.configureSettingsLoader(
-      (catalog) async => PreparedSettingsSnapshot.resolve(
-        catalog,
-        globalOverrides: {
-          SettingId(chatMaxModelInvocationsSettingId): ?maxModelInvocations,
-        },
-      ),
+      (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
     );
     final storage = openai == null
         ? null
@@ -205,6 +199,7 @@ final class SourceCodingLiveHarness {
       'adele-$identity-environment-source-',
     );
     final runtime = AdeleRuntime(
+      maxModelInvocations: maxModelInvocations,
       ids: MonotonicProductIdSource(seed: identity),
       localStateRoot: () => '${container.path}/state',
     );
@@ -224,7 +219,6 @@ final class SourceCodingLiveHarness {
               )
             : null,
         enableCommandTools: enableCommandTools,
-        maxModelInvocations: maxModelInvocations,
       );
       final fixture = SourceCodingLiveHarness._(
         runtime,
@@ -297,6 +291,7 @@ final class SourceCodingLiveHarness {
     );
     await chatSession.appendUserMessage(sessionId.value, userPrompt);
     final execution = await createSessionOrchestrationRun(
+      maxModelInvocations: runtime.maxModelInvocations,
       lifecycle: lifecycle,
       resolvedStrategy: resolvedStrategy,
       contextComposer: contextComposer,
@@ -532,18 +527,18 @@ void expectSuccessfulSourceCodingRun({
     }
   }
   final Set<String> discoveredPaths = discoveredAt.keys.toSet();
-  expect(discoveredPaths, contains(sourceCodingStrategyPath));
-  expect(causallyReadPaths, contains(sourceCodingStrategyPath));
+  expect(discoveredPaths, contains(sourceCodingSettingsPath));
+  expect(causallyReadPaths, contains(sourceCodingSettingsPath));
   expect(
     completed.map((event) => event.outcome.hostData['relativePath']),
-    contains(sourceCodingStrategyPath),
+    contains(sourceCodingSettingsPath),
   );
 
   expect(result.session.entries.last.role, 'assistant');
   final String answer = result.session.entries.last.content;
   expect(answer.trim(), isNotEmpty);
-  expect(answer, contains(sourceCodingStrategyPath));
-  expect(answer.toLowerCase(), anyOf(contains('40'), contains('forty')));
+  expect(answer, contains(sourceCodingSettingsPath));
+  expect(answer.toLowerCase(), anyOf(contains('false'), contains('disabled')));
 }
 
 Future<void> createAgentSourceRepository({
@@ -552,7 +547,7 @@ Future<void> createAgentSourceRepository({
 }) async {
   const List<String> sourcePaths = <String>[
     'README.md',
-    sourceCodingStrategyPath,
+    sourceCodingSettingsPath,
   ];
   await source.create(recursive: true);
   for (final String relativePath in sourcePaths) {

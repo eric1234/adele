@@ -202,7 +202,6 @@ void main() {
           );
       final ChatTestTopology topology = ChatTestTopology(
         SessionId('session-openai-b4'),
-        maxModelInvocations: 8,
       );
       addTearDown(topology.close);
       final ChatSessionState session = topology.chat.sessions.obtain(
@@ -211,6 +210,7 @@ void main() {
       final ToolCatalog catalog = ToolCatalog()..register(tool.registration);
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 8,
             lifecycle: topology.lifecycle,
             sessionId: topology.session.id,
             runId: RunId('run-openai-b4'),
@@ -374,7 +374,6 @@ void main() {
   test(
     'searches and reads real ADELE source through four shared-host AOT backends',
     () async {
-      const String strategyPath = sourceCodingStrategyPath;
       final Directory container = await Directory.systemTemp.createTemp(
         'adele-openai-environment-source-',
       );
@@ -448,9 +447,7 @@ void main() {
                   'id': 'fc_search',
                   'call_id': 'call_search',
                   'name': 'search',
-                  'arguments': jsonEncode({
-                    'pattern': chatMaxModelInvocationsSettingId,
-                  }),
+                  'arguments': jsonEncode({'pattern': sourceCodingSettingId}),
                   'status': 'completed',
                 }),
               );
@@ -476,7 +473,7 @@ void main() {
               final String searchOutput =
                   (input[3]! as Map<String, Object?>)['output']! as String;
               discoveredPath = _relativePathFromSearchOutput(searchOutput);
-              expect(discoveredPath, strategyPath);
+              expect(discoveredPath, sourceCodingSettingsPath);
               _sse(
                 request.response,
                 _outputDone(_reasoning('rs_read', 'encrypted-read')),
@@ -525,9 +522,9 @@ void main() {
               expect(
                 (input[6]! as Map<String, Object?>)['output'],
                 allOf(
-                  startsWith('File: ${jsonEncode(strategyPath)}'),
-                  contains(chatMaxModelInvocationsSettingId),
-                  contains('"default": 40'),
+                  startsWith('File: ${jsonEncode(sourceCodingSettingsPath)}'),
+                  contains(sourceCodingSettingId),
+                  contains('"default": false'),
                 ),
               );
               _sse(
@@ -535,7 +532,7 @@ void main() {
                 _outputDone(
                   _message(
                     'msg_final',
-                    '$strategyPath declares the Chat model-invocation limit with default 40.',
+                    '$sourceCodingSettingsPath declares code folding with default false.',
                   ),
                 ),
               );
@@ -570,9 +567,7 @@ void main() {
       final modelBinding = agent.binding;
       final store = runtime.store;
       final extensions = runtime.extensions;
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       final ExtensionRegistration strategyActivation = chat.activate(
         extensions,
       );
@@ -622,10 +617,11 @@ void main() {
         ..instructions =
             'Use search to locate the requested declaration, then use read_file with the returned relative path before answering.'
         ..appendUserMessage(
-          'Find where $chatMaxModelInvocationsSettingId is declared, inspect the source, and report its path and default value.',
+          'Find where $sourceCodingSettingId is declared, inspect the source, and report its path and default value.',
         );
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 8,
             lifecycle: lifecycle,
             sessionId: sessionId,
             runId: RunId('run-source-coding'),
@@ -647,7 +643,7 @@ void main() {
       expect(outbound, hasLength(3));
       expect(
         session.snapshot().entries.last.content,
-        '$strategyPath declares the Chat model-invocation limit with default 40.',
+        '$sourceCodingSettingsPath declares code folding with default false.',
       );
       final List<ToolInvocationPrepared> prepared = run.journal.records
           .map((ExecutionEventRecord record) => record.event)
@@ -677,7 +673,10 @@ void main() {
         completed[1].outcome.hostData['environmentId'],
         authority.environmentId.value,
       );
-      expect(completed[1].outcome.hostData['relativePath'], strategyPath);
+      expect(
+        completed[1].outcome.hostData['relativePath'],
+        sourceCodingSettingsPath,
+      );
     },
     timeout: const Timeout(Duration(minutes: 4)),
   );

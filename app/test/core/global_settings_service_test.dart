@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
 import 'package:adele_configuration_store/adele_configuration_store.dart';
+import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
@@ -148,6 +149,65 @@ void main() {
       await expectLater(empty.load(), throwsFormatException);
       expect(file.readAsBytesSync(), [0xff]);
     },
+  );
+
+  test(
+    'the core Run limit uses global provenance and changes only on restart',
+    () async {
+      const legacy =
+          '"dev.adele.plugin.chat-strategy.max-model-invocations" = 2 # keep\n';
+      seed(legacy);
+      final id = coreMaxModelInvocationsSetting.id;
+      late GlobalSettingsService settings;
+      Future<AdeleRuntime> start() async {
+        final runtime = AdeleRuntime();
+        addTearDown(runtime.close);
+        runtime.plugins.configureSettingsLoader((catalog) {
+          settings = createOwner(settings: applicationSettingsCatalog(catalog));
+          return settings.loadStartupSettings(catalog);
+        });
+        await runtime.plugins.start(installationRoot: '');
+        return runtime;
+      }
+
+      final first = await start();
+      expect(first.maxModelInvocations, 80);
+      final view = await settings.load();
+      expect(
+        view.catalog.definitions.single,
+        same(coreMaxModelInvocationsSetting),
+      );
+      expectValue(view, id, 80, SettingValueSource.defaultValue);
+      expect(file.readAsStringSync(), legacy);
+
+      final saved = await settings.save(view, id, 3);
+      expectValue(saved, id, 3, SettingValueSource.global);
+      expect(file.readAsStringSync(), contains(legacy));
+      expect(first.maxModelInvocations, 80);
+      await first.close();
+      final second = await start();
+      expect(second.maxModelInvocations, 3);
+
+      seed('$legacy"$id" = 0\n');
+      final invalid = await settings.load();
+      expect(invalid.failures[id], isA<InvalidSettingOverride>());
+      expect(second.maxModelInvocations, 3);
+      await second.close();
+      final third = await start();
+      expect(
+        () => third.maxModelInvocations,
+        throwsA(isA<ModelInvocationLimitUnavailable>()),
+      );
+      final reset = await settings.reset(await settings.load(), id);
+      expectValue(reset, id, 80, SettingValueSource.defaultValue);
+      expect(file.readAsStringSync(), legacy);
+      expect(
+        third.configuredMaxModelInvocations,
+        isNull,
+        reason: 'Repair also requires a restart.',
+      );
+    },
+    skip: !Platform.isLinux,
   );
 
   test('child isolates cannot create independent writer owners', () async {
@@ -2197,7 +2257,9 @@ void main() {
       );
       expect(prepared.issues, isEmpty);
       final original = prepared.installations.single;
-      final settings = createOwner(settings: prepared.settings);
+      final settings = createOwner(
+        settings: applicationSettingsCatalog(prepared),
+      );
       final view = await settings.load();
       installation.deleteSync(recursive: true);
       final captured = PreparedSettingsSnapshot.fromResolution(

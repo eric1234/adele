@@ -43,7 +43,8 @@ lifecycle transition. Overlaps are rejected, not queued for later execution.
 1. **Start.** In the execution's `start()` callback, call `host.start()` to
    move the Run from `created` to `running`. Pass `StrategyInferenceMaterial`
    (instructions and ordered semantic input) to `await host.invokeModel(...)`.
-   The host prepares context and snapshots tools before invoking the provider.
+   `invokeModel` enforces the [per-Run invocation ceiling](../../docs/architecture/execution-model/inference.md#per-run-invocation-ceiling)
+   before preparing context, snapshotting tools or invoking the provider.
 2. **Inspect the collected `StrategyModelTurn`.** Read `output` in order: text,
    provider-native items and tool proposals can be interleaved. A settled turn
    has `completed`, `incomplete` (with a reason), or `refused`, plus terminal
@@ -74,10 +75,10 @@ lifecycle transition. Overlaps are rejected, not queued for later execution.
    the primary advance result; explicit close can report a cleanup failure.
    See [Run lifecycle](../../docs/architecture/execution-model/lifecycle.md).
 
-For an actual bounded loop, follow `_ChatExecution.start`, `_advanceModel`,
-`_advanceProposals` and `resolveApproval` in the [Chat backend](../../plugins/chat_strategy/packages/backend/lib/chat_strategy_backend.dart).
-It retains one batch across a wait and declines to start one it lacks the
-invocation budget to follow up. That is Chat's policy, not a host limit.
+If a batch needs a follow-up model call, await `host.requireModelInvocationAvailable()`
+before processing its first proposal, as the [Chat backend](../../plugins/chat_strategy/packages/backend/lib/chat_strategy_backend.dart)
+does. The check fails the Run on exhaustion. Success does not consume or reserve
+an invocation or grant execution authority. `invokeModel` enforces the limit independently.
 
 ## Expose the strategy from a backend
 

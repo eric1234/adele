@@ -8,6 +8,7 @@ import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/credential_service.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/project_database.dart';
 import 'package:adele_desktop/frontend/contribution_bridge.dart';
 import 'package:adele_desktop/frontend/main_content_bridge.dart';
@@ -1089,9 +1090,14 @@ final class _Fixture {
           localDataRoot: '${directory.path}/data',
           cacheRoot: '${directory.path}/cache',
         ),
-        bootstrapPlugins: (plugins) => starting = plugins.start(
-          installationRoot: '${directory.path}/installed',
-        ),
+        bootstrapPlugins: (plugins) {
+          plugins.configureSettingsLoader(
+            (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+          );
+          return starting = plugins.start(
+            installationRoot: '${directory.path}/installed',
+          );
+        },
       ),
     );
     palette = CommandResolver(

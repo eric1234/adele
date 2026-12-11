@@ -55,7 +55,7 @@ test inputs, not [desktop provider or Session Model Preset settings](../../../ap
 | [`openai_source_validation_live_test.dart`](../../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST` | Read, patch, run `git diff --check` with direct argv, then report the result. |
 
 Review the copied inputs first: the harness seeds a temporary Git Project from
-the checkout's `README.md` and `plugins/chat_strategy/settings.schema.json`.
+the checkout's `README.md` and [Source Editor settings schema](../../../plugins/source_editor/settings.schema.json).
 Source and tool results can reach OpenAI over multiple model invocations. Tests
 operate in a separate Task worktree; **the table lists expected calls, not an
 enforced tool allowlist**. The test policy allows proposals. In particular the

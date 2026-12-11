@@ -367,11 +367,29 @@ final class _HostProxy implements OrchestrationExecutionHost {
   }
 
   @override
+  Future<void> requireModelInvocationAvailable() => _operation(() {
+    _requireState(RunState.running);
+    return _modelCall(_client!.requireModelInvocationAvailable);
+  });
+
+  Future<T> _modelCall<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on RemoteHostRunFailed {
+      validateBinding();
+      _state = RunState.failed;
+      throw const InvalidRunOperation('The host Run failed.');
+    }
+  }
+
+  @override
   Future<StrategyModelTurn> invokeModel(StrategyInferenceMaterial material) =>
       _operation(() async {
         _requireState(RunState.running);
-        final remote = await _client!.invokeModel(
-          RemoteStrategyInferenceMaterial.fromLocal(material),
+        final remote = await _modelCall(
+          () => _client!.invokeModel(
+            RemoteStrategyInferenceMaterial.fromLocal(material),
+          ),
         );
         validateBinding();
         final snapshot = _Snapshot(remote.toolSnapshotHandle);

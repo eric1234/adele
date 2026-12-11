@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/shell/adele_shell.dart';
@@ -93,6 +94,18 @@ final class ProjectOpeningFixture {
   late final ProjectDirectoryPicker picker;
   var _preparedMounted = false;
 
+  AdeleApplication publicApplication({
+    NativeAdeleRuntime Function()? createRuntime,
+  }) => AdeleApplication(
+    createRuntime: createRuntime ?? () => runtime,
+    bootstrapPlugins: (plugins) {
+      plugins.configureSettingsLoader(
+        (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+      );
+      return plugins.start(installationRoot: '');
+    },
+  );
+
   Future<void> mountPreparedSelector(
     WidgetTester tester, {
     NativeAdeleRuntime Function()? createRuntime,
@@ -110,12 +123,17 @@ final class ProjectOpeningFixture {
       await tester.pumpWidget(
         AdeleApplication(
           createRuntime: createRuntime ?? () => runtime,
-          bootstrapPlugins: (plugins) => starting = plugins.start(
-            installationRoot:
-                (installationRoot ?? artifacts.installations).path,
-            dartaotruntimeExecutable: artifacts.dartaotruntime,
-            hostArtifactPath: '${artifacts.temporary.path}/host.aot',
-          ),
+          bootstrapPlugins: (plugins) {
+            plugins.configureSettingsLoader(
+              (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+            );
+            return starting = plugins.start(
+              installationRoot:
+                  (installationRoot ?? artifacts.installations).path,
+              dartaotruntimeExecutable: artifacts.dartaotruntime,
+              hostArtifactPath: '${artifacts.temporary.path}/host.aot',
+            );
+          },
         ),
       );
       await starting;
@@ -216,7 +234,7 @@ final class ProjectOpeningFixture {
     if (native) {
       await mountPreparedSelector(tester, createRuntime: createRuntime);
     } else {
-      await tester.pumpWidget(AdeleApplication(createRuntime: createRuntime));
+      await tester.pumpWidget(publicApplication(createRuntime: createRuntime));
       expect(find.text('Open Local Directory...'), findsNothing);
     }
     expect(ids.calls, isEmpty);
@@ -257,7 +275,7 @@ final class ProjectOpeningFixture {
     );
     expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
 
-    await tester.pumpWidget(AdeleApplication(createRuntime: createRuntime));
+    await tester.pumpWidget(publicApplication(createRuntime: createRuntime));
     expect(runtimeCreations, 1);
     expect(
       tester.widget<AdeleShell>(find.byType(AdeleShell)).project,

@@ -23,9 +23,7 @@ use the **occurrence ID** with kind `dev.adele.chat.review-feedback` for
 [Inspection](../frontend/README.md#accepted-feedback).
 
 These services use the captured owning-backend channel, not Capability lookup.
-The separate `chatMaxModelInvocationsSettingId` names a [startup setting](../../settings.schema.json),
-not a snapshot or `configureSession` field. See the [backend](../backend/README.md)
-for mutation claims, durability and retrieval failures.
+See the [backend](../backend/README.md) for mutation claims, durability and retrieval failures.
 
 Change declarations, not generated clients. The [generation workflow](../../../../docs/development/toolchain.md#generated-contract-artifacts)
 materializes the ignored native sibling; the [frontend compiler](../../../../app/tool/chat_frontend_compiler.dart)

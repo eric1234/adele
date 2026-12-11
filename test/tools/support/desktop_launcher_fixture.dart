@@ -62,7 +62,6 @@ final class DesktopLauncherFixture {
       'plugins/openai/records.schema.json',
       'plugins/agent_configuration/records.schema.json',
       modelPresetSchema,
-      'plugins/chat_strategy/settings.schema.json',
       'plugins/conservative_tool_policy/settings.schema.json',
       'plugins/source_editor/settings.schema.json',
     ]) {
