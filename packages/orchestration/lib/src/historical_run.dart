@@ -1,6 +1,6 @@
+import 'dart:collection';
 import 'dart:convert';
 
-import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_product/adele_product.dart';
 
@@ -9,10 +9,15 @@ import 'model.dart';
 import 'run.dart';
 import 'tool.dart';
 
-/// Conservative unary bounds, including room for generated transport envelopes.
+/// Aggregate limits on a complete logical read, independent of transport frames.
 abstract final class HistoricalRunEvidenceLimits {
-  static const maxBytes = 512 * 1024;
-  static const maxNodes = 50000;
+  /// Escaped compact JSON, measured in UTF-8 bytes.
+  static const maxBytes = 8 * 1024 * 1024;
+
+  /// Expanded value/container occurrences; object keys are not values.
+  static const maxNodes = 250000;
+
+  /// The root object has depth zero.
   static const maxDepth = 48;
 }
 
@@ -47,64 +52,70 @@ final class HistoricalRunEvidence {
     required RunRecord? record,
     required RunActivitySnapshot activity,
   }) {
-    return HistoricalRunEvidence.fromJson({
-      'status': status.name,
-      'record': record == null
-          ? null
-          : {
-              'id': record.id.value,
-              'sessionId': record.sessionId.value,
-              'state': record.state.name,
-            },
-      'runId': activity.runId.value,
-      'sessionId': activity.sessionId.value,
-      'state': activity.state.name,
-      'sequence': activity.sequence,
-      'lifecycle': [
-        for (final item in activity.lifecycle)
-          {'sequence': item.sequence, 'state': item.state.name},
-      ],
-      'models': [
-        for (final model in activity.models)
-          {
+    // Excluded payloads cost no bytes or nodes, but a filter must not scan an
+    // unbounded number of native-only occurrences to produce an empty list.
+    var remainingOutputs = HistoricalRunEvidenceLimits.maxNodes;
+    Iterable<ModelOutputActivity> portableOutputs(
+      ModelInvocationActivity model,
+    ) {
+      remainingOutputs -= model.outputs.length;
+      if (remainingOutputs < 0) throw _tooLarge;
+      return model.outputs.where((output) => output.item is! ModelNativeOutput);
+    }
+
+    // Project collections lazily: even building the intermediate list of maps
+    // before checking the budget could dwarf the permitted read.
+    return HistoricalRunEvidence._fromSnapshot(
+      _Snapshot(projecting: true).map({
+        'status': status.name,
+        'record': record == null
+            ? null
+            : {
+                'id': record.id.value,
+                'sessionId': record.sessionId.value,
+                'state': record.state.name,
+              },
+        'runId': activity.runId.value,
+        'sessionId': activity.sessionId.value,
+        'state': activity.state.name,
+        'sequence': activity.sequence,
+        'lifecycle': activity.lifecycle.map(
+          (item) => {'sequence': item.sequence, 'state': item.state.name},
+        ),
+        'models': activity.models.map(
+          (model) => {
             'id': model.id.value,
             'startSequence': model.startSequence,
             'terminalSequence': model.terminalSequence,
             'settlement': model.settlement?.name,
             'incompleteReason': model.incompleteReason?.name,
             'failure': _failureMap(model.failure),
-            'outputs': [
-              for (final output in model.outputs)
-                if (output.item is! ModelNativeOutput)
-                  {
-                    'sequence': output.sequence,
-                    ...switch (output.item) {
-                      ModelTextOutput(:final content, :final providerItemId) =>
-                        {
-                          'kind': 'text',
-                          'providerItemId': providerItemId,
-                          'content': content,
-                        },
-                      ModelToolProposalOutput(
-                        :final proposal,
-                        :final providerItemId,
-                      ) =>
-                        {
-                          'kind': 'toolProposal',
-                          'providerItemId': providerItemId,
-                          'proposal': _proposalMap(proposal),
-                        },
-                      ModelNativeOutput() => throw StateError(
-                        'Excluded output',
-                      ),
-                    },
+            'outputs': portableOutputs(model).map(
+              (output) => {
+                'sequence': output.sequence,
+                ...switch (output.item) {
+                  ModelTextOutput(:final content, :final providerItemId) => {
+                    'kind': 'text',
+                    'providerItemId': providerItemId,
+                    'content': content,
                   },
-            ],
+                  ModelToolProposalOutput(
+                    :final proposal,
+                    :final providerItemId,
+                  ) =>
+                    {
+                      'kind': 'toolProposal',
+                      'providerItemId': providerItemId,
+                      'proposal': _proposalMap(proposal),
+                    },
+                  ModelNativeOutput() => throw StateError('Excluded output'),
+                },
+              },
+            ),
           },
-      ],
-      'tools': [
-        for (final tool in activity.tools)
-          {
+        ),
+        'tools': activity.tools.map(
+          (tool) => {
             'id': tool.id.value,
             'preparedSequence': tool.preparedSequence,
             'modelInvocationId': tool.modelInvocationId.value,
@@ -115,29 +126,27 @@ final class HistoricalRunEvidence {
             'canonicalArguments': tool.canonicalArguments,
             'effects': _effectsMap(tool.effects),
             'outcome': _outcomeMap(tool.outcome),
-            'changes': [
-              for (final change in tool.changes)
-                {
-                  'sequence': change.sequence,
-                  'kind': change.kind.name,
-                  'policyDecision': change.policyDecision?.name,
-                  'effects': _effectsMap(change.effects),
-                  'interruptionId': change.interruptionId?.value,
-                  'approved': change.approved,
-                  'progress': change.progress == null
-                      ? null
-                      : {
-                          'kind': change.progress!.kind.name,
-                          'content': change.progress!.content,
-                        },
-                  'outcome': _outcomeMap(change.outcome),
-                },
-            ],
+            'changes': tool.changes.map(
+              (change) => {
+                'sequence': change.sequence,
+                'kind': change.kind.name,
+                'policyDecision': change.policyDecision?.name,
+                'effects': _effectsMap(change.effects),
+                'interruptionId': change.interruptionId?.value,
+                'approved': change.approved,
+                'progress': change.progress == null
+                    ? null
+                    : {
+                        'kind': change.progress!.kind.name,
+                        'content': change.progress!.content,
+                      },
+                'outcome': _outcomeMap(change.outcome),
+              },
+            ),
           },
-      ],
-      'rejectedProposals': [
-        for (final item in activity.rejectedProposals)
-          {
+        ),
+        'rejectedProposals': activity.rejectedProposals.map(
+          (item) => {
             'sequence': item.sequence,
             'modelInvocationId': item.modelInvocationId.value,
             'proposalSequence': item.proposalSequence,
@@ -145,15 +154,26 @@ final class HistoricalRunEvidence {
             'kind': item.kind.name,
             'message': item.message,
           },
-      ],
-      'failure': _failureMap(activity.failure),
-    });
+        ),
+        'failure': _failureMap(activity.failure),
+      }),
+    );
   }
 
   /// Strict transport projection, not a durable storage or execution replay codec.
-  factory HistoricalRunEvidence.fromJson(Map<String, Object?> json) {
-    _validateBounds(json);
-    final value = adeleSnapshotJsonMap(json);
+  factory HistoricalRunEvidence.fromJson(Map<String, Object?> json) =>
+      HistoricalRunEvidence._fromSnapshot(_Snapshot().map(json));
+
+  /// Decode a complete untrusted UTF-8 payload. Bound the parser's input and
+  /// its possible allocations before decoding, then check the logical value.
+  factory HistoricalRunEvidence.fromBytes(List<int> bytes) {
+    if (bytes.length > HistoricalRunEvidenceLimits.maxBytes) throw _tooLarge;
+    final text = utf8.decode(bytes);
+    _checkJsonStructure(text);
+    return HistoricalRunEvidence.fromJson(_typed(jsonDecode(text)));
+  }
+
+  factory HistoricalRunEvidence._fromSnapshot(Map<String, Object?> value) {
     _fields(value, {
       'status',
       'record',
@@ -462,10 +482,8 @@ ToolOutcomeActivity? _outcome(Object? value) {
 Map<String, Object?>? _effectsMap(EffectDescription? effects) => effects == null
     ? null
     : {
-        'effects': [for (final effect in effects.effects) effect.name],
-        'targets': [
-          for (final target in effects.targets) target.uri.toString(),
-        ],
+        'effects': effects.effects.map((effect) => effect.name),
+        'targets': effects.targets.map((target) => target.uri.toString()),
         'summary': effects.summary,
         'uncertainty': effects.uncertainty.name,
       };
@@ -516,30 +534,137 @@ void _fields(Map<String, Object?> map, Set<String> keys) {
   }
 }
 
-void _validateBounds(Map<String, Object?> value) {
-  const tooLarge = HistoricalRunEvidenceFailure(
-    code: 'result_too_large',
-    message: 'Historical evidence exceeds the bounded read limit.',
-  );
-  var remaining = HistoricalRunEvidenceLimits.maxNodes;
-  void visit(Object? item, int depth) {
-    if (--remaining < 0 || depth > HistoricalRunEvidenceLimits.maxDepth) {
-      throw tooLarge;
+const _tooLarge = HistoricalRunEvidenceFailure(
+  code: 'result_too_large',
+  message: 'Historical evidence exceeds the bounded read limit.',
+);
+
+/// Charge each occurrence before retaining it. Never size an allocation from
+/// an unchecked collection length or encode a whole string to measure it.
+final class _Snapshot {
+  _Snapshot({this.projecting = false});
+
+  // Only the internal activity projection emits lazy arrays. External JSON
+  // must actually contain lists, not arbitrary iterables.
+  final bool projecting;
+  int _nodes = HistoricalRunEvidenceLimits.maxNodes;
+  int _bytes = HistoricalRunEvidenceLimits.maxBytes;
+
+  Map<String, Object?> map(Map<String, Object?> source) =>
+      _copy(source, 0)! as Map<String, Object?>;
+
+  Object? _copy(Object? item, int depth) {
+    if (--_nodes < 0 || depth > HistoricalRunEvidenceLimits.maxDepth) {
+      throw _tooLarge;
     }
     if (item is Map<String, Object?>) {
-      for (final value in item.values) {
-        visit(value, depth + 1);
+      if (item.length > _nodes) throw _tooLarge;
+      _use(2); // braces
+      final result = <String, Object?>{};
+      for (final entry in item.entries) {
+        _use(result.isEmpty ? 1 : 2); // colon and, after first, comma
+        _string(entry.key);
+        result[entry.key] = _copy(entry.value, depth + 1);
       }
-    } else if (item is List<Object?>) {
-      for (final value in item) {
-        visit(value, depth + 1);
+      return UnmodifiableMapView(result);
+    }
+    if (item is Iterable<Object?> && (projecting || item is List<Object?>)) {
+      if (item is List<Object?> && item.length > _nodes) throw _tooLarge;
+      _use(2); // brackets
+      final result = <Object?>[];
+      for (final child in item) {
+        if (result.isNotEmpty) _use(1);
+        result.add(_copy(child, depth + 1));
+      }
+      return UnmodifiableListView(result);
+    }
+    if (item is String) {
+      _string(item);
+    } else if (item == null || item is bool) {
+      _use(item == false ? 5 : 4);
+    } else if (item is num && item.isFinite) {
+      _use(item.toString().length);
+    } else {
+      throw const FormatException('Invalid historical JSON value.');
+    }
+    return item;
+  }
+
+  void _use(int count) {
+    _bytes -= count;
+    if (_bytes < 0) throw _tooLarge;
+  }
+
+  void _string(String value) {
+    // Two quotes and at least one byte per UTF-16 code unit. Charge just
+    // the extra UTF-8/JSON escape bytes as we discover them.
+    _use(2 + value.length);
+    for (var i = 0; i < value.length; i++) {
+      final unit = value.codeUnitAt(i);
+      if (unit < 0x20) {
+        // \b, \t, \n, \f, \r; all other control escapes are \u00XX.
+        _use(switch (unit) {
+          8 || 9 || 10 || 12 || 13 => 1,
+          _ => 5,
+        });
+      } else if (unit == 0x22 || unit == 0x5c) {
+        _use(1);
+      } else if (unit >= 0xd800 && unit <= 0xdfff) {
+        if (unit <= 0xdbff &&
+            i + 1 < value.length &&
+            (value.codeUnitAt(i + 1) & 0xfc00) == 0xdc00) {
+          _use(2); // Four UTF-8 bytes for the pair.
+          i++;
+        } else {
+          _use(5); // jsonEncode escapes an unpaired surrogate as \uXXXX.
+        }
+      } else if (unit >= 0x80) {
+        _use(unit <= 0x7ff ? 1 : 2);
       }
     }
   }
+}
 
-  visit(value, 0);
-  if (utf8.encode(jsonEncode(value)).length >
-      HistoricalRunEvidenceLimits.maxBytes) {
-    throw tooLarge;
+/// Scan value starts and delimiters with at most maxDepth + 1 stack entries.
+/// jsonDecode remains responsible for grammar, escapes and number parsing. A
+/// reviver or post-decode walk would run too late to bound parser allocation
+/// (and would miss values overwritten by duplicate object keys).
+void _checkJsonStructure(String text) {
+  var nodes = HistoricalRunEvidenceLimits.maxNodes;
+  final closers = <int>[];
+  var startsValue = true;
+  for (var i = 0; i < text.length; i++) {
+    final c = text.codeUnitAt(i);
+    switch (c) {
+      case 0x20 || 0x09 || 0x0a || 0x0d: // JSON whitespace
+        continue;
+      case 0x7d || 0x5d: // } ]
+        if (closers.isEmpty || closers.removeLast() != c) {
+          throw const FormatException('Unmatched historical JSON delimiter.');
+        }
+        startsValue = false;
+      case 0x2c: // A comma starts an array value or an object key.
+        startsValue = closers.isNotEmpty && closers.last == 0x5d;
+      case 0x3a: // :
+        startsValue = true;
+      default:
+        if (closers.length > HistoricalRunEvidenceLimits.maxDepth ||
+            (startsValue && --nodes < 0)) {
+          throw _tooLarge;
+        }
+        startsValue = false;
+        if (c == 0x7b || c == 0x5b) {
+          // { [
+          startsValue = c == 0x5b;
+          closers.add(startsValue ? 0x5d : 0x7d);
+        } else if (c == 0x22) {
+          // Skip a key or string value, including escapes.
+          while (++i < text.length) {
+            final unit = text.codeUnitAt(i);
+            if (unit == 0x22) break;
+            if (unit == 0x5c) i++;
+          }
+        }
+    }
   }
 }

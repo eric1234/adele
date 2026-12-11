@@ -246,10 +246,46 @@ final class _AttackProbe implements RemoteOrchestrationService {
           );
           result = {'ok': true};
         case 'history':
-          final evidence = await client(
+          final runId = payload['runId'] as String;
+          final host = client(payload['context'] as String);
+          final evidence = await collectHistoricalRun(
+            runId: RunId(runId),
+            sessionId: SessionId(payload['sessionId'] as String),
+            fetch: (readId, offset) =>
+                host.readHistoricalRunPage(runId, readId, offset),
+          );
+          result = {'ok': true, 'evidence': evidence.toJson()};
+        case 'historyPage':
+          final page = await client(payload['context'] as String)
+              .readHistoricalRunPage(
+                payload['runId'] as String,
+                payload['readId'] as String?,
+                payload['offset'] as int,
+              );
+          result = {
+            'ok': true,
+            'readId': page.readId,
+            'offset': page.offset,
+            'totalBytes': page.totalBytes,
+            'length': base64.decode(page.data).length,
+          };
+        case 'capacity':
+          await client(
             payload['context'] as String,
-          ).readHistoricalRun(payload['runId'] as String);
-          result = {'ok': true, 'evidence': evidence.toLocal().toJson()};
+          ).requireModelInvocationAvailable();
+          result = {'ok': true};
+        case 'model':
+          await client(payload['context'] as String).invokeModel(
+            RemoteStrategyInferenceMaterial.fromLocal(
+              StrategyInferenceMaterial(input: []),
+            ),
+          );
+          result = {'ok': true};
+        case 'complete':
+          await client(
+            payload['context'] as String,
+          ).transition(RemoteRunTransition.complete, null);
+          result = {'ok': true};
         case 'approval':
           await client(payload['context'] as String).applyCurrentApproval();
           result = {'ok': true};

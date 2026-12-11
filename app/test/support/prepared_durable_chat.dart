@@ -298,6 +298,14 @@ ToolCatalog readCatalog(RecordingReadTool tool) => ToolCatalog()
     ),
   );
 
+/// A generated manifest with distinguishable lines, JSON escapes and UTF-8.
+/// A single read fits the old unary limit; retaining the outcome both on the
+/// tool and on its completion observation takes the evidence over that limit.
+String largeChatManifest() => [
+  for (var i = 0; i < 4096; i++)
+    'assets/batch_$i/report.csv\t"Report $i"\tlocale=fr_CA\tunit=\u00b5s\tmode=read-only\n',
+].join();
+
 final class RecordingReadTool implements ToolExecutable {
   RecordingReadTool(File baseline, {File? details})
     : _files = {'baseline.txt': baseline, 'details.txt': ?details};
