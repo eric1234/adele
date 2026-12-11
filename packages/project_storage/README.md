@@ -1,142 +1,76 @@
 # ADELE Project Storage
 
-`adele_project_storage` is the pure-Dart public contract for host-mediated,
-Session- or Environment-addressed relational storage. It depends only on
-`adele_contract`; it exposes neither SQLite objects nor database paths, filesystem
-operations, or execution authority. The application and plugin backends are its
-concrete consumers.
-
-This service has a separate package because persistence is neither an immutable
-product value, an orchestration operation, a provider-selection extension point,
-nor generic transport machinery. Its schema semantics belong to the calling
-plugin; the application-private `ProjectDatabase` owns the shared connection.
-See [dependency rules](../../docs/architecture/dependency-rules.md) and
-[ADR 0034](../../docs/adr/0034-plugin-owned-relational-session-storage.md).
+`adele_project_storage` is the public, pure-Dart contract for storing a plugin's
+relational state in a Project database. The plugin owns its schema and what its
+rows mean; the host owns the connection, transactions and backing. This is not a
+selectable Capability, a Run service, a filesystem API or a SQLite handle.
 
 ## Service
 
-`ProjectStorageService` is supplied through an exact backend generation's
-infrastructure context, not through a Run's `hostInvocationContext` and not through
-Capability discovery. The host derives the schema owner from that connection's
-`PluginId`. Requests contain no owner, Project override, path, or generation ID.
+Bind [`ProjectStorageService`](lib/adele_project_storage.dart) through the
+backend generation's infrastructure context, as in the [Agent Configuration
+backend entrypoint](../../plugins/agent_configuration/packages/backend/bin/agent_configuration_backend.dart).
+The [host](../../app/lib/core/project_storage_host.dart) derives the owner from
+that connection's plugin ID, not the request. A retired generation loses access;
+its replacement needs a fresh binding.
 
-Session scope and Environment scope are alternative selectors for the same Project
-database. The host validates Session -> Task -> open Project or Environment -> Task
--> open Project against the canonical published graph, without resolving a strategy
-or Environment provider, restoring a materialization, or selecting a primary
-Environment. Environment scope requires no Session, but a provisional or unpublished
-Environment is invalid. Neither identity grants filesystem or process authority.
+Use a **published Session or Environment** to select its Task's open Project
+database. The two routes reach the same database for the same Project. An
+Environment needs no Session or materialization, but a provisional ID is not an
+address. **Selecting a database does not scope the rows in a query.** Include
+the intended identity in your SQL, operate on your own tables, and do not
+redefine or mutate another owner's state. Foreign keys to core identities are
+supported. For state that must commit *with* creation of a Task and its primary
+Environment, use an [establishment plan](../../docs/architecture/product-model/environment-lifecycle.md#prepared-establishment-state),
+not a later storage call.
 
-| Method | Semantics |
-| --- | --- |
-| `isDurableSession` | False only for a published Session in an explicitly volatile Project. Unknown Sessions, closed lifecycle, and storage errors fail. |
-| `ensureSchemaForSession`, `ensureSchemaForEnvironment` | Validate all migration statements before execution, then apply supported `CREATE TABLE` statements and owner-version metadata atomically. The list length is the current version; each entry advances it once, starting at 1. Current pre-release owners supply only their current v1 baseline. |
-| `queryForSession`, `queryForEnvironment` | Execute one read-only `SELECT` statement and return immutable `RelationalRow.values` maps. |
-| `transactionForSession`, `transactionForEnvironment` | Commit a host-owned transaction of `INSERT`, `UPDATE`, or `DELETE` statements; an unsupported statement, SQL error, or `expectedRows` mismatch rolls back the batch. |
+Choose a backing policy on every schema, query and transaction call:
 
-All schema, query, and transaction methods take a final required positional
-`ProjectStorageAccessMode accessMode`. `durable` preserves durable-only access:
-volatile Projects are rejected. `durableOrTemporary` explicitly opts into a
-host-owned temporary on-disk SQLite database for an already volatile Project;
-durable Projects still use their existing durable database, and failures never
-switch backing or fall back to memory. `isDurableSession` remains false for a
-volatile Project even after temporary storage is initialized. The generated wire
-requires the mode on each storage operation; it does not accept old omitted keys.
+- Use `ProjectStorageAccessMode.durable` for work that must survive reopen.
+- Use `durableOrTemporary` only when live-Project retention is sufficient. An
+  explicitly volatile Project can then get host-private, on-disk temporary
+  storage shared across backend replacements. A durable Project still uses its
+  durable database. Failure never permits switching to temporary backing or
+  memory. `isDurableSession` returns `false` for a published Session in a
+  volatile Project, not for a failed lookup. It is not a storage health check.
 
-Temporary backing is retained once per Project in the live product lifecycle,
-independent of command, frontend, and backend generations. The host selects its
-private temporary directory and initializes the existing v1 schema with published
-Project/Task/Environment/Session identities, so plugin foreign keys work unchanged,
-including Tasks and Environments that have no Sessions yet.
-Subsequent core identity changes are committed to that temporary store before live
-publication. This does not make the Project reopenable or change volatile terminal
-Run/activity retention. Orderly lifecycle close closes the connection and removes
-its directory and SQLite sidecars; process-crash cleanup/recovery is not promised.
-Writes through this service remain separate from core Task/Environment/Session
-creation. A write after Environment publication is not atomic with the original
-creation transaction. Required establishment-time state instead uses the optional
-[Environment initialization result](../environment/README.md#initial-plugin-state):
-core reuses relational statements inside its Task/Environment transaction, after
-separate owner-schema preparation. That result is data, not access to this service
-through a provisional identity. See the canonical
-[publication boundary](../../docs/architecture/product-model.md#prepared-establishment-state).
+### Ensure, read and conditionally write
 
-Named SQL parameters include the SQLite parameter prefix, for example SQL
-`WHERE session_id = :session` with parameters `{':session': sessionId}`. Parameters
-and row values support only strings, integers, and null. Transport maps are not an
-opaque JSON storage format. SQL tables remain ordinary inspectable relational data.
+[`AgentSelectionBackend`](../../plugins/agent_configuration/packages/backend/lib/src/agent_selection_backend.dart)
+is a worked example. To implement the same pattern for a plugin-owned record:
 
-A query response is bounded to 1,000 rows and 1 MiB of encoded row data. Excess or
-unsupported values fail rather than truncate; consumers must page larger histories.
-A single oversized row fails explicitly. Queries require unique column names.
-Queries and batch operations must begin with their supported keyword after any
-leading whitespace; keyword case does not matter. Leading comments, `WITH`, and
-other statement classes are rejected before SQLite prepares them. Each operation
-must contain exactly one statement, optionally ending with a semicolon. Embedded
-semicolons, including those in literals/comments, are rejected without parsing;
-values containing semicolons must use parameters. This also prevents the SQLite
-library's trailing-statement check from preparing rejected SQL with side effects.
-These restrictions protect host-owned connection and transaction mechanics:
-SQLite's `isReadOnly` alone does not do so.
+1. Call `ensureSchemaForSession(sessionId, migrations, mode)` with the owner's
+   ordered migration scripts. Each list entry advances that owner's version by
+   one. The host checks the supported `CREATE TABLE` forms before applying
+   pending migrations. A rejected script or SQL error must not partially install
+   either tables or version metadata.
+2. Use `queryForSession` with a read-only `SELECT`, for example
+   `WHERE session_id = :session` with `{':session': sessionId}`. The prefix is
+   part of the parameter name. Read `RelationalRow.values` and validate its
+   meaning for your schema. No matching rows is different from a failed read.
+   Use distinct column names and page large results: exceeding the row or byte
+   limit fails the response rather than truncating it.
+3. Submit the related changes as one bounded batch with `transactionForSession`.
+   For an edit, include the observed revision in the `UPDATE` predicate, advance
+   the revision, and set `RelationalStatement.expectedRows` to `1`. A stale
+   revision then matches no row and the **whole batch** rolls back. Use `null`
+   only if the number of affected rows is immaterial. An unsupported statement
+   or SQL error also rolls back the batch.
 
-Schema migrations have a separate, deliberately narrow grammar: one or more
-`CREATE TABLE` statements separated by semicolons, with optional trailing
-semicolons and whitespace. Keyword case does not matter. This is sufficient for
-the current Chat v1 baseline; other CREATE forms, DDL, and DML are not supported
-in plugin migrations yet. The host validates every statement of every supplied
-script before entering the migration coordinator, then executes the validated
-statements individually inside the existing host-owned transaction.
+Use `queryForEnvironment` and its schema and transaction counterparts with an
+Environment ID instead; the SQL and backing rules are the same. See
+[`GitTaskAnchorStore.enrollForEnvironment`](../../plugins/git/packages/backend/lib/src/git_task_anchor_store.dart)
+for a conditional insert that needs no Session.
 
-Migration SQL rejects comment markers (`--`, `/*`, `*/`), NUL, double quotes,
-backticks, and square brackets, even inside literals. Single-quoted literals
-must be balanced within each semicolon-delimited statement; doubled single-quote
-escapes work, but semicolons inside literals do not. Unsupported syntax/classes
-are rejected before any SQL is prepared or executed. In particular, plugins
-cannot issue `BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `PRAGMA`,
-`ATTACH`, `DETACH`, or `VACUUM` through migration scripts. SQLite syntax errors in
-otherwise allowed statements still roll back the whole migration and its version
-metadata. This enforces host transaction/connection integrity, not table/row SQL
-isolation.
-
-## Ownership And Failure
-
-One Project database serves core and plugin owners. Plugins operate on their own
-tables and may reference published core identities by foreign key, but must not
-mutate or redefine core rows. Session or Environment scope selects the Project
-database; it is not row-level SQL isolation. The current native plugin model is not a malicious-SQL
-sandbox, SQL parser, or table-prefix enforcement framework. Arbitrary plugin-to-
-plugin relational contracts remain deferred.
-
-The host revalidates generation access when a queued service method actually runs.
-Generation retirement revokes access; a replacement needs a fresh context and
-loads retained state anew, including temporary state in the same live lifecycle.
-Storage work is synchronous after service-entry grant and lifecycle validation:
-accepted SQL cannot interleave connection disposal. Queued requests that have not
-entered the service are rejected after revocation or lifecycle close, not allowed
-to prolong a grant. Backend shutdown and pending Project-open settlement remain
-concurrent; storage introduces no extra drain dependency. Grant tokens are transient
-transport authority, never
-persisted state. Normal writes commit before successful responses, but loss of a
-transport acknowledgment after commit can leave an uncertain caller outcome. There
-is no automatic retry, operation deduplication, or distributed transaction with
-Runs/model/tool effects.
+A commit can succeed before the caller loses its acknowledgement. Reconcile
+against retained state; do not assume rollback or automatically repeat the
+write. No transaction spans plugin state, host Run completion and external
+effects. See [plugin-owned state](../../docs/architecture/plugin-system/persistence.md#access-and-lifetime)
+and [Project backing](../../docs/architecture/product-model/project-storage.md#storage-scope-and-limits)
+for the ownership and lifetime rules.
 
 ## Validation
 
-`lib/adele_project_storage.dart` is the declaration source. Its generated sibling
-is ignored and materialized through `dart tools/adele.dart generate`. Contract
-round-trip, immutable-data, and scalar-subset tests run with:
-
-```sh
-dart tools/adele.dart test --target adele_project_storage
-```
-
-Application integration lives in `app/test/core/project_storage_host_test.dart`,
-`app/test/core/backend_capability_integration_test.dart` (compiled infrastructure),
-`plugins/git/packages/desktop_tests/test/git_task_anchor_store_test.dart` (pre-Session Git enrollment), and
-the [hosted Chat suite](../../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart)
-(Chat-owned state across backend replacement and Project reopen). For establishment
-against real Project SQLite storage, use the [three durable Git suites](../../docs/development/testing/ownership.md#choose-the-owner):
-desktop verifies atomic publication, Git verifies retained comparison, and the
-Local Directory/Git interaction verifies reopen and relocation. See also
-[generation-scoped host services](../../docs/architecture/contracts-and-capabilities.md).
+- [Public declarations](lib/adele_project_storage.dart) and [contract tests](test/project_storage_test.dart): parameter and row values, response limits, generated transport and selectors. The maintained target is `dart tools/adele.dart test --target adele_project_storage`.
+- [`ProjectDatabase`](../../app/lib/core/project_database.dart): `ensurePluginSchema`, `queryPluginRows` and `executePluginTransaction` define the exact SQL restrictions. The [host tests](../../app/test/core/project_storage_host_test.dart) exercise both address forms, rejected SQL, atomic rollback, result limits and revocation.
+- [Compiled infrastructure](../../app/test/core/backend_capability_integration_test.dart) and [hosted Chat persistence](../../plugins/chat_strategy/packages/frontend/test/desktop/durable_chat_session_integration_test.dart) exercise real backend access and retained state. For Environment establishment and Project move/reopen, use the [test ownership map](../../docs/development/testing/ownership.md#choose-the-owner).

@@ -98,7 +98,7 @@ Compiling a widget is not the same as loading native code. A direct CodeForge
 test needs a separately built library and loader environment; prefer the
 maintained target or follow [direct editor setup](testing/native.md#focused-editor-checks).
 An editor-free selection can still require the pinned Rust toolchain for
-[native TOML](toolchain.md#native-toml-documents) or [credential storage](toolchain.md#native-credential-storage).
+[native TOML](toolchain/native-dependencies.md#native-toml-documents) or [credential storage](toolchain/native-dependencies.md#native-credential-storage).
 Use the [CI reproduction guide](testing/ci.md) for a failed shard, its selected
 files and prerequisites. Use [native and manual validation](testing/native.md)
 for Linux build/smoke, real keyboard/IME and disposable-workspace checks, or the

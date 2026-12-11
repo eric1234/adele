@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
@@ -15,8 +16,8 @@ import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/run_id_source.dart';
 import 'package:adele_desktop/core/session_feedback_host.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
+import 'package:adele_model_provider/adele_model_provider.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
-import 'package:adele_orchestration/remote_orchestration.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
@@ -414,6 +415,7 @@ void main() {
       );
       final receipt = await first.accept(submission);
       final run = await createSessionOrchestrationRun(
+        maxModelInvocations: backends.runtime.maxModelInvocations,
         lifecycle: backends.runtime.lifecycle,
         sessionId: product.session.id,
         runId: RunId('retired-waiting'),
@@ -571,7 +573,7 @@ void main() {
   );
 
   test(
-    'backend-only prepared Chat enforces default 40 then global 80 on the same durable Session',
+    'backend-only Chat uses the core default 80 and the next startup override on the same durable Session',
     () async {
       final source = await createChatRepository();
       final global = await Directory.systemTemp.createTemp(
@@ -585,157 +587,141 @@ void main() {
         localDataRoot: '${global.path}/data',
         cacheRoot: '${global.path}/cache',
       );
-      SessionId? sessionId;
-      Map<String, Object?>? retained;
-      Map<String, Object?>? coreRows;
-      for (final limit in [40, 80]) {
-        final runtime = await startPrepared(roots: roots);
+      final first = await startPrepared(roots: roots);
+      expect(first.maxModelInvocations, 80);
+      final sessionId = (await createChatSession(first, source)).session.id;
+      ChatSessionServiceClient installedChat(AdeleRuntime runtime) {
         final backend = runtime.plugins.backends.singleWhere(
           (backend) => backend.installation.metadata.id.value == chatPluginId,
         );
-        final settings = await runtime.plugins.settingsForCatalog(
-          runtime.plugins.catalog!,
-        );
-        expect(settings.valuesForInstallation(backend.installation), {
-          chatMaxModelInvocationsSettingId: limit,
-        });
-        final chat = chatClient(backend.connection!);
-        if (sessionId == null) {
-          sessionId = (await createChatSession(runtime, source)).session.id;
-          await chat.configureSession(sessionId.value, chatInstructions);
-          await chat.setDraftRequest(sessionId.value, _draftRequest);
-          coreRows = _inspect(source, _coreRows);
-        } else {
-          await runtime.lifecycle.openProject(
-            sourceLocation: source.uri,
-            provider: runtime.lifecycle.resolveProjectProvider(
-              localDirectoryProviderId,
-            ),
-          );
-          expect(runtime.store.session(sessionId)!.id, sessionId);
-          expect(_snapshot(await chat.snapshot(sessionId.value)), retained);
-          expect(_inspect(source, _coreRows), coreRows);
-        }
-        await chat.appendUserMessage(
-          sessionId.value,
-          'Loop with limit $limit.',
-        );
-        final model = _LoopModel();
-        final tool = _LoopTool();
-        final policy = CountingToolPolicy();
-        final run = await createChatRun(
-          runtime,
-          sessionId,
-          'global-limit-$limit',
-          model,
-          toolCatalog: _loopCatalog(tool),
-          policy: policy,
-        );
-        final before = _snapshot(await chat.snapshot(sessionId.value));
-        await run.start();
-        expect(run.run.state, RunState.failed);
-        expect(
-          run.run.failure,
-          isA<RemoteStrategyFailure>()
-              .having(
-                (failure) => failure.code,
-                'code',
-                'ModelInvocationLimitExceeded',
-              )
-              .having(
-                (failure) => failure.message,
-                'message',
-                contains('$limit model invocations'),
-              ),
-        );
-        expect(model.calls, limit);
-        expect(tool.calls, limit - 1);
-        expect(policy.calls, limit - 1);
-        expect(run.run.interruptions, isEmpty);
-        final activity = runtime.lifecycle.runActivity(run.run.id)!;
-        expect(activity.state, RunState.failed);
-        expect(activity.models, hasLength(limit));
-        expect(activity.tools, hasLength(limit - 1));
-        expect(
-          runtime.store.runRecord(run.run.id)!.state,
-          RunTerminalState.failed,
-        );
-        expect(_snapshot(await chat.snapshot(sessionId.value)), before);
-        await run.close();
-
-        if (limit == 80) {
-          // A fresh Run gets all 80 slots, including a final non-tool answer.
-          final completingModel = _LoopModel(completeAt: limit);
-          final completingTool = _LoopTool();
-          final completing = await createChatRun(
-            runtime,
-            sessionId,
-            'global-limit-final-answer',
-            completingModel,
-            toolCatalog: _loopCatalog(completingTool),
-            policy: CountingToolPolicy(),
-          );
-          await completing.start();
-          expect(completing.run.state, RunState.completed);
-          expect(completingModel.calls, limit);
-          expect(completingTool.calls, limit - 1);
-          expect(
-            (await chat.snapshot(sessionId.value)).entries.last.content,
-            'Completed in the final permitted slot.',
-          );
-          await completing.close();
-        }
-        retained = _snapshot(await chat.snapshot(sessionId.value));
-        expect(retained['instructions'], chatInstructions);
-        expect(retained['draftRequest'], _draftRequest);
-        expect(_inspect(source, _coreRows), coreRows);
-        _inspect(source, _expectSchema);
-        if (limit == 40) {
-          final service = GlobalSettingsService(
-            catalog: runtime.plugins.catalog!.settings,
-            roots: roots,
-          );
-          try {
-            final saved = await service.save(
-              await service.load(),
-              SettingId(chatMaxModelInvocationsSettingId),
-              80,
-            );
-            expect(
-              saved.values[SettingId(chatMaxModelInvocationsSettingId)]!.source,
-              SettingValueSource.global,
-            );
-            expect(settings.valuesForInstallation(backend.installation), {
-              chatMaxModelInvocationsSettingId: 40,
-            });
-          } finally {
-            await service.close();
-          }
-        }
-        await runtime.close();
+        expect(backend.installation.settingsSchema, isNull);
+        return chatClient(backend.connection!);
       }
+
+      final initialChat = installedChat(first);
+      await initialChat.configureSession(sessionId.value, chatInstructions);
+      await initialChat.setDraftRequest(sessionId.value, _draftRequest);
+      final retained = _snapshot(await initialChat.snapshot(sessionId.value));
+      final coreRows = _inspect(source, _coreRows);
+      const limit = 2;
+      final service = GlobalSettingsService(
+        catalog: applicationSettingsCatalog(first.plugins.catalog!),
+        roots: roots,
+      );
+      try {
+        final saved = await service.save(
+          await service.load(),
+          coreMaxModelInvocationsSetting.id,
+          limit,
+        );
+        expect(
+          saved.values[coreMaxModelInvocationsSetting.id]!.source,
+          SettingValueSource.global,
+        );
+        expect(first.maxModelInvocations, 80);
+      } finally {
+        await service.close();
+      }
+      await first.close();
+
+      final runtime = await startPrepared(roots: roots);
+      expect(runtime.maxModelInvocations, limit);
+      await runtime.lifecycle.openProject(
+        sourceLocation: source.uri,
+        provider: runtime.lifecycle.resolveProjectProvider(
+          localDirectoryProviderId,
+        ),
+      );
+      final chat = installedChat(runtime);
+      expect(_snapshot(await chat.snapshot(sessionId.value)), retained);
+      expect(_inspect(source, _coreRows), coreRows);
+      await chat.appendUserMessage(sessionId.value, 'Loop with limit $limit.');
+      final model = _LoopModel();
+      final tool = _LoopTool();
+      final policy = CountingToolPolicy();
+      final run = await createChatRun(
+        runtime,
+        sessionId,
+        'global-limit-$limit',
+        model,
+        toolCatalog: _loopCatalog(tool),
+        policy: policy,
+      );
+      final before = _snapshot(await chat.snapshot(sessionId.value));
+      await expectLater(run.start(), throwsA(isA<AdeleRemoteFailure>()));
+      expect(run.run.state, RunState.failed);
+      expect(
+        run.run.failure,
+        isA<ModelInvocationLimitReached>().having(
+          (failure) => failure.maximum,
+          'maximum',
+          limit,
+        ),
+      );
+      expect(model.calls, limit);
+      expect(tool.calls, limit - 1);
+      expect(policy.calls, limit - 1);
+      expect(run.run.interruptions, isEmpty);
+      final activity = runtime.lifecycle.runActivity(run.run.id)!;
+      expect(activity.state, RunState.failed);
+      expect(activity.failure!.kind, 'modelInvocationLimit');
+      expect(activity.failure!.message, contains('$limit model invocations'));
+      expect(activity.models, hasLength(limit));
+      expect(activity.tools, hasLength(limit - 1));
+      expect(
+        runtime.store.runRecord(run.run.id)!.state,
+        RunTerminalState.failed,
+      );
+      expect(_snapshot(await chat.snapshot(sessionId.value)), before);
+      await run.close();
+
+      await chat.appendUserMessage(sessionId.value, 'Continue');
+      // The next Run gets its own slots, including a final non-tool answer.
+      final completingModel = _LoopModel(completeAt: limit);
+      final completingTool = _LoopTool();
+      final completing = await createChatRun(
+        runtime,
+        sessionId,
+        'global-limit-final-answer',
+        completingModel,
+        toolCatalog: _loopCatalog(completingTool),
+        policy: CountingToolPolicy(),
+      );
+      await completing.start();
+      expect(completing.run.state, RunState.completed);
+      expect(completingModel.calls, limit);
+      expect(completingTool.calls, limit - 1);
+      expect(
+        (await chat.snapshot(sessionId.value)).entries.last.content,
+        'Completed in the final permitted slot.',
+      );
+      await completing.close();
+      final finalSnapshot = await chat.snapshot(sessionId.value);
+      expect(finalSnapshot.instructions, chatInstructions);
+      expect(finalSnapshot.draftRequest, _draftRequest);
+      expect(_inspect(source, _coreRows), coreRows);
+      _inspect(source, _expectSchema);
     },
     skip: !Platform.isLinux,
   );
 
   test(
-    'backend-only prepared Chat keeps its startup budget across approval waits',
+    'backend-only prepared Chat respects the captured core limit across approval waits',
     () async {
       final source = await createChatRepository();
-      final overrides = <SettingId, Object?>{};
+      final overrides = <SettingId, Object?>{
+        coreMaxModelInvocationsSetting.id: 3,
+      };
       final runtime = await startPrepared(globalOverrides: overrides);
       final session = (await createChatSession(runtime, source)).session;
       final backend = runtime.plugins.backends.singleWhere(
         (backend) => backend.installation.metadata.id.value == chatPluginId,
       );
-      final settings = await runtime.plugins.settingsForCatalog(
-        runtime.plugins.catalog!,
-      );
       final chat = chatClient(backend.connection!);
       await chat.appendUserMessage(session.id.value, 'Loop through approvals.');
       final model = _LoopModel();
       final tool = _LoopTool();
-      final policy = CountingToolPolicy(askAt: {1, 39});
+      final policy = CountingToolPolicy(askAt: {1, 2});
       final run = await createChatRun(
         runtime,
         session.id,
@@ -748,35 +734,24 @@ void main() {
       expect(run.run.state, RunState.waiting);
       expect(model.calls, 1);
       expect(tool.calls, 0);
-      overrides[SettingId(chatMaxModelInvocationsSettingId)] = 80;
-      expect(
-        settings
-            .read(backend.installation, chatMaxModelInvocationsSettingId)
-            .value,
-        40,
-      );
-      expect(
-        () => settings.valuesForInstallation(
-          backend.installation,
-        )[chatMaxModelInvocationsSettingId] = 80,
-        throwsUnsupportedError,
-      );
+      overrides[coreMaxModelInvocationsSetting.id] = 80;
+      expect(runtime.maxModelInvocations, 3);
       await approve(run);
       expect(run.run.state, RunState.waiting);
-      expect(model.calls, 39);
-      expect(tool.calls, 38);
-      await approve(run);
+      expect(model.calls, 2);
+      expect(tool.calls, 1);
+      await expectLater(approve(run), throwsA(isA<AdeleRemoteFailure>()));
       expect(run.run.state, RunState.failed);
-      expect(model.calls, 40);
-      expect(tool.calls, 39);
-      expect(policy.calls, 39);
+      expect(model.calls, 3);
+      expect(tool.calls, 2);
+      expect(policy.calls, 2);
       expect(run.run.interruptions, isEmpty);
       expect(
         run.run.failure,
-        isA<RemoteStrategyFailure>().having(
-          (failure) => failure.code,
-          'code',
-          'ModelInvocationLimitExceeded',
+        isA<ModelInvocationLimitReached>().having(
+          (error) => error.maximum,
+          'maximum',
+          3,
         ),
       );
       expect(
@@ -786,6 +761,113 @@ void main() {
         hasLength(2),
       );
       expect((await chat.snapshot(session.id.value)).entries, hasLength(1));
+    },
+  );
+
+  test(
+    'prepared Chat reports host exhaustion and accepts Continue as a new Run',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final runtime = await startPrepared(
+        globalOverrides: {coreMaxModelInvocationsSetting.id: 1},
+      );
+      final session = (await createChatSession(
+        runtime,
+        await createChatRepository(),
+      )).session;
+      final chat = chatClient(
+        runtime.plugins.backends
+            .singleWhere(
+              (backend) =>
+                  backend.installation.metadata.id.value == chatPluginId,
+            )
+            .connection!,
+      );
+      final provider = ProviderId('test.continuation-model');
+      final channel = _ContinuationChannel();
+      addTearDown(
+        runtime.registry
+            .register(
+              provider: ProviderDescriptor(
+                id: provider,
+                capability: modelProviderCapability,
+                pluginId: 'test.model',
+                displayName: 'Continuation model',
+                serviceId: modelProviderServiceId,
+              ),
+              endpoint: AdeleRequestChannelEndpoint(
+                channel: channel,
+                serviceId: modelProviderServiceId,
+                isAvailable: () => true,
+              ),
+            )
+            .close,
+      );
+      final controller = SessionExecutionController(
+        runtime: runtime,
+        session: session,
+        directModel: RunModelPreference(
+          providerId: provider,
+          modelId: 'fixture',
+        ),
+      );
+      addTearDown(controller.close);
+      await chat.appendUserMessage(session.id.value, 'Inspect the project.');
+      final first = await controller.startRun();
+      await controller.activeRunFuture!;
+      expect(controller.stateForRun(first), RunState.failed);
+      expect(
+        controller.failureMessage,
+        allOf(
+          contains('1 model invocation.'),
+          contains('Continue'),
+          contains('Global Settings'),
+          contains('restart'),
+        ),
+      );
+      expect(controller.canStart, isTrue);
+      expect(controller.pendingApproval, isNull);
+      final failed = runtime.lifecycle.runActivity(first)!;
+      expect(failed.models, hasLength(1));
+      expect(failed.tools, isEmpty);
+      expect(failed.rejectedProposals, isEmpty);
+      expect(failed.failure!.kind, 'modelInvocationLimit');
+      expect(
+        (await chat.snapshot(session.id.value)).entries.single.runId,
+        first.value,
+      );
+
+      await chat.setDraftRequest(session.id.value, 'Continue');
+      await chat.submitDraftRequest(session.id.value);
+      final second = await controller.startRun();
+      await controller.activeRunFuture!;
+      expect(second, isNot(first));
+      expect(controller.stateForRun(first), RunState.failed);
+      expect(controller.stateForRun(second), RunState.completed);
+      expect(controller.failureMessage, isNull);
+      expect(channel.requests, hasLength(2));
+      final messages = (channel.requests.last['input']! as List)
+          .cast<Map<String, Object?>>();
+      expect(messages.map((item) => item['kind']), everyElement('message'));
+      final contents = messages.map((item) {
+        final message = item['message']! as Map;
+        return ((message['content'] as List).single as Map)['text'];
+      });
+      expect(contents, [
+        'Inspect the project.',
+        contains('modelInvocationLimit'),
+        'Continue',
+      ]);
+      expect(
+        (await chat.snapshot(
+          session.id.value,
+        )).entries.map((entry) => (entry.role, entry.content, entry.runId)),
+        [
+          ('user', 'Inspect the project.', first.value),
+          ('user', 'Continue', second.value),
+          ('assistant', 'Continued.', null),
+        ],
+      );
     },
   );
 
@@ -2823,6 +2905,58 @@ final class _Ask implements ToolPolicy {
   const _Ask();
   @override
   ToolPolicyDecision evaluate(ToolPolicyInput input) => ToolPolicyDecision.ask;
+}
+
+/// The first request proposes a tool; only the next Run gets an answer.
+final class _ContinuationChannel implements AdeleStreamChannel {
+  final requests = <Map<String, Object?>>[];
+
+  @override
+  Future<Object?> request(String method, Map<String, Object?> payload) =>
+      throw UnsupportedError('Stream only.');
+
+  @override
+  Stream<Object?> stream(String method, Map<String, Object?> payload) async* {
+    expect(method, modelProviderServiceInvokeId);
+    requests.add(payload['request']! as Map<String, Object?>);
+    final first = requests.length == 1;
+    yield {
+      'kind': 'output',
+      'observation': null,
+      'terminal': null,
+      'output': {
+        'kind': first ? 'toolProposal' : 'text',
+        'text': first ? null : 'Continued.',
+        'toolProposal': first
+            ? {
+                'callId': 'inspect',
+                'name': 'inspect',
+                'arguments': <String, Object?>{},
+              }
+            : null,
+        'itemId': null,
+        'nativeMetadata': null,
+        'nativePresentation': null,
+      },
+    };
+    yield {
+      'kind': 'terminal',
+      'output': null,
+      'observation': null,
+      'terminal': {
+        'settlement': 'completed',
+        'incompleteReason': null,
+        'failure': null,
+        'usage': null,
+        'providerStopReason': 'stop',
+        'effectiveModel': 'fixture',
+        'responseId': null,
+        'requestId': null,
+        'nativeState': null,
+        'affinityState': null,
+      },
+    };
+  }
 }
 
 final class _LoopModel implements ModelPort {

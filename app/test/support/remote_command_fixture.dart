@@ -76,11 +76,7 @@ createCommandFixture(RemoteToolFixture remote) async {
     'Command fixture',
   ]);
   late final PluginBackendActivation git;
-  addTearDown(
-    ChatStrategyPlugin(
-      maxModelInvocations: 8,
-    ).activate(remote.extensions).close,
-  );
+  addTearDown(ChatStrategyPlugin().activate(remote.extensions).close);
   final lifecycle = ProductLifecycleCoordinator.generated(
     store: InMemoryProductStore(),
     registry: remote.capabilities,

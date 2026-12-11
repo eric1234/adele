@@ -410,10 +410,25 @@ final class _ExecutionHostOperation implements RemoteOrchestrationHostService {
       });
 
   @override
+  Future<void> requireModelInvocationAvailable() =>
+      perform(() => _modelCall(host.requireModelInvocationAvailable));
+
+  Future<T> _modelCall<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on Object {
+      validate();
+      if (host.state != RunState.failed) rethrow;
+      // Acknowledge only the observed terminal state, never the host's cause.
+      throw RemoteHostRunFailed.confirmed;
+    }
+  }
+
+  @override
   Future<RemoteStrategyModelTurn> invokeModel(
     RemoteStrategyInferenceMaterial material,
   ) => perform(() async {
-    final turn = await host.invokeModel(material.toLocal());
+    final turn = await _modelCall(() => host.invokeModel(material.toLocal()));
     validate();
     return execution.retain(turn);
   });

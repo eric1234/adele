@@ -21,17 +21,13 @@ not in an inferred reading of "the latest ADR." See the
 
 ## Existing records
 
-Numbered records remain in this directory with their existing filenames. Continue
-the `NNNN-descriptive-title.md` numbering convention for new records. Read each
-record's own status and supersession/amendment notes: historical wording includes
-proposed, deferred, qualified acceptance, and partial supersession, not a uniform
-status taxonomy to normalize during documentation reorganization.
+Choose a record by the question it answers, not by its number:
 
-The latest record is [ADR 0034: Plugin-owned relational Session
-storage](0034-plugin-owned-relational-session-storage.md). It narrowly amends
-[ADR 0033](0033-durable-project-storage-and-provider-backing.md) for durable Sessions
-and plugin-owned relational state, and
-[ADR 0032](0032-remote-backend-extensions-use-operation-scoped-host-services.md) for
-distinct generation-scoped infrastructure access. Product semantic ownership,
-private Project backing, and operation-scoped execution authority remain intact;
-the earlier records retain their historical scope.
+- Why a shared process for plugin backends? [ADR 0019](0019-shared-process-hosted-plugin-backends.md) explains the runtime experiment behind the change in launch mechanism.
+- Why ordered Profiles rather than one operating mode? [ADR 0029](0029-ordered-profile-composition-and-configuration-direction.md) revisits the [earlier deferral](0018-full-profile-behavior-is-deferred.md).
+- Why isn't every Session a conversation? [ADR 0031](0031-project-task-session-environment-domain-direction.md) distinguishes the domain model from [ADR 0022's execution proof](0022-agent-execution-semantic-foundation.md).
+- Why can a plugin store Session state outside a Run? [ADR 0034](0034-plugin-owned-relational-session-storage.md) explains the storage grant and why [Project backing](0033-durable-project-storage-and-provider-backing.md) stays private and [execution authority](0032-remote-backend-extensions-use-operation-scoped-host-services.md) stays operation-scoped.
+- Why does the host limit model invocations instead of Chat? [ADR 0035](0035-core-run-model-invocation-limit.md) explains why strategies can check capacity but cannot waive the ceiling.
+
+Read the selected record's status and amendment notes. Keep existing filenames;
+use `NNNN-descriptive-title.md` for new records.

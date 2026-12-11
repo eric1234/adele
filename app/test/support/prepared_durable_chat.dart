@@ -69,11 +69,13 @@ final class PreparedDurableChat {
 
   Future<DurableChatRuntime> start(
     ProductIdSource ids, {
+    int maxModelInvocations = 8,
     Future<void> Function(ApplicationPluginBootstrap)? startInstalled,
   }) async {
     late final PluginBackendActivation git;
     final runtime = AdeleRuntime(
       ids: ids,
+      maxModelInvocations: maxModelInvocations,
       captureEstablishmentOwner: (binding) {
         if (!git.ownsProvider(binding)) return null;
         return EnvironmentEstablishmentOwner(
@@ -124,16 +126,11 @@ final class DurableChatRuntime {
   Future<PluginBackendActivation> activate(
     String pluginId, {
     AdeleBackendDispatcher Function(AdeleBackendDispatcher)? interceptStorage,
-    int maxModelInvocations = 8,
     RemoteExtensionAdapterRegistry? adapters,
   }) async {
     final connection = await host.startPlugin(
       pluginId: pluginId,
       artifactUri: File('${artifacts.path}/$pluginId.aot').uri,
-      settings: {
-        if (pluginId == chatPluginId)
-          chatMaxModelInvocationsSettingId: maxModelInvocations,
-      },
       createInfrastructureServices: (connection) {
         final services = projectStorageServices(runtime.lifecycle, connection);
         if (interceptStorage != null) {
@@ -213,6 +210,7 @@ Future<SessionOrchestrationRun> createChatRun(
   ToolPolicy policy = const _NoTools(),
 }) async {
   final run = await createSessionOrchestrationRun(
+    maxModelInvocations: runtime.maxModelInvocations,
     lifecycle: runtime.lifecycle,
     sessionId: sessionId,
     runId: RunId(runId),

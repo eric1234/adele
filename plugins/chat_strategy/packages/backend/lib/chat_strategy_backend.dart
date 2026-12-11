@@ -31,15 +31,10 @@ const String chatToolNarrationGuidance =
     'individually. Explicit user instructions take precedence over this guidance.';
 
 final class ChatStrategyPlugin {
-  ChatStrategyPlugin({
-    required this.maxModelInvocations,
-    ChatSessionStore? sessions,
-  }) : sessions = sessions ?? ChatSessionStore() {
-    _requirePositiveBudget(maxModelInvocations);
-  }
+  ChatStrategyPlugin({ChatSessionStore? sessions})
+    : sessions = sessions ?? ChatSessionStore();
 
   final ChatSessionStore sessions;
-  final int maxModelInvocations;
 
   OrchestrationStrategyContribution get contribution =>
       OrchestrationStrategyContribution(
@@ -57,7 +52,6 @@ final class ChatStrategyPlugin {
           return _ChatExecution(
             context.host,
             sessions.obtain(context.session.id),
-            maxModelInvocations,
           );
         },
       );
@@ -454,10 +448,8 @@ final class ChatRemoteOrchestrationBackend
     implements RemoteOrchestrationService {
   ChatRemoteOrchestrationBackend({
     required this.sessions,
-    required this.maxModelInvocations,
     required AdeleRequestChannel Function(String context) hostChannel,
   }) {
-    _requirePositiveBudget(maxModelInvocations);
     _backend = RemoteOrchestrationBackend(
       routes: {
         chatStrategyRouteId: OrchestrationStrategyContribution(
@@ -467,7 +459,6 @@ final class ChatRemoteOrchestrationBackend
             return transaction.execution = _ChatExecution(
               context.host,
               transaction.staged,
-              maxModelInvocations,
             );
           },
         ),
@@ -477,7 +468,6 @@ final class ChatRemoteOrchestrationBackend
   }
 
   final ChatSessionStore sessions;
-  final int maxModelInvocations;
   late final RemoteOrchestrationBackend _backend;
   final Map<SessionId, _ChatHistoryTransaction> _materializing = {};
   final Map<String, _ChatHistoryTransaction> _executions = {};
@@ -1297,18 +1287,8 @@ String _requireContent(String content) {
   return content;
 }
 
-void _requirePositiveBudget(int value) {
-  if (value < 1) {
-    throw ArgumentError.value(
-      value,
-      'maxModelInvocations',
-      'Must be positive.',
-    );
-  }
-}
-
 final class _ChatExecution implements OrchestrationExecution {
-  _ChatExecution(this.host, this.session, this.maxModelInvocations)
+  _ChatExecution(this.host, this.session)
     : instructions = session.instructions.isEmpty
           ? chatToolNarrationGuidance
           : '$chatToolNarrationGuidance\n\n${session.instructions}' {
@@ -1322,10 +1302,8 @@ final class _ChatExecution implements OrchestrationExecution {
   final OrchestrationExecutionHost host;
   final ChatSessionState session;
   final String instructions;
-  final int maxModelInvocations;
   final List<SemanticModelInputItem> _runItems = <SemanticModelInputItem>[];
   late final List<SemanticModelInputItem> _historyItems;
-  int _nextModelInvocation = 1;
   bool _busy = false;
   bool _closed = false;
   Completer<void>? _advanceSettled;
@@ -1362,11 +1340,6 @@ final class _ChatExecution implements OrchestrationExecution {
 
   Future<void> _advanceModel() async {
     if (host.state != RunState.running) return;
-    if (_nextModelInvocation > maxModelInvocations) {
-      _fail(ModelInvocationLimitExceeded(maxModelInvocations));
-      return;
-    }
-    _nextModelInvocation++;
     final StrategyModelTurn turn = await host.invokeModel(
       StrategyInferenceMaterial(
         instructions: instructions,
@@ -1420,10 +1393,8 @@ final class _ChatExecution implements OrchestrationExecution {
       host.complete();
       return;
     }
-    if (_nextModelInvocation > maxModelInvocations) {
-      _fail(ModelInvocationLimitExceeded(maxModelInvocations));
-      return;
-    }
+    // Do not start a tool batch whose outcomes cannot reach another model turn.
+    await host.requireModelInvocationAvailable();
     for (final ModelOutputItem item in turn.output) {
       switch (item) {
         case ModelNativeOutput(
@@ -1550,14 +1521,4 @@ final class ModelInvocationIncomplete implements Exception {
 
   final ModelIncompleteReason reason;
   final ModelTerminalMetadata metadata;
-}
-
-final class ModelInvocationLimitExceeded implements Exception {
-  const ModelInvocationLimitExceeded(this.maximum);
-
-  final int maximum;
-
-  @override
-  String toString() =>
-      'ModelInvocationLimitExceeded: Run exceeded $maximum model invocations.';
 }

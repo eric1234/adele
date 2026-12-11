@@ -7,9 +7,10 @@ orchestration contract's `runModelPreference`. The last is advertised as
 `dev.adele.plugin.model-configuration.run-model-preference` with empty metadata.
 It is an Extension, not a provider Capability.
 
-Catalog reads project each preset's `model` field into a typed reference, retaining
-`provider-id` and `model-id` together without resolving either. A flat or
-malformed reference is not substituted or repaired. Selecting requires positive
+[Catalog reads](lib/model_configuration_backend.dart) project each preset's
+`model` field into a typed reference without resolving the provider or model.
+The [catalog tests](test/model_preset_catalog_test.dart) cover exact IDs, incomplete
+observations and rejection of malformed references. Selecting requires positive
 evidence from a fresh catalog; an incomplete result can confirm a visible ID
 but cannot prove absence. Reading or clearing the Session selection does not
 consult configuration. Deleting a preset does not clear its ID in a Session or
@@ -28,4 +29,4 @@ visible selected preset into a bounded semantic preference. Each new Run observe
 the saved definition even if its Session selection and revision are unchanged.
 Failed or incomplete reads never authorize another model. The backend neither
 resolves providers nor stores Run state. See the
-[Run capture boundary](../../../../docs/architecture/execution-model.md#run-model-preferences).
+[Run capture boundary](../../../../docs/architecture/execution-model/inference.md#run-model-preferences).

@@ -9,12 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/source_coding_live_test_support.dart';
 import '../support/source_read_evidence_test_support.dart';
 
-const String _originalFragment = '"default": 40';
-const String _replacementFragment = '"default": 41';
+const String _originalFragment = '"default": false';
+const String _replacementFragment = '"default": true';
 const String _mutationPrompt =
-    'Read plugins/chat_strategy/settings.schema.json using '
-    'read_file. Then use apply_patch to change the default '
-    'dev.adele.plugin.chat-strategy.max-model-invocations setting from 40 to 41. Use the exact opaque '
+    'Read $sourceCodingSettingsPath using read_file. Then use apply_patch '
+    'to change the default for $sourceCodingSettingId from false to true. Use the exact opaque '
     'Revision returned by read_file as expectedRevision. Supply an ordered '
     'edits array of {search, replace} objects. Use enough exact surrounding '
     'source in each search that it matches exactly once in the working text '
@@ -54,11 +53,11 @@ void main() {
           );
       addTearDown(harness.close);
       final File checkoutSource = File(
-        '${artifacts.repository}/$sourceCodingStrategyPath',
+        '${artifacts.repository}/$sourceCodingSettingsPath',
       );
       final String originalCheckoutText = await checkoutSource.readAsString();
       final String originalProjectText = await harness.readProjectSourceFile(
-        sourceCodingStrategyPath,
+        sourceCodingSettingsPath,
       );
       expect(originalProjectText, originalCheckoutText);
       final String expectedTaskText = _expectedMutation(originalProjectText);
@@ -79,17 +78,17 @@ void main() {
         expectedText: expectedTaskText,
       );
       final EnvironmentTextFile resultingFile = await harness
-          .readEnvironmentFile(sourceCodingStrategyPath);
+          .readEnvironmentFile(sourceCodingSettingsPath);
       expect(resultingFile.text, expectedTaskText);
       expect(resultingFile.revision, evidence.newRevision);
       expect(resultingFile.revision, isNot(evidence.readRevision));
       expect(
-        await harness.readTaskWorktreeFile(sourceCodingStrategyPath),
+        await harness.readTaskWorktreeFile(sourceCodingSettingsPath),
         expectedTaskText,
       );
       expect(harness.taskWorktreePath, isNot(harness.projectSourcePath));
       expect(
-        await harness.readProjectSourceFile(sourceCodingStrategyPath),
+        await harness.readProjectSourceFile(sourceCodingSettingsPath),
         originalProjectText,
       );
       expect(await checkoutSource.readAsString(), originalCheckoutText);
@@ -139,7 +138,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
   );
   expect(
     patchInvocation.canonicalArguments['relativePath'],
-    sourceCodingStrategyPath,
+    sourceCodingSettingsPath,
   );
   expect(
     successfulPatch.prepared.invocation.tool.definition.id.value,
@@ -184,7 +183,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
                 successfulPatch.preparedRecord.sequence &&
             read.outcome.disposition == ToolOutcomeDisposition.success &&
             read.prepared.invocation.canonicalArguments['relativePath'] ==
-                sourceCodingStrategyPath,
+                sourceCodingSettingsPath,
       ),
       isNotEmpty,
     );
@@ -223,7 +222,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
   final SourceCodingToolAttempt relevantRead = expectRelevantSourceRead(
     reads: reads,
     beforeSequence: successfulPatch.preparedRecord.sequence,
-    relativePath: sourceCodingStrategyPath,
+    relativePath: sourceCodingSettingsPath,
     revision: readRevision,
     originalFragment: _originalFragment,
   );
@@ -239,13 +238,13 @@ _MutationEvidence _expectSuccessfulMutationRun({
   );
   expect(
     relevantRead.outcome.hostData['relativePath'],
-    sourceCodingStrategyPath,
+    sourceCodingSettingsPath,
   );
   expectSourceReadEvidence(
     arguments: relevantRead.prepared.invocation.canonicalArguments,
     outcome: relevantRead.outcome,
     originalText: originalText,
-    relativePath: sourceCodingStrategyPath,
+    relativePath: sourceCodingSettingsPath,
     revision: readRevision,
   );
 
@@ -257,13 +256,13 @@ _MutationEvidence _expectSuccessfulMutationRun({
   expect(newRevision, isNot(readRevision));
   expect(successfulPatch.outcome.hostData, <String, Object?>{
     'environmentId': authority.environmentId.value,
-    'relativePath': sourceCodingStrategyPath,
+    'relativePath': sourceCodingSettingsPath,
     'editCount': edits.length,
     'newRevision': newRevision,
   });
   expect(
     successfulPatch.outcome.modelContent,
-    'Patched: ${jsonEncode(sourceCodingStrategyPath)}\n'
+    'Patched: ${jsonEncode(sourceCodingSettingsPath)}\n'
     'Edits applied: ${edits.length}\n'
     'Revision: ${jsonEncode(newRevision)}',
   );
@@ -281,7 +280,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
   expect(
     policy.effects.targets.single.uri.toString(),
     'adele-environment:/${authority.environmentId.value}/'
-    '$sourceCodingStrategyPath',
+    '$sourceCodingSettingsPath',
   );
   expect(
     successfulPatch.preparedRecord.sequence,
@@ -336,8 +335,8 @@ _MutationEvidence _expectSuccessfulMutationRun({
       contains('change was made'),
       contains('change has been made'),
       contains('successfully'),
-      contains('is now 41'),
-      contains('to 41'),
+      contains('is now true'),
+      contains('to true'),
     ),
   );
   expect(

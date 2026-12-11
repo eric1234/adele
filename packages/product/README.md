@@ -3,10 +3,12 @@
 See the canonical [product model](../../docs/architecture/product-model.md) for
 cross-system semantics and ownership of Project, Task, Environment, Session, and Run.
 
-`adele_product` defines the canonical immutable `Project`, `Task`, `Environment`,
-`Session`, and `RunRecord` values. `Project` retains a typed source `Uri`; `Task`
-owns only its Project relationship; and `Environment` owns its Task relationship,
-role, generic `ProviderId`, and an opaque immutable provider-state snapshot.
+[`adele_product`](lib/adele_product.dart) is the public library for the immutable
+`Project`, `Task`, `Environment`, `Session`, and `RunRecord` values and their
+identities. `Project` retains a source `Uri`, not an open backing. A `Task` belongs
+to a Project; an `Environment` belongs to a Task and retains a provider ID and
+opaque state snapshot, not the live provider. The [value tests](test/product_test.dart)
+cover typed ID equality, validation and snapshot immutability.
 
 `Session` is deliberately minimal: it contains only `id: SessionId`,
 `taskId: TaskId`, and `strategyId: OrchestrationStrategyId`. It has no
@@ -27,14 +29,12 @@ generic `ExtensionId` used to register a contribution. Registration replacement
 does not change the product identity. Like other product IDs, it has typed value
 equality and rejects empty values and outer whitespace without normalization.
 
-Product has no extension dependency. `adele_orchestration` reexports this same
-strategy ID for convenience and resolves it against current extension metadata;
-it does not define another identity type.
+Product does not depend on the extension registry. [Orchestration](../orchestration/README.md)
+reexports the same strategy ID and resolves it against current registrations.
 
 ## Boundaries
 
-This strategy-bound Session is an experimental, metadata-only seam, not a Chat
-model or an execution contract. Product has no Chat or execution API and no
-kernel import. Session lifecycle, Session-to-Environment authority, persistence,
-provider behavior, filesystem access, and plugin-generation routing remain
-outside this package.
+A product value is not an executable resource, a UI model or plugin-owned state.
+[Session lifecycle and Environment authority](../../docs/architecture/product-model.md#session-and-environment-authority)
+and [Project storage](../../docs/architecture/product-model/project-storage.md)
+operate on these values; they are not implemented here.

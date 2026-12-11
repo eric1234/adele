@@ -25,9 +25,9 @@ import 'support/source_read_evidence_test_support.dart';
 const String _gitPluginId = 'dev.adele.plugin.git';
 const String _gitEnvironmentProviderId = 'dev.adele.environment.git-worktree';
 const String _agentsMdPluginId = 'dev.adele.plugin.agents-md';
-const String _sourceRelativePath = 'plugins/chat_strategy/settings.schema.json';
+const String _sourceRelativePath = sourceCodingSettingsPath;
 const String _transientSourceRelativePath =
-    'plugins/chat_strategy/transient_source_fixture.txt';
+    'plugins/source_editor/transient_source_fixture.txt';
 const String _transientSourceContent = 'transient ADELE content \u{1f642}\n';
 
 void main() {
@@ -251,7 +251,7 @@ void main() {
       final _SearchReadModel model = _SearchReadModel();
       final result = await topology.run(
         identity: 'topology',
-        userPrompt: 'Locate and read the Chat invocation-budget declaration.',
+        userPrompt: 'Locate and read the Source Editor folding declaration.',
         developmentInstructions:
             'Inspect source through the authorized Environment.',
         model: model,
@@ -373,9 +373,7 @@ void main() {
       late final PluginCapabilityActivation environmentGenerationA;
       final InMemoryProductStore store = InMemoryProductStore();
       final ExtensionRegistry extensions = ExtensionRegistry();
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       final ExtensionRegistration strategyActivation = chat.activate(
         extensions,
       );
@@ -450,10 +448,11 @@ void main() {
       final ChatSessionState history = chat.sessions.obtain(sessionId)
         ..instructions =
             'Search for and read the requested source before answering.'
-        ..appendUserMessage('Inspect the maintained ADELE strategy source.');
+        ..appendUserMessage('Inspect the maintained code folding declaration.');
       final _SearchReadModel model = _SearchReadModel();
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 8,
             lifecycle: lifecycle,
             sessionId: sessionId,
             runId: RunId('run-environment-read'),
@@ -475,7 +474,7 @@ void main() {
       expect(strategy.lastToolOutcome?.hostData['text'], expectedSource);
       expect(
         history.snapshot().entries.last.content,
-        allOf(contains(_sourceRelativePath), contains('40')),
+        allOf(contains(_sourceRelativePath), contains('false')),
       );
 
       await searchGenerationA.close();
@@ -569,14 +568,14 @@ void main() {
       final MaterializedTool searchC = catalogB.materialize().byAlias(
         'search',
       )!;
-      const String siblingPath = 'plugins/chat_strategy/scope-decoy.txt';
+      const String siblingPath = 'plugins/source_editor/scope-decoy.txt';
       final String worktreePath = gitWorktreeFixturePath(
         store.project(project.id)!,
         materializationB.environment,
       );
       await File(
         '$worktreePath/$siblingPath',
-      ).writeAsString('$chatMaxModelInvocationsSettingId decoy\n');
+      ).writeAsString('$sourceCodingSettingId decoy\n');
       final ToolOutcome restoredSearch = await _executeSearch(
         searchC,
         sessionId,
@@ -585,7 +584,7 @@ void main() {
       expect(materializationB, isNot(same(materializationA)));
       expect(materializationB.environment.id, materializationA.environment.id);
       expect(restoredSearch.disposition, ToolOutcomeDisposition.success);
-      expect(restoredSearch.hostData['path'], 'plugins/chat_strategy');
+      expect(restoredSearch.hostData['path'], 'plugins/source_editor');
       final ToolOutcome missingScope = await _executeSearch(
         searchC,
         sessionId,
@@ -610,7 +609,7 @@ void main() {
         expectedSource,
       );
       final int matchingLine = sourceLines.indexWhere(
-        (line) => line.contains(chatMaxModelInvocationsSettingId),
+        (line) => line.contains(sourceCodingSettingId),
       );
       expect(matchingLine, isNonNegative);
       final Map<String, Object?> expectedMatch = <String, Object?>{
@@ -621,7 +620,7 @@ void main() {
       expect(fileScope.disposition, ToolOutcomeDisposition.success);
       expect(fileScope.effectCertainty, EffectCertainty.knownOccurred);
       expect(fileScope.hostData['path'], _sourceRelativePath);
-      expect(fileScope.hostData['pattern'], chatMaxModelInvocationsSettingId);
+      expect(fileScope.hostData['pattern'], sourceCodingSettingId);
       expect(
         fileScope.hostData['environmentId'],
         authority.environmentId.value,
@@ -646,7 +645,7 @@ void main() {
           equals(<String, Object?>{
             'relativePath': siblingPath,
             'lineNumber': 1,
-            'snippet': '$chatMaxModelInvocationsSettingId decoy',
+            'snippet': '$sourceCodingSettingId decoy',
           }),
         ),
       );
@@ -713,9 +712,7 @@ void main() {
       late final PluginCapabilityActivation environmentActivation;
       final InMemoryProductStore store = InMemoryProductStore();
       final ExtensionRegistry extensions = ExtensionRegistry();
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       final ExtensionRegistration strategyActivation = chat.activate(
         extensions,
       );
@@ -815,9 +812,10 @@ void main() {
             'Read the requested source, use its visible revision for one '
             'apply_patch call with ordered exact edits, validate it with '
             'git diff --check using direct arguments, then report the result.'
-        ..appendUserMessage('Update the strategy default safely.');
+        ..appendUserMessage('Update the code folding default safely.');
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 8,
             lifecycle: lifecycle,
             sessionId: sessionId,
             runId: RunId('run-environment-patch'),
@@ -870,7 +868,7 @@ void main() {
       expect(
         history.snapshot().entries.last.content,
         allOf(
-          contains('max-model-invocations default to 41'),
+          contains('code folding default to true'),
           contains('git diff --check exited with code 0'),
         ),
       );
@@ -1043,8 +1041,8 @@ void main() {
       final EnvironmentTextFile resultingFile = await materialization.provider
           .readFile(created.environment.id, _sourceRelativePath);
       final String expectedTaskSource = originalSource.replaceFirst(
-        '"default": 40',
-        '"default": 41',
+        '"default": false',
+        '"default": true',
       );
       expect(resultingFile.text, expectedTaskSource);
       expect(resultingFile.revision, model.postWriteRevision);
@@ -1062,8 +1060,8 @@ void main() {
         '${source.path}/$_sourceRelativePath',
       ).readAsString();
       expect(unchangedProjectSource, originalSource);
-      expect(unchangedProjectSource, contains('"default": 40'));
-      expect(unchangedProjectSource, isNot(contains('"default": 41')));
+      expect(unchangedProjectSource, contains('"default": false'));
+      expect(unchangedProjectSource, isNot(contains('"default": true')));
 
       expect(await storage.isDurableSession(sessionId.value), isFalse);
       expect(lifecycle.databaseForSession(sessionId), isNull);
@@ -1123,9 +1121,7 @@ void main() {
       late final PluginCapabilityActivation environmentActivation;
       final InMemoryProductStore store = InMemoryProductStore();
       final ExtensionRegistry extensions = ExtensionRegistry();
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       final ExtensionRegistration strategyActivation = chat.activate(
         extensions,
       );
@@ -1207,6 +1203,7 @@ void main() {
         ..appendUserMessage('Create, verify, and remove the transient file.');
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 8,
             lifecycle: lifecycle,
             sessionId: sessionId,
             runId: RunId('run-environment-create-delete'),
@@ -1378,8 +1375,8 @@ final class _SearchReadModel implements ModelPort {
             providerCallId: 'search-call-1',
             alias: 'search',
             arguments: const <String, Object?>{
-              'pattern': chatMaxModelInvocationsSettingId,
-              'path': './plugins//chat_strategy/',
+              'pattern': sourceCodingSettingId,
+              'path': './plugins//source_editor/',
             },
           ),
         ),
@@ -1413,8 +1410,8 @@ final class _SearchReadModel implements ModelPort {
     } else {
       final String content = outcomes.last.outcome.modelContent;
       receivedRealSource =
-          content.contains(chatMaxModelInvocationsSettingId) &&
-          content.contains('"default": 40');
+          content.contains(sourceCodingSettingId) &&
+          content.contains('"default": false');
       if (!receivedRealSource) {
         throw StateError(
           'The model did not receive real ADELE source content.',
@@ -1423,7 +1420,7 @@ final class _SearchReadModel implements ModelPort {
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
         item: ModelTextOutput(
-          '$discoveredPath declares the Chat model-invocation limit with default 40.',
+          '$discoveredPath declares code folding with default false.',
         ),
       );
     }
@@ -1519,7 +1516,7 @@ final class _ReadPatchCommandModel implements ModelPort {
       expectedRevision = file.revision;
       final List<String> candidateLines = file.text
           .split('\n')
-          .where((line) => line.contains('"default": 40'))
+          .where((line) => line.contains('"default": false'))
           .toList(growable: false);
       if (candidateLines.length != 1) {
         throw StateError(
@@ -1527,13 +1524,15 @@ final class _ReadPatchCommandModel implements ModelPort {
         );
       }
       final String search = candidateLines.single;
+      // Keep the intermediate JSON valid and distinct: the second edit must
+      // match the result of the first, not the original source.
       final String intermediate = search.replaceFirst(
-        '"default": 40',
-        '"default": 42',
+        '"default": false',
+        '"default":  true',
       );
       final String replace = search.replaceFirst(
-        '"default": 40',
-        '"default": 41',
+        '"default": false',
+        '"default": true',
       );
       edits = <Map<String, Object?>>[
         <String, Object?>{'search': search, 'replace': intermediate},
@@ -1591,7 +1590,7 @@ final class _ReadPatchCommandModel implements ModelPort {
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
         item: ModelTextOutput(
-          'Patched $observedPath, changed max-model-invocations default to 41, and '
+          'Patched $observedPath, changed code folding default to true, and '
           'git diff --check exited with code 0.',
         ),
       );
@@ -1888,11 +1887,11 @@ _VisiblePatch _parseVisiblePatch(String modelContent) {
 Future<ToolOutcome> _executeSearch(
   MaterializedTool tool,
   SessionId sessionId, {
-  String path = 'plugins/chat_strategy',
+  String path = 'plugins/source_editor',
 }) async {
   final CanonicalToolArguments arguments = await tool.executable
       .validateAndNormalize(<String, Object?>{
-        'pattern': chatMaxModelInvocationsSettingId,
+        'pattern': sourceCodingSettingId,
         'path': path,
       });
   return (await tool.executable

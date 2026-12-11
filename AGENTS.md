@@ -7,7 +7,7 @@ ADELE is an experimental desktop environment for building and running agent syst
 | Task | Start with |
 | --- | --- |
 | Change desktop composition or host behavior | [`app/lib/`](app/lib/) and [`app/test/`](app/test/); use the [application map](app/README.md) for ownership. Real interactions between independent plugins have [separate tests](app/plugin_interactions_test/). |
-| Change a public contract, internal host package, or stock plugin | The owner's source and tests under [`packages/`](packages/) or [`plugins/`](plugins/). Use its local README for entrypoints, boundaries, and focused workflows. |
+| Change a public contract, internal host package, or stock plugin | The owner's source and tests under [`packages/`](packages/) or [`plugins/`](plugins/). For transport, provider selection or host authority, [choose the access mechanism](docs/architecture/contracts-and-capabilities.md#choose-the-mechanism); use the owner's README for local workflows. |
 | Establish or change a boundary | [Architecture overview and source map](docs/architecture/overview.md) for the relevant model; [dependency rules](docs/architecture/dependency-rules.md) before changing dependencies or ownership. |
 | Set up the checkout, generate code, or build | [Toolchain and bootstrap](docs/development/toolchain.md); [`tools/adele.dart`](tools/adele.dart) is the maintained command entrypoint. |
 | Choose validation | [Testing and validation](docs/development/testing.md) for routine commands and routes to CI, hosted tests, native/manual checks, and paid live tests. |
@@ -19,7 +19,7 @@ ADELE is an experimental desktop environment for building and running agent syst
 - Make the smallest coherent change that satisfies the request. Use existing owners, extension points, lifecycle mechanisms, and conventions. Do not broaden the task to add general infrastructure or resolve deferred design questions. Record worthwhile follow-ups separately.
 - Preserve explicit boundaries and failure semantics: no silent fallback, substitution, or cross-layer access for convenience. Plugins use deliberately public APIs; they must not depend on application code or internal host implementations such as `agent_kernel` in production.
 - ADELE is unreleased. Prefer one current internal design; do not add decoders, migrations, adapters, or version negotiation just to preserve old internal interfaces or development data. Preserve current behavior and validation, security and authorization boundaries, operational state revisions, and external protocol requirements.
-- Keep each fact in its authoritative home. Extend existing configuration and registries. Update prose only if its role calls for a change; correct the canonical explanation and link to it rather than duplicating it. Local maps do not redefine global architecture. Do not maintain phase histories or update product/direction just because implementation advanced.
+- Extend existing configuration and registries. An implementation PR can have no Markdown changes. If a claim, boundary, procedure or route changes, correct its canonical home rather than adding a second account. Implementation progress alone does not change product or technical direction.
 
 ## Generation and validation
 

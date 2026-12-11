@@ -188,6 +188,7 @@ void main() {
           isA<GeneratedEnvironmentProvider>(),
         );
         final run = await createSessionOrchestrationRun(
+          maxModelInvocations: 8,
           lifecycle: runtime.lifecycle,
           sessionId: session.id,
           runId: RunId('capture-run'),

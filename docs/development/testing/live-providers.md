@@ -17,7 +17,7 @@ Neither needs a real account, key, or keyring.
   supplies none of the gates, so the cases skip, including their live AOT setup.
 - Use a trusted checkout and a disposable local environment with no unrelated
   credentials. Bootstrap **before** supplying a key: put the [pinned Flutter
-  SDK](../toolchain.md#temporary-integrated-pin) `bin/` on `PATH`, export
+  SDK](../toolchain.md#select-the-integrated-sdk) `bin/` on `PATH`, export
   `FLUTTER_ROOT` to that SDK, and run `dart tools/adele.dart bootstrap` at the
   repository root. Then supply only the key and model for the chosen test via a
   short-lived process environment. Set the gate on that command, not in a shell
@@ -55,17 +55,17 @@ test inputs, not [desktop provider or Session Model Preset settings](../../../ap
 | [`openai_source_validation_live_test.dart`](../../../app/plugin_interactions_test/agent/live/openai_source_validation_live_test.dart) | `ADELE_OPENAI_SOURCE_VALIDATION_LIVE_TEST` | Read, patch, run `git diff --check` with direct argv, then report the result. |
 
 Review the copied inputs first: the harness seeds a temporary Git Project from
-the checkout's `README.md` and `plugins/chat_strategy/settings.schema.json`.
+the checkout's `README.md` and [Source Editor settings schema](../../../plugins/source_editor/settings.schema.json).
 Source and tool results can reach OpenAI over multiple model invocations. Tests
 operate in a separate Task worktree; **the table lists expected calls, not an
 enforced tool allowlist**. The test policy allows proposals. In particular the
 validation case enables command tools. The [Git provider's child-environment
-allowlist](../../../plugins/git/README.md#filesystem-and-processes) omits
+allowlist](../../../plugins/git/processes.md#child-environment) omits
 `ADELE_*` and `OPENAI_API_KEY` for foreground commands; this is not an OS sandbox
 or a restriction to the `git` executable.
 
-On Linux x64, install Git and the [native TOML](../toolchain.md#native-toml-documents)
-and [credential build prerequisites](../toolchain.md#native-credential-storage),
+On Linux x64, install Git and the [native TOML](../toolchain/native-dependencies.md#native-toml-documents)
+and [credential build prerequisites](../toolchain/native-dependencies.md#native-credential-storage),
 including Rust 1.93.0. The files compile their own AOT artifacts; none needs a
 native CodeForge library, loader override, desktop bundle or Git PTY helper.
 Validation also needs executable `/usr/bin/setsid` or `/bin/setsid` (util-linux)
@@ -84,7 +84,7 @@ reproduction](ci.md#reproduce-a-matrix-job), start without the key or gates.
 
 ## Sign in with ChatGPT
 
-The [official SIWC development command](../../../plugins/openai/packages/backend/README.md#sign-in-with-chatgpt-development-command)
+The [official SIWC development command](../../../plugins/openai/packages/backend/siwc-development.md)
 is a separate interactive protocol proof, not an API-key test or a way to sign
 in a saved desktop record. Follow that guide for eligibility, licensing, privacy
 notice, explicit sign-in and plan-use consent, usage and revocation. Run only

@@ -323,6 +323,74 @@ void main() {
     );
   }
 
+  for (final skipCheck in [false, true]) {
+    test(
+      'AOT strategy ${skipCheck ? 'skipping' : 'using'} continuation check cannot exceed host limit',
+      () async {
+        final probe = await start(
+          options: {'skipContinuationCheck': skipCheck},
+        );
+        final fixture = await _Fixture.create(extensions);
+        final run = await fixture.createRun(maxModelInvocations: 1);
+
+        if (skipCheck) {
+          // The ceiling does not forbid tools. It must still guard the actual
+          // next invoke, even in a fresh resume operation without a precheck.
+          await run.start().timeout(_bound);
+          expect(run.run.state, RunState.waiting);
+          await expectLater(
+            run.resolveApproval(_decision(run, true)),
+            throwsA(isA<PluginRemoteFailure>()),
+          );
+        } else {
+          await expectLater(run.start(), throwsA(isA<PluginRemoteFailure>()));
+        }
+
+        expect(run.run.state, RunState.failed);
+        expect(
+          run.run.failure,
+          isA<ModelInvocationLimitReached>().having(
+            (failure) => failure.maximum,
+            'maximum',
+            1,
+          ),
+        );
+        expect(fixture.model.requests, hasLength(1));
+        expect(fixture.policyCalls, skipCheck ? ['A', 'B'] : isEmpty);
+        expect(fixture.executions, skipCheck ? ['A', 'B'] : isEmpty);
+        final events = run.run.journal.records.map((record) => record.event);
+        expect(events.whereType<ModelInvocationStarted>(), hasLength(1));
+        expect(
+          events.whereType<RunFailed>().single.error,
+          same(run.run.failure),
+        );
+        expect(events.whereType<RunCompleted>(), isEmpty);
+        expect(run.run.interruptions, isEmpty);
+        final snapshot = await _snapshot(probe);
+        expect(snapshot['executionCount'], 0);
+        final refusal = _records(
+          snapshot,
+        ).singleWhere((record) => record['operation'] == 'model.refusal');
+        expect(
+          refusal['method'],
+          skipCheck
+              ? remoteOrchestrationHostServiceInvokeModelId
+              : remoteOrchestrationHostServiceRequireModelInvocationAvailableId,
+        );
+        expect(refusal['stateWhenCaught'], 'failed');
+        expect(refusal['completionDenied'], isTrue);
+        _expectDenied(refusal['rawRetry'], RemoteHostRunFailed.confirmed.code);
+        _expectDenied(
+          await _control(probe, 'replay', {
+            'method':
+                remoteOrchestrationHostServiceRequireModelInvocationAvailableId,
+          }),
+        );
+        expect(probe.connection.isClosed, isFalse);
+      },
+    );
+  }
+
   for (final attack in ['fabricatedApproval', 'consumedProposal']) {
     test(
       'native remote proxy rejects $attack without extra tool authority',
@@ -900,11 +968,15 @@ final class _Fixture {
   final policyCalls = <String>[];
   int nextRun = 0;
 
-  Future<SessionOrchestrationRun> createRun({ModelPort? model}) async {
+  Future<SessionOrchestrationRun> createRun({
+    ModelPort? model,
+    int maxModelInvocations = 2,
+  }) async {
     final run = await createSessionOrchestrationRun(
       lifecycle: topology.lifecycle,
       sessionId: session.id,
       runId: RunId('probe-run-${++nextRun}'),
+      maxModelInvocations: maxModelInvocations,
       contextComposer: InferenceContextComposer(extensions),
       model: model ?? this.model,
       toolCatalog: catalog,

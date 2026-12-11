@@ -6,7 +6,7 @@ This directory contains dated/versioned evidence, counterexamples, and design
 pressure used to inform ADELE architecture and implementation decisions. Research
 does not define accepted APIs or architecture. Source/tests define current
 implementation; accepted cross-system constraints belong in
-[architecture](../architecture/), and durable decision rationale belongs in
+[architecture](../architecture/overview.md), and durable decision rationale belongs in
 [ADRs](../adr/README.md) when appropriate. See the
 [documentation policy](../README.md) for the full authority model.
 
@@ -22,7 +22,7 @@ implementation progress alone is not a reason to modernize old survey terminolog
 - [Agent harness semantic boundaries](agent-harness-semantic-boundary-survey.md): Session/Run ownership, tools, approvals, execution identity, provider-neutral orchestration, and generation safety.
 - [Model-provider semantic boundaries](model-provider-semantic-boundary-survey.md): request/stream semantics, provider-native continuation, tool replay, terminal/error behavior, and pressure on ADELE's first common model-provider capability.
 - [OpenAI provider integration](openai-provider-integration-survey.md): Responses protocol evidence, provider-native replay, and distinctions between public API behavior, Codex internals, and third-party interoperability.
-- [ChatGPT/Codex authentication and configured instances](openai-chatgpt-auth-integration-survey.md): authentication, credential lifecycle, configured-instance routing, and limits of evidence for the experimental subscription-backed integration.
+- [ChatGPT/Codex authentication survey](openai-chatgpt-auth-integration-survey.md): August 2026 evidence about the experimental Codex route. For official Sign in with ChatGPT, use the [later live proofs](../experiments/openai-siwc-live-proofs.md) for observations or the [saved-account guide](../../plugins/openai/README.md#save-a-chatgpt-account) for current setup.
 
 The model-provider survey builds on the broader harness survey rather than replacing it.
 

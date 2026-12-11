@@ -167,9 +167,7 @@ void main() {
         value: _RetiringContribution(executable),
       );
       final SessionId sessionId = SessionId('session-in-flight-retirement');
-      final ChatStrategyPlugin chat = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chat = ChatStrategyPlugin();
       addTearDown(chat.activate(extensions).close);
       final OrchestrationTestLifecycle topology =
           await OrchestrationTestLifecycle.create(extensions, sessionId);
@@ -183,6 +181,7 @@ void main() {
       ).materialize(_NoHostServices(sessionId));
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
+            maxModelInvocations: 8,
             lifecycle: topology.lifecycle,
             contextComposer: InferenceContextComposer(extensions),
             sessionId: session.id,
@@ -215,13 +214,16 @@ void main() {
       maxModelInvocations: 2,
     );
 
-    await fixture.strategy.start();
+    await expectLater(
+      fixture.strategy.start(),
+      throwsA(isA<InvalidRunOperation>()),
+    );
 
     expect(fixture.run.state, RunState.failed);
     expect(
       fixture.run.failure,
-      isA<ModelInvocationLimitExceeded>().having(
-        (ModelInvocationLimitExceeded error) => error.maximum,
+      isA<ModelInvocationLimitReached>().having(
+        (error) => error.maximum,
         'maximum',
         2,
       ),
@@ -503,10 +505,7 @@ void main() {
     () async {
       final ExtensionRegistry extensions = ExtensionRegistry();
       final ChatSessionStore sessions = ChatSessionStore();
-      final ChatStrategyPlugin chatA = ChatStrategyPlugin(
-        sessions: sessions,
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chatA = ChatStrategyPlugin(sessions: sessions);
       final ExtensionRegistration generationA = chatA.activate(extensions);
       addTearDown(generationA.close);
       final OrchestrationTestLifecycle topology =
@@ -524,6 +523,7 @@ void main() {
       final InspectionExecutable executable = InspectionExecutable();
       final ToolCatalog catalog = inspectionToolCatalog(executable);
       final SessionOrchestrationRun runA = await createSessionOrchestrationRun(
+        maxModelInvocations: 8,
         lifecycle: topology.lifecycle,
         contextComposer: InferenceContextComposer(extensions),
         sessionId: session.id,
@@ -556,10 +556,7 @@ void main() {
       );
 
       await generationA.close();
-      final ChatStrategyPlugin chatB = ChatStrategyPlugin(
-        sessions: sessions,
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin chatB = ChatStrategyPlugin(sessions: sessions);
       // Observe the real plugin materializer, without substituting its execution.
       final ExtensionRegistry activationRegistryB = ExtensionRegistry();
       addTearDown(chatB.activate(activationRegistryB).close);
@@ -634,6 +631,7 @@ void main() {
       final HostedChatModel modelB = HostedChatModel();
       chatB.sessions.obtain(session.id).instructions = 'Generation B';
       final SessionOrchestrationRun runB = await createSessionOrchestrationRun(
+        maxModelInvocations: 8,
         lifecycle: topology.lifecycle,
         contextComposer: InferenceContextComposer(extensions),
         sessionId: session.id,
@@ -674,9 +672,7 @@ void main() {
       'Chat retirement during in-flight ${duringModel ? 'model' : 'tool'} work fails at the next host boundary',
       () async {
         final ExtensionRegistry extensions = ExtensionRegistry();
-        final ChatStrategyPlugin chat = ChatStrategyPlugin(
-          maxModelInvocations: 8,
-        );
+        final ChatStrategyPlugin chat = ChatStrategyPlugin();
         final ExtensionRegistration generation = chat.activate(extensions);
         addTearDown(generation.close);
         final OrchestrationTestLifecycle topology =
@@ -703,6 +699,7 @@ void main() {
         }
         final SessionOrchestrationRun execution =
             await createSessionOrchestrationRun(
+              maxModelInvocations: 8,
               lifecycle: topology.lifecycle,
               contextComposer: InferenceContextComposer(extensions),
               sessionId: session.id,

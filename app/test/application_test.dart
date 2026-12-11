@@ -11,6 +11,7 @@ import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/main.dart' as application;
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/commands/command_palette.dart';
@@ -39,6 +40,13 @@ import 'support/command_palette_shortcut.dart';
 import 'support/gated_credential_storage.dart';
 import 'support/prepared_frontend_installations.dart';
 import 'support/project_provider.dart';
+
+Future<void> _startEmptyFixture(ApplicationPluginBootstrap bootstrap) {
+  bootstrap.configureSettingsLoader(
+    (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+  );
+  return bootstrap.start(installationRoot: '');
+}
 
 void main() {
   testWidgets(
@@ -815,7 +823,7 @@ void main() {
         await _settingsUntil(
           tester,
           () => find
-              .text('No settings are available from installed plugins.')
+              .text('Maximum Model Invocations per Run')
               .evaluate()
               .isNotEmpty,
         );
@@ -979,18 +987,25 @@ void main() {
         await _settingsUntil(
           tester,
           () => find
-              .text('No settings are available from installed plugins.')
+              .text('Maximum Model Invocations per Run')
               .evaluate()
               .isNotEmpty,
         );
         expect(find.byType(GlobalSettingsDialog), findsOneWidget);
         expect(find.text('Global Settings'), findsOneWidget);
+        expect(
+          find.byKey(ValueKey('setting-${coreMaxModelInvocationsSetting.id}')),
+          findsOneWidget,
+        );
+        expect(find.text('Agents'), findsOneWidget);
+        expect(find.text('Execution'), findsOneWidget);
+        expect(find.text('Effective value: 80'), findsOneWidget);
+        expect(runtime.maxModelInvocations, 80);
         expect(find.byKey(const ValueKey('settings-reload')), findsOneWidget);
         expect(
           find.text('${roots.configurationRoot}/settings.toml'),
           findsOneWidget,
-          reason:
-              'Even lazy Settings uses the roots selected at application mount.',
+          reason: 'Settings uses the roots selected at application mount.',
         );
         expect(find.text('Enable Code Folding'), findsNothing);
         final settings = tester.element(find.byType(GlobalSettingsDialog));
@@ -1289,7 +1304,7 @@ void main() {
             () => hasSettings
                 ? find.text('Enable Code Folding').evaluate().isNotEmpty
                 : find
-                      .text('No settings are available from installed plugins.')
+                      .text('Maximum Model Invocations per Run')
                       .evaluate()
                       .isNotEmpty,
           );
@@ -1875,29 +1890,31 @@ void main() {
     );
   }
 
-  testWidgets('normal entrypoint renders the pre-Project shell', (
-    WidgetTester tester,
-  ) async {
-    application.main();
-    await tester.pumpAndSettle();
+  testWidgets(
+    'normal entrypoint renders the pre-Project shell',
+    (WidgetTester tester) => tester.runAsync(() async {
+      application.main();
+      await tester.pumpAndSettle();
 
-    final theme = Theme.of(tester.element(find.byType(Scaffold)));
-    expect(theme.useMaterial3, isTrue);
-    expect(theme.brightness, Brightness.light);
-    expect(find.text('ADELE'), findsOneWidget);
-    expect(find.text('No Project is open'), findsOneWidget);
-    expect(find.text('Open Local Directory...'), findsNothing);
-    expect(find.text('No Project selectors are available.'), findsOneWidget);
-    expect(find.text('No workspace is open'), findsNothing);
-    expect(find.text('No plugins are loaded'), findsNothing);
-    expect(find.text('Phase 0'), findsNothing);
+      final theme = Theme.of(tester.element(find.byType(Scaffold)));
+      expect(theme.useMaterial3, isTrue);
+      expect(theme.brightness, Brightness.light);
+      expect(find.text('ADELE'), findsOneWidget);
+      expect(find.text('No Project is open'), findsOneWidget);
+      expect(find.text('Open Local Directory...'), findsNothing);
+      expect(find.text('No Project selectors are available.'), findsOneWidget);
+      expect(find.text('No workspace is open'), findsNothing);
+      expect(find.text('No plugins are loaded'), findsNothing);
+      expect(find.text('Phase 0'), findsNothing);
 
-    await tester.binding.setSurfaceSize(const Size(360, 640));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }),
+  );
 
   testWidgets('owns one provider-free runtime across rebuilds and disposal', (
     WidgetTester tester,
@@ -1914,7 +1931,12 @@ void main() {
       isEmpty,
       reason: 'A bare runtime has no model tools before plugin bootstrap.',
     );
-    await tester.pumpWidget(AdeleApplication(createRuntime: createRuntime));
+    await tester.pumpWidget(
+      AdeleApplication(
+        createRuntime: createRuntime,
+        bootstrapPlugins: _startEmptyFixture,
+      ),
+    );
     final mountedNavigator = tester.state<NavigatorState>(
       find.byType(Navigator),
     );
@@ -1933,7 +1955,12 @@ void main() {
     expect(find.text('No Project selectors are available.'), findsOneWidget);
     expect(find.text('No Project is open'), findsOneWidget);
 
-    await tester.pumpWidget(AdeleApplication(createRuntime: createRuntime));
+    await tester.pumpWidget(
+      AdeleApplication(
+        createRuntime: createRuntime,
+        bootstrapPlugins: _startEmptyFixture,
+      ),
+    );
     expect(
       tester.state<NavigatorState>(find.byType(Navigator)),
       same(mountedNavigator),
@@ -1951,7 +1978,9 @@ void main() {
     expect(runtime.extensions.discover(inferenceContextSources), isEmpty);
     expect(runtime.extensions.discover(modelToolContributions), isEmpty);
     expect(runtime.extensions.discover(projectSelectorContributions), isEmpty);
-    await tester.pumpWidget(const AdeleApplication());
+    await tester.pumpWidget(
+      const AdeleApplication(bootstrapPlugins: _startEmptyFixture),
+    );
     expect(
       tester.state<NavigatorState>(find.byType(Navigator)),
       isNot(same(mountedNavigator)),
@@ -1971,6 +2000,7 @@ void main() {
       AdeleApplication(
         createRuntime: () => runtime = NativeAdeleRuntime(),
         createCredentials: () => credentials,
+        bootstrapPlugins: _startEmptyFixture,
       ),
     );
     final palette = CommandResolver(

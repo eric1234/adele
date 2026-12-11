@@ -87,7 +87,7 @@ void main() {
         PreparedPluginCatalog catalog,
       ) async {
         settings = GlobalSettingsService(
-          catalog: catalog.settings,
+          catalog: applicationSettingsCatalog(catalog),
           roots: roots,
         );
         addTearDown(settings.close);

@@ -194,7 +194,6 @@ void main() {
         await service.snapshot('other');
         final backend = ChatRemoteOrchestrationBackend(
           sessions: store,
-          maxModelInvocations: 8,
           hostChannel: (_) => throw StateError('No execution expected.'),
         );
         final entered = Completer<void>();
@@ -596,7 +595,6 @@ ALTER TABLE corrupt_entries RENAME TO adele_chat_entries;
         await staleService.snapshot('session');
         final staleBackend = ChatRemoteOrchestrationBackend(
           sessions: staleStore,
-          maxModelInvocations: 8,
           hostChannel: (_) => throw StateError('No execution expected.'),
         );
         addTearDown(staleBackend.close);
@@ -609,7 +607,6 @@ ALTER TABLE corrupt_entries RENAME TO adele_chat_entries;
         } else {
           final current = ChatRemoteOrchestrationBackend(
             sessions: store,
-            maxModelInvocations: 8,
             hostChannel: (_) => throw StateError('No execution expected.'),
           );
           addTearDown(current.close);
@@ -669,7 +666,6 @@ ALTER TABLE corrupt_entries RENAME TO adele_chat_entries;
       await service.appendUserMessage('session', content);
       final backend = ChatRemoteOrchestrationBackend(
         sessions: store,
-        maxModelInvocations: 8,
         hostChannel: (_) => throw StateError('No execution expected.'),
       );
       addTearDown(backend.close);

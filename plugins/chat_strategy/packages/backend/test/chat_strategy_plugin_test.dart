@@ -124,9 +124,7 @@ void main() {
     () async {
       final _Fixture fixture = await _Fixture.create();
       await fixture.registration.close();
-      final ChatStrategyPlugin replacement = ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      );
+      final ChatStrategyPlugin replacement = ChatStrategyPlugin();
       final ExtensionRegistration registration = replacement.activate(
         fixture.registry,
       );
@@ -311,7 +309,6 @@ void main() {
             ],
           ),
         ],
-        maxModelInvocations: 1,
       );
       fixture.host.onValidate = () =>
           expect(fixture.state.snapshot().entries, hasLength(1));
@@ -386,7 +383,6 @@ void main() {
       turns: <StrategyModelTurn>[
         _batchTurn(settlement: ModelSettlement.refused),
       ],
-      maxModelInvocations: 1,
     );
 
     await fixture.execution.start();
@@ -873,52 +869,26 @@ void main() {
   );
 
   test(
-    'final permitted invocation cannot process any proposal in a batch',
+    'Chat waits for host availability before processing any proposal',
     () async {
-      final _Fixture fixture = await _Fixture.create(maxModelInvocations: 1);
-
-      await fixture.execution.start();
-
-      expect(fixture.host.state, RunState.failed);
-      expect(
-        fixture.host.failure,
-        isA<ModelInvocationLimitExceeded>().having(
-          (error) => error.maximum,
-          'maximum',
-          1,
-        ),
-      );
+      final fixture = await _Fixture.create();
+      final checked = Completer<void>();
+      final available = Completer<void>();
+      fixture.host.onRequireAvailable = () {
+        checked.complete();
+        return available.future;
+      };
+      final advancing = fixture.execution.start();
+      await checked.future;
       expect(fixture.host.requests, hasLength(1));
       expect(fixture.host.proposals, isEmpty);
-      expect(fixture.state.snapshot().entries, hasLength(1));
-    },
-  );
-
-  test(
-    'model budget fails accidental loop before the last batch executes',
-    () async {
-      final _Fixture fixture = await _Fixture.create(
-        maxModelInvocations: 2,
-        turns: <StrategyModelTurn>[_batchTurn(proposalCount: 1), _batchTurn()],
-      );
-
-      await fixture.execution.start();
-
-      expect(fixture.host.state, RunState.failed);
-      expect(
-        fixture.host.failure,
-        isA<ModelInvocationLimitExceeded>().having(
-          (error) => error.maximum,
-          'maximum',
-          2,
-        ),
-      );
-      expect(fixture.host.requests, hasLength(2));
-      expect(fixture.host.proposals, hasLength(1));
-      expect(
-        fixture.host.failure.toString(),
-        'ModelInvocationLimitExceeded: Run exceeded 2 model invocations.',
-      );
+      const refusal = InvalidRunOperation('No further invocation available.');
+      fixture.host.state = RunState.failed;
+      available.completeError(refusal);
+      await expectLater(advancing, throwsA(same(refusal)));
+      expect(fixture.host.proposals, isEmpty);
+      expect(fixture.host.requests, hasLength(1));
+      expect(fixture.state.snapshot().entries.single.role, 'user');
     },
   );
 
@@ -927,8 +897,7 @@ void main() {
     () async {
       final _Fixture fixture = await _Fixture.create(
         instructions: 'Use source tools before answering.',
-        maxModelInvocations: 2,
-        turns: <StrategyModelTurn>[_batchTurn(proposalCount: 1), _batchTurn()],
+        turns: <StrategyModelTurn>[_batchTurn(proposalCount: 1), _finalTurn()],
       );
       expect(
         () => fixture.state.instructions = 'Changed after materialization.',
@@ -951,124 +920,15 @@ void main() {
           '$chatToolNarrationGuidance\n\nUse source tools before answering.',
         ),
       );
-      expect(
-        fixture.host.failure,
-        isA<ModelInvocationLimitExceeded>().having(
-          (error) => error.maximum,
-          'maximum',
-          2,
-        ),
-      );
+      expect(fixture.host.state, RunState.completed);
       expect(fixture.host.proposals, hasLength(1));
     },
   );
 
-  for (final phase in ['materialization', 'tool', 'approval']) {
-    test('new plugin budget cannot alter an execution at $phase', () async {
-      final fixture = await _Fixture.create(
-        maxModelInvocations: 2,
-        turns: [_batchTurn(proposalCount: 1), _batchTurn(proposalCount: 1)],
-      );
-      final entered = Completer<void>();
-      final gate = Completer<void>();
-      addTearDown(() {
-        if (!gate.isCompleted) gate.complete();
-      });
-      Future<void>? advancing;
-      if (phase == 'tool') {
-        fixture.host.onProposal = (tools, proposal) async {
-          entered.complete();
-          await gate.future;
-          return StrategyToolContinuation(_outcome(proposal.providerCallId));
-        };
-        advancing = fixture.execution.start();
-        await entered.future;
-      } else if (phase == 'approval') {
-        fixture.host.waitingCalls.add('call-1');
-        await fixture.execution.start();
-        expect(fixture.host.state, RunState.waiting);
-      }
-      final replacement = ChatStrategyPlugin(
-        sessions: fixture.plugin.sessions,
-        maxModelInvocations: 3,
-      );
-      final nextHost = _Host(RunId('run-2'), fixture.session.id, [
-        _batchTurn(proposalCount: 1),
-        _batchTurn(proposalCount: 1),
-        _finalTurn(),
-      ]);
-      final context = OrchestrationStrategyHostContext(
-        session: fixture.session,
-        host: nextHost,
-      );
-      await expectLater(
-        () => replacement.contribution.materialize(context),
-        throwsA(isA<ChatSessionFailure>()),
-      );
-      if (phase == 'approval') {
-        await fixture.execution.resolveApproval(fixture.host.approval(true));
-      } else if (advancing != null) {
-        gate.complete();
-        await advancing;
-      } else {
-        await fixture.execution.start();
-      }
-      expect(fixture.host.state, RunState.failed);
-      expect(fixture.host.requests, hasLength(2));
-      expect(fixture.host.proposals, hasLength(1));
-      expect(
-        fixture.host.failure,
-        isA<ModelInvocationLimitExceeded>().having(
-          (error) => error.maximum,
-          'captured maximum',
-          2,
-        ),
-      );
-      await fixture.execution.close();
-      fixture.state.appendUserMessage('Next Run.');
-      final next = await replacement.contribution.materialize(context);
-      addTearDown(next.close);
-      await next.start();
-      expect(nextHost.state, RunState.completed);
-      expect(nextHost.requests, hasLength(3));
-      expect(nextHost.proposals, hasLength(2));
-      expect(
-        nextHost.requests.first.input.cast<SemanticMessageInput>().map(
-          (item) => item.content,
-        ),
-        ['Perform steps.', 'Next Run.'],
-      );
-      expect(fixture.state.snapshot().entries.map((entry) => entry.content), [
-        'Perform steps.',
-        'Next Run.',
-        'Complete.',
-      ]);
-    });
-  }
-
-  for (final budget in [40, 41]) {
-    test(
-      'explicit budget $budget permits a final answer in its last slot',
-      () async {
-        final fixture = await _Fixture.create(
-          maxModelInvocations: budget,
-          turns: [
-            for (var i = 1; i < budget; i++) _batchTurn(proposalCount: 1),
-            _finalTurn(),
-          ],
-        );
-        await fixture.execution.start();
-        expect(fixture.host.state, RunState.completed);
-        expect(fixture.host.requests, hasLength(budget));
-        expect(fixture.host.proposals, hasLength(budget - 1));
-      },
-    );
-  }
-
   test(
     'two Runs share canonical Session history but never private Run items',
     () async {
-      final _Fixture fixture = await _Fixture.create(maxModelInvocations: 2);
+      final _Fixture fixture = await _Fixture.create();
       await fixture.execution.start();
       final ChatSessionSnapshot afterFirst = fixture.state.snapshot();
       await fixture.execution.close();
@@ -1442,11 +1302,7 @@ void main() {
 }
 
 final class _Fixture {
-  _Fixture._({
-    List<StrategyModelTurn>? turns,
-    int maxModelInvocations = 8,
-    String instructions = '',
-  }) : plugin = ChatStrategyPlugin(maxModelInvocations: maxModelInvocations) {
+  _Fixture._({List<StrategyModelTurn>? turns, String instructions = ''}) {
     state = plugin.sessions.obtain(session.id)
       ..instructions = instructions
       ..appendUserMessage('Perform steps.');
@@ -1463,12 +1319,10 @@ final class _Fixture {
 
   static Future<_Fixture> create({
     List<StrategyModelTurn>? turns,
-    int maxModelInvocations = 8,
     String instructions = '',
   }) async {
     final _Fixture fixture = _Fixture._(
       turns: turns,
-      maxModelInvocations: maxModelInvocations,
       instructions: instructions,
     );
     fixture.execution = await fixture.resolved.materialize(fixture.context);
@@ -1478,7 +1332,7 @@ final class _Fixture {
     return fixture;
   }
 
-  final ChatStrategyPlugin plugin;
+  final ChatStrategyPlugin plugin = ChatStrategyPlugin();
   final ExtensionRegistry registry = ExtensionRegistry();
   final Session session = Session(
     id: SessionId('session-1'),
@@ -1520,6 +1374,7 @@ final class _Host implements OrchestrationExecutionHost {
   String? _pendingCall;
   void Function()? onValidate;
   void Function()? onComplete;
+  Future<void> Function()? onRequireAvailable;
   Future<StrategyModelTurn> Function(StrategyInferenceMaterial)? onModel;
   Future<StrategyToolResult> Function(
     StrategyToolSnapshot,
@@ -1559,6 +1414,12 @@ final class _Host implements OrchestrationExecutionHost {
     timeline.add('fail');
     failure = error;
     state = RunState.failed;
+  }
+
+  @override
+  Future<void> requireModelInvocationAvailable() async {
+    _requireState(RunState.running);
+    await onRequireAvailable?.call();
   }
 
   @override

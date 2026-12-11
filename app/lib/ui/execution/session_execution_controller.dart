@@ -252,10 +252,22 @@ final class SessionExecutionController extends ChangeNotifier {
       return 'Model execution is unavailable: the selected provider is not '
           'available. Check its configuration and backend activation.';
     }
+    if (_runtime.configuredMaxModelInvocations == null) {
+      return ModelInvocationLimitUnavailable.message;
+    }
     return null;
   }
 
   String? get failureMessage {
+    if (_failure case final ModelInvocationLimitReached limit
+        when identical(limit, _currentRun?.run.failure)) {
+      return '${limit.summary}\n\n'
+          'You can start another Run in this Session. If you are working with '
+          'a conversational agent, send a message such as "Continue" to ask '
+          'it to carry on.\n\n'
+          'If this happens frequently, increase Maximum Model Invocations per '
+          'Run under Global Settings → Agents → Execution, then restart ADELE.';
+    }
     final message = switch (_failure) {
       null => null,
       ModelFailure(:final kind) => 'Run failed: model ${kind.name}.',
@@ -512,6 +524,7 @@ final class SessionExecutionController extends ChangeNotifier {
         _applicationExitFence.throwIfInterrupted();
         execution = await createSessionOrchestrationRun(
           lifecycle: _runtime.lifecycle,
+          maxModelInvocations: _runtime.maxModelInvocations,
           sessionId: session.id,
           runId: runId!,
           resolvedStrategy: _capturedStrategy,
@@ -570,7 +583,11 @@ final class SessionExecutionController extends ChangeNotifier {
         }
         // The core Run owner alone establishes execution outcomes. A checkpoint
         // failure can leave factual nonterminal state without permission to advance.
-        _failure = error;
+        // Remote advancement can throw after the host has already failed the Run.
+        _failure = switch (run?.failure) {
+          final ModelInvocationLimitReached limit => limit,
+          _ => error,
+        };
         _pendingApproval = null;
         _pendingInterruption = null;
         _running = false;

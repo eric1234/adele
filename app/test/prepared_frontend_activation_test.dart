@@ -8,6 +8,7 @@ import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_core_extensions/adele_core_extensions.dart';
 import 'package:adele_desktop/application.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/frontend/directory_picker_bridge.dart';
@@ -160,7 +161,11 @@ Future<void> delayedCommand() async {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('adele-installed-frontend-');
     extensions = ExtensionRegistry();
-    owner = ApplicationFrontendBootstrap(extensions: extensions);
+    owner = ApplicationFrontendBootstrap(
+      extensions: extensions,
+      loadSettings: (catalog) async =>
+          PreparedSettingsSnapshot.resolve(catalog),
+    );
   });
 
   tearDown(() async {
@@ -1659,7 +1664,7 @@ Future<void> delayedCommand() async {
       final catalog = await discover();
       final starting = owner.start(catalog);
       expect(owner.state, ApplicationFrontendState.starting);
-      // The empty settings snapshot settles before asynchronous artifact loading.
+      // Let the in-memory settings snapshot settle and begin artifact I/O.
       await Future<void>.value();
       expect(owner.generations.first.state, InstalledFrontendState.starting);
       expect(() => owner.start(catalog), throwsStateError);

@@ -43,11 +43,7 @@ void main() {
   ).materialize(context)).materialize();
 
   Future<PluginBackendActivation> startCommand() async {
-    addTearDown(
-      ChatStrategyPlugin(
-        maxModelInvocations: 8,
-      ).activate(remote.extensions).close,
-    );
+    addTearDown(ChatStrategyPlugin().activate(remote.extensions).close);
     final topology = await OrchestrationTestLifecycle.create(
       remote.extensions,
       context.sessionId,

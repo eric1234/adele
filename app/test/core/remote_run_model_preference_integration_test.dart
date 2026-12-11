@@ -163,7 +163,7 @@ void main() {
       hostArtifactPath: File.fromUri(artifacts.uri.resolve('host.aot')).path,
     );
     addTearDown(host.close);
-    runtime = AdeleRuntime();
+    runtime = AdeleRuntime(maxModelInvocations: 2);
     addTearDown(runtime.close);
     final project = runtime.lifecycle.createProject(
       Uri.parse('file:///run-preference/'),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:chat_strategy_backend/chat_strategy_backend.dart';
@@ -492,13 +493,16 @@ void main() {
       final HostedChatBatchFixture fixture =
           await HostedChatBatchFixture.create(maxModelInvocations: 1);
 
-      await fixture.strategy.start();
+      await expectLater(
+        fixture.strategy.start(),
+        throwsA(isA<InvalidRunOperation>()),
+      );
 
       expect(fixture.run.state, RunState.failed);
       expect(
         fixture.run.failure,
-        isA<ModelInvocationLimitExceeded>().having(
-          (ModelInvocationLimitExceeded error) => error.maximum,
+        isA<ModelInvocationLimitReached>().having(
+          (error) => error.maximum,
           'maximum',
           1,
         ),
@@ -513,6 +517,8 @@ void main() {
       expect(fixture.events.whereType<ToolInvocationPrepared>(), isEmpty);
       expect(fixture.events.whereType<ToolPolicyEvaluated>(), isEmpty);
       expect(fixture.executable.timeline, isEmpty);
+      expect(fixture.run.interruptions, isEmpty);
+      expect(fixture.session.snapshot().entries.single.role, 'user');
     },
   );
 
@@ -524,7 +530,10 @@ void main() {
       '$settlement never executes an observed multi-proposal batch',
       () async {
         final HostedChatBatchFixture fixture =
-            await HostedChatBatchFixture.create(settlement: settlement);
+            await HostedChatBatchFixture.create(
+              settlement: settlement,
+              maxModelInvocations: 1,
+            );
 
         await fixture.strategy.start();
 

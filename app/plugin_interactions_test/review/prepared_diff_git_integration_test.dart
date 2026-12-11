@@ -5334,7 +5334,13 @@ final class _Fixture {
     );
     // The gated storage fixture hosts Chat separately. No installations are
     // expected from the Session controller's own application bootstrap.
-    if (feedback) await fixture.runtime!.plugins.start(installationRoot: '');
+    if (feedback) {
+      final plugins = fixture.runtime!.plugins;
+      plugins.configureSettingsLoader(
+        (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+      );
+      await plugins.start(installationRoot: '');
+    }
     await fixture._restoreProject();
     return fixture;
   }

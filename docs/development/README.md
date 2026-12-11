@@ -10,7 +10,9 @@ See the [documentation policy](../README.md) for maintenance rules.
 
 ## Current contents
 
-- [Toolchain policy](toolchain.md): SDK/toolchain, bootstrap, generation, and build/preparation.
+- [Development toolchain](toolchain.md): select the SDK, bootstrap a checkout, generate contracts, or build and launch the desktop app.
+- [Native dependencies](toolchain/native-dependencies.md): replace prepared editor sources, build the CodeForge test library, or find TOML, credential and Git PTY prerequisites.
+- [Desktop artifacts](toolchain/desktop-artifacts.md): diagnose plugin compilation, cache reuse and publication failures in Linux checkout builds.
 - [Testing and validation](testing.md): choose a proportionate check, discover a maintained target, or run a single package test.
 - [Test ownership](testing/ownership.md): distinguish generic host, hosted single-plugin, and multi-plugin assertions.
 - [CI and runner](testing/ci.md): reproduce a matrix job with its shard, concurrency, and native prerequisites.

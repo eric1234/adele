@@ -12,8 +12,8 @@ for ADELE's integrated SDK; the second fixes demonstrated editing defects withou
 replacing the component's rope, widget, or ordinary editing model. These local
 patches remain unpublished upstream. The
 [preparation manifest](../../third_party/code_forge/preparation.json) owns exact
-source/build identities; [toolchain policy](../development/toolchain.md#native-editor-preparation)
-owns preparation procedures.
+source/build identities; see [editor source preparation](../development/toolchain/native-dependencies.md#editor-source-preparation)
+for the checkout procedure.
 
 The retained correctness changes use current buffered text for deletion history,
 scalar rope slices for text reconstruction, scalar undo/redo spans, complete CRLF
@@ -49,15 +49,17 @@ does not establish corruption during supported single-view use.
 Selected-range composition remains deferred: replacing `a` in `ab` with composing
 `x` should finish as `xb`. Normal completion preserves that result; blur/refocus
 and full unmount/remount instead leave `b`, with undo restoring `ab`. Finish
-composition before leaving or closing the editor. The
+composition before saving, leaving or closing the editor. The
 [explicit reproduction](../development/testing/native.md#deferred-selected-composition-reproduction)
 retains correct assertions and is not normal acceptance or human OS/IME proof.
 
 Supplementary-character Tab/Shift-Tab and double-click word selection retain
 upstream offset edge cases. Use spaces or explicit selection instead during early
-development. These paths, grouped Unicode edits, and broader clipboard/IME behavior
-need resolution before file saving; a text snapshot and the small fixes do not
-certify lossless saves or general IME support. No composition repair is included.
+development. At the time of the investigation these paths, grouped Unicode edits,
+and broader clipboard/IME behavior were unresolved concerns for file saving.
+The [Source Editor's Save operation](../../plugins/source_editor/README.md#open-and-save)
+uses a text snapshot; neither the snapshot nor these fixes certify lossless
+saves or general IME support. No composition repair is included.
 
 Eric's earlier manual report concerned an unpatched setup with an unverified SDK
 identity, not the current integration. It corroborated the supplementary undo

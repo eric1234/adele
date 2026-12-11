@@ -207,7 +207,7 @@ final class _ScalarSettingsPanelState extends State<ScalarSettingsPanel> {
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
                       _service!.catalog.definitions.isEmpty
-                          ? 'No settings are available from installed plugins.'
+                          ? 'No settings are available.'
                           : 'No settings match your search.',
                     ),
                   ),

@@ -1,81 +1,48 @@
-# Session Evaluator Frontend
+# Session Evaluator frontend
 
-`session_evaluator_frontend` owns the interpreted **Prepare Evaluation Handoff...**
-Session Command. It has no widget or presentation contribution. Backend evidence,
-summary, source/Git provenance, directory publication, and sensitive-data limits
-belong to the [plugin README](../../README.md); this package neither reads SQL nor
-writes handoff files.
+[Prepare Evaluation Handoff...](../../README.md#desktop-handoff) is an interpreted
+Session Command, not a widget or model tool. Its [entrypoint](lib/session_evaluator_frontend.dart)
+receives the captured Session ID and calls the generated client for the **effectful**
+handoff service. In the [stock descriptor](../../../../tools/stock_frontend_descriptors.dart)
+the Command ID is `dev.adele.session-evaluator.export-session-evidence`, but it
+allowlists only `dev.adele.session-evaluation-handoff`, not the read-only
+collector. Clipboard write and feedback have separate opt-ins. The frontend
+neither reads SQL nor writes the files.
 
-## Operation And Preparation
+## Completion and feedback
 
-`lib/session_evaluator_frontend.dart` exposes
-`Future<void> prepareEvaluationHandoff(String sessionId)`. Normal Session Command
-hosting captures the selected canonical Session ID and exact sibling backend. The
-operation uses the generated `SessionEvaluationHandoffServiceClient` over public
-`OwningBackendRequestChannel`, not handwritten RPC or an application-private API.
+**One valid absolute `README.md` path and successful stream EOF** are both
+required before copying. The first item is not success: a second item or a
+subsequent error invalidates it. The [local helper](lib/src/read_prepared_handoff.dart)
+validates native path shape (including supported Windows drive and UNC forms),
+preserves the exact string and uses `Stream.reduce` to reject empty or multiple
+items and await completion. Do not replace it with the [native contract helper](../contract/lib/src/read_session_evaluation_handoff.dart):
+the pinned EVC compiler lacks `StreamIterator`, and the pin's `Stream.single`
+getter is not executable. Decoding still belongs to the generated client.
 
-The singular build-side descriptor in
-[`tools/stock_frontend_descriptors.dart`](../../../../tools/stock_frontend_descriptors.dart)
-declares `kind: 'sessionCommand'` under `frontend.extensions`, with Command ID
-`dev.adele.session-evaluator.export-session-evidence`, the handoff service allowlist
-`dev.adele.session-evaluation-handoff`, and independent `clipboardWrite: true` and
-`feedback: true` opt-ins. There are no presentations or execution grants.
+Only the validated path goes to the [write-only clipboard bridge](../../../../packages/ui/lib/command_bridge.dart).
+Success feedback waits for OS acknowledgement. Platform copy failure instead
+displays the path in selectable feedback so the user can recover a **prepared**
+handoff. Preparation failure gets a fixed message, not a path or exception text.
+Retired bridge access is not an ordinary copy failure. The bridge cannot recall
+a write already submitted to the OS.
 
-`app/tool/session_evaluator_frontend_compiler.dart` compiles this package, the
-generated eval client from the annotated contract, and public bridge stubs with
-compile-only `CommandDeclarations` and `OwningBackendDeclarations`. The compiler
-harness publishes `session-evaluator/frontend.evc` beside the backend in the normal
-catalog; no evaluator-specific application runtime wiring is needed. Production
-dependencies are public UI and the sibling contract; application/compiler imports
-are test/build dependencies only.
+## Operation lifetime
 
-## Completion And Feedback
-
-`lib/src/read_prepared_handoff.dart` accepts exactly one nonempty absolute native
-`README.md` path and successful stream EOF. Empty, duplicate, malformed, or failed
-completion never authorizes copying. It preserves the exact path string, including
-supported Windows drive/UNC forms. The helper uses validation followed by
-`Stream.reduce` with rejection of any extra item. The native contract helper's
-`StreamIterator` is unavailable in the pinned EVC compiler, and the pin's
-`Stream.single` getter is not executable. This compatibility helper stays
-plugin-local; generated service routing and decoding remain authoritative.
-
-After validated completion, `writeCommandClipboard(path)` automatically copies only
-the path and awaits OS acknowledgement. Success reports that copying completed.
-Platform copy failure instead reports that preparation succeeded and includes the
-exact path in selectable feedback; preparation failure reports only a fixed safe
-message. There is no confirmation, manual Copy action, destination chooser, or
-automatic evaluator launch. Neither evidence contents nor backend/platform
-diagnostics are logged or displayed.
-
-The [public Command bridge](../../../../packages/ui/README.md#interpreted-bridges)
-is write-only and bounds clipboard text and feedback independently to 16,384 UTF-16
-code units. Invalid or retired access throws rather than becoming an ordinary copy
-failure. Host lifetime checks surround OS acknowledgement; an already submitted
-write cannot be recalled. Navigation does not retarget admitted work, while window
-shutdown or frontend/captured-backend retirement fences late bridge access. The
-generic host disables duplicate admission for this registration while the operation
-is pending; global preparation admission remains backend-owned.
+The [Session Command host](../../../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#prepared-session-commands)
+captures the exact owning backend and default route before asynchronous work.
+Navigation cannot retarget a pending preparation. Retiring just the registration
+prevents new calls but does not cancel admitted work. Window shutdown or frontend
+or captured-backend generation retirement ends the native wait and fences late
+clipboard access and feedback; nothing migrates to a replacement. This says
+nothing about rollback of an [admitted filesystem effect](../../handoff.md#publication-and-cleanup).
 
 ## Validation
 
-`test/session_evaluator_frontend_eval_test.dart` uses the production compiler and
-actual EVC execution with generated service decoding and mocked platform clipboard.
-It owns path/cardinality/EOF validation, copy acknowledgement and failure, safe
-feedback, retirement fencing, and the pinned native-helper compilation constraint.
-The [hosted integration suite](test/desktop/session_evaluator_integration_test.dart)
-uses the same Flutter package to check the actual Evaluator backend, prepared
-Command and file writer, including cleanup on accepted application shutdown.
-Task Browser selection and collection from real Chat, Command Tools and Git
-producers are checked together in the separate
-[evidence interaction](../../../../app/plugin_interactions_test/evidence/session_evaluator_interaction_test.dart).
-
-After repository bootstrap, from the repository root:
-
-```sh
-dart tools/adele.dart test --target session_evaluator_frontend
-```
-
-The package participates in workspace membership and maintained analysis/test
-discovery. The [plugin validation guide](../../README.md#exercise-and-validate)
-identifies the separate contract, backend, generic host, catalog, and interaction checks.
+The [compiled frontend tests](test/session_evaluator_frontend_eval_test.dart) use
+the [production compiler](../../../../app/tool/session_evaluator_frontend_compiler.dart),
+generated decoding and mocked clipboard to exercise malformed or late completions,
+acknowledgement and retirement. The [hosted test](test/desktop/session_evaluator_integration_test.dart)
+instead checks the prepared Command against the real backend/writer. Both belong
+to `session_evaluator_frontend`; see the [plugin validation map](../../README.md#exercise-and-validate)
+for producer interactions and durable Project coverage.

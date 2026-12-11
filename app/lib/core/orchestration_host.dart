@@ -5,8 +5,11 @@ import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 
 import 'inference_context_host.dart';
+import 'model_invocation_limit.dart';
 import 'product_lifecycle.dart';
 import 'run_activity_projection.dart';
+
+export 'model_invocation_limit.dart' show ModelInvocationLimitReached;
 
 /// App-private, irreversible deadline fence, not semantic Run cancellation.
 /// Allocated before preparation so even an unpublished execution is fenced.
@@ -104,6 +107,7 @@ Future<SessionOrchestrationRun> createSessionOrchestrationRun({
   required ProductLifecycleCoordinator lifecycle,
   required SessionId sessionId,
   required RunId runId,
+  required int maxModelInvocations,
   required InferenceContextComposer contextComposer,
   required ModelPort model,
   required ToolCatalog toolCatalog,
@@ -128,6 +132,7 @@ Future<SessionOrchestrationRun> createSessionOrchestrationRun({
   lifecycle.validateResolvedStrategy(session.strategyId, binding);
   final KernelOrchestrationHost host = KernelOrchestrationHost(
     run: AgentRun(id: runId, sessionId: sessionId),
+    maxModelInvocations: maxModelInvocations,
     lifecycle: lifecycle,
     session: session,
     strategy: binding,
@@ -381,6 +386,7 @@ final class SessionOrchestrationRun implements OrchestrationExecution {
 final class KernelOrchestrationHost implements OrchestrationExecutionHost {
   KernelOrchestrationHost({
     required AgentRun run,
+    required int maxModelInvocations,
     required ProductLifecycleCoordinator lifecycle,
     required Session session,
     required ResolvedOrchestrationStrategy strategy,
@@ -391,6 +397,7 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
     required ToolPolicy policy,
     ApplicationExitExecutionFence? applicationExitFence,
   }) : _run = run,
+       _maxModelInvocations = maxModelInvocations,
        _lifecycle = lifecycle,
        _session = session,
        _strategy = strategy,
@@ -399,9 +406,19 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
        _model = model,
        _toolCatalog = toolCatalog,
        _policy = policy,
-       _exitFence = applicationExitFence ?? ApplicationExitExecutionFence();
+       _exitFence = applicationExitFence ?? ApplicationExitExecutionFence() {
+    if (maxModelInvocations < 1) {
+      throw RangeError.range(
+        maxModelInvocations,
+        1,
+        null,
+        'maxModelInvocations',
+      );
+    }
+  }
 
   final AgentRun _run;
+  final int _maxModelInvocations;
   final ProductLifecycleCoordinator _lifecycle;
   final Session _session;
   final ResolvedOrchestrationStrategy _strategy;
@@ -414,7 +431,7 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
   final ApplicationExitExecutionFence _exitFence;
   final ToolInvocationResolver _resolver = const ToolInvocationResolver();
   final ToolPolicyGate _gate = const ToolPolicyGate();
-  int _nextModelInvocation = 1;
+  int _modelInvocations = 0;
   int _nextToolInvocation = 1;
   int _nextInterruption = 1;
   // Direct adapter construction is trusted; canonical Runs enable at start.
@@ -584,10 +601,21 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
   }
 
   @override
+  Future<void> requireModelInvocationAvailable() =>
+      _operation(() async => _checkModelInvocationAvailable());
+
+  void _checkModelInvocationAvailable() {
+    _requireRunning();
+    if (_modelInvocations >= _maxModelInvocations) {
+      refuseModelInvocation(_run, _maxModelInvocations);
+    }
+  }
+
+  @override
   Future<StrategyModelTurn> invokeModel(
     StrategyInferenceMaterial material,
   ) => _operation(() async {
-    _requireRunning();
+    _checkModelInvocationAvailable();
     final InferenceContextSourceContext sourceContext = _sourceContextFactory();
     if (sourceContext.session.id != sessionId || sourceContext.runId != id) {
       throw ArgumentError('Context source and Run identities must match.');
@@ -601,19 +629,19 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
     // required, unlike the pure data copied from context-source bindings.
     validateBinding();
     _requireRunning();
-    final ModelInvocationId invocationId = ModelInvocationId(
-      '${id.value}-model-${_nextModelInvocation++}',
-    );
     final MaterializedToolSet tools = _toolCatalog.materialize();
     _lastModelTools = tools;
+    _exitFence.throwIfInterrupted();
+    final ModelInvocationId invocationId = ModelInvocationId(
+      '${id.value}-model-${++_modelInvocations}',
+    );
+    _record(ModelInvocationStarted(invocationId));
     final SemanticModelRequest request = SemanticModelRequest(
       invocationId: invocationId,
       context: context,
       tools: tools,
     );
     final _ToolSnapshot snapshot = _ToolSnapshot(this, tools, invocationId);
-    _exitFence.throwIfInterrupted();
-    _record(ModelInvocationStarted(invocationId));
     final List<ModelOutputItem> output = <ModelOutputItem>[];
     try {
       final ModelInvocationObservation observation =

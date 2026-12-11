@@ -19,6 +19,7 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'credential_service.dart';
 import 'prepared_records.dart';
+import 'prepared_settings.dart';
 
 export 'prepared_records.dart' show RecordDiagnosticView, StartupRecordsView;
 
@@ -67,6 +68,19 @@ base class GlobalSettingsService {
 
   /// A failed load invalidates this owner's previous edit baseline.
   Future<GlobalSettingsView> load() => _enqueueSettings(_Operation.load);
+
+  /// Captures resolved values from this owner; later edits cannot alter startup.
+  Future<PreparedSettingsSnapshot> loadStartupSettings(
+    PreparedPluginCatalog prepared,
+  ) async {
+    final view = await load();
+    return PreparedSettingsSnapshot.fromResolution(
+      prepared,
+      view.catalog,
+      values: view.values,
+      failures: view.failures,
+    );
+  }
 
   Future<GlobalSettingsView> save(
     GlobalSettingsView expected,

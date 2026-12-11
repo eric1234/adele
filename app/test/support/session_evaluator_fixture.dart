@@ -136,13 +136,6 @@ final class SessionEvaluatorFixture {
           '${artifacts.path}/${plugin == evaluatorPlugin ? evaluatorArtifact ?? plugin : plugin}.aot',
         ).copy('${directory.path}/backend.aot');
       }
-      if (plugin == chatPlugin) {
-        await File.fromUri(
-          repositoryRoot.uri.resolve(
-            'plugins/chat_strategy/settings.schema.json',
-          ),
-        ).copy('${directory.path}/settings.schema.json');
-      }
       if (plugin == evaluatorPlugin) {
         await File(
           '${artifacts.path}/evaluator.evc',
@@ -154,7 +147,6 @@ final class SessionEvaluatorFixture {
         jsonEncode({
           'manifestVersion': 1,
           'metadata': {'id': plugin, 'version': '1', 'displayName': plugin},
-          if (plugin == chatPlugin) 'settingsSchema': 'settings.schema.json',
           'components': {
             if (plugin != evaluatorPlugin || !evaluatorFrontendOnly)
               'backend': {'artifact': 'backend.aot'},
@@ -292,6 +284,7 @@ final class SessionEvaluatorFixture {
     ToolCatalog? toolCatalog,
   }) async {
     final run = await createSessionOrchestrationRun(
+      maxModelInvocations: 8,
       lifecycle: runtime.lifecycle,
       sessionId: owner.id,
       runId: RunId(id),

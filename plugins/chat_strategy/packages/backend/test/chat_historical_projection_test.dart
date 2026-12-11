@@ -596,7 +596,6 @@ void main() {
         ('user', 'Earlier unassociated input.', null),
         ('user', '  Current prompt.\r\n', null),
       ],
-      maxModelInvocations: 1,
     );
     expect(await fixture.start(), RemoteRunState.completed);
     expect(fixture.host.reads, isEmpty);
@@ -780,7 +779,6 @@ void main() {
           'run-z': _evidence('run-z'),
           'current': StateError('The current Run must never be read.'),
         },
-        maxModelInvocations: 1,
       );
       expect(fixture.host.reads, isEmpty);
       expect(await fixture.start(), RemoteRunState.completed);
@@ -825,7 +823,7 @@ void main() {
         ).map((record) => record['runId']),
         ['run-z', 'run-a', 'run-10'],
       );
-      // Three historical reads do not spend the single available model slot.
+      // All three reads precede the same model request.
       expect(fixture.host.materials, hasLength(1));
     },
   );
@@ -855,10 +853,7 @@ void main() {
         'providerCode': null,
       });
       expect(jsonEncode(record), isNot(contains('budget')));
-      expect(
-        jsonEncode(record),
-        isNot(contains('ModelInvocationLimitExceeded')),
-      );
+      expect(jsonEncode(record), isNot(contains('modelInvocationLimit')));
     },
   );
 
@@ -1614,7 +1609,6 @@ void main() {
               _ => _interruptedEvidence(stage),
             },
           },
-          maxModelInvocations: 3,
         );
         fixture.host.turns = [
           [
@@ -2567,11 +2561,10 @@ HistoricalRunEvidence _richEvidence() {
 }
 
 final class _Fixture {
-  _Fixture(this.storage, this.store, this.host, int budget) {
+  _Fixture(this.storage, this.store, this.host) {
     dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
     backend = ChatRemoteOrchestrationBackend(
       sessions: store,
-      maxModelInvocations: budget,
       hostChannel: (_) => _HostChannel(dispatcher),
     );
   }
@@ -2587,7 +2580,6 @@ final class _Fixture {
   static Future<_Fixture> create({
     required List<(String, String, String?)> entries,
     Map<String, Object> history = const {},
-    int maxModelInvocations = 4,
   }) async {
     final storage = ChatTestStorage();
     addTearDown(storage.close);
@@ -2611,7 +2603,6 @@ final class _Fixture {
       storage,
       ChatSessionStore(storage: storage),
       _Host(history),
-      maxModelInvocations,
     );
     addTearDown(() async {
       await fixture.backend.close();
@@ -2670,6 +2661,11 @@ final class _Host implements RemoteOrchestrationHostService {
       RemoteRunTransition.complete => RemoteRunState.completed,
       RemoteRunTransition.fail => RemoteRunState.failed,
     };
+  }
+
+  @override
+  Future<void> requireModelInvocationAvailable() async {
+    expect(state, RemoteRunState.running);
   }
 
   @override

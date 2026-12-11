@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/session_feedback_host.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -284,6 +285,9 @@ void main() {
         String? runId;
         if (checkpoint == 'scheduled') {
           // The fixture hosts the gated backends outside runtime.plugins.
+          fixture.runtime.plugins.configureSettingsLoader(
+            (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
+          );
           await fixture.runtime.plugins.start(installationRoot: '');
           final model = ReviewExecutionFixture()..register(fixture.runtime);
           final controller = SessionExecutionController(

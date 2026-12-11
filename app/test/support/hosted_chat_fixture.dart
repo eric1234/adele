@@ -35,9 +35,7 @@ Future<HostedChatFixture> createHostedChatFixture(
           .close,
     );
   }
-  final ChatStrategyPlugin chat = ChatStrategyPlugin(
-    maxModelInvocations: maxModelInvocations,
-  );
+  final ChatStrategyPlugin chat = ChatStrategyPlugin();
   final ExtensionRegistration strategyRegistration = chat.activate(extensions);
   addTearDown(strategyRegistration.close);
   final OrchestrationTestLifecycle topology =
@@ -68,6 +66,7 @@ Future<HostedChatFixture> createHostedChatFixture(
     model: model,
     executable: executable,
     strategy: await createSessionOrchestrationRun(
+      maxModelInvocations: maxModelInvocations,
       lifecycle: topology.lifecycle,
       contextComposer: InferenceContextComposer(extensions),
       sessionId: session.id,

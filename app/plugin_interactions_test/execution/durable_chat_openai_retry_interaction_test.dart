@@ -74,6 +74,7 @@ void main() {
       final source = await createChatRepository();
       final backends = await prepared.start(
         MonotonicProductIdSource(seed: 'retry'),
+        maxModelInvocations: 2,
         startInstalled: (bootstrap) async {
           storage = await configureOpenaiApiKeyFixture(
             bootstrap: bootstrap,
@@ -108,7 +109,6 @@ void main() {
       final observer = _HistoryReadObservingAdapter();
       final chatBackend = await backends.activate(
         chatPluginId,
-        maxModelInvocations: 2,
         adapters: RemoteExtensionAdapterRegistry([observer]),
       );
       final runtime = backends.runtime;
@@ -429,6 +429,9 @@ final class _HistoryReadObservingHost implements OrchestrationExecutionHost {
     return delegate.readHistoricalRun(runId);
   }
 
+  @override
+  Future<void> requireModelInvocationAvailable() =>
+      delegate.requireModelInvocationAvailable();
   @override
   Future<StrategyModelTurn> invokeModel(StrategyInferenceMaterial material) =>
       delegate.invokeModel(material);

@@ -1007,6 +1007,9 @@ final class _RecordingHost implements OrchestrationExecutionHost {
   }
 
   @override
+  Future<void> requireModelInvocationAvailable() => throw UnimplementedError();
+
+  @override
   Future<StrategyModelTurn> invokeModel(
     StrategyInferenceMaterial material,
   ) async {
