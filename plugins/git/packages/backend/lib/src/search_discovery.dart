@@ -135,7 +135,9 @@ final class _SearchProbe {
         base64.decode(result.stderrBase64),
         allowMalformed: true,
       );
-      if (result.exitCode == 120 ||
+      // A helper without the combined search probe rejects the mode (64).
+      if (result.exitCode == 64 ||
+          result.exitCode == 120 ||
           (result.exitCode == 2 &&
               diagnostic.startsWith('rg: unrecognized flag '))) {
         throw _searchUnavailable;
@@ -159,7 +161,7 @@ final class _SearchProbe {
     final identity = sha256.convert(
       utf8.encode(
         jsonEncode([
-          'git-search-v2',
+          'git-search-v3',
           owner._searchGeneration,
           requireBinding(),
           environmentId.value,
@@ -179,7 +181,7 @@ final class _SearchProbe {
       ),
     );
     return EnvironmentSearchProfile(
-      profileId: 'git-search-v2:$identity',
+      profileId: 'git-search-v3:$identity',
       engine: 'ripgrep',
       version: version,
     );

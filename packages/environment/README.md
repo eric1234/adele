@@ -89,12 +89,16 @@ on the selected live Environment. The opaque `profileId` is local to that Enviro
 and provider generation. It grants no execution and selects no executable. Only
 `search_unavailable` means no compatible support; preserve other failures.
 
-Pass that ID to `discoverFiles` with a case-sensitive, Environment-relative
-POSIX glob. Project ignores apply unless `includeIgnored` is true. This optional
-provider read is not a Session grant or a change to the Search Tools plugin.
-Require exactly one bounded, sorted regular-file result and clean EOF. Check
-`coverage`: `matchLimit` means an additional match was observed. Other failures
-invalidate the call. Cancel the subscription to abandon the operation. See the
+Pass that ID to either root search. `discoverFiles` takes a case-sensitive
+POSIX glob and returns regular-file paths. `searchContent` takes a single-line
+regular expression and returns matching lines in path and line-number order.
+Snippets are bounded display context, not exact source or file revisions. Read
+the file before editing. Project ignores apply unless `includeIgnored` is true.
+Neither provider read grants Session authority or changes the Search Tools plugin.
+
+Require exactly one bounded result and clean EOF. Check `coverage`: `matchLimit`
+means an additional path or matching line was observed. Other failures invalidate
+the call. Cancel the subscription to abandon the operation. See the
 [generated transport tests](test/environment_search_test.dart) and [Git installation policy](../../plugins/git/processes.md#search-discovery).
 
 ## Direct foreground execution

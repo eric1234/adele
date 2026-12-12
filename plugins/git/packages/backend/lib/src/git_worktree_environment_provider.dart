@@ -354,7 +354,7 @@ final class GitWorktreeEnvironmentProvider
       if (liveObjects.bindingRevision(id) != revision) {
         throw _environmentFailure(
           'environment_not_live',
-          'The live Environment binding changed during discovery.',
+          'The live Environment binding changed during search.',
           environmentId: id,
         );
       }
@@ -369,6 +369,20 @@ final class GitWorktreeEnvironmentProvider
   ) async* {
     final environment = _resolve(environmentId);
     yield* _bufferedProcesses.discoverFiles(
+      environmentId: environmentId,
+      environment: environment,
+      requireBinding: _bindingGuard(environmentId),
+      request: request,
+    );
+  }
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentId environmentId,
+    EnvironmentContentSearchRequest request,
+  ) async* {
+    final environment = _resolve(environmentId);
+    yield* _bufferedProcesses.searchContent(
       environmentId: environmentId,
       environment: environment,
       requireBinding: _bindingGuard(environmentId),

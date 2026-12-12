@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -98,6 +99,15 @@ void main() {
 
   File rootFile(String name) => File('${environment.root.path}/$name');
 
+  EnvironmentContentSearchRequest query(
+    EnvironmentSearchProfile profile, {
+    bool includeIgnored = false,
+  }) => EnvironmentContentSearchRequest(
+    expectedProfileId: profile.profileId,
+    pattern: '--version',
+    includeIgnored: includeIgnored,
+  );
+
   EnvironmentFileDiscoveryRequest request(
     EnvironmentSearchProfile profile, {
     bool includeIgnored = false,
@@ -157,6 +167,10 @@ void main() {
       provider.discoverFiles(other, request(first)).single,
       throwsA(stale),
     );
+    await expectLater(
+      provider.searchContent(other, query(first)).single,
+      throwsA(stale),
+    );
     await provider.close();
     final replacement = createProvider([installation.path]);
     expect(
@@ -165,6 +179,10 @@ void main() {
     );
     await expectLater(
       replacement.discoverFiles(id, request(first)).single,
+      throwsA(stale),
+    );
+    await expectLater(
+      replacement.searchContent(id, query(first)).single,
       throwsA(stale),
     );
     expect(await rootFile('started').exists(), isFalse);
@@ -327,94 +345,287 @@ void main() {
     return paths;
   }
 
-  test(
-    'the deadline kills and reaps enumeration held at 100 matches',
-    () async {
+  Future<void> holdContent(int count) async {
+    await rootFile('ok').create();
+    await rootFile('content').writeAsString(_content(count, complete: false));
+    await rootFile('hold').create();
+  }
+
+  for (final content in [false, true]) {
+    final operation = content ? 'content search' : 'enumeration';
+    Stream<Object> execute(
+      GitBufferedProcessSupervisor supervisor,
+      EnvironmentSearchProfile profile,
+    ) => content
+        ? supervisor.searchContent(
+            environmentId: id,
+            environment: environment,
+            requireBinding: () => 1,
+            request: query(profile),
+          )
+        : supervisor.discoverFiles(
+            environmentId: id,
+            environment: environment,
+            requireBinding: () => 1,
+            request: request(profile),
+          );
+
+    test(
+      'the deadline kills and reaps $operation held at 100 matches',
+      () async {
+        await install();
+        final supervisor = GitBufferedProcessSupervisor(
+          searchDeadline: const Duration(seconds: 1),
+          searchHelper: helperPath,
+          searchInstallationDirectories: [installation.path],
+        );
+        addTearDown(supervisor.close);
+        final profile = await supervisor.describeSearch(
+          environmentId: id,
+          environment: environment,
+          requireBinding: () => 1,
+        );
+        if (content) {
+          await holdContent(100);
+        } else {
+          await holdMatches(100);
+        }
+        final rejected = expectLater(
+          execute(supervisor, profile).single,
+          throwsA(_failure('process_timed_out')),
+        );
+        final pid = await waitForStart(rootFile('started'));
+        await rejected.timeout(const Duration(seconds: 5));
+        expect(await Directory('/proc/$pid').exists(), isFalse);
+        expect(supervisor.activeExecutionCount, 0);
+      },
+    );
+
+    test('cancellation retains ownership of a late $operation start', () async {
       await install();
+      await rootFile(content ? 'content' : 'files').create();
+      await rootFile('hold').create();
+      final pending = Completer<Process>();
+      final release = Completer<void>();
       final supervisor = GitBufferedProcessSupervisor(
-        searchDeadline: const Duration(seconds: 1),
         searchHelper: helperPath,
         searchInstallationDirectories: [installation.path],
+        startProcess:
+            (
+              launcher,
+              argv, {
+              required workingDirectory,
+              required environment,
+            }) async {
+              final process = await Process.start(
+                launcher,
+                argv,
+                workingDirectory: workingDirectory,
+                environment: environment,
+                includeParentEnvironment: false,
+              );
+              if (argv.contains(content ? 'content' : 'files')) {
+                pending.complete(process);
+                await release.future;
+              }
+              return process;
+            },
       );
-      addTearDown(supervisor.close);
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await supervisor.close();
+      });
       final profile = await supervisor.describeSearch(
         environmentId: id,
         environment: environment,
         requireBinding: () => 1,
       );
-      await holdMatches(100);
-      final rejected = expectLater(
-        supervisor
-            .discoverFiles(
-              environmentId: id,
-              environment: environment,
-              requireBinding: () => 1,
-              request: request(profile),
-            )
-            .single,
-        throwsA(_failure('process_timed_out')),
-      );
-      final pid = await waitForStart(rootFile('started'));
-      await rejected.timeout(const Duration(seconds: 5));
-      expect(await Directory('/proc/$pid').exists(), isFalse);
+      final subscription = execute(
+        supervisor,
+        profile,
+      ).listen((_) => fail('Late result'));
+      final process = await pending.future;
+      final cancelling = subscription.cancel();
+      expect(supervisor.activeExecutionCount, 1);
+      release.complete();
+      await cancelling;
+      expect(await process.exitCode, isNegative);
       expect(supervisor.activeExecutionCount, 0);
-    },
-  );
-
-  test('cancellation retains ownership of a late enumeration start', () async {
-    await install();
-    await rootFile('files').create();
-    await rootFile('hold').create();
-    final pending = Completer<Process>();
-    final release = Completer<void>();
-    final supervisor = GitBufferedProcessSupervisor(
-      searchHelper: helperPath,
-      searchInstallationDirectories: [installation.path],
-      startProcess:
-          (
-            launcher,
-            argv, {
-            required workingDirectory,
-            required environment,
-          }) async {
-            final process = await Process.start(
-              launcher,
-              argv,
-              workingDirectory: workingDirectory,
-              environment: environment,
-              includeParentEnvironment: false,
-            );
-            if (argv.last == 'files') {
-              pending.complete(process);
-              await release.future;
-            }
-            return process;
-          },
-    );
-    addTearDown(() async {
-      if (!release.isCompleted) release.complete();
-      await supervisor.close();
     });
-    final profile = await supervisor.describeSearch(
-      environmentId: id,
-      environment: environment,
-      requireBinding: () => 1,
+  }
+
+  group('content search', () {
+    late EnvironmentSearchProfile profile;
+    late File records;
+    late File action;
+    late File searching;
+    setUp(() async {
+      await install();
+      profile = await provider.describeSearch(id);
+      records = await rootFile('content').writeAsString(_content(1));
+      await rootFile('ok').create();
+      action = rootFile('mode');
+      searching = rootFile('started');
+    });
+
+    Future<EnvironmentContentSearchResult> search({bool all = false}) =>
+        provider.searchContent(id, query(profile, includeIgnored: all)).single;
+
+    test(
+      'split records, encoded bytes, fixed argv and confined reads',
+      () async {
+        await action.writeAsString('s');
+        expect((await search()).matches.single.snippet, 'é--version');
+        final external = await File(
+          '${temp.path}/secret',
+        ).writeAsString('outside');
+        await Link(rootFile('outside').path).create(external.path);
+        await action.writeAsString('l');
+        await rootFile('content-all').writeAsString(_content(2));
+        expect((await search(all: true)).matches.last.lineNumber, 2);
+        expect((await search()).matches.single.path, 'ok');
+      },
     );
-    final subscription = supervisor
-        .discoverFiles(
-          environmentId: id,
-          environment: environment,
-          requireBinding: () => 1,
-          request: request(profile),
-        )
-        .listen((_) => fail('Late result'));
-    final process = await pending.future;
-    final cancelling = subscription.cancel();
-    expect(supervisor.activeExecutionCount, 1);
-    release.complete();
-    await cancelling;
-    expect(await process.exitCode, isNegative);
-    expect(supervisor.activeExecutionCount, 0);
+
+    test(
+      'rejects incomplete, inconsistent and malformed JSON events',
+      () async {
+        final valid = _content(1);
+        final [begin, match, end, summary, _] = valid.split('\n');
+        for (final bad in [
+          '',
+          '{oops}\n',
+          '{}\n',
+          valid.trimRight(),
+          '$valid{',
+          '$valid$summary\n',
+          '$begin\n$end\n$summary\n',
+          '$match\n$end\n$summary\n',
+          '$begin\n$match\n$summary\n',
+          '$begin\n$match\n$end\n',
+          '$begin\n$match\n$match\n$end\n$summary\n',
+          valid.replaceFirst('begin', 'unknown'),
+          valid.replaceFirst('./ok', '/ok'),
+          valid.replaceFirst('./ok', './../ok'),
+          valid.replaceFirst('./ok', './.GiT/x'),
+          valid.replaceFirst('./ok', './other'),
+          valid.replaceFirst('./ok', r'\ud800'),
+          valid.replaceFirst('b2s=', '/w=='),
+          valid.replaceFirst('b2s=', '%%%'),
+          valid.replaceFirst('"line_number":1', '"line_number":0'),
+          valid.replaceFirst('"start":2', '"start":-1'),
+          valid.replaceFirst('"end":11', '"end":12'),
+          valid.replaceFirst('"matched_lines":1', '"matched_lines":0'),
+          valid.replaceFirst('--version', '--invalid'),
+        ]) {
+          expect(bad, isNot(valid));
+          await records.writeAsString(bad);
+          await expectLater(
+            search(),
+            throwsA(_failure('search_invalid_output')),
+            reason: bad,
+          );
+        }
+      },
+    );
+
+    test('limits each encoded event and diagnostics, not the stream', () async {
+      await records.writeAsString('x' * (2 * 1024 * 1024 + 1));
+      await expectLater(search(), throwsA(_failure('search_record_overflow')));
+      await records.writeAsString(_content(1));
+      await action.writeAsString('e');
+      await expectLater(search(), throwsA(_failure('process_output_overflow')));
+    });
+
+    test(
+      'diagnostics and inconsistent exit codes invalidate results',
+      () async {
+        for (final mode in ['d', '1', '2']) {
+          await action.writeAsString(mode);
+          await expectLater(
+            search(),
+            throwsA(_failure('search_traversal_failed')),
+          );
+        }
+        await records.writeAsString(_content(0));
+        await action.delete();
+        await expectLater(
+          search(),
+          throwsA(_failure('search_traversal_failed')),
+        );
+        await action.writeAsString('1');
+        expect((await search()).matches, isEmpty);
+      },
+    );
+
+    test(
+      'rejects stale bindings and replaced or missing installations',
+      () async {
+        await mode.writeAsString('v');
+        await expectLater(search(), throwsA(stale));
+        await mode.delete();
+        await invalidate('rebind');
+        await expectLater(search(), throwsA(stale));
+        profile = await provider.describeSearch(id);
+        await rg.delete();
+        await expectLater(search(), throwsA(unavailable));
+        expect(await searching.exists(), isFalse);
+      },
+    );
+
+    test('helper identity is checked on re-probe', () async {
+      final copy = await File(helperPath!).copy('${temp.path}/helper');
+      final local = GitWorktreeEnvironmentProvider(
+        ptyHelperPath: copy.path,
+        searchInstallationDirectories: [installation.path],
+      );
+      addTearDown(local.close);
+      local.liveObjects.bind(id, environment);
+      final current = query(await local.describeSearch(id));
+      await copy.writeAsBytes([0], mode: FileMode.append);
+      await expectLater(
+        local.searchContent(id, current).single,
+        throwsA(stale),
+      );
+      await copy.delete();
+      await expectLater(
+        local.searchContent(id, current).single,
+        throwsA(unavailable),
+      );
+    });
+
+    for (final invalidation in invalidations) {
+      test('no late publication after $invalidation', () async {
+        final pause = await rootFile('hold').create();
+        final result = search();
+        await waitForStart(searching);
+        final code = await invalidate(invalidation);
+        final rejected = expectLater(result, throwsA(_failure(code)));
+        await pause.delete();
+        await rejected;
+      });
+    }
+
+    test('shutdown reaps a held search instead of publishing', () async {
+      await rootFile('hold').create();
+      final rejected = expectLater(
+        search(),
+        throwsA(_failure('process_provider_closed')),
+      );
+      final pid = await waitForStart(searching);
+      await provider.close();
+      await rejected;
+      expect(await Directory('/proc/$pid').exists(), isFalse);
+    });
+
+    test('match 101 permits a stop only after cleanup', () async {
+      await holdContent(101);
+      final result = await search().timeout(const Duration(seconds: 5));
+      final pid = await waitForStart(searching);
+      expect(await Directory('/proc/$pid').exists(), isFalse);
+      expect(result.matches, hasLength(100));
+      expect(result.truncated, isTrue);
+    });
   });
 
   group('file discovery', () {
@@ -658,3 +869,34 @@ void main() {
 
 TypeMatcher<EnvironmentFailure> _failure(String code) =>
     isA<EnvironmentFailure>().having((error) => error.code, 'code', code);
+
+String _content(int count, {bool complete = true}) {
+  final output = StringBuffer();
+  void event(String type, Map<String, Object?> data) =>
+      output.writeln(jsonEncode({'type': type, 'data': data}));
+  const path = {'text': './ok'};
+  final stats = {'matched_lines': count};
+  if (count > 0) {
+    event('begin', {'path': path});
+    for (var i = 0; i < count; i++) {
+      event('match', {
+        'path': {'bytes': 'b2s='},
+        'line_number': i + 1,
+        'absolute_offset': i * 12,
+        'lines': {'bytes': base64.encode(utf8.encode('é--version\n'))},
+        'submatches': [
+          {
+            'match': {'text': '--version'},
+            'start': 2,
+            'end': 11,
+          },
+        ],
+      });
+    }
+    if (complete) {
+      event('end', {'path': path, 'binary_offset': null, 'stats': stats});
+    }
+  }
+  if (complete) event('summary', {'stats': stats});
+  return output.toString();
+}

@@ -89,23 +89,47 @@ final class GitBufferedProcessSupervisor {
     required WorktreeEnvironment environment,
     required int Function() requireBinding,
     required EnvironmentFileDiscoveryRequest request,
-  }) {
-    final files = _FileDiscovery(request);
+  }) => _search(
+    environmentId,
+    environment,
+    requireBinding,
+    _PathRecords(request),
+  );
+
+  Stream<EnvironmentContentSearchResult> searchContent({
+    required EnvironmentId environmentId,
+    required WorktreeEnvironment environment,
+    required int Function() requireBinding,
+    required EnvironmentContentSearchRequest request,
+  }) => _search(
+    environmentId,
+    environment,
+    requireBinding,
+    _ContentRecords(request),
+  );
+
+  Stream<T> _search<T extends Object>(
+    EnvironmentId environmentId,
+    WorktreeEnvironment environment,
+    int Function() requireBinding,
+    _SearchRecords<T> records,
+  ) {
+    final output = _SearchOutput(records);
     final execution = _BufferedProcessExecution(
       this,
       environmentId,
       environment,
       _SearchProbe.request,
       probe: _SearchProbe(this, environment, requireBinding),
-      files: files,
+      output: output,
     );
-    late final StreamController<EnvironmentFileDiscoveryResult> controller;
+    late final StreamController<T> controller;
     controller = StreamController(
       onListen: () async {
         try {
           await _admit(execution);
           requireBinding();
-          controller.add(files.result);
+          controller.add(output.result);
         } on Object catch (error, stack) {
           controller.addError(error, stack);
         } finally {
@@ -150,7 +174,7 @@ final class _BufferedProcessExecution {
     this.environment,
     this.request, {
     this.probe,
-    this.files,
+    this.output,
   });
 
   final GitBufferedProcessSupervisor owner;
@@ -158,9 +182,9 @@ final class _BufferedProcessExecution {
   final WorktreeEnvironment environment;
   final EnvironmentBufferedProcessRequest request;
   final _SearchProbe? probe;
-  final _FileDiscovery? files;
+  final _SearchOutput<Object>? output;
   _BufferedProcessExecution? _reprobe;
-  Duration get _timeout => files == null
+  Duration get _timeout => output == null
       ? Duration(seconds: request.timeoutSeconds)
       : owner.searchDeadline;
   final Completer<EnvironmentBufferedProcessResult> _result =
@@ -220,7 +244,7 @@ final class _BufferedProcessExecution {
     try {
       _requireSupportedPlatform();
       _requireLive();
-      final discovery = files;
+      final discovery = output;
       if (discovery != null) {
         await environment.validateGitCheckout();
         probe!.requireBinding();
@@ -239,7 +263,7 @@ final class _BufferedProcessExecution {
           environmentId,
         );
         _reprobe = null;
-        if (observed.profileId != discovery.request.expectedProfileId) {
+        if (observed.profileId != discovery.records.expectedProfileId) {
           throw _error(
             environmentSearchProfileChangedCode,
             'The search profile changed.',
@@ -305,8 +329,10 @@ final class _BufferedProcessExecution {
             executable,
             if (search == null)
               ...request.arguments
+            else if (discovery == null)
+              'probe-search'
             else
-              discovery?.mode ?? 'probe',
+              ...discovery.records.arguments,
           ],
           workingDirectory: search != null && discovery == null
               ? '/'
@@ -359,15 +385,17 @@ final class _BufferedProcessExecution {
         _interrupted.future,
       ]);
       _requireLive();
+      if (discovery != null) {
+        await discovery.seal(await _exitCode!, _stderr.toBytes());
+        _requireLive();
+      }
       await Future.any<void>([_cleanUp(), _interrupted.future]);
       _requireLive();
       if (discovery != null) {
-        await discovery.finish(
-          await _exitCode!,
-          _stderr.isNotEmpty,
-          environment,
-          _requireLive,
-        );
+        for (final path in discovery.paths) {
+          _requireLive();
+          await environment.validateDiscoveredFile(path);
+        }
         await environment.validateGitCheckout();
       }
       if (search != null) {
@@ -453,7 +481,7 @@ final class _BufferedProcessExecution {
     String pipe,
   ) {
     final done = Completer<void>();
-    final discovery = files;
+    final discovery = output;
     if (discovery != null && pipe == 'stdout') {
       // asyncMap pauses the native pipe until the worker acknowledges each
       // chunk. Neither side queues arbitrary output while matching.
@@ -462,7 +490,8 @@ final class _BufferedProcessExecution {
             .asyncMap(discovery.consume)
             .listen(
               (stop) {
-                if (stop) {
+                if (stop && !_leaderExited) {
+                  discovery.stopping = true;
                   unawaited(
                     _observe(
                       _terminateProcessGroup(),
@@ -479,7 +508,6 @@ final class _BufferedProcessExecution {
       return () async {
         try {
           await done.future;
-          await discovery.seal();
         } on Object catch (error) {
           _abort(
             error is EnvironmentFailure
@@ -555,13 +583,13 @@ final class _BufferedProcessExecution {
 
   Future<void> _cleanUp() {
     final child = _reprobe;
-    if (child != null) return Future.wait([child.close(), files!.close()]);
+    if (child != null) return Future.wait([child.close(), output!.close()]);
     final process = _process;
     // Never memoize absence: Process.start may still return an owned resource.
-    if (process == null) return files?.close() ?? Future<void>.value();
+    if (process == null) return output?.close() ?? Future<void>.value();
     return _cleanup ??= Future.wait<void>([
       _terminateProcessGroup(),
-      if (files != null) files!.close(),
+      if (output != null) output!.close(),
       for (final subscription in _subscriptions) subscription.cancel(),
       () async {
         try {

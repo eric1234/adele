@@ -25,6 +25,8 @@ const String environmentSearchUnavailableCode = 'search_unavailable';
 const String environmentSearchProfileChangedCode = 'search_profile_changed';
 const int environmentFileDiscoveryLimit = 100;
 const int environmentDiscoveryPathByteLimit = 4096;
+const int environmentContentSearchLimit = 100;
+const int environmentSearchSnippetLimit = 500;
 
 /// Failure code when the selected Environment has no usable shell support.
 const String environmentShellUnavailableCode = 'shell_unavailable';
@@ -537,6 +539,94 @@ void validateEnvironmentDiscoveryPath(String path) {
   _requireProcessText('Discovered file path', path);
 }
 
+/// Case-sensitive, line-oriented regular expression over the Environment root.
+/// Syntax belongs to the described engine; preserve the pattern verbatim.
+final class EnvironmentContentSearchRequest {
+  EnvironmentContentSearchRequest({
+    required this.expectedProfileId,
+    required this.pattern,
+    this.includeIgnored = false,
+  }) {
+    _requireProfileId('Search', expectedProfileId);
+    if (pattern.isEmpty ||
+        pattern.length > 512 ||
+        pattern.contains('\r') ||
+        pattern.contains('\n')) {
+      throw const FormatException('Expected one line of 1..512 code units.');
+    }
+    _requireProcessText('Content search pattern', pattern);
+  }
+
+  final String expectedProfileId;
+  final String pattern;
+  final bool includeIgnored;
+}
+
+@AdeleValue('environment.contentMatch')
+final class EnvironmentContentMatch {
+  EnvironmentContentMatch({
+    required this.path,
+    required this.lineNumber,
+    required this.snippet,
+  }) {
+    validateEnvironmentDiscoveryPath(path);
+    if (lineNumber < 1 ||
+        snippet.length > environmentSearchSnippetLimit ||
+        snippet.contains('\n') ||
+        snippet.contains('\r')) {
+      throw const FormatException(
+        'Expected a one-based line and bounded snippet.',
+      );
+    }
+    _requireProcessText('Content match snippet', snippet);
+  }
+
+  final String path;
+  final int lineNumber;
+
+  /// Display context around the first match, possibly clipped or lossy.
+  /// Read the file for exact source before editing.
+  final String snippet;
+}
+
+enum EnvironmentContentSearchCoverage { complete, matchLimit }
+
+/// One entry per matching line. Only observing an additional line permits
+/// [EnvironmentContentSearchCoverage.matchLimit].
+@AdeleValue('environment.contentSearchResult')
+final class EnvironmentContentSearchResult {
+  EnvironmentContentSearchResult({
+    required List<EnvironmentContentMatch> matches,
+    required this.coverage,
+  }) : matches = List.unmodifiable(matches) {
+    if (this.matches.length > environmentContentSearchLimit ||
+        (coverage == EnvironmentContentSearchCoverage.matchLimit &&
+            this.matches.length != environmentContentSearchLimit)) {
+      throw const FormatException('Inconsistent content search limit.');
+    }
+    EnvironmentContentMatch? previous;
+    for (final match in this.matches) {
+      if (previous != null &&
+          (previous.path.compareTo(match.path) > 0 ||
+              (previous.path == match.path &&
+                  previous.lineNumber >= match.lineNumber))) {
+        throw const FormatException(
+          'Expected distinct, sorted matching lines.',
+        );
+      }
+      previous = match;
+    }
+  }
+
+  final List<EnvironmentContentMatch> matches;
+  final EnvironmentContentSearchCoverage coverage;
+}
+
+extension EnvironmentContentSearchStatus on EnvironmentContentSearchResult {
+  bool get truncated => coverage == EnvironmentContentSearchCoverage.matchLimit;
+  bool get complete => coverage == EnvironmentContentSearchCoverage.complete;
+}
+
 /// Execution information scoped to one Environment and provider generation.
 /// This is neither a credential nor invocation authority or durable session state.
 @AdeleValue('environment.shellProfile')
@@ -1038,6 +1128,14 @@ abstract interface class EnvironmentProviderService {
     bool includeIgnored,
   );
 
+  @AdeleMethod('searchContent')
+  Stream<EnvironmentContentSearchResult> searchContent(
+    String environmentId,
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  );
+
   @AdeleMethod('describeShell')
   Future<EnvironmentShellProfile> describeShell(String environmentId);
 
@@ -1372,15 +1470,32 @@ final class GeneratedEnvironmentProvider
       request.pattern,
       request.includeIgnored,
     );
+    return _singleSearchResult(stream);
+  }
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    product.EnvironmentId environmentId,
+    EnvironmentContentSearchRequest request,
+  ) => _singleSearchResult(
+    _service.searchContent(
+      environmentId.value,
+      request.expectedProfileId,
+      request.pattern,
+      request.includeIgnored,
+    ),
+  );
+
+  Stream<T> _singleSearchResult<T extends Object>(Stream<T> stream) {
     // Don't publish a result before clean transport termination. A transformer
     // forwards cancellation even when the provider has not emitted anything.
-    EnvironmentFileDiscoveryResult? terminal;
+    T? terminal;
     return stream.transform(
       async.StreamTransformer.fromHandlers(
         handleData: (result, sink) {
           if (terminal != null) {
             sink.addError(
-              const AdeleProtocolException('Duplicate file discovery result.'),
+              const AdeleProtocolException('Duplicate search result.'),
             );
             sink.close();
           }
@@ -1393,7 +1508,7 @@ final class GeneratedEnvironmentProvider
         handleDone: (sink) {
           if (terminal == null) {
             sink.addError(
-              const AdeleProtocolException('Missing file discovery result.'),
+              const AdeleProtocolException('Missing search result.'),
             );
           } else {
             sink.add(terminal!);
@@ -1590,6 +1705,23 @@ final class EnvironmentProviderServiceAdapter
     );
   }
 
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    String environmentId,
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  ) async* {
+    yield* _search.searchContent(
+      _environmentId(environmentId),
+      EnvironmentContentSearchRequest(
+        expectedProfileId: expectedProfileId,
+        pattern: pattern,
+        includeIgnored: includeIgnored,
+      ),
+    );
+  }
+
   EnvironmentShellProvider get _shell {
     final provider = _provider;
     if (provider is EnvironmentShellProvider) {
@@ -1702,6 +1834,13 @@ abstract interface class EnvironmentSearchProvider {
   Stream<EnvironmentFileDiscoveryResult> discoverFiles(
     product.EnvironmentId environmentId,
     EnvironmentFileDiscoveryRequest request,
+  );
+
+  /// Search eligible regular files from the root. Same single-result, clean
+  /// EOF and cancellation requirements as [discoverFiles].
+  Stream<EnvironmentContentSearchResult> searchContent(
+    product.EnvironmentId environmentId,
+    EnvironmentContentSearchRequest request,
   );
 }
 
