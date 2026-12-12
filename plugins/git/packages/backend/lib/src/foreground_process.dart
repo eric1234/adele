@@ -13,6 +13,7 @@ import 'package:crypto/crypto.dart';
 import 'worktree_environment.dart';
 
 part 'buffered_process.dart';
+part 'search_discovery.dart';
 part 'shell_process.dart';
 
 // The pinned Dart Process pipe stream aggregates up to 4 MiB plus one native
@@ -76,7 +77,7 @@ final class GitForegroundProcessSupervisor {
   final int maximumEventCharacters;
   final GitForegroundProcessDrainClock? drainClock;
   final Map<String, String> _shellEnvironment;
-  late final String _shellGeneration = _newShellGeneration();
+  late final String _shellGeneration = _newProfileGeneration();
   final Set<Future<void>> _shellDiscoveries = <Future<void>>{};
   final Set<_ForegroundProcessExecution> _active =
       <_ForegroundProcessExecution>{};

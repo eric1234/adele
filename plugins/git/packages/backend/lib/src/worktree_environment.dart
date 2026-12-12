@@ -11,10 +11,16 @@ const int maximumEnvironmentDirectoryEntries = 2048;
 const int _maximumInitialReadBufferBytes = 64 * 1024;
 
 final class WorktreeEnvironment {
-  WorktreeEnvironment(Directory root, {this.gitCheckout})
-    : root = _canonicalRoot(root);
+  WorktreeEnvironment(
+    Directory root, {
+    this.gitCheckout,
+    this.projectRepositoryRoot,
+  }) : root = _canonicalRoot(root);
 
   final Directory root;
+
+  /// Canonical source repository, including Project siblings and Task storage.
+  final Directory? projectRepositoryRoot;
   final ({Directory root, Directory gitDirectory, String marker})? gitCheckout;
   Future<void> _pendingMutation = Future<void>.value();
 

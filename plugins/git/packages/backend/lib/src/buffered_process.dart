@@ -27,10 +27,17 @@ Future<Process> _startBufferedProcess(
 );
 
 final class GitBufferedProcessSupervisor {
-  GitBufferedProcessSupervisor({GitBufferedProcessStarter? startProcess})
-    : _startProcess = startProcess ?? _startBufferedProcess;
+  GitBufferedProcessSupervisor({
+    GitBufferedProcessStarter? startProcess,
+    List<String>? searchInstallationDirectories,
+  }) : _startProcess = startProcess ?? _startBufferedProcess,
+       _searchDirectories = List.unmodifiable(
+         searchInstallationDirectories ?? const ['/usr/bin', '/usr/local/bin'],
+       );
 
   final GitBufferedProcessStarter _startProcess;
+  final List<String> _searchDirectories;
+  late final String _searchGeneration = _newProfileGeneration();
   final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};
   bool _closing = false;
   Future<void>? _closeFuture;
@@ -48,7 +55,34 @@ final class GitBufferedProcessSupervisor {
     required EnvironmentId environmentId,
     required WorktreeEnvironment environment,
     required EnvironmentBufferedProcessRequest request,
-  }) {
+  }) => _admit(
+    _BufferedProcessExecution(this, environmentId, environment, request),
+  );
+
+  Future<EnvironmentSearchProfile> describeSearch({
+    required EnvironmentId environmentId,
+    required WorktreeEnvironment environment,
+    required void Function() requireBinding,
+  }) async {
+    if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
+      throw _searchUnavailable;
+    }
+    final probe = _SearchProbe(_searchDirectories, environment, requireBinding);
+    final result = await _admit(
+      _BufferedProcessExecution(
+        this,
+        environmentId,
+        environment,
+        _SearchProbe.request,
+        probe: probe,
+      ),
+    );
+    return probe.profile(result, environmentId, _searchGeneration);
+  }
+
+  Future<EnvironmentBufferedProcessResult> _admit(
+    _BufferedProcessExecution execution,
+  ) {
     if (_closing) {
       return Future<EnvironmentBufferedProcessResult>.error(
         const EnvironmentFailure(
@@ -58,12 +92,6 @@ final class GitBufferedProcessSupervisor {
         ),
       );
     }
-    final execution = _BufferedProcessExecution(
-      this,
-      environmentId,
-      environment,
-      request,
-    );
     _active.add(execution);
     return execution.run();
   }
@@ -81,13 +109,15 @@ final class _BufferedProcessExecution {
     this.owner,
     this.environmentId,
     this.environment,
-    this.request,
-  );
+    this.request, {
+    this.probe,
+  });
 
   final GitBufferedProcessSupervisor owner;
   final EnvironmentId environmentId;
   final WorktreeEnvironment environment;
   final EnvironmentBufferedProcessRequest request;
+  final _SearchProbe? probe;
   final Completer<EnvironmentBufferedProcessResult> _result =
       Completer<EnvironmentBufferedProcessResult>();
   final Completer<void> _interrupted = Completer<void>();
@@ -149,12 +179,17 @@ final class _BufferedProcessExecution {
         request.relativeWorkingDirectory,
       );
       _requireLive();
-      final childEnvironment = _childEnvironment(workingDirectory);
-      final executable = await _resolveExecutable(
-        request.program,
-        workingDirectory,
-        childEnvironment['PATH']!,
-      );
+      final search = probe;
+      final childEnvironment = search == null
+          ? _childEnvironment(workingDirectory)
+          : const {'LC_ALL': 'C'};
+      final executable = search == null
+          ? await _resolveExecutable(
+              request.program,
+              workingDirectory,
+              childEnvironment['PATH']!,
+            )
+          : await search.resolve();
       _requireLive();
       final launcher = await _resolveSetSid();
       _requireLive();
@@ -171,6 +206,10 @@ final class _BufferedProcessExecution {
         request.stdinBase64,
         maximumBytes: environmentBufferedProcessStdinLimit,
       );
+      if (search != null) {
+        await search.validate(launcher);
+        search.requireBinding();
+      }
       _requireLive();
       final Process process;
       _starting = true;
@@ -178,7 +217,7 @@ final class _BufferedProcessExecution {
         process = await owner._startProcess(
           launcher,
           ['--', executable, ...request.arguments],
-          workingDirectory: revalidated.path,
+          workingDirectory: search == null ? revalidated.path : '/',
           environment: childEnvironment,
         );
       } on ProcessException {
@@ -203,13 +242,17 @@ final class _BufferedProcessExecution {
       final stdoutDone = _collect(
         process.stdout,
         _stdout,
-        environmentBufferedProcessStdoutLimit,
+        search == null
+            ? environmentBufferedProcessStdoutLimit
+            : _SearchProbe.pipeLimit,
         'stdout',
       );
       final stderrDone = _collect(
         process.stderr,
         _stderr,
-        environmentBufferedProcessStderrLimit,
+        search == null
+            ? environmentBufferedProcessStderrLimit
+            : _SearchProbe.pipeLimit,
         'stderr',
       );
       // Observe sink errors immediately, not only after awaiting flush/close.
@@ -225,6 +268,7 @@ final class _BufferedProcessExecution {
       _requireLive();
       await Future.any<void>([_cleanUp(), _interrupted.future]);
       _requireLive();
+      if (search != null) await search.validate(launcher);
       final result = EnvironmentBufferedProcessResult(
         exitCode: await _exitCode!,
         stdoutBase64: encodeEnvironmentProcessBytes(
