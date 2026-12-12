@@ -1146,6 +1146,10 @@ void main() {
             providerId: providerId,
             service: EnvironmentProviderServiceClient(bindingA.requestChannel),
           );
+      await expectLater(
+        providerA.describeSearch(provisional.id),
+        throwsA(_failureWithCode('environment_not_live')),
+      );
       final EnvironmentProviderResult established = await providerA.establish(
         LocalEnvironment(project: project, task: task, value: provisional),
       );

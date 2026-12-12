@@ -56,6 +56,17 @@ hygiene, not a sandbox: same-user files, credential helpers, other processes and
 the network can remain accessible. [Git placement](packages/backend/lib/src/git_process_environment.dart)
 instead inherits the host environment minus selected Git routing variables.
 
+## Search discovery
+
+`describeSearch` is a provider observation, not a user command. On Linux x64 it
+checks for a direct native `rg` installation in `/usr/bin` then `/usr/local/bin`,
+never the inherited `PATH`. [Discovery](packages/backend/lib/src/search_discovery.dart)
+excludes Project paths, symlinks and script wrappers. It trusts the system
+installation and loader; path checks are not atomic with launch or a sandbox.
+The [bounded probe](packages/backend/test/search_discovery_test.dart) runs only
+on request, from `/` with a clean environment, and checks `--no-config --version`.
+Ripgrep is not a prerequisite for opening a Project or using other operations.
+
 ## Noninteractive shell commands
 
 1. Use `describeShell` on the intended Environment. Git resolves its generation's

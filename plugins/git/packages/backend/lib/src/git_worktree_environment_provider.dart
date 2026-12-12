@@ -19,21 +19,28 @@ final class GitWorktreeEnvironmentProvider
         EnvironmentProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
+        EnvironmentSearchProvider,
         EnvironmentShellProvider {
   /// [terminalEnvironment] replaces the terminal's inherited environment source
   /// for controlled tests. It is snapshotted and allowlisted, not passed verbatim;
   /// null uses the host environment. Git and foreground processes are unaffected.
   /// [shellEnvironment] similarly replaces only shell discovery and shell-command
   /// child environments, without changing direct processes or terminals.
+  /// [searchInstallationDirectories] replaces the fixed system installation
+  /// roots for controlled tests only. Never derive these from Project data.
   GitWorktreeEnvironmentProvider({
     LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>? liveObjects,
     GitTerminalDriver? terminalDriver,
     String? ptyHelperPath,
     Map<String, String>? terminalEnvironment,
     Map<String, String>? shellEnvironment,
+    List<String>? searchInstallationDirectories,
   }) : liveObjects =
            liveObjects ??
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
+       _bufferedProcesses = GitBufferedProcessSupervisor(
+         searchInstallationDirectories: searchInstallationDirectories,
+       ),
        _processes = GitForegroundProcessSupervisor(
          shellEnvironment: shellEnvironment,
        ),
@@ -47,8 +54,7 @@ final class GitWorktreeEnvironmentProvider
   final ProviderId providerId = ProviderId(gitWorktreeEnvironmentProviderId);
   final LiveObjectRegistry<EnvironmentId, WorktreeEnvironment> liveObjects;
   final GitForegroundProcessSupervisor _processes;
-  final GitBufferedProcessSupervisor _bufferedProcesses =
-      GitBufferedProcessSupervisor();
+  final GitBufferedProcessSupervisor _bufferedProcesses;
   final GitTerminalSupervisor _terminals;
   bool _closing = false;
   Future<void>? _closeFuture;
@@ -117,6 +123,7 @@ final class GitWorktreeEnvironmentProvider
       );
       final WorktreeEnvironment live = await _scopedWorktreeEnvironment(
         environmentId: environment.id,
+        projectRepositoryRoot: repository.root,
         worktreeRoot: worktreeRoot,
         relativePath: source.relativePath,
         failureCode: 'worktree_establishment_failed',
@@ -250,6 +257,7 @@ final class GitWorktreeEnvironmentProvider
     }
     final WorktreeEnvironment live = await _scopedWorktreeEnvironment(
       environmentId: environment.id,
+      projectRepositoryRoot: repository.root,
       worktreeRoot: worktreeRoot,
       relativePath: source.relativePath,
       failureCode: 'restore_source_scope_missing',
@@ -315,6 +323,36 @@ final class GitWorktreeEnvironmentProvider
     environment: _resolve(environmentId),
     request: request,
   );
+
+  @override
+  Future<EnvironmentSearchProfile> describeSearch(
+    EnvironmentId environmentId,
+  ) async {
+    final environment = _resolve(environmentId);
+    void requireBinding() {
+      if (!identical(_resolve(environmentId), environment)) {
+        throw _environmentFailure(
+          'environment_not_live',
+          'The live Environment binding changed during discovery.',
+          environmentId: environmentId,
+        );
+      }
+    }
+
+    await environment.validateGitCheckout();
+    requireBinding();
+    try {
+      return await _bufferedProcesses.describeSearch(
+        environmentId: environmentId,
+        environment: environment,
+        requireBinding: requireBinding,
+      );
+    } finally {
+      // Absence is just as binding-sensitive as a successful observation.
+      await environment.validateGitCheckout();
+      requireBinding();
+    }
+  }
 
   @override
   Future<EnvironmentShellProfile> describeShell(EnvironmentId environmentId) =>
@@ -753,6 +791,7 @@ Future<Directory> _providerDirectory(
 
 Future<WorktreeEnvironment> _scopedWorktreeEnvironment({
   required EnvironmentId environmentId,
+  required Directory projectRepositoryRoot,
   required Directory worktreeRoot,
   required String relativePath,
   required String failureCode,
@@ -776,6 +815,7 @@ Future<WorktreeEnvironment> _scopedWorktreeEnvironment({
     );
     live = WorktreeEnvironment(
       expectedScope,
+      projectRepositoryRoot: projectRepositoryRoot,
       gitCheckout: (
         root: worktreeRoot,
         gitDirectory: Directory(await gitDirectory.resolveSymbolicLinks()),

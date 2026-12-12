@@ -8,7 +8,7 @@ final class _ResolvedShell {
   final List<String> arguments;
 }
 
-String _newShellGeneration() {
+String _newProfileGeneration() {
   final random = Random.secure();
   return base64Url.encode(List<int>.generate(24, (_) => random.nextInt(256)));
 }
@@ -83,7 +83,7 @@ Future<_ResolvedShell> _resolveShell(
     // Keep argv[0] through the observed alias; -c's following argument is not argv[0].
     final launchPath = selectedName == 'sh' ? invocation : executable;
     final actualDialect = selectedName == 'sh' ? 'posix' : dialect;
-    await _requireShellExecutableFormat(executable);
+    await _requireNativeExecutableFormat(executable);
     final stat = await FileStat.stat(executable);
     if (stat.type != FileSystemEntityType.file ||
         !_linuxEffectiveAccess.canExecute(executable) ||
@@ -134,11 +134,11 @@ Future<_ResolvedShell> _resolveShell(
   }
 }
 
-// Accept native interpreters only: script wrappers and plain executable text can
+// Accept native programs only: script wrappers and plain executable text can
 // trigger execvp's implicit /bin/sh fallback. This bounded Linux preflight checks
 // basic launch prerequisites, not arbitrary program behavior or dynamic dependencies.
-Future<void> _requireShellExecutableFormat(String executable) async {
-  const invalid = FormatException('The selected shell executable is unusable.');
+Future<void> _requireNativeExecutableFormat(String executable) async {
+  const invalid = FormatException('The selected executable is unusable.');
   final file = await File(executable).open();
   try {
     final header = await file.read(64);

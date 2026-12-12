@@ -18,6 +18,9 @@ const String environmentRevisionConflictCode = 'revision_conflict';
 
 const String environmentTerminalUnavailableCode = 'terminal_unavailable';
 
+/// Failure code when the selected Environment has no usable search support.
+const String environmentSearchUnavailableCode = 'search_unavailable';
+
 /// Failure code when the selected Environment has no usable shell support.
 const String environmentShellUnavailableCode = 'shell_unavailable';
 
@@ -424,6 +427,37 @@ final class EnvironmentForegroundProcessRequest {
   final int timeoutSeconds;
 }
 
+/// Observed search implementation, not an executable selector or authority.
+@AdeleValue('environment.searchProfile')
+final class EnvironmentSearchProfile {
+  EnvironmentSearchProfile({
+    required this.profileId,
+    required this.engine,
+    required this.version,
+  }) {
+    _requireProfileId('Search', profileId);
+    if (engine.length > 64 || !_profileToken.hasMatch(engine)) {
+      throw const FormatException(
+        'Search engine must be a 1..64 character lower-case ASCII token.',
+      );
+    }
+    if (version.length > 64 || !_searchVersion.hasMatch(version)) {
+      throw const FormatException(
+        'Search version must be a 1..64 character ASCII version token.',
+      );
+    }
+  }
+
+  /// Opaque identity scoped to this Environment and provider generation.
+  final String profileId;
+
+  /// Open implementation name, not a registry key.
+  final String engine;
+
+  /// Provider-observed version, not necessarily semantic versioning.
+  final String version;
+}
+
 /// Execution information scoped to one Environment and provider generation.
 /// This is neither a credential nor invocation authority or durable session state.
 @AdeleValue('environment.shellProfile')
@@ -433,7 +467,7 @@ final class EnvironmentShellProfile {
     required this.interpreter,
     required this.dialect,
   }) {
-    _requireShellProfileId(profileId);
+    _requireProfileId('Shell', profileId);
     if (interpreter.isEmpty || interpreter.length > 4096) {
       throw const FormatException(
         'Shell interpreter must contain 1..4096 UTF-16 code units.',
@@ -447,9 +481,7 @@ final class EnvironmentShellProfile {
         );
       }
     }
-    if (dialect.isEmpty ||
-        dialect.length > 64 ||
-        !_shellDialect.hasMatch(dialect)) {
+    if (dialect.length > 64 || !_profileToken.hasMatch(dialect)) {
       throw const FormatException(
         'Shell dialect must be a 1..64 character lower-case ASCII token.',
       );
@@ -481,7 +513,7 @@ final class EnvironmentShellCommandRequest {
       );
     }
     _requireProcessText('Shell command', command);
-    _requireShellProfileId(expectedProfileId);
+    _requireProfileId('Shell', expectedProfileId);
     _requireProcessText(
       'Shell relative working directory',
       relativeWorkingDirectory,
@@ -507,13 +539,14 @@ final class EnvironmentShellCommandRequest {
   final int timeoutSeconds;
 }
 
-final RegExp _shellProfileId = RegExp(r'^[A-Za-z0-9._:-]+$');
-final RegExp _shellDialect = RegExp(r'^[a-z][a-z0-9_.-]*$');
+final RegExp _profileId = RegExp(r'^[A-Za-z0-9._:-]+$');
+final RegExp _profileToken = RegExp(r'^[a-z][a-z0-9_.-]*$');
+final RegExp _searchVersion = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.+-]*$');
 
-void _requireShellProfileId(String value) {
-  if (value.isEmpty || value.length > 256 || !_shellProfileId.hasMatch(value)) {
-    throw const FormatException(
-      'Shell profile ID must be a 1..256 character ASCII token.',
+void _requireProfileId(String kind, String value) {
+  if (value.length > 256 || !_profileId.hasMatch(value)) {
+    throw FormatException(
+      '$kind profile ID must be a 1..256 character ASCII token.',
     );
   }
 }
@@ -915,6 +948,9 @@ abstract interface class EnvironmentProviderService {
     EnvironmentBufferedProcessRequest request,
   );
 
+  @AdeleMethod('describeSearch')
+  Future<EnvironmentSearchProfile> describeSearch(String environmentId);
+
   @AdeleMethod('describeShell')
   Future<EnvironmentShellProfile> describeShell(String environmentId);
 
@@ -1137,6 +1173,7 @@ final class GeneratedEnvironmentProvider
     implements
         EnvironmentProvider,
         EnvironmentBufferedProcessProvider,
+        EnvironmentSearchProvider,
         EnvironmentShellProvider,
         EnvironmentTerminalProvider {
   const GeneratedEnvironmentProvider({
@@ -1231,6 +1268,11 @@ final class GeneratedEnvironmentProvider
     product.EnvironmentId environmentId,
     EnvironmentBufferedProcessRequest request,
   ) => _service.runBufferedProcess(environmentId.value, request);
+
+  @override
+  Future<EnvironmentSearchProfile> describeSearch(
+    product.EnvironmentId environmentId,
+  ) => _service.describeSearch(environmentId.value);
 
   @override
   Future<EnvironmentShellProfile> describeShell(
@@ -1385,6 +1427,21 @@ final class EnvironmentProviderServiceAdapter
     );
   }
 
+  @override
+  Future<EnvironmentSearchProfile> describeSearch(String environmentId) async {
+    final provider = _provider;
+    if (provider is! EnvironmentSearchProvider) {
+      throw const EnvironmentFailure(
+        code: environmentSearchUnavailableCode,
+        message: 'This Environment provider does not support search.',
+        details: <String, Object?>{},
+      );
+    }
+    return (provider as EnvironmentSearchProvider).describeSearch(
+      _environmentId(environmentId),
+    );
+  }
+
   EnvironmentShellProvider get _shell {
     final provider = _provider;
     if (provider is EnvironmentShellProvider) {
@@ -1479,6 +1536,16 @@ abstract interface class EnvironmentBufferedProcessProvider {
   Future<EnvironmentBufferedProcessResult> runBufferedProcess(
     product.EnvironmentId environmentId,
     EnvironmentBufferedProcessRequest request,
+  );
+}
+
+/// Optional discovery on the selected Environment provider. Grants no execution.
+abstract interface class EnvironmentSearchProvider {
+  /// Describes current support for this live Environment. Only
+  /// [environmentSearchUnavailableCode] means no compatible implementation;
+  /// lifecycle, infrastructure and transport failures must remain distinct.
+  Future<EnvironmentSearchProfile> describeSearch(
+    product.EnvironmentId environmentId,
   );
 }
 

@@ -2,8 +2,8 @@
 
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
-foreground execution. Add shell, buffered-process or terminal support to **that
-provider**, not as separately selected Capabilities. Consumers use host-authorized
+foreground execution. Add search discovery, shell, buffered-process or terminal
+support to **that provider**, not as separately selected Capabilities. Consumers use host-authorized
 views. The package neither selects the Session's Environment nor implements its I/O.
 
 The [public library](lib/adele_environment.dart) owns the interfaces, annotated
@@ -81,6 +81,14 @@ Frontend Open/Save uses the [UI file bridge](../ui/lib/environment_access_bridge
 and a [finite file-operation grant](../../docs/architecture/contracts-and-capabilities/frontend-backend-access.md#finite-file-operations).
 A [contextual Capability call](../../docs/architecture/contracts-and-capabilities/capability-consumption.md#invoke-a-capability-for-the-panes-environment)
 grants the selected **callable**, not the pane, read *or* buffered-process access for one request.
+
+## Search discovery
+
+`EnvironmentSearchProvider.describeSearch` describes the current engine and version
+on the selected live Environment. The opaque `profileId` is local to that Environment
+and provider generation. It grants no execution and selects no executable. Only
+`search_unavailable` means no compatible support; preserve other failures. See the
+[generated transport tests](test/environment_search_test.dart) and [Git installation policy](../../plugins/git/processes.md#search-discovery).
 
 ## Direct foreground execution
 
