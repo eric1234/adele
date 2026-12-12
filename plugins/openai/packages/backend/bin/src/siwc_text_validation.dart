@@ -147,6 +147,7 @@ final class SiwcTextValidation {
       );
       report('request-start requested=$selected');
       final request = ModelProviderRequest(
+        historicalReplay: const [],
         model: selected,
         instructions: '',
         input: [

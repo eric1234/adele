@@ -1028,6 +1028,7 @@ final class _Channel implements AdeleStreamChannel {
         'requestId': null,
         'nativeState': null,
         'affinityState': null,
+        'replayScope': null,
       },
     };
   }

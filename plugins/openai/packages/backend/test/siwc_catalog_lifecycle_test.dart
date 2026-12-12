@@ -400,6 +400,7 @@ void _expectBearers(Iterable<String?> actual, List<String> expected) {
 }
 
 final _request = ModelProviderRequest(
+  historicalReplay: const [],
   model: _model,
   instructions: 'Say hello.',
   input: [],

@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
+import 'package:adele_contract/adele_contract.dart'
+    show adelePluginBackendJsonMaxNodes;
 import 'package:adele_model_provider/adele_model_provider.dart';
-import 'package:adele_orchestration/adele_orchestration.dart'
-    show renderInferenceInstructions;
+import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+
+part 'model_provider_replay.dart';
 
 /// An opaque live Session routing identity, without provider state or authority.
 final class ModelProviderRoutingAffinity {
@@ -43,12 +47,37 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
   ModelProviderNativeEnvelope? _affinityState;
   int _affinityRevision = 0;
   int _invocationCount = 0;
+  final _scopes = Expando<String>();
+
+  /// Called only after the host seals this Run's exact terminal snapshot.
+  /// All invocations must have opted in under one submission owner.
+  void retainReplayOrigin(Session session, RunActivitySnapshot snapshot) {
+    String? scope;
+    for (final model in snapshot.models) {
+      final metadata = model.metadata;
+      final current = metadata == null ? null : _scopes[metadata];
+      if (current == null || (scope != null && current != scope)) return;
+      scope = current;
+    }
+    if (scope != null) {
+      _origins[snapshot] = (
+        session: session,
+        registration: _binding.registrationIdentity,
+        model: selectedModel,
+        scope: scope,
+      );
+    }
+  }
 
   ProviderDescriptor get provider => _binding.provider;
   int get invocationCount => _invocationCount;
 
   @override
-  Stream<ModelEvent> invoke(SemanticModelRequest request) {
+  Stream<ModelEvent> invoke(
+    SemanticModelRequest request, {
+    Session? session,
+    Map<int, RunActivitySnapshot> exchanges = const {},
+  }) {
     late final StreamController<ModelEvent> controller;
     StreamSubscription<ModelProviderEvent>? subscription;
     Completer<void>? transportCancellation;
@@ -115,7 +144,7 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
           _invocationCount++;
           final int affinityRevision = _affinityRevision;
           final StreamSubscription<ModelProviderEvent> created = client
-              .invoke(_toProviderRequest(request, this))
+              .invoke(_toProviderRequest(request, this, session, exchanges))
               .listen(
                 (ModelProviderEvent event) {
                   if (settled || semanticTerminal) return;
@@ -142,6 +171,10 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
                           request.invocationId,
                           event.terminal!,
                         );
+                        if (terminal is ModelInvocationSettledEvent) {
+                          _scopes[terminal.metadata] =
+                              event.terminal!.replayScope;
+                        }
                         // Only the first terminal using this state revision may
                         // replace it; a late concurrent response cannot undo it.
                         if (affinityRevision == _affinityRevision) {
@@ -216,10 +249,18 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
 ModelProviderRequest _toProviderRequest(
   SemanticModelRequest request,
   ModelProviderCapabilityAdapter adapter,
+  Session? session,
+  Map<int, RunActivitySnapshot> exchanges,
 ) => ModelProviderRequest(
   model: adapter.selectedModel,
   instructions: renderInferenceInstructions(request.context),
   input: request.context.input.map(_toProviderInput).toList(growable: false),
+  historicalReplay: _historicalReplay(
+    adapter,
+    session,
+    exchanges,
+    request.context.input,
+  ),
   tools: request.tools.tools
       .map(
         (MaterializedTool tool) => ModelProviderTool(

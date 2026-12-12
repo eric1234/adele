@@ -654,6 +654,7 @@ ModelProviderRequest _request(String key) => ModelProviderRequest(
   providerOptions: {},
   nativeState: null,
   affinity: null,
+  historicalReplay: const [],
 );
 
 Future<void> _next(

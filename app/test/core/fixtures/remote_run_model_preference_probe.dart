@@ -204,6 +204,7 @@ final class _ScriptedProvider implements ModelProviderService {
         requestId: null,
         nativeState: null,
         affinityState: null,
+        replayScope: null,
       ),
     );
   }

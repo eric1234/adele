@@ -165,6 +165,7 @@ void main() {
       final proposal = _proposal();
       final material = StrategyInferenceMaterial(
         instructions: '  exact instructions\n',
+        historicalExchanges: [(runId: RunId('prior'), inputIndex: 1)],
         input: [
           SemanticNativeInput(
             providerItemId: 'native-id',
@@ -225,6 +226,11 @@ void main() {
       );
       final restored = host.material!.toLocal();
       expect(restored.instructions, material.instructions);
+      expect(restored.historicalExchanges, material.historicalExchanges);
+      expect(
+        () => restored.historicalExchanges.clear(),
+        throwsUnsupportedError,
+      );
       expect(
         restored.input.map((item) => item.runtimeType),
         material.input.map((item) => item.runtimeType),
@@ -778,8 +784,11 @@ SemanticToolOutcomeInput _outcome() => SemanticToolOutcomeInput(
   ),
 );
 
-RemoteStrategyInferenceMaterial _material() =>
-    RemoteStrategyInferenceMaterial(instructions: '', input: []);
+RemoteStrategyInferenceMaterial _material() => RemoteStrategyInferenceMaterial(
+  instructions: '',
+  input: [],
+  historicalExchanges: [],
+);
 
 StrategyModelTurn _turn() => StrategyModelTurn.settled(
   tools: _Tools(),

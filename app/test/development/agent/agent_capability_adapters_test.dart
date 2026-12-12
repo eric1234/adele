@@ -274,6 +274,7 @@ void main() {
           'providerOptions',
           'nativeState',
           'affinity',
+          'historicalReplay',
         ]),
       );
       expect(encoded, <String, Object?>{
@@ -343,6 +344,7 @@ void main() {
         'reasoningEffort': 'high',
         'providerOptions': <String, Object?>{'fixture': true},
         'nativeState': null,
+        'historicalReplay': [],
         'affinity': <String, Object?>{
           'id': affinityId,
           'state': attempt == 0 ? null : _encodeNative(_affinityState('retry')),
@@ -1492,6 +1494,7 @@ ModelProviderEvent _terminal({
     requestId: 'request-1',
     nativeState: null,
     affinityState: affinityState,
+    replayScope: null,
   ),
 );
 
@@ -1530,6 +1533,7 @@ ModelProviderEvent _failedTerminal({
       data: const <String, Object?>{'cursor': 'failed'},
     ),
     affinityState: affinityState,
+    replayScope: null,
   ),
 );
 
@@ -1662,6 +1666,7 @@ Map<String, Object?> _encodeTerminal(ModelProviderTerminal terminal) =>
       'nativeState': terminal.nativeState == null
           ? null
           : _encodeNative(terminal.nativeState!),
+      'replayScope': terminal.replayScope,
       'affinityState': terminal.affinityState == null
           ? null
           : _encodeNative(terminal.affinityState!),

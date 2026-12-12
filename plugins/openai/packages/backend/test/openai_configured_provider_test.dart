@@ -218,6 +218,103 @@ void main() {
 
   group('credential-backed invocation', () {
     test(
+      'replay captures the delivered key, not the route or latest completion',
+      () async {
+        final host = _CredentialHost();
+        addTearDown(host.mux.close);
+        final clients = <_HttpClient>[];
+        final provider = _provider(host);
+        const keyA = 'fixture-api-key-A', keyB = 'fixture-api-key-B';
+        void succeed(_HttpClient client) {
+          client.response
+            ..send({
+              'type': 'response.output_item.done',
+              'item': {
+                'type': 'message',
+                'id': 'msg-prior',
+                'role': 'assistant',
+                'content': [
+                  {
+                    'type': 'output_text',
+                    'text': 'Prior.',
+                    'annotations': <Object?>[],
+                  },
+                ],
+              },
+            })
+            ..complete();
+        }
+
+        await HttpOverrides.runZoned(
+          () async {
+            Future<String> invoke(
+              String key, {
+              String? scope,
+              bool replay = false,
+              OpenAiConfiguredModelProvider? service,
+            }) async {
+              final result = (service ?? provider)
+                  .invoke(_request(scope: scope))
+                  .last;
+              host.reply(host.requests.length - 1, {'secret': key});
+              await _pump();
+              final client = clients.last;
+              expect(
+                client.request.headers.value('authorization') == 'Bearer $key',
+                true,
+              );
+              if (scope != null) {
+                expect(client.request.body, contains('Prior.'));
+                expect(client.request.body.contains('msg-prior'), replay);
+                expect(client.request.body.contains(scope), false);
+              }
+              succeed(client);
+              final issued = (await result).terminal!.replayScope!;
+              expect(issued.contains(key), false);
+              return issued;
+            }
+
+            final a = await invoke(keyA);
+            expect(await invoke(keyA, scope: a, replay: true), a);
+            // A second instance of the same record uses an independent live epoch.
+            expect(
+              await invoke(keyA, scope: a, service: _provider(host)),
+              isNot(a),
+            );
+            final late = provider.invoke(_request(scope: a)).last;
+            host.reply(host.requests.length - 1, {'secret': keyA});
+            await _pump();
+            final pending = clients.last;
+            expect(pending.request.body, contains('msg-prior'));
+            final b = await invoke(keyB, scope: a);
+            expect(b, isNot(a));
+            succeed(pending);
+            expect((await late).terminal!.replayScope, a);
+            expect(await invoke(keyB, scope: b, replay: true), b);
+            final returned = await invoke(keyA, scope: a);
+            expect(returned, isNot(a));
+            final missing = provider.invoke(_request(scope: returned)).single;
+            host.reply(host.requests.length - 1, {'failure': 'missingLocally'});
+            final failure = (await missing).terminal!;
+            expect(
+              failure.failure!.providerCode,
+              'openai_credential_missing_locally',
+            );
+            expect(failure.replayScope, isNull);
+            expect(await invoke(keyA, scope: returned), isNot(returned));
+            expect(host.requests, hasLength(9));
+            expect(clients, hasLength(8));
+          },
+          createHttpClient: (_) {
+            final client = _HttpClient();
+            clients.add(client);
+            return client;
+          },
+        );
+      },
+    );
+
+    test(
       'construction and unlistened invocation never read or create HTTP clients',
       () async {
         final host = _CredentialHost();
@@ -835,10 +932,43 @@ OpenAiConfiguredModelProvider _provider(_CredentialHost host) =>
       credentials: host.client,
     );
 
-ModelProviderRequest _request() => ModelProviderRequest(
+ModelProviderRequest _request({String? scope}) => ModelProviderRequest(
+  historicalReplay: scope == null
+      ? const []
+      : [
+          ModelProviderReplay(
+            scope: scope,
+            items: [
+              ModelProviderReplayItem(
+                inputIndex: 0,
+                independent: false,
+                itemId: 'msg-prior',
+                nativeMetadata: null,
+              ),
+            ],
+          ),
+        ],
   model: 'test-model',
   instructions: '',
-  input: const [],
+  input: [
+    if (scope != null)
+      ModelProviderInput(
+        kind: ModelProviderInputKind.message,
+        message: ModelProviderMessage(
+          role: ModelProviderMessageRole.assistant,
+          content: [
+            ModelProviderContent(
+              kind: ModelProviderContentKind.text,
+              text: 'Prior.',
+            ),
+          ],
+        ),
+        toolProposal: null,
+        toolOutcome: null,
+        itemId: null,
+        nativeMetadata: null,
+      ),
+  ],
   tools: const [],
   toolChoice: ModelProviderToolChoice.auto,
   maxOutputTokens: null,
@@ -910,9 +1040,10 @@ final class _HttpRequest implements HttpClientRequest {
   @override
   bool followRedirects = true;
   var aborts = 0;
+  String body = '';
 
   @override
-  void write(Object? object) {}
+  void write(Object? object) => body = object.toString();
 
   @override
   Future<HttpClientResponse> close() async => response;

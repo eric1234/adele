@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:adele_model_tool/adele_model_tool.dart';
+import 'package:adele_product/adele_product.dart';
 
 import 'tool.dart';
 
@@ -9,11 +10,20 @@ final class StrategyInferenceMaterial {
   StrategyInferenceMaterial({
     this.instructions = '',
     required Iterable<SemanticModelInputItem> input,
-  }) : input = List<SemanticModelInputItem>.unmodifiable(input);
+    Iterable<HistoricalExchange> historicalExchanges = const [],
+  }) : input = List<SemanticModelInputItem>.unmodifiable(input),
+       historicalExchanges = List.unmodifiable(historicalExchanges);
 
   final String instructions;
   final List<SemanticModelInputItem> input;
+  final List<HistoricalExchange> historicalExchanges;
 }
+
+/// Select one previously read completed Run for possible native augmentation.
+/// [inputIndex] points to the first portable model output, after user input.
+/// The host checks the complete ordered exchange, including all tool replies.
+/// This selects no provider and grants no access to the underlying native data.
+typedef HistoricalExchange = ({RunId runId, int inputIndex});
 
 enum SemanticMessageRole { user, assistant }
 

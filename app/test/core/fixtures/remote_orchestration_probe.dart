@@ -477,7 +477,11 @@ final class _Execution implements OrchestrationExecution {
       final retry = await probe.replay({
         'method': remoteOrchestrationHostServiceInvokeModelId,
         'payload': {
-          'material': {'instructions': '', 'input': <Object?>[]},
+          'material': {
+            'instructions': '',
+            'input': <Object?>[],
+            'historicalExchanges': <Object?>[],
+          },
         },
       });
       probe.records.add({

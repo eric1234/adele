@@ -174,6 +174,7 @@ void main() {
 }
 
 ModelProviderRequest _request() => ModelProviderRequest(
+  historicalReplay: const [],
   model: 'not-selected',
   instructions: 'No inference route is configured.',
   input: const <ModelProviderInput>[],

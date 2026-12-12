@@ -220,12 +220,54 @@ final class ModelProviderAffinity {
   final ModelProviderNativeEnvelope? state;
 }
 
+/// Candidate native additions to one complete historical exchange. Only the
+/// originating provider can decide whether its live submission still matches
+/// [scope]. Reject incompatible exchanges as a unit, not item by item.
+@AdeleValue('modelProvider.replay')
+final class ModelProviderReplay {
+  ModelProviderReplay({
+    required this.scope,
+    required List<ModelProviderReplayItem> items,
+  }) : items = List.unmodifiable(items) {
+    _requireNonEmpty(scope, 'Historical replay scope');
+    if (items.isEmpty) throw const FormatException('Empty historical replay.');
+  }
+
+  final String scope;
+  final List<ModelProviderReplayItem> items;
+}
+
+/// Insert an independent item before [inputIndex] (possibly the end), or
+/// attach identity/metadata to that portable assistant output. Never replaces
+/// text, arguments, call correlation, user input, or a tool outcome.
+@AdeleValue('modelProvider.replayItem')
+final class ModelProviderReplayItem {
+  ModelProviderReplayItem({
+    required this.inputIndex,
+    required this.independent,
+    required this.itemId,
+    required this.nativeMetadata,
+  }) {
+    _requireOptionalNonEmpty(itemId, 'Historical provider item ID');
+    if (inputIndex < 0 ||
+        (nativeMetadata == null && (independent || itemId == null))) {
+      throw const FormatException('Invalid historical replay item.');
+    }
+  }
+
+  final int inputIndex;
+  final bool independent;
+  final String? itemId;
+  final ModelProviderNativeEnvelope? nativeMetadata;
+}
+
 @AdeleValue('modelProvider.request')
 final class ModelProviderRequest {
   ModelProviderRequest({
     required this.model,
     required this.instructions,
     required List<ModelProviderInput> input,
+    required List<ModelProviderReplay> historicalReplay,
     required List<ModelProviderTool> tools,
     required this.toolChoice,
     required this.maxOutputTokens,
@@ -234,17 +276,70 @@ final class ModelProviderRequest {
     required this.nativeState,
     required this.affinity,
   }) : input = List<ModelProviderInput>.unmodifiable(input),
+       historicalReplay = List.unmodifiable(historicalReplay),
        tools = List<ModelProviderTool>.unmodifiable(tools),
        providerOptions = adeleSnapshotJsonMap(providerOptions) {
     _requireNonEmpty(model, 'Selected model');
     if (maxOutputTokens != null && maxOutputTokens! <= 0) {
       throw const FormatException('Maximum output tokens must be positive.');
     }
+    var next = 0;
+    for (final replay in historicalReplay) {
+      for (final item in replay.items) {
+        final index = item.inputIndex;
+        if (index < next || index > input.length) {
+          throw const FormatException('Invalid historical replay ordering.');
+        }
+        next = index;
+        if (item.independent) continue;
+        final base = index < input.length ? input[index] : null;
+        if (base == null ||
+            base.itemId != null ||
+            base.nativeMetadata != null ||
+            (base.message?.role != ModelProviderMessageRole.assistant &&
+                base.toolProposal == null)) {
+          throw const FormatException('Invalid historical attachment target.');
+        }
+        next++;
+      }
+    }
   }
 
   final String model;
   final String instructions;
   final List<ModelProviderInput> input;
+  final List<ModelProviderReplay> historicalReplay;
+
+  /// Use only after capturing the actual submission context. Providers without
+  /// explicit support use [input] unchanged.
+  List<ModelProviderInput> inputWithReplay(
+    bool Function(ModelProviderReplay) eligible,
+  ) {
+    if (historicalReplay.isEmpty) return input;
+    final result = <ModelProviderInput>[];
+    var next = 0;
+    for (final replay in historicalReplay) {
+      if (!eligible(replay)) continue;
+      for (final item in replay.items) {
+        result.addAll(input.getRange(next, item.inputIndex));
+        next = item.inputIndex;
+        final base = item.independent ? null : input[next++];
+        result.add(
+          ModelProviderInput(
+            kind: base?.kind ?? ModelProviderInputKind.nativeItem,
+            message: base?.message,
+            toolProposal: base?.toolProposal,
+            toolOutcome: null,
+            itemId: item.itemId,
+            nativeMetadata: item.nativeMetadata,
+          ),
+        );
+      }
+    }
+    result.addAll(input.getRange(next, input.length));
+    return List.unmodifiable(result);
+  }
+
   final List<ModelProviderTool> tools;
   final ModelProviderToolChoice toolChoice;
   final int? maxOutputTokens;
@@ -384,7 +479,16 @@ final class ModelProviderTerminal {
     required this.requestId,
     required this.nativeState,
     required this.affinityState,
+    required this.replayScope,
   }) {
+    _requireOptionalNonEmpty(replayScope, 'Historical replay scope');
+    if (replayScope != null &&
+        settlement != ModelProviderSettlement.completed &&
+        settlement != ModelProviderSettlement.refused) {
+      throw const FormatException(
+        'Unsettled output cannot opt into historical replay.',
+      );
+    }
     if ((settlement == ModelProviderSettlement.failed) != (failure != null)) {
       throw const FormatException(
         'Only failed settlement requires a failure classification.',
@@ -418,6 +522,11 @@ final class ModelProviderTerminal {
   /// A caller that supplied affinity retains this value only in its Run adapter;
   /// null clears it. A new Run starts null even with the same Session routing ID.
   final ModelProviderNativeEnvelope? affinityState;
+
+  /// Explicit opt-in for this invocation's output items only. An opaque,
+  /// nonsecret live compatibility label, not a credential or continuation.
+  /// Keep out of activity, durable evidence, strategy results and logs.
+  final String? replayScope;
 }
 
 @AdeleValue('modelProvider.event')

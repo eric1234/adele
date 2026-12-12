@@ -359,6 +359,40 @@ void main() {
           ('user', prompt, run.value),
           ('assistant', 'Hello.', null),
         ]);
+        final continuation = bodies.last;
+        const followUp = 'Which evidence?';
+        await advance(followUp, RunState.completed);
+        captured.expectSame(pair());
+        expect(peer.responses, [1, 1, 1]);
+        expect(tool.executedSessions, [session.id.value]);
+        final prefix = continuation['input']! as List;
+        expect(prefix[2], _call);
+        expect(bodies.last, {
+          ...continuation,
+          'input': [
+            ...prefix,
+            {
+              'type': 'message',
+              'id': 'msg-test',
+              'role': 'assistant',
+              'status': 'completed',
+              'content': [
+                {
+                  'type': 'output_text',
+                  'text': 'Hello.',
+                  'annotations': <Object?>[],
+                },
+              ],
+            },
+            {
+              'type': 'message',
+              'role': 'user',
+              'content': [
+                {'type': 'input_text', 'text': followUp},
+              ],
+            },
+          ],
+        });
         expect(host.requests.map((r) => r['method']), everyElement('GET'));
         expect(peer.browserCalls, 1);
         expect(peer.badRequests, 0);

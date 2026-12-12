@@ -31,6 +31,7 @@ final class _LocalState implements BackendLocalStateService {
 }
 
 final _request = ModelProviderRequest(
+  historicalReplay: const [],
   model: 'fixture-model',
   instructions: 'Say hello.',
   input: [],

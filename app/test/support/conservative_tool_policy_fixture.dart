@@ -412,6 +412,7 @@ final class PolicyChannels implements AdeleStreamChannel {
         'requestId': null,
         'nativeState': null,
         'affinityState': null,
+        'replayScope': null,
       },
     };
   }

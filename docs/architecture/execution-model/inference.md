@@ -113,13 +113,32 @@ Native envelopes can attach to an item or occupy independent ordered positions.
 Live model/tool continuation preserves the items' order, cardinality and
 provider-owned compatibility data without interpreting them as common reasoning
 or durable Session meaning. Invocation-level terminal `nativeState` is evidence;
-the host does not automatically feed it back. Durably retained native data is
-never continuation input. Stock Chat freezes its own [historical projection](historical-access.md)
+the host does not automatically feed it back. Stock Chat freezes its own [historical projection](historical-access.md)
 before the first inference, then appends current-Run items and correlated tool
 results. Core does not inject history as instructions, and a provider cache
 cannot replace semantic input. [ADR 0024](../../adr/0024-common-model-provider-capability.md)
 and [ADR 0025](../../adr/0025-ordered-provider-native-model-items.md) explain the
 streaming and item boundaries.
+
+## Historical item replay
+
+Portable input remains authoritative. For a [selected completed exchange](historical-access.md#selecting-a-completed-exchange),
+the host can offer native additions to the **same live provider registration**
+for the **same exact selected model**. Neither a provider ID nor a matching
+envelope format identifies an executable registration. Retirement still fences
+dispatch. A new adapter never inherits the old adapter or its continuation state.
+
+The provider must opt in on the originating invocation and check its actual
+submission context again before using the items. It owns authentication
+continuity, endpoint, request profile, model compatibility and native format.
+Absent proof or incompatibility leaves that exchange portable. Broken transport,
+malformed requests and failed authentication remain failures, not an invitation
+to resubmit without native items. See the [provider contract](../../../packages/model_provider/README.md#streaming-inference)
+and [OpenAI policy](../../../plugins/openai/packages/backend/README.md#replay-and-presentation).
+
+Local eligibility does not imply remote reasoning or cache reuse. Instruction
+sources, model settings and offered tools still follow their normal capture
+rules. Historical proposals are input, never a new proposal on a live tool snapshot.
 
 ## Per-Run invocation ceiling
 

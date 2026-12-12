@@ -1,10 +1,11 @@
 part of '../chat_strategy_backend.dart';
 
-Future<List<SemanticModelInputItem>> _captureChatHistory(
+Future<StrategyInferenceMaterial> _captureChatHistory(
   OrchestrationExecutionHost host,
   List<ChatEntry> entries,
 ) async {
   final input = <SemanticModelInputItem>[];
+  final exchanges = <HistoricalExchange>[];
   for (var index = 0; index < entries.length; index++) {
     final entry = entries[index];
     input.add(
@@ -32,8 +33,10 @@ Future<List<SemanticModelInputItem>> _captureChatHistory(
       final following = index + 1 < entries.length ? entries[index + 1] : null;
       final replay = _portableConversation(evidence, following);
       if (replay != null) {
+        final start = input.length;
         input.addAll(replay.items);
         if (evidence.activity.state == RunState.completed) {
+          exchanges.add((runId: evidence.activity.runId, inputIndex: start));
           index++; // Final text items already represent the canonical answer.
           continue;
         }
@@ -89,7 +92,10 @@ Future<List<SemanticModelInputItem>> _captureChatHistory(
       ),
     );
   }
-  return List.unmodifiable(input);
+  return StrategyInferenceMaterial(
+    input: input,
+    historicalExchanges: exchanges,
+  );
 }
 
 /// Chat emits all outputs of a turn, then one reply per proposal. A resolved
@@ -182,8 +188,8 @@ Future<List<SemanticModelInputItem>> _captureChatHistory(
     final finalText = StringBuffer();
     for (final output in model.outputs) {
       if (!consume(output.sequence)) return false;
-      // Deliberately construct portable inputs: neither IDs nor native
-      // attachments on the source items belong to a later Run.
+      // The selected exchange stays portable. Only the host and originating
+      // provider can augment it, without handing native evidence to Chat.
       switch (output.item) {
         case ModelTextOutput(:final content):
           if (answer) finalText.write(content);

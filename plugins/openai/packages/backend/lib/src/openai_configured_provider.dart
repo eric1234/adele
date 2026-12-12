@@ -7,6 +7,7 @@ import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 import '../openai_model_provider_backend.dart';
 import 'openai_endpoint.dart';
 import 'openai_record_fields.dart';
+import 'openai_replay.dart';
 
 /// Nonsecret immutable configuration, separate from any executable route identity.
 final class OpenAiApiKeyConfiguration implements OpenAiRecordConfiguration {
@@ -110,6 +111,7 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
 
   final OpenAiApiKeyConfiguration configuration;
   final Future<String> Function() _readCredential;
+  final _replay = OpenAiApiKeyReplay();
 
   @override
   Stream<ModelProviderEvent> invoke(ModelProviderRequest request) {
@@ -140,6 +142,7 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
           observation: null,
           output: null,
           terminal: ModelProviderTerminal(
+            replayScope: null,
             settlement: ModelProviderSettlement.failed,
             incompleteReason: null,
             failure: failure,
@@ -161,9 +164,11 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
       try {
         key = await _readCredential();
       } on AdeleCredentialFailure catch (failure) {
+        _replay.invalidate();
         fail(_credentialFailure(failure.kind));
         return;
       } on Object {
+        _replay.invalidate();
         fail(
           _credentialFailure(AdeleCredentialFailureKind.credentialAccessFailed),
         );
@@ -176,8 +181,10 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
         provider = OpenAiModelProvider(
           apiKey: key,
           endpoint: configuration.endpoint,
+          apiKeyReplay: _replay,
         );
       } on FormatException {
+        _replay.invalidate();
         fail(
           ModelProviderFailure(
             kind: ModelProviderFailureKind.unavailable,
@@ -188,6 +195,7 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
         );
         return;
       } on Object {
+        _replay.invalidate();
         fail(_invocationFailure());
         return;
       }

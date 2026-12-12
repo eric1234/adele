@@ -21,8 +21,8 @@ output items, proposals and their resolution or rejection, policy and approval,
 tool progress and outcomes. Failure is data, not an exception object or stack.
 Occurrence sequences retain their original Run-local identities, including gaps
 where raw text deltas were omitted. Provider-native envelopes and terminal
-metadata, where present, are opaque evidence; they are not input to a future
-Run. The [orchestration contract](../../../packages/orchestration/README.md#run-activity)
+metadata, where present, are opaque evidence. Retention alone never establishes
+[historical item replay](inference.md#historical-item-replay). The [orchestration contract](../../../packages/orchestration/README.md#run-activity)
 owns the public values. Tool-owned detail need not be present: for example, the
 [Command transcript](../plugin-system/persistence.md#command-transcripts) owns
 the full decoded output, not the generic tool progress or bounded result.
@@ -91,6 +91,14 @@ error reaches the caller; if advancement also threw, its error wins. The
 both error paths, pre-dispatch failure, exit and fresh-process restore. Explicitly
 volatile Projects retain terminal data in memory only, even if a plugin has
 requested temporary SQLite backing.
+
+Only after publication can the host associate the exact completed snapshot with
+live replay provenance. The Run adapter must recognize every invocation's actual
+terminal metadata and have one common non-null provider replay scope. The
+[association](../../../app/lib/core/model_provider_host.dart) holds the canonical
+Session, registration identity, selected model and opaque scope, not a binding,
+credentials or another copy of the outputs. It is neither activity nor a database
+field. A fresh open restores evidence, **not** this association. See [ADR 0036](../../adr/0036-live-historical-item-replay.md).
 
 **Host completion is not a Chat commit.** Installed Chat stages the assistant
 answer, waits for the host's `completed` acknowledgement, then commits the entry
