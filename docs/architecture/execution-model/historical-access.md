@@ -65,9 +65,9 @@ and can show safe presentation data omitted here.
 
 ## Chat as a reader
 
-Stock Chat uses ordered portable conversation items for completed exchanges it
-can match to canonical history. For other Runs it presents historical observations
-or an explicit notice when evidence is unavailable. A historical proposal is model
-input, not authority to execute a tool. Retained provider-native metadata is not
-replayed across Runs. The [Chat backend policy](../../../plugins/chat_strategy/packages/backend/README.md#historical-execution-projection)
+Stock Chat can preserve ordered portable conversation across a Run boundary
+even when execution failed, was cancelled or was interrupted. Historical
+observations distinguish unfinished work from resolved turns. Neither grants
+execution authority or restores provider-native continuation. The
+[Chat backend policy](../../../plugins/chat_strategy/packages/backend/README.md#historical-execution-projection)
 explains how Chat selects and freezes this input.

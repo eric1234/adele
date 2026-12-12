@@ -761,6 +761,305 @@ void main() {
   }
 
   test(
+    'failure before another invocation preserves every resolved reply',
+    () async {
+      final evidence = _richEvidence(resolved: true);
+      final material = await _continueFrom(evidence);
+      final input = material.input;
+      expect(input.map((item) => item.runtimeType), [
+        SemanticMessageInput,
+        SemanticMessageInput,
+        ...List.filled(7, SemanticToolProposalInput),
+        ...List.filled(6, SemanticToolOutcomeInput),
+        SemanticToolProposalFailureInput,
+        SemanticMessageInput,
+        SemanticMessageInput,
+      ]);
+      final calls = input.whereType<SemanticToolProposalInput>();
+      expect(calls.map((item) => item.proposal.providerCallId), [
+        for (var i = 0; i < 7; i++) 'call-$i',
+      ]);
+      for (final item in calls) {
+        expect(item.proposal.arguments, _arguments());
+        expect(item.providerItemId, isNull);
+        expect(item.providerNativeMetadata, isNull);
+      }
+      final results = input.whereType<SemanticToolOutcomeInput>().toList();
+      expect(results.map((item) => item.outcome.disposition), [
+        ToolOutcomeDisposition.success,
+        ToolOutcomeDisposition.policyDenied,
+        ToolOutcomeDisposition.userRejected,
+        ToolOutcomeDisposition.failure,
+        ToolOutcomeDisposition.indeterminate,
+        ToolOutcomeDisposition.cancelled,
+      ]);
+      final failure = input
+          .whereType<SemanticToolProposalFailureInput>()
+          .single
+          .failure;
+      expect(failure.kind, ToolProposalFailureKind.unknownAlias);
+      expect(failure.providerCallId, 'call-6');
+      expect(failure.message, 'No such tool.');
+
+      final record = _records(material).single;
+      expect(record['replayedThroughSequence'], 85);
+      expect(record['terminalStatus'], 'failed');
+      expect(record['failure'], evidence.toJson()['failure']);
+      expect(
+        record['replayNotice'],
+        contains('does not imply the model received it'),
+      );
+      final events = _events(record);
+      expect(events.where((e) => e['kind'] == 'modelStarted'), hasLength(1));
+      expect(
+        events
+            .where((e) => e['kind'] == 'proposalRejected')
+            .single['failureKind'],
+        'unknownAlias',
+      );
+      final observed = events
+          .where((e) => e['observation'] == 'completed')
+          .toList();
+      for (final (index, item) in results.indexed) {
+        final tool = evidence.activity.tools[index];
+        final outcome = tool.outcome!;
+        expect(item.providerCallId, tool.providerCallId);
+        expect(item.outcome.modelContent, outcome.modelContent);
+        expect(item.outcome.effectCertainty, outcome.effectCertainty);
+        expect(item.outcome.failureKind, outcome.failureKind);
+        expect(observed[index]['toolInvocationId'], tool.id.value);
+        expect(observed[index]['outcome'], {
+          'disposition': outcome.disposition.name,
+          'failureKind': outcome.failureKind?.name,
+          'effectCertainty': outcome.effectCertainty.name,
+        });
+      }
+      final json = jsonEncode(record);
+      for (final excluded in [
+        'private-',
+        'No such tool.',
+        'Reading the file',
+        'modelContent',
+      ]) {
+        expect(json, isNot(contains(excluded)));
+      }
+    },
+  );
+
+  for (final state in [RunState.cancelled, RunState.failed, RunState.running]) {
+    test(
+      '$state never promotes uncommitted final text after a resolved turn',
+      () async {
+        final proposal = _proposal('unknown');
+        final evidence = _evidence(
+          'prior',
+          state: state,
+          failure: state == RunState.failed
+              ? ActivityFailure(kind: 'strategy', message: 'Failed at commit.')
+              : null,
+          models: [
+            _model('first', 2, [ModelToolProposalOutput(proposal)]),
+            _model('last', 10, [
+              ModelTextOutput('Same text.'),
+            ], terminal: state != RunState.cancelled),
+          ],
+          rejected: [
+            RejectedToolProposalActivity(
+              sequence: 5,
+              modelInvocationId: ModelInvocationId('first'),
+              proposalSequence: 3,
+              proposal: proposal,
+              kind: ToolProposalFailureKind.unknownAlias,
+              message: 'Unknown tool.',
+            ),
+          ],
+        );
+        final material = await _continueFrom(evidence, following: 'Same text.');
+        expect(material.input.map((item) => item.runtimeType), [
+          SemanticMessageInput,
+          SemanticToolProposalInput,
+          SemanticToolProposalFailureInput,
+          SemanticMessageInput,
+          SemanticMessageInput,
+          SemanticMessageInput,
+        ]);
+        final record = _records(material).single;
+        expect(record['terminalStatus'], evidence.record?.state.name);
+        expect(
+          _events(
+            record,
+          ).where((e) => e['kind'] == 'assistantText').single['content'],
+          'Same text.',
+        );
+        expect(_messages(material).map((message) => message.$2), [
+          'Earlier.',
+          startsWith(_header),
+          'Same text.',
+          'Continue.',
+        ]);
+        if (state == RunState.cancelled) {
+          expect(record['missingObservations'], [
+            {'kind': 'modelTerminalNotRecorded', 'modelInvocationId': 'last'},
+          ]);
+        }
+      },
+    );
+  }
+
+  for (final problem in [
+    'unsettled',
+    'incomplete',
+    'refused',
+    'duplicate resolution',
+    'duplicate completion',
+    'unresolved approval',
+    'duplicate call',
+    'overlap',
+    'different result',
+    'late conflict with first',
+    'wrong origin',
+    'reused tool identity',
+    'reused model identity',
+    'overlap with first',
+  ]) {
+    test('replay stops before the affected batch: $problem', () async {
+      final data = _threeBatches();
+      final models = data['models'] as List;
+      final tools = data['tools'] as List;
+      final rejected = data['rejectedProposals'] as List;
+      final second = models[1] as Map;
+      switch (problem) {
+        case 'unsettled':
+          second['terminalSequence'] = null;
+          second['settlement'] = null;
+        case 'incomplete':
+          second['settlement'] = 'incomplete';
+          second['incompleteReason'] = 'outputLimit';
+        case 'refused':
+          second['settlement'] = 'refused';
+        case 'duplicate resolution':
+          rejected.add({
+            ...rejected[1] as Map<String, Object?>,
+            'sequence': 90,
+          });
+        case 'duplicate completion':
+          final changes = tools[1]['changes'] as List;
+          changes[5] = {
+            ...changes.last as Map<String, Object?>,
+            'sequence': 45,
+          };
+        case 'unresolved approval':
+          (tools[1]['changes'] as List).removeAt(3);
+        case 'duplicate call':
+          second['outputs'][2]['proposal']['providerCallId'] =
+              'historical-call';
+          rejected[1]['proposal']['providerCallId'] = 'historical-call';
+        case 'overlap':
+          rejected[1]['sequence'] = models.last['startSequence'];
+        case 'different result':
+          tools[1]['outcome']['effectCertainty'] = 'uncertain';
+        case 'late conflict with first':
+          rejected.last['proposalSequence'] = 5;
+        case 'wrong origin':
+          tools[1]['modelInvocationId'] = 'wrong';
+        case 'reused tool identity':
+          tools.last['id'] = tools.first['id'];
+        case 'reused model identity':
+          models.last['id'] = models.first['id'];
+        case 'overlap with first':
+          models[1]['startSequence'] = 9;
+      }
+      final material = await _continueFrom(
+        HistoricalRunEvidence.fromJson(data),
+      );
+      final record = _records(material).single;
+      final invalidatesFirst =
+          problem.endsWith('first') || problem.startsWith('reused');
+      expect(record['replayedThroughSequence'], invalidatesFirst ? null : 17);
+      expect(
+        material.input.whereType<SemanticToolOutcomeInput>(),
+        invalidatesFirst ? isEmpty : hasLength(1),
+      );
+      expect(
+        _events(record).where((event) => event['kind'] == 'toolProposed'),
+        hasLength(invalidatesFirst ? 6 : 4),
+      );
+      expect(
+        _events(
+          record,
+        ).where((event) => event['kind'] == 'assistantText').last['content'],
+        'After proposals.',
+      );
+    });
+  }
+
+  test(
+    'an incomplete batch keeps its results and self-contained references',
+    () async {
+      final data = _threeBatches();
+      final tools = data['tools'] as List;
+      final models = data['models'] as List;
+      for (final (index, tool) in tools.indexed) {
+        tool['canonicalArguments'] =
+            models[index]['outputs'][1]['proposal']['arguments'];
+        tool['changes'][2]['effects'] = tool['changes'][1]['effects'];
+      }
+      final large = 'resolved.txt\n${'line\r\n' * 40000}';
+      tools.first['outcome']['modelContent'] = large;
+      tools.first['changes'].last['outcome']['modelContent'] = large;
+      final result = 'partial-batch.txt\n${'line\r\n' * 1000}';
+      tools[1]['outcome']['modelContent'] = result;
+      tools[1]['changes'].last['outcome']['modelContent'] = result;
+      (data['rejectedProposals'] as List).removeAt(1);
+      final material = await _continueFrom(
+        HistoricalRunEvidence.fromJson(data),
+      );
+      final record = _records(material).single;
+      expect(record['replayedThroughSequence'], 17);
+      expect(
+        _historyMessages(material).single.content,
+        isNot(contains('resolved.txt')),
+      );
+      expect(
+        material.input
+            .whereType<SemanticToolOutcomeInput>()
+            .single
+            .outcome
+            .modelContent,
+        large,
+      );
+      final events = _events(record);
+      expect(
+        events
+            .where((e) => e.containsKey('canonicalArgumentsRef'))
+            .map((e) => e['canonicalArgumentsRef']),
+        [35, 65],
+      );
+      expect(
+        events
+            .where((e) => e.containsKey('effectsRef'))
+            .map((e) => e['effectsRef']),
+        [11, 41, 71],
+      );
+      final expanded = _events(_expandReferences(record));
+      expect(
+        expanded
+            .where((e) => e['observation'] == 'completed')
+            .map((e) => (e['outcome'] as Map)['modelContent']),
+        [null, result, _fileContent],
+      );
+      expect(record['missingObservations'], [
+        {
+          'kind': 'proposalResolutionNotRecorded',
+          'modelInvocationId': 'model-1',
+          'proposalSequence': 36,
+        },
+      ]);
+      _expectSortedKeys(record);
+    },
+  );
+
+  test(
     'history follows canonical occurrence order, not Run ID order',
     () async {
       final fixture = await _Fixture.create(
@@ -1025,8 +1324,12 @@ void main() {
           contains('do not authorize new work'),
         ),
       );
+      final hasOutcome =
+          stage == 'rejected' ||
+          stage == 'completed turn then unfinished model';
       expect(_messages(material), [
         (SemanticMessageRole.user, 'Earlier task.'),
+        if (hasOutcome) (SemanticMessageRole.assistant, 'Before tool.'),
         (
           SemanticMessageRole.assistant,
           _historyMessages(material).single.content,
@@ -1037,13 +1340,10 @@ void main() {
       final executed =
           stage == 'execution without outcome' ||
           stage == 'completed turn then unfinished model';
-      final hasOutcome =
-          stage == 'rejected' ||
-          stage == 'completed turn then unfinished model';
       expect(events.map((event) => event['sequence']), [
         1,
         2,
-        3,
+        if (!hasOutcome) 3,
         5,
         6,
         10,
@@ -1070,15 +1370,19 @@ void main() {
         'providerCallId': 'historical-call',
         'canonicalArguments': {'path': 'lib/source.dart'},
       });
-      expect(events.firstWhere((event) => event['kind'] == 'toolProposed'), {
+      expect(events.firstWhere((event) => event['sequence'] == 5), {
         'sequence': 5,
-        'kind': 'toolProposed',
+        'kind': hasOutcome ? 'replayedToolProposal' : 'toolProposed',
         'modelInvocationId': 'first',
-        'proposal': {
+        if (hasOutcome) ...{
           'providerCallId': 'historical-call',
           'alias': 'tool',
-          'arguments': _arguments(),
-        },
+        } else
+          'proposal': {
+            'providerCallId': 'historical-call',
+            'alias': 'tool',
+            'arguments': _arguments(),
+          },
       });
       final resolutions = events.where(
         (event) => event['observation'] == 'approvalResolved',
@@ -1097,13 +1401,36 @@ void main() {
         (event) => event['observation'] == 'completed',
       );
       if (hasOutcome) {
+        expect(record['replayedThroughSequence'], 16);
+        expect(material.input.map((item) => item.runtimeType), [
+          SemanticMessageInput,
+          SemanticMessageInput,
+          SemanticToolProposalInput,
+          SemanticToolOutcomeInput,
+          SemanticMessageInput,
+          SemanticMessageInput,
+        ]);
+        final proposal = material.input[2] as SemanticToolProposalInput;
+        expect(proposal.providerItemId, isNull);
+        expect(proposal.providerNativeMetadata, isNull);
+        expect(proposal.proposal.arguments, _arguments());
+        final result = material.input[3] as SemanticToolOutcomeInput;
+        expect(result.providerCallId, 'historical-call');
+        expect(
+          result.outcome.modelContent,
+          stage == 'rejected' ? 'User rejected.' : _fileContent,
+        );
+        expect(result.outcome.hostData, isEmpty);
+        expect(
+          result.outcome.disposition,
+          evidence.activity.tools.single.outcome!.disposition,
+        );
         expect(outcomes.single['outcome'], {
           'disposition': stage == 'rejected' ? 'userRejected' : 'success',
           'effectCertainty': stage == 'rejected'
               ? 'knownNotOccurred'
               : 'knownOccurred',
           'failureKind': null,
-          'modelContent': stage == 'rejected' ? 'User rejected.' : _fileContent,
         });
         expect(
           events
@@ -1115,10 +1442,12 @@ void main() {
           events
               .where((event) => event['kind'] == 'assistantText')
               .map((event) => event['content']),
-          ['Before tool.', 'Unfinished answer.'],
+          ['Unfinished answer.'],
         );
       } else {
         expect(outcomes, isEmpty);
+        expect(material.input, everyElement(isA<SemanticMessageInput>()));
+        expect(record, isNot(contains('replayedThroughSequence')));
       }
       expect(
         record['missingObservations'],
@@ -1155,8 +1484,7 @@ void main() {
         'model',
         'complete',
       ]);
-      expect(material.input, everyElement(isA<SemanticMessageInput>()));
-      for (final item in material.input.cast<SemanticMessageInput>()) {
+      for (final item in material.input.whereType<SemanticMessageInput>()) {
         expect(item.providerItemId, isNull);
         expect(item.providerNativeMetadata, isNull);
       }
@@ -1395,7 +1723,7 @@ void main() {
   for (final original in [
     _richEvidence(),
     _interruptedEvidence('waiting approval'),
-    _interruptedEvidence('completed turn then unfinished model'),
+    _interruptedEvidence('execution without outcome'),
     _evidenceForRecord(_referenceRecord(toolCount: 4)),
   ]) {
     test(
@@ -1641,6 +1969,7 @@ void main() {
   for (final stage in [
     'terminal',
     'lossless references',
+    'completed turn then unfinished model',
     'waiting approval',
     'execution without outcome',
     'unavailable',
@@ -1723,16 +2052,12 @@ void main() {
           );
           _expectExpandedEvents(record, _referenceRecord());
         }
-        final captured = _messages(first);
+        final length = stage == 'completed turn then unfinished model' ? 6 : 3;
+        expect(first.input, hasLength(length));
+        final captured = _semanticItems(first.input);
         for (final material in fixture.host.materials) {
           expect(material.instructions, first.instructions);
-          expect(
-            material.input
-                .take(3)
-                .cast<SemanticMessageInput>()
-                .map((item) => (item.role, item.content)),
-            captured,
-          );
+          expect(_semanticItems(material.input.take(length)), captured);
           expect(
             _historyMessages(material).single.content,
             _historyMessages(first).single.content,
@@ -1741,10 +2066,10 @@ void main() {
         }
         expect(
           fixture.host.materials.map((material) => material.input.length),
-          [3, 7, 10],
+          [length, length + 4, length + 7],
         );
         final last = fixture.host.materials.last;
-        expect(last.input.skip(3).map((item) => item.runtimeType), [
+        expect(last.input.skip(length).map((item) => item.runtimeType), [
           SemanticNativeInput,
           SemanticMessageInput,
           SemanticToolProposalInput,
@@ -1762,9 +2087,10 @@ void main() {
           'live-native',
         );
         expect(
-          last.input.whereType<SemanticToolOutcomeInput>().map(
-            (item) => item.providerCallId,
-          ),
+          last.input
+              .skip(length)
+              .whereType<SemanticToolOutcomeInput>()
+              .map((item) => item.providerCallId),
           ['live-one', 'approval'],
         );
         expect(fixture.host.events, [
@@ -1789,10 +2115,15 @@ void main() {
   }
 }
 
+List<Object> _semanticItems(Iterable<SemanticModelInputItem> input) => [
+  for (final item in input.map(RemoteSemanticModelInput.fromLocal))
+    [item.kind, item.payload],
+];
+
 List<(SemanticMessageRole, String)> _messages(
   StrategyInferenceMaterial material,
 ) => material.input
-    .cast<SemanticMessageInput>()
+    .whereType<SemanticMessageInput>()
     .map((item) => (item.role, item.content))
     .toList();
 
@@ -2415,10 +2746,73 @@ HistoricalRunEvidence _interruptedEvidence(String stage) {
   );
 }
 
-HistoricalRunEvidence _richEvidence() {
+Future<StrategyInferenceMaterial> _continueFrom(
+  HistoricalRunEvidence evidence, {
+  String? following,
+}) async {
+  final fixture = await _Fixture.create(
+    entries: [
+      ('user', 'Earlier.', 'prior'),
+      if (following != null) ('assistant', following, null),
+      ('user', 'Continue.', null),
+    ],
+    history: {'prior': evidence},
+  );
+  expect(await fixture.start(), RemoteRunState.completed);
+  expect(fixture.host.events, ['start', 'history-prior', 'model', 'complete']);
+  return fixture.host.materials.single;
+}
+
+// Reuse call IDs across turns, never within one outstanding batch. Each
+// batch contains both a prepared tool and a recorded proposal failure.
+Map<String, Object?> _threeBatches() {
+  final data = _copyJson(
+    _evidence(
+      'prior',
+      state: RunState.failed,
+      failure: ActivityFailure(
+        kind: 'strategy',
+        message: 'Stopped before inference.',
+      ),
+    ).toJson(),
+  );
+  for (var index = 0; index < 3; index++) {
+    final turn = _copyJson(_replayCandidate().toJson());
+    final model = (turn['models'] as List).first;
+    final tool = (turn['tools'] as List).single;
+    final rejection = (turn['rejectedProposals'] as List).single;
+    model['id'] = tool['modelInvocationId'] = rejection['modelInvocationId'] =
+        'model-$index';
+    tool['id'] = 'tool-$index';
+    for (final item in [
+      model,
+      ...model['outputs'] as List,
+      tool,
+      ...tool['changes'] as List,
+      rejection,
+    ]) {
+      for (final key in [
+        'startSequence',
+        'terminalSequence',
+        'preparedSequence',
+        'proposalSequence',
+        'sequence',
+      ]) {
+        if (item[key] != null) item[key] += index * 30;
+      }
+    }
+    (data['models'] as List).add(model);
+    (data['tools'] as List).add(tool);
+    (data['rejectedProposals'] as List).add(rejection);
+  }
+  return data;
+}
+
+HistoricalRunEvidence _richEvidence({bool resolved = false}) {
   final native = _native('private-native');
   final proposals = [
-    for (var index = 0; index < 8; index++) _proposal('call-$index'),
+    for (var index = 0; index < (resolved ? 7 : 8); index++)
+      _proposal('call-$index'),
   ];
   final dispositions = <ToolOutcomeDisposition?>[
     ToolOutcomeDisposition.success,
@@ -2426,7 +2820,7 @@ HistoricalRunEvidence _richEvidence() {
     ToolOutcomeDisposition.userRejected,
     ToolOutcomeDisposition.failure,
     ToolOutcomeDisposition.indeterminate,
-    null,
+    resolved ? ToolOutcomeDisposition.cancelled : null,
   ];
   final tools = <ToolInvocationActivity>[];
   for (var index = 0; index < dispositions.length; index++) {
@@ -2436,7 +2830,7 @@ HistoricalRunEvidence _richEvidence() {
         : ToolOutcomeActivity(
             disposition: disposition,
             failureKind: index == 3 ? ToolFailureKind.infrastructure : null,
-            effectCertainty: index == 4
+            effectCertainty: index >= 4
                 ? EffectCertainty.uncertain
                 : index == 1 || index == 2
                 ? EffectCertainty.knownNotOccurred
@@ -2572,29 +2966,31 @@ HistoricalRunEvidence _richEvidence() {
           ),
         ),
       ),
-      _model('incomplete', 86, [
-        ModelTextOutput('Incomplete response.'),
-      ], settlement: ModelSettlement.incomplete),
-      _model('unsettled', 90, [
-        ModelTextOutput('Unsettled response.'),
-      ], terminal: false),
-      ModelInvocationActivity(
-        id: ModelInvocationId('failed'),
-        startSequence: 93,
-        terminalSequence: 95,
-        outputs: [
-          ModelOutputActivity(
-            sequence: 94,
-            item: ModelTextOutput('Partial output before failure.'),
+      if (!resolved) ...[
+        _model('incomplete', 86, [
+          ModelTextOutput('Incomplete response.'),
+        ], settlement: ModelSettlement.incomplete),
+        _model('unsettled', 90, [
+          ModelTextOutput('Unsettled response.'),
+        ], terminal: false),
+        ModelInvocationActivity(
+          id: ModelInvocationId('failed'),
+          startSequence: 93,
+          terminalSequence: 95,
+          outputs: [
+            ModelOutputActivity(
+              sequence: 94,
+              item: ModelTextOutput('Partial output before failure.'),
+            ),
+          ],
+          failure: ActivityFailure(
+            kind: 'provider',
+            message: 'Provider disconnected.',
+            providerCode: 'disconnected',
+            providerDetails: {'private-provider': true},
           ),
-        ],
-        failure: ActivityFailure(
-          kind: 'provider',
-          message: 'Provider disconnected.',
-          providerCode: 'disconnected',
-          providerDetails: {'private-provider': true},
         ),
-      ),
+      ],
     ],
     rejected: [
       RejectedToolProposalActivity(

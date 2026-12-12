@@ -98,18 +98,26 @@ for each user entry associated with a prior Run. Unassociated entries stay in
 place. Chat freezes the resulting prefix through tool continuations and approval
 resume. These reads spend no model invocations and do not rewrite canonical history.
 
-- **Complete exchange:** After the initiating user entry, each tool turn contains
-  its assistant text and original proposals in output order, then one correlated
-  reply per proposal in batch order. A tool result carries the exact content the
-  model saw; a rejected proposal remains a rejection. Final text items stand in
-  for the immediately following canonical assistant answer only when their joined
-  text matches it exactly. This preserves item boundaries without repeating the answer.
-- **Other Runs:** Failed, cancelled or interrupted Runs, and completed Runs with
-  incomplete or ambiguous exchanges, stay historical observations for the whole
-  Run. An observed approval is not a tool outcome; missing outcomes remain missing.
-  Unavailable evidence or a Run exceeding the logical read limit leaves an
-  explicit incomplete-history notice. A response with the wrong Run or Session,
-  or a transport failure, propagates as an error instead.
+After the initiating user entry, a fully resolved tool turn preserves assistant
+text and original proposals in output order, then one correlated reply per
+proposal in batch order. A rejection or failure can be a valid reply. Chat
+preserves the exact model-facing content even if no later inference received it.
+
+- **Completed Run:** Replay requires the whole exchange. Final text items stand
+  in for the next canonical assistant entry only when their joined text matches
+  it exactly. Otherwise the Run stays observational.
+- **Failed, cancelled or interrupted Run:** Chat replays the longest contiguous
+  prefix of fully resolved turns. At the first incomplete or ambiguous batch,
+  the entire batch (including any results) and everything after it stay in a
+  historical observation. Uncommitted final text is not an answer. The observation
+  preserves the actual failure or cancellation, or the last observed state without
+  a terminal outcome for interrupted work. It also keeps failure classifications
+  and effect uncertainty without repeating replayed results.
+
+An old approval request is not actionable. A decision neither establishes an
+effect nor authorizes new work. Unavailable or oversized evidence leaves an
+explicit incomplete-history notice. A response with the wrong Run or Session,
+or a transport failure, propagates as an error instead.
 
 Historical items are not new instructions or execution authority. A retained
 tool result is not necessarily the full private transcript or current file

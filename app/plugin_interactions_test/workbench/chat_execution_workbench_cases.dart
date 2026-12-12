@@ -1179,10 +1179,30 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
     (tester) => tester.runAsync(() async {
       await tester.binding.setSurfaceSize(const Size(1800, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      const prompt = 'Read the source, then ask before running the command.';
+      const prompt =
+          'Read the notes and source, then ask before running the command.';
+      const workflow = 'Use a separate branch for each review.';
+      const checklist = 'Check the working tree before validation.';
+      const earlierNarration = 'I will also check the review checklist.';
+      const privateMetadata = {'fixture': 'f3g-private-metadata-interrupted'};
+      final workflowCall = responseFunctionCall('workflow', 'read_file', {
+        'relativePath': 'workflow.md',
+      });
+      final checklistCall = responseFunctionCall('checklist', 'read_file', {
+        'relativePath': 'checklist.md',
+      });
+      // Interleave narration with proposals so grouping by item type or
+      // replying immediately after each call changes the wire order.
+      final earlierTurn = [
+        _reasoningItem()..['id'] = 'notes-reasoning',
+        {...workflowCall, 'namespace': 'notes.private'},
+        assistantMessage('notes-purpose', earlierNarration)
+          ..['phase'] = 'commentary',
+        checklistCall,
+      ];
       const narration = 'Read the source and wait before running a command.';
       const nextPrompt = 'Summarize the interrupted attempt without tools.';
-      const answer = 'The read completed; the command was not started.';
+      const answer = 'The reads completed; the command was not started.';
       const interrupted = 'Interrupted - last observed waiting for approval';
       const siblingDraft = 'Keep this sibling draft unchanged.';
       const markerName = 'interrupted-command-must-not-run';
@@ -1200,6 +1220,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         try {
           final body = await readWorkbenchModelRequest(request);
           outbound.add(body);
+          expect(body.containsKey('previous_response_id'), isFalse);
           request.response.headers.contentType = ContentType(
             'text',
             'event-stream',
@@ -1208,6 +1229,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           switch (outbound.length) {
             case 1:
               expect(body['input'], [userInput(prompt)]);
+              for (final item in earlierTurn) {
+                writeResponseOutput(request.response, item);
+              }
+            case 2:
               writeResponseOutput(request.response, _reasoningItem());
               writeResponseOutput(
                 request.response,
@@ -1227,39 +1252,13 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                   commandArguments,
                 ),
               );
-            case 2:
-              // A new Run receives semantic history, never old tool replay or
-              // an automatically resumed approval/model continuation.
-              final input = body['input']! as List;
-              expect(input, hasLength(3));
-              expect(input.first, userInput(prompt));
-              expect(input.last, userInput(nextPrompt));
-              final historical = input[1] as Map;
-              final content =
-                  (historical['content'] as List).single['text'] as String;
-              expect(content, startsWith('Historical execution observations '));
-              final evidence =
-                  jsonDecode(content.split('Historical Run JSON:\n').last)
-                      as Map;
-              expect(evidence['historyStatus'], 'interrupted');
-              expect(evidence['lastObservedState'], 'waiting');
-              expect(evidence['terminalStatus'], isNull);
-              final events = (evidence['events'] as List)
-                  .cast<Map<String, Object?>>();
-              final readOutcome =
-                  events.singleWhere(
-                        (event) => event['observation'] == 'completed',
-                      )['outcome']
-                      as Map;
-              expect(readOutcome['modelContent'], contains(taskText));
-              expect(
-                events.where(
-                  (event) => event['observation'] == 'approvalResolved',
-                ),
-                isEmpty,
+              writeResponseOutput(
+                request.response,
+                responseFunctionCall('unprocessed', 'read_file', {
+                  'relativePath': 'AGENTS.md',
+                }),
               );
-              expect(jsonEncode(input), isNot(contains(_encrypted)));
-              expect(jsonEncode(input), isNot(contains(_privateReasoning)));
+            case 3:
               writeResponseOutput(
                 request.response,
                 assistantMessage('fresh-answer', answer),
@@ -1272,6 +1271,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             'response': {
               'id': 'interrupted-ui-${outbound.length}',
               'model': workbenchModel,
+              'metadata': privateMetadata,
             },
           });
         } on Object catch (error, stack) {
@@ -1314,6 +1314,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           gitWorktreeFixturePath(project, environment),
         );
         final marker = File('${worktree.path}/$markerName');
+        final workflowFile = File('${worktree.path}/workflow.md');
+        final checklistFile = File('${worktree.path}/checklist.md');
+        await workflowFile.writeAsString(workflow);
+        await checklistFile.writeAsString(checklist);
         final chat = chatClient(
           runtime.plugins.backends
               .singleWhere(
@@ -1335,16 +1339,40 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         final siblingHistory = await chat.snapshot(sibling.id.value);
         await tap(tester, 'New Chat Session');
         await sendChat(tester, prompt);
-        await pumpUntil(
-          tester,
-          () => fixture.status(tester).pendingApproval != null,
-        );
-        rethrowEndpointFailure(failures);
+        await pumpUntil(tester, () {
+          rethrowEndpointFailure(failures);
+          return fixture.status(tester).pendingApproval != null;
+        });
+        expect(outbound, hasLength(2));
+        final workflowResult = toolOutput(outbound[1], 'workflow');
+        final checklistResult = toolOutput(outbound[1], 'checklist');
+        expect(workflowResult, contains(workflow));
+        expect(checklistResult, contains(checklist));
+        final replies = [
+          {
+            'type': 'function_call_output',
+            'call_id': 'workflow',
+            'output': workflowResult,
+          },
+          {
+            'type': 'function_call_output',
+            'call_id': 'checklist',
+            'output': checklistResult,
+          },
+        ];
+        expect(outbound[1]['input'], [
+          userInput(prompt),
+          ...earlierTurn,
+          ...replies,
+        ]);
+        await workflowFile.delete();
+        await checklistFile.delete();
         final session = currentSession(tester);
         final runId = fixture.runIds.values.single;
         final liveStatus = fixture.status(tester);
         final approval = liveStatus.pendingApproval!;
         expect(approval.toolId, '$commandPluginId.run-command');
+        expect(jsonDecode(approval.canonicalArgumentsJson), commandArguments);
         expect(find.text('Allow once'), findsOneWidget);
         expect(find.text('Deny'), findsOneWidget);
         final saved = await chat.snapshot(session.id.value);
@@ -1361,13 +1389,21 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         expect(prefix.runId, runId);
         expect(prefix.sessionId, session.id);
         expect(prefix.state, RunState.waiting);
-        expect(prefix.models, hasLength(1));
-        expect(prefix.models.single.settlement, ModelSettlement.completed);
-        expect(prefix.tools.map((tool) => tool.alias), [
-          'read_file',
-          'run_command',
+        expect(prefix.models.map((model) => model.settlement), [
+          ModelSettlement.completed,
+          ModelSettlement.completed,
         ]);
-        expect(prefix.tools.first.outcome!.modelContent, contains(taskText));
+        expect(prefix.rejectedProposals, isEmpty);
+        expect(prefix.tools.map((tool) => (tool.alias, tool.providerCallId)), [
+          ('read_file', 'workflow'),
+          ('read_file', 'checklist'),
+          ('read_file', 'read'),
+          ('run_command', 'unresolved'),
+        ]);
+        expect(prefix.tools[0].outcome!.modelContent, workflowResult);
+        expect(prefix.tools[1].outcome!.modelContent, checklistResult);
+        final sourceRead = prefix.tools[2];
+        expect(sourceRead.outcome!.modelContent, contains(taskText));
         expect(prefix.tools.last.outcome, isNull);
         expect(
           prefix.tools.last.changes.last.kind,
@@ -1432,6 +1468,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         expect(currentSession(tester), same(restoredSession));
         expect(chatView(), findsOneWidget);
         expect(find.text(plainMarkdown(prompt)), findsOneWidget);
+        expect(find.text(earlierNarration), findsOneWidget);
         expect(find.text(narration), findsOneWidget);
         expect(
           find.text('Historical activity; no terminal Run outcome recorded.'),
@@ -1461,6 +1498,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         expect(find.byType(InspectionHost), findsOneWidget);
         expect(find.text('INTERRUPTED ACTIVITY'), findsOneWidget);
         expect(find.text('Reasoning: $_reasoning'), findsOneWidget);
+        expect(
+          find.text('Interrupted Run. No proposal decision recorded.'),
+          findsOneWidget,
+        );
         await tap(tester, 'Read File: "$sourcePath"');
         expect(find.byType(InspectionHost), findsNWidgets(2));
         await pumpUntil(
@@ -1474,7 +1515,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             .source;
         expect(inspected.sessionId, session.id);
         expect(inspected.runId, runId);
-        expect(inspected.snapshot.id, prefix.tools.first.id);
+        expect(inspected.snapshot.id, sourceRead.id);
         expect(inspected.snapshot.outcome!.modelContent, contains(taskText));
         // Long compact labels can overflow the narrow Inspection column; use
         // the visible leading edge rather than the label's off-column center.
@@ -1525,6 +1566,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         expect(find.text(_siblingPrompt), findsOneWidget);
         expect(composerMarkdown(tester), plainMarkdown(siblingDraft));
         expect(find.text(interrupted), findsNothing);
+        expect(find.text(earlierNarration), findsNothing);
         expect(find.text(narration), findsNothing);
         expect(find.text(plainMarkdown(prompt)), findsNothing);
         expectHistory(
@@ -1547,8 +1589,9 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         liveStatus.onDecision(approval, true);
         liveStatus.onDecision(approval, false);
         await composerFrames(tester);
-        expect(outbound, hasLength(1));
+        expect(outbound, hasLength(2));
         expect(fixture.runIds.values, [runId]);
+        expect(fixture.modelCaptures, [(session.id, runId)]);
         expect(ids.calls, 0);
         expect(await marker.exists(), isFalse);
         expectHistory(await restoredChat.snapshot(session.id.value), saved);
@@ -1558,17 +1601,52 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         );
 
         await sendChat(tester, nextPrompt);
-        await pumpUntil(
-          tester,
-          () =>
-              find.text(answer).evaluate().isNotEmpty &&
-              !fixture.status(tester).isAdvancing,
-        );
-        rethrowEndpointFailure(failures);
+        await pumpUntil(tester, () {
+          rethrowEndpointFailure(failures);
+          return find.text(answer).evaluate().isNotEmpty &&
+              !fixture.status(tester).isAdvancing;
+        });
         final nextRunId = fixture.runIds.values.last;
         expect(fixture.runIds.values, hasLength(2));
         expect(nextRunId, isNot(runId));
-        expect(outbound, hasLength(2));
+        expect(fixture.modelCaptures, [
+          (session.id, runId),
+          (session.id, nextRunId),
+        ]);
+        expect(outbound, hasLength(3));
+        // Only the fully resolved turn is portable. Even the successful source
+        // read in the interrupted batch belongs inside the observations.
+        final input = (outbound.last['input']! as List<Object?>)
+            .cast<Map<String, Object?>>();
+        final historical = input[input.length - 2];
+        final content =
+            (historical['content']! as List).single['text'] as String;
+        expect(input, [
+          userInput(prompt),
+          Map.of(workflowCall)..remove('id'),
+          assistantMessage('notes-purpose', earlierNarration)..remove('id'),
+          Map.of(checklistCall)..remove('id'),
+          ...replies,
+          assistantMessage('history', content)..remove('id'),
+          userInput(nextPrompt),
+        ]);
+        final requestJson = jsonEncode(outbound.last);
+        for (final excluded in [
+          _encrypted,
+          _privateReasoning,
+          _reasoning,
+          'notes.private',
+          'notes-purpose',
+          'notes-reasoning',
+          'interrupted-ui-',
+          privateMetadata['fixture']!,
+        ]) {
+          expect(requestJson, isNot(contains(excluded)));
+        }
+        for (final replayed in [earlierNarration, workflow, checklist]) {
+          expect(content, isNot(contains(replayed)));
+        }
+        _expectInterruptedObservations(content, prefix, narration);
         expect(reopened.store.runRecord(runId), isNull);
         expect(reopened.store.runsForSession(session.id).single.id, nextRunId);
         expect(
@@ -1576,6 +1654,11 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           RunTerminalState.completed,
         );
         expect(reopened.lifecycle.runActivity(nextRunId)!.tools, isEmpty);
+        expect(fixture.status(tester).pendingApproval, isNull);
+        expect(
+          _activityEvidence(reopened.lifecycle.recoveredRun(runId)!.activity),
+          _activityEvidence(prefix),
+        );
         expect(await marker.exists(), isFalse);
         expect(ids.calls, 0);
         final completed = await restoredChat.snapshot(session.id.value);
@@ -1608,6 +1691,85 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
       }
     }),
     timeout: const Timeout(Duration(seconds: 90)),
+  );
+}
+
+void _expectInterruptedObservations(
+  String content,
+  RunActivitySnapshot activity,
+  String narration,
+) {
+  expect(content, startsWith('Historical execution observations '));
+  final evidence =
+      jsonDecode(content.split('Historical Run JSON:\n').last)
+          as Map<String, Object?>;
+  final batch = activity.models.last;
+  final [_, checklist, read, command] = activity.tools;
+  final approval = command.changes.last;
+  final unprocessed = batch.outputs.last;
+  expect(evidence['runId'], activity.runId.value);
+  expect(evidence['historyStatus'], 'interrupted');
+  expect(evidence['lastObservedState'], 'waiting');
+  expect(evidence, containsPair('terminalStatus', null));
+  expect(evidence, containsPair('failure', null));
+  expect(evidence['notice'], contains('historical, not live'));
+  expect(
+    evidence['notice'],
+    contains('recorded decisions do not authorize new work'),
+  );
+  expect(evidence['replayedThroughSequence'], checklist.changes.last.sequence);
+  expect(
+    evidence['missingObservations'],
+    unorderedEquals([
+      {
+        'kind': 'proposalResolutionNotRecorded',
+        'modelInvocationId': batch.id.value,
+        'proposalSequence': unprocessed.sequence,
+      },
+      {
+        'kind': 'approvalResolutionNotRecorded',
+        'toolInvocationId': command.id.value,
+        'interruptionId': approval.interruptionId!.value,
+        'approvalRequestedSequence': approval.sequence,
+      },
+      {'kind': 'toolOutcomeNotRecorded', 'toolInvocationId': command.id.value},
+    ]),
+  );
+
+  final events = (evidence['events']! as List).cast<Map<String, Object?>>();
+  expect(
+    events.where((event) => event['kind'] == 'assistantText').single['content'],
+    narration,
+  );
+  expect(
+    events
+        .where((event) => event['kind'] == 'toolProposed')
+        .map((event) => event['proposal']),
+    [
+      for (final tool in [read, command])
+        {
+          'alias': tool.alias,
+          'providerCallId': tool.providerCallId,
+          'arguments': tool.canonicalArguments,
+        },
+      {
+        'alias': 'read_file',
+        'providerCallId': 'unprocessed',
+        'arguments': {'relativePath': 'AGENTS.md'},
+      },
+    ],
+  );
+  expect(
+    events
+        .where((event) => event['observation'] == 'completed')
+        .map((event) => (event['outcome'] as Map)['modelContent']),
+    [null, null, read.outcome!.modelContent],
+  );
+  expect(
+    events
+        .where((event) => event['toolInvocationId'] == command.id.value)
+        .map((event) => event['observation'] ?? event['kind']),
+    ['toolPrepared', 'policyEvaluated', 'approvalRequested'],
   );
 }
 
