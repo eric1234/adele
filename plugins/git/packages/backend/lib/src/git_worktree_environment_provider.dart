@@ -39,6 +39,7 @@ final class GitWorktreeEnvironmentProvider
            liveObjects ??
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
        _bufferedProcesses = GitBufferedProcessSupervisor(
+         searchHelper: ptyHelperPath,
          searchInstallationDirectories: searchInstallationDirectories,
        ),
        _processes = GitForegroundProcessSupervisor(
@@ -329,15 +330,7 @@ final class GitWorktreeEnvironmentProvider
     EnvironmentId environmentId,
   ) async {
     final environment = _resolve(environmentId);
-    void requireBinding() {
-      if (!identical(_resolve(environmentId), environment)) {
-        throw _environmentFailure(
-          'environment_not_live',
-          'The live Environment binding changed during discovery.',
-          environmentId: environmentId,
-        );
-      }
-    }
+    final requireBinding = _bindingGuard(environmentId);
 
     await environment.validateGitCheckout();
     requireBinding();
@@ -352,6 +345,35 @@ final class GitWorktreeEnvironmentProvider
       await environment.validateGitCheckout();
       requireBinding();
     }
+  }
+
+  int Function() _bindingGuard(EnvironmentId id) {
+    final revision = liveObjects.bindingRevision(id)!;
+    return () {
+      _requireOpen();
+      if (liveObjects.bindingRevision(id) != revision) {
+        throw _environmentFailure(
+          'environment_not_live',
+          'The live Environment binding changed during discovery.',
+          environmentId: id,
+        );
+      }
+      return revision;
+    };
+  }
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentId environmentId,
+    EnvironmentFileDiscoveryRequest request,
+  ) async* {
+    final environment = _resolve(environmentId);
+    yield* _bufferedProcesses.discoverFiles(
+      environmentId: environmentId,
+      environment: environment,
+      requireBinding: _bindingGuard(environmentId),
+      request: request,
+    );
   }
 
   @override

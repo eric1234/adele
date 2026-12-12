@@ -30,6 +30,8 @@ final class GitBufferedProcessSupervisor {
   GitBufferedProcessSupervisor({
     GitBufferedProcessStarter? startProcess,
     List<String>? searchInstallationDirectories,
+    this.searchHelper,
+    this.searchDeadline = const Duration(seconds: 30),
   }) : _startProcess = startProcess ?? _startBufferedProcess,
        _searchDirectories = List.unmodifiable(
          searchInstallationDirectories ?? const ['/usr/bin', '/usr/local/bin'],
@@ -37,6 +39,8 @@ final class GitBufferedProcessSupervisor {
 
   final GitBufferedProcessStarter _startProcess;
   final List<String> _searchDirectories;
+  final String? searchHelper;
+  final Duration searchDeadline;
   late final String _searchGeneration = _newProfileGeneration();
   final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};
   bool _closing = false;
@@ -62,12 +66,12 @@ final class GitBufferedProcessSupervisor {
   Future<EnvironmentSearchProfile> describeSearch({
     required EnvironmentId environmentId,
     required WorktreeEnvironment environment,
-    required void Function() requireBinding,
+    required int Function() requireBinding,
   }) async {
     if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
       throw _searchUnavailable;
     }
-    final probe = _SearchProbe(_searchDirectories, environment, requireBinding);
+    final probe = _SearchProbe(this, environment, requireBinding);
     final result = await _admit(
       _BufferedProcessExecution(
         this,
@@ -77,7 +81,42 @@ final class GitBufferedProcessSupervisor {
         probe: probe,
       ),
     );
-    return probe.profile(result, environmentId, _searchGeneration);
+    return probe.profile(result, environmentId);
+  }
+
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles({
+    required EnvironmentId environmentId,
+    required WorktreeEnvironment environment,
+    required int Function() requireBinding,
+    required EnvironmentFileDiscoveryRequest request,
+  }) {
+    final files = _FileDiscovery(request);
+    final execution = _BufferedProcessExecution(
+      this,
+      environmentId,
+      environment,
+      _SearchProbe.request,
+      probe: _SearchProbe(this, environment, requireBinding),
+      files: files,
+    );
+    late final StreamController<EnvironmentFileDiscoveryResult> controller;
+    controller = StreamController(
+      onListen: () async {
+        try {
+          await _admit(execution);
+          requireBinding();
+          controller.add(files.result);
+        } on Object catch (error, stack) {
+          controller.addError(error, stack);
+        } finally {
+          unawaited(controller.close());
+        }
+      },
+      onCancel: () async {
+        if (_active.contains(execution)) await execution.close();
+      },
+    );
+    return controller.stream;
   }
 
   Future<EnvironmentBufferedProcessResult> _admit(
@@ -111,6 +150,7 @@ final class _BufferedProcessExecution {
     this.environment,
     this.request, {
     this.probe,
+    this.files,
   });
 
   final GitBufferedProcessSupervisor owner;
@@ -118,6 +158,11 @@ final class _BufferedProcessExecution {
   final WorktreeEnvironment environment;
   final EnvironmentBufferedProcessRequest request;
   final _SearchProbe? probe;
+  final _FileDiscovery? files;
+  _BufferedProcessExecution? _reprobe;
+  Duration get _timeout => files == null
+      ? Duration(seconds: request.timeoutSeconds)
+      : owner.searchDeadline;
   final Completer<EnvironmentBufferedProcessResult> _result =
       Completer<EnvironmentBufferedProcessResult>();
   final Completer<void> _interrupted = Completer<void>();
@@ -125,7 +170,7 @@ final class _BufferedProcessExecution {
   final Stopwatch _watch = Stopwatch();
   final BytesBuilder _stdout = BytesBuilder();
   final BytesBuilder _stderr = BytesBuilder();
-  final List<StreamSubscription<List<int>>> _subscriptions = [];
+  final List<StreamSubscription<Object?>> _subscriptions = [];
   Timer? _deadline;
   EnvironmentFailure? _failure;
   Process? _process;
@@ -138,7 +183,7 @@ final class _BufferedProcessExecution {
 
   Future<EnvironmentBufferedProcessResult> run() {
     _watch.start();
-    _deadline = Timer(Duration(seconds: request.timeoutSeconds), _timeOut);
+    _deadline = Timer(_timeout, _timeOut);
     unawaited(_execute());
     return _result.future;
   }
@@ -149,7 +194,7 @@ final class _BufferedProcessExecution {
 
   void _requireLive() {
     // Async callbacks and synchronous encoding can outrun the timer event.
-    if (_watch.elapsed >= Duration(seconds: request.timeoutSeconds)) _timeOut();
+    if (_watch.elapsed >= _timeout) _timeOut();
     if (_failure case final failure?) throw failure;
   }
 
@@ -175,6 +220,35 @@ final class _BufferedProcessExecution {
     try {
       _requireSupportedPlatform();
       _requireLive();
+      final discovery = files;
+      if (discovery != null) {
+        await environment.validateGitCheckout();
+        probe!.requireBinding();
+        _requireLive();
+        // Reconstruct the private observation once. The outer deadline and
+        // cancellation own this probe, including a pending native start.
+        final child = _reprobe = _BufferedProcessExecution(
+          owner,
+          environmentId,
+          environment,
+          _SearchProbe.request,
+          probe: probe,
+        );
+        final observed = probe!.profile(
+          await owner._admit(child),
+          environmentId,
+        );
+        _reprobe = null;
+        if (observed.profileId != discovery.request.expectedProfileId) {
+          throw _error(
+            environmentSearchProfileChangedCode,
+            'The search profile changed.',
+          );
+        }
+        _requireLive();
+        await discovery.prepare();
+        _requireLive();
+      }
       final workingDirectory = await environment.resolveProcessWorkingDirectory(
         request.relativeWorkingDirectory,
       );
@@ -189,7 +263,9 @@ final class _BufferedProcessExecution {
               workingDirectory,
               childEnvironment['PATH']!,
             )
-          : await search.resolve();
+          : discovery == null
+          ? await search.resolve()
+          : search._executable;
       _requireLive();
       final launcher = await _resolveSetSid();
       _requireLive();
@@ -207,6 +283,13 @@ final class _BufferedProcessExecution {
         maximumBytes: environmentBufferedProcessStdinLimit,
       );
       if (search != null) {
+        if (revalidated.path != environment.root.path) {
+          throw _error(
+            'process_working_directory_changed',
+            'The search root changed.',
+          );
+        }
+        await environment.validateGitCheckout();
         await search.validate(launcher);
         search.requireBinding();
       }
@@ -216,8 +299,18 @@ final class _BufferedProcessExecution {
       try {
         process = await owner._startProcess(
           launcher,
-          ['--', executable, ...request.arguments],
-          workingDirectory: search == null ? revalidated.path : '/',
+          [
+            '--',
+            if (search != null) ...[search.helper, '--search'],
+            executable,
+            if (search == null)
+              ...request.arguments
+            else
+              discovery?.mode ?? 'probe',
+          ],
+          workingDirectory: search != null && discovery == null
+              ? '/'
+              : revalidated.path,
           environment: childEnvironment,
         );
       } on ProcessException {
@@ -268,7 +361,19 @@ final class _BufferedProcessExecution {
       _requireLive();
       await Future.any<void>([_cleanUp(), _interrupted.future]);
       _requireLive();
-      if (search != null) await search.validate(launcher);
+      if (discovery != null) {
+        await discovery.finish(
+          await _exitCode!,
+          _stderr.isNotEmpty,
+          environment,
+          _requireLive,
+        );
+        await environment.validateGitCheckout();
+      }
+      if (search != null) {
+        await search.validate(launcher);
+        search.requireBinding();
+      }
       final result = EnvironmentBufferedProcessResult(
         exitCode: await _exitCode!,
         stdoutBase64: encodeEnvironmentProcessBytes(
@@ -348,6 +453,45 @@ final class _BufferedProcessExecution {
     String pipe,
   ) {
     final done = Completer<void>();
+    final discovery = files;
+    if (discovery != null && pipe == 'stdout') {
+      // asyncMap pauses the native pipe until the worker acknowledges each
+      // chunk. Neither side queues arbitrary output while matching.
+      _subscriptions.add(
+        source
+            .asyncMap(discovery.consume)
+            .listen(
+              (stop) {
+                if (stop) {
+                  unawaited(
+                    _observe(
+                      _terminateProcessGroup(),
+                      'process_cleanup_failed',
+                    ),
+                  );
+                }
+              },
+              onDone: done.complete,
+              onError: done.completeError,
+              cancelOnError: true,
+            ),
+      );
+      return () async {
+        try {
+          await done.future;
+          await discovery.seal();
+        } on Object catch (error) {
+          _abort(
+            error is EnvironmentFailure
+                ? error
+                : _error(
+                    'process_output_failed',
+                    'The process output read failed.',
+                  ),
+          );
+        }
+      }();
+    }
     _subscriptions.add(
       source.listen(
         (bytes) {
@@ -410,11 +554,14 @@ final class _BufferedProcessExecution {
   }
 
   Future<void> _cleanUp() {
+    final child = _reprobe;
+    if (child != null) return Future.wait([child.close(), files!.close()]);
     final process = _process;
     // Never memoize absence: Process.start may still return an owned resource.
-    if (process == null) return Future<void>.value();
+    if (process == null) return files?.close() ?? Future<void>.value();
     return _cleanup ??= Future.wait<void>([
       _terminateProcessGroup(),
+      if (files != null) files!.close(),
       for (final subscription in _subscriptions) subscription.cancel(),
       () async {
         try {

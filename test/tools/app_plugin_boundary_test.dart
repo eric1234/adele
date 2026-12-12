@@ -76,6 +76,8 @@ Future<void> main() async {
       'adele_project_storage',
       'crypto',
       'diff_viewer_contract',
+      'glob',
+      'path',
     };
     final hostedRoot = Directory(
       'plugins/git/packages/desktop_tests',

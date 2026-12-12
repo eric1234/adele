@@ -427,6 +427,11 @@ final class WorktreeEnvironment {
     }
   }
 
+  Future<void> validateDiscoveredFile(String relativePath) async {
+    validateEnvironmentDiscoveryPath(relativePath);
+    await _resolveRegularFile(relativePath);
+  }
+
   Future<File> _resolveRegularFile(String relativePath) async {
     final String candidate = _candidate(relativePath);
     await _rejectSymbolicLinkComponents(relativePath);

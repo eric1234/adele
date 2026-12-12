@@ -12,16 +12,19 @@ void main() {
 
     expect(() => registry.resolve(firstId), throwsStateError);
     registry.bind(firstId, first);
+    final initial = registry.bindingRevision(firstId)!;
     expect(registry.resolve(firstId), same(first));
     expect(registry.contains(firstId), isTrue);
     expect(() => registry.bind(firstId, second), throwsStateError);
 
     expect(registry.unbind(firstId), same(first));
+    expect(registry.bindingRevision(firstId), isNull);
     expect(registry.unbind(firstId), isNull);
     expect(() => registry.resolve(firstId), throwsStateError);
 
     registry.bind(firstId, first);
     registry.bind(secondId, second);
+    expect(registry.bindingRevision(firstId), isNot(initial));
     registry.clear();
     expect(registry.length, 0);
     expect(() => registry.resolve(secondId), throwsStateError);

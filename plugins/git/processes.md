@@ -61,11 +61,25 @@ instead inherits the host environment minus selected Git routing variables.
 `describeSearch` is a provider observation, not a user command. On Linux x64 it
 checks for a direct native `rg` installation in `/usr/bin` then `/usr/local/bin`,
 never the inherited `PATH`. [Discovery](packages/backend/lib/src/search_discovery.dart)
-excludes Project paths, symlinks and script wrappers. It trusts the system
-installation and loader; path checks are not atomic with launch or a sandbox.
-The [bounded probe](packages/backend/test/search_discovery_test.dart) runs only
-on request, from `/` with a clean environment, and checks `--no-config --version`.
-Ripgrep is not a prerequisite for opening a Project or using other operations.
+excludes Project paths, symlinks and script wrappers. The [bounded probe](packages/backend/test/search_discovery_test.dart)
+checks the fixed enumeration flags with `--version` from `/` in a clean environment.
+`discoverFiles` repeats it against the exact live binding and rejects a stale
+profile. The 30-second deadline covers revalidation through result settlement.
+
+Ripgrep walks from the Environment root, including hidden files but excluding
+`.git`. It owns `.gitignore`, `.ignore` and `.rgignore` precedence. The
+[pathname matcher](packages/backend/lib/src/search_files.dart) narrows its NUL-delimited
+output, stopping on match 101 and sorting the retained traversal hits.
+
+`--no-ignore-parent` alone can still **open** ancestor rules. A separate mode of
+the [prepared Git helper](packages/backend/native/search_launch.h) requires Linux
+Landlock file-read restrictions (headers at build time and kernel support at
+runtime). Normal discovery first checks ignore sources without following links,
+including a directory pass even through ignored subtrees. Unsafe entries such as
+links, FIFOs or local rules over 1 MiB fail closed. `includeIgnored` disables
+ignore processing and skips that pass. This trusts the system installation and
+loader; it is not a general sandbox or atomic against concurrent replacement.
+Neither ripgrep nor Landlock is needed for opening a Project or other operations.
 
 ## Noninteractive shell commands
 
