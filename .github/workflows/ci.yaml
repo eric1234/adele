@@ -112,6 +112,15 @@ jobs:
         if: ${{ matrix.linuxPtyDeps }}
         run: sudo apt-get update && sudo apt-get install -y gcc libc6-dev
 
+      - name: Prepare real ripgrep for Git file discovery tests
+        if: ${{ matrix.name == 'git_backend' }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 -o rg.deb https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb
+          echo '2f0c732ef166b4f7be7190d4012d60b3f8467bdd6f795c0598817bd2ac1706ae  rg.deb' | sha256sum --check
+          dpkg-deb -x rg.deb rg-test
+          echo "ADELE_TEST_RIPGREP_DIR=$RUNNER_TEMP/rg-test/usr/bin" >> "$GITHUB_ENV"
+
       - name: Install pinned native compiler
         if: ${{ matrix.nativeCodeEditor || matrix.nativeToml || matrix.name == 'adele_credential_store' || matrix.name == 'adele_credential_store_native' }}
         run: rustup toolchain install 1.93.0 --profile minimal --target x86_64-unknown-linux-gnu

@@ -1,6 +1,7 @@
 /// Common ADELE Environment provider capability and contract.
 library;
 
+import 'dart:async' as async;
 import 'dart:convert' as convert;
 
 import 'package:adele_capabilities/adele_capabilities.dart' as capabilities;
@@ -20,6 +21,10 @@ const String environmentTerminalUnavailableCode = 'terminal_unavailable';
 
 /// Failure code when the selected Environment has no usable search support.
 const String environmentSearchUnavailableCode = 'search_unavailable';
+
+const String environmentSearchProfileChangedCode = 'search_profile_changed';
+const int environmentFileDiscoveryLimit = 100;
+const int environmentDiscoveryPathByteLimit = 4096;
 
 /// Failure code when the selected Environment has no usable shell support.
 const String environmentShellUnavailableCode = 'shell_unavailable';
@@ -456,6 +461,80 @@ final class EnvironmentSearchProfile {
 
   /// Provider-observed version, not necessarily semantic versioning.
   final String version;
+}
+
+/// A case-sensitive POSIX pathname glob, never a traversal root. The generated
+/// service carries all three fields explicitly, including the resolved default.
+final class EnvironmentFileDiscoveryRequest {
+  EnvironmentFileDiscoveryRequest({
+    required this.expectedProfileId,
+    required this.pattern,
+    this.includeIgnored = false,
+  }) {
+    _requireProfileId('Search', expectedProfileId);
+    if (pattern.isEmpty ||
+        pattern.length > 512 ||
+        pattern.startsWith('/') ||
+        pattern.startsWith(r'\\') ||
+        RegExp(r'^[A-Za-z]:[/\\]').hasMatch(pattern) ||
+        pattern.split('/').contains('..')) {
+      throw const FormatException(
+        'Expected a relative pattern of 1..512 code units.',
+      );
+    }
+    _requireProcessText('File discovery pattern', pattern);
+  }
+
+  final String expectedProfileId;
+  final String pattern;
+  final bool includeIgnored;
+}
+
+enum EnvironmentFileDiscoveryCoverage { complete, matchLimit }
+
+/// Only an observed additional match permits [EnvironmentFileDiscoveryCoverage.matchLimit].
+/// All other coverage failures fail the call rather than returning partial paths.
+@AdeleValue('environment.fileDiscoveryResult')
+final class EnvironmentFileDiscoveryResult {
+  EnvironmentFileDiscoveryResult({
+    required List<String> paths,
+    required this.coverage,
+  }) : paths = List<String>.unmodifiable(paths) {
+    if (this.paths.length > environmentFileDiscoveryLimit ||
+        (coverage == EnvironmentFileDiscoveryCoverage.matchLimit &&
+            this.paths.length != environmentFileDiscoveryLimit)) {
+      throw const FormatException('Inconsistent file discovery limit.');
+    }
+    String? previous;
+    for (final path in this.paths) {
+      validateEnvironmentDiscoveryPath(path);
+      if (previous != null && previous.compareTo(path) >= 0) {
+        throw const FormatException('Expected distinct, sorted file paths.');
+      }
+      previous = path;
+    }
+  }
+
+  final List<String> paths;
+  final EnvironmentFileDiscoveryCoverage coverage;
+}
+
+extension EnvironmentFileDiscoveryStatus on EnvironmentFileDiscoveryResult {
+  bool get truncated => coverage == EnvironmentFileDiscoveryCoverage.matchLimit;
+  bool get complete => coverage == EnvironmentFileDiscoveryCoverage.complete;
+}
+
+void validateEnvironmentDiscoveryPath(String path) {
+  if (path.length > environmentDiscoveryPathByteLimit ||
+      convert.utf8.encode(path).length > environmentDiscoveryPathByteLimit ||
+      path
+          .split('/')
+          .any((part) => part.isEmpty || part == '.' || part == '..')) {
+    throw const FormatException(
+      'Expected a bounded canonical relative file path.',
+    );
+  }
+  _requireProcessText('Discovered file path', path);
 }
 
 /// Execution information scoped to one Environment and provider generation.
@@ -951,6 +1030,14 @@ abstract interface class EnvironmentProviderService {
   @AdeleMethod('describeSearch')
   Future<EnvironmentSearchProfile> describeSearch(String environmentId);
 
+  @AdeleMethod('discoverFiles')
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    String environmentId,
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  );
+
   @AdeleMethod('describeShell')
   Future<EnvironmentShellProfile> describeShell(String environmentId);
 
@@ -1275,6 +1362,49 @@ final class GeneratedEnvironmentProvider
   ) => _service.describeSearch(environmentId.value);
 
   @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    product.EnvironmentId environmentId,
+    EnvironmentFileDiscoveryRequest request,
+  ) {
+    final stream = _service.discoverFiles(
+      environmentId.value,
+      request.expectedProfileId,
+      request.pattern,
+      request.includeIgnored,
+    );
+    // Don't publish a result before clean transport termination. A transformer
+    // forwards cancellation even when the provider has not emitted anything.
+    EnvironmentFileDiscoveryResult? terminal;
+    return stream.transform(
+      async.StreamTransformer.fromHandlers(
+        handleData: (result, sink) {
+          if (terminal != null) {
+            sink.addError(
+              const AdeleProtocolException('Duplicate file discovery result.'),
+            );
+            sink.close();
+          }
+          terminal = result;
+        },
+        handleError: (error, stack, sink) {
+          sink.addError(error, stack);
+          sink.close();
+        },
+        handleDone: (sink) {
+          if (terminal == null) {
+            sink.addError(
+              const AdeleProtocolException('Missing file discovery result.'),
+            );
+          } else {
+            sink.add(terminal!);
+          }
+          sink.close();
+        },
+      ),
+    );
+  }
+
+  @override
   Future<EnvironmentShellProfile> describeShell(
     product.EnvironmentId environmentId,
   ) => _service.describeShell(environmentId.value);
@@ -1427,8 +1557,7 @@ final class EnvironmentProviderServiceAdapter
     );
   }
 
-  @override
-  Future<EnvironmentSearchProfile> describeSearch(String environmentId) async {
+  EnvironmentSearchProvider get _search {
     final provider = _provider;
     if (provider is! EnvironmentSearchProvider) {
       throw const EnvironmentFailure(
@@ -1437,8 +1566,27 @@ final class EnvironmentProviderServiceAdapter
         details: <String, Object?>{},
       );
     }
-    return (provider as EnvironmentSearchProvider).describeSearch(
+    return provider as EnvironmentSearchProvider;
+  }
+
+  @override
+  Future<EnvironmentSearchProfile> describeSearch(String environmentId) async =>
+      _search.describeSearch(_environmentId(environmentId));
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    String environmentId,
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  ) async* {
+    yield* _search.discoverFiles(
       _environmentId(environmentId),
+      EnvironmentFileDiscoveryRequest(
+        expectedProfileId: expectedProfileId,
+        pattern: pattern,
+        includeIgnored: includeIgnored,
+      ),
     );
   }
 
@@ -1539,13 +1687,21 @@ abstract interface class EnvironmentBufferedProcessProvider {
   );
 }
 
-/// Optional discovery on the selected Environment provider. Grants no execution.
+/// Optional source reads on the selected Environment provider. No command grant.
 abstract interface class EnvironmentSearchProvider {
   /// Describes current support for this live Environment. Only
   /// [environmentSearchUnavailableCode] means no compatible implementation;
   /// lifecycle, infrastructure and transport failures must remain distinct.
   Future<EnvironmentSearchProfile> describeSearch(
     product.EnvironmentId environmentId,
+  );
+
+  /// Lazy, single-subscription discovery of regular files, not symlinks.
+  /// Require exactly one result and clean EOF; errors (including a changed
+  /// profile) invalidate the call. Cancellation abandons it and requests cleanup.
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    product.EnvironmentId environmentId,
+    EnvironmentFileDiscoveryRequest request,
   );
 }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
@@ -6,6 +8,158 @@ import 'package:test/test.dart';
 
 void main() {
   final id = EnvironmentId('environment-two');
+
+  EnvironmentFileDiscoveryRequest request(String pattern) =>
+      EnvironmentFileDiscoveryRequest(
+        expectedProfileId: 'profile',
+        pattern: pattern,
+      );
+
+  EnvironmentFileDiscoveryResult result(
+    List<String> paths, {
+    bool capped = false,
+  }) => EnvironmentFileDiscoveryResult(
+    paths: paths,
+    coverage: capped
+        ? EnvironmentFileDiscoveryCoverage.matchLimit
+        : EnvironmentFileDiscoveryCoverage.complete,
+  );
+
+  test('bounded relative patterns and immutable, ordered paths', () {
+    expect(request('a' * 512).includeIgnored, isFalse);
+    for (final bad in [
+      '',
+      '/etc',
+      'a/../b',
+      'a\x00',
+      '\ud800',
+      r'C:\file',
+      r'\\share',
+      'x' * 513,
+    ]) {
+      expect(() => request(bad), throwsFormatException);
+    }
+    expect(
+      () => EnvironmentFileDiscoveryRequest(
+        expectedProfileId: 'bad token',
+        pattern: '*',
+      ),
+      throwsFormatException,
+    );
+    final paths = List.generate(100, (i) => 'file${100 + i}');
+    final exact = result(paths);
+    final capped = result(paths, capped: true);
+    paths.add('next');
+    expect(() => result(paths), throwsFormatException);
+    expect(() => result([], capped: true), throwsFormatException);
+    expect(exact.paths, hasLength(100));
+    expect(exact.complete, isTrue);
+    expect(capped.truncated, isTrue);
+    expect(capped.complete, isFalse);
+    expect(() => exact.paths.clear(), throwsUnsupportedError);
+    for (final path in [
+      '',
+      '../a',
+      'a/.',
+      'a//b',
+      'a/',
+      '/a',
+      '\x00',
+      '\ud800',
+      'x' * 4097,
+      '\u00e9' * 2049,
+    ]) {
+      expect(() => result([path]), throwsFormatException);
+    }
+    expect(() => result(['a', 'a']), throwsFormatException);
+    expect(() => result(['z', 'a']), throwsFormatException);
+  });
+
+  test('generated stream reconstructs request and terminal result', () async {
+    final provider = _Search();
+    final sent = EnvironmentFileDiscoveryRequest(
+      expectedProfileId: 'expected',
+      pattern: '**',
+      includeIgnored: true,
+    );
+    final found = result(['a b/line\nbreak']);
+    provider.results = Stream.value(found);
+    final stream = _host(provider).discoverFiles(id, sent);
+    expect(provider.observed, isNull);
+    final received = await stream.single;
+    expect(provider.observed, id);
+    expect(provider.request, isNot(same(sent)));
+    expect(provider.request!.expectedProfileId, 'expected');
+    expect(provider.request!.pattern, '**');
+    expect(provider.request!.includeIgnored, isTrue);
+    expect(received, isNot(same(found)));
+    expect(received.paths, found.paths);
+    expect(received.complete, isTrue);
+  });
+
+  test(
+    'generated file discovery preserves unavailable and declared failures',
+    () async {
+      final provider = _Search();
+      provider.results = Stream.error(
+        const EnvironmentFailure(
+          code: 'stale',
+          message: 'Changed',
+          details: {'test': 1},
+        ),
+      );
+      await expectLater(
+        _host(provider).discoverFiles(id, request('*')).single,
+        throwsA(
+          isA<EnvironmentFailure>()
+              .having((e) => e.code, 'code', 'stale')
+              .having((e) => e.details, 'details', {'test': 1}),
+        ),
+      );
+      await expectLater(
+        _host(_Provider()).discoverFiles(id, request('*')).single,
+        throwsA(
+          isA<EnvironmentFailure>().having(
+            (e) => e.code,
+            'code',
+            environmentSearchUnavailableCode,
+          ),
+        ),
+      );
+    },
+  );
+
+  test('empty and duplicate terminal streams fail before publishing', () async {
+    final provider = _Search();
+    final host = _host(provider);
+    for (final count in [0, 2]) {
+      provider.results = Stream.fromIterable(List.filled(count, result([])));
+      await expectLater(
+        host.discoverFiles(id, request('*')),
+        emitsInOrder([emitsError(isA<AdeleProtocolException>()), emitsDone]),
+      );
+    }
+  });
+
+  test(
+    'generated cancellation settles a provider held before its result',
+    () async {
+      final opened = Completer<void>();
+      final cancelled = Completer<void>();
+      final held = StreamController<EnvironmentFileDiscoveryResult>(
+        onListen: opened.complete,
+        onCancel: cancelled.complete,
+      );
+      final provider = _Search()..results = held.stream;
+      final subscription = _host(
+        provider,
+      ).discoverFiles(id, request('*')).listen((_) => fail('Late result'));
+      await opened.future;
+      await subscription.cancel();
+      expect(cancelled.isCompleted, isTrue);
+      await held.close();
+    },
+  );
 
   test('profile contains only bounded immutable tokens', () {
     final profile = _profile(
@@ -113,6 +267,18 @@ final class _Search extends _Provider implements EnvironmentSearchProvider {
   final profile = _profile();
   EnvironmentId? observed;
   EnvironmentFailure? failure;
+  EnvironmentFileDiscoveryRequest? request;
+  late Stream<EnvironmentFileDiscoveryResult> results;
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentId environmentId,
+    EnvironmentFileDiscoveryRequest request,
+  ) {
+    observed = environmentId;
+    this.request = request;
+    return results;
+  }
 
   @override
   Future<EnvironmentSearchProfile> describeSearch(
@@ -135,10 +301,38 @@ GeneratedEnvironmentProvider _host(EnvironmentProvider provider) {
   );
 }
 
-final class _Channel implements AdeleRequestChannel {
+final class _Channel implements AdeleStreamChannel {
   _Channel(this.dispatcher);
   final AdeleBackendDispatcher dispatcher;
   int nextId = 0;
+
+  @override
+  Stream<Object?> stream(String method, Map<String, Object?> payload) {
+    final id = nextId++;
+    late final StreamController<Object?> controller;
+    Future<void> send(String kind, [Map<String, Object?> fields = const {}]) =>
+        dispatcher.handle({'kind': kind, 'requestId': id, ...fields}, (frame) {
+          switch (frame['kind']) {
+            case 'streamFailure':
+              controller.addError(
+                _RemoteFailure(frame['error']! as Map<Object?, Object?>),
+              );
+              unawaited(controller.close());
+            case 'streamDone':
+              unawaited(controller.close());
+            case 'streamItem':
+              controller.add(frame['payload']);
+          }
+        });
+    controller = StreamController<Object?>(
+      onListen: () async {
+        await send('streamOpen', {'method': method, 'payload': payload});
+        await send('streamCredit', {'credit': 3});
+      },
+      onCancel: () => send('streamCancel'),
+    );
+    return controller.stream;
+  }
 
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) async {

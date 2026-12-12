@@ -2,7 +2,7 @@
 
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
-foreground execution. Add search discovery, shell, buffered-process or terminal
+foreground execution. Add search, shell, buffered-process or terminal
 support to **that provider**, not as separately selected Capabilities. Consumers use host-authorized
 views. The package neither selects the Session's Environment nor implements its I/O.
 
@@ -87,7 +87,14 @@ grants the selected **callable**, not the pane, read *or* buffered-process acces
 `EnvironmentSearchProvider.describeSearch` describes the current engine and version
 on the selected live Environment. The opaque `profileId` is local to that Environment
 and provider generation. It grants no execution and selects no executable. Only
-`search_unavailable` means no compatible support; preserve other failures. See the
+`search_unavailable` means no compatible support; preserve other failures.
+
+Pass that ID to `discoverFiles` with a case-sensitive, Environment-relative
+POSIX glob. Project ignores apply unless `includeIgnored` is true. This optional
+provider read is not a Session grant or a change to the Search Tools plugin.
+Require exactly one bounded, sorted regular-file result and clean EOF. Check
+`coverage`: `matchLimit` means an additional match was observed. Other failures
+invalidate the call. Cancel the subscription to abandon the operation. See the
 [generated transport tests](test/environment_search_test.dart) and [Git installation policy](../../plugins/git/processes.md#search-discovery).
 
 ## Direct foreground execution

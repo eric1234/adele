@@ -26,6 +26,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "search_launch.h"
+
 #define LIMIT 16384
 #define TRANSPORT_FAILED 125
 #define CLEANUP_FAILED 126
@@ -178,6 +180,9 @@ static unsigned short dimension(const char *text, long maximum) {
 }
 
 int main(int argc, char **argv) {
+  // Separate exec-only mode of the prepared Git helper. No PTY or child.
+  if (argc == 4 && !strcmp(argv[1], "--search"))
+    return launch_search(argv[2], argv[3]);
   if (argc < 5 || strcmp(argv[1], "--protocol=1") || argv[4][0] != '/') return 64;
   struct winsize size = {dimension(argv[2], 2000), dimension(argv[3], 1000), 0, 0};
   if (!size.ws_row || !size.ws_col) return 64;

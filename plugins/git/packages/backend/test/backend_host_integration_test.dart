@@ -1129,9 +1129,20 @@ void main() {
         providerState: null,
       );
 
+      final helper = '${pluginArtifact.parent.path}/git-helper';
+      if (Platform.isLinux) {
+        final compiled = await Process.run('cc', [
+          'native/git_pty_helper.c',
+          '-o',
+          helper,
+          '-lutil',
+        ]);
+        expect(compiled.exitCode, 0, reason: '${compiled.stderr}');
+      }
       final PluginBackendConnection generationA = await host.startPlugin(
         pluginId: gitPluginId,
         artifactUri: pluginArtifact.uri,
+        arguments: [if (Platform.isLinux) '--pty-helper=$helper'],
       );
       final PluginCapabilityActivation activationA = await _register(
         generationA,
@@ -1148,6 +1159,15 @@ void main() {
           );
       await expectLater(
         providerA.describeSearch(provisional.id),
+        throwsA(_failureWithCode('environment_not_live')),
+      );
+      EnvironmentFileDiscoveryRequest readme(String profileId) =>
+          EnvironmentFileDiscoveryRequest(
+            expectedProfileId: profileId,
+            pattern: 'README.md',
+          );
+      await expectLater(
+        providerA.discoverFiles(provisional.id, readme('unbound')).single,
         throwsA(_failureWithCode('environment_not_live')),
       );
       final EnvironmentProviderResult established = await providerA.establish(
@@ -1196,6 +1216,21 @@ void main() {
         'README.md',
       );
       expect(firstRead.text, 'AOT Git fixture A\n');
+      // The prepared plugin uses only stock installations, never a fixture
+      // PATH. Discovery must not become an activation prerequisite.
+      EnvironmentSearchProfile? profile;
+      try {
+        profile = await providerA.describeSearch(durable.id);
+      } on EnvironmentFailure catch (error) {
+        expect(error.code, environmentSearchUnavailableCode);
+      }
+      if (profile != null) {
+        final found = await providerA
+            .discoverFiles(durable.id, readme(profile.profileId))
+            .single;
+        expect(found.paths, ['README.md']);
+        expect(found.complete, isTrue);
+      }
       final EnvironmentTextFileCreation creation = await providerA
           .createTextFile(
             durable.id,

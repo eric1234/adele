@@ -3,17 +3,21 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:crypto/crypto.dart';
+import 'package:glob/glob.dart';
+import 'package:path/path.dart' as p;
 
 import 'worktree_environment.dart';
 
 part 'buffered_process.dart';
 part 'search_discovery.dart';
+part 'search_files.dart';
 part 'shell_process.dart';
 
 // The pinned Dart Process pipe stream aggregates up to 4 MiB plus one native
