@@ -36,6 +36,240 @@ void main() {
 
   group('selected SIWC authorization', () {
     test(
+      'the same URL does not bridge profiles and custom endpoints never opt in',
+      () async {
+        final http = SiwcProviderHttp([
+          _priorResponse(),
+          _priorResponse(),
+          _success(),
+          _success(),
+          _success(),
+        ]);
+        final plan = _provider(http, session);
+        final planReplay = _priorReplay(await plan.invoke(_request()).toList());
+        OpenAiModelProvider api(Uri url) {
+          final client = OpenAiModelProvider(
+            apiKey: 'fixture',
+            endpoint: url,
+            httpClient: http,
+          );
+          addTearDown(client.close);
+          return client;
+        }
+
+        final stock = api(_endpoint);
+        final apiReplay = _priorReplay(
+          await stock.invoke(_request(prior: planReplay)).toList(),
+        );
+        expect(apiReplay.scope, isNot(planReplay.scope));
+        await plan.invoke(_request(prior: apiReplay)).last;
+        for (final endpoint in [
+          Uri.parse('https://example.test/v1/responses'),
+          _endpoint.replace(query: 'version=custom'),
+        ]) {
+          final terminal = (await api(
+            endpoint,
+          ).invoke(_request(prior: apiReplay)).last).terminal!;
+          expect(terminal.settlement, ModelProviderSettlement.completed);
+          expect(terminal.replayScope, isNull);
+        }
+        for (final outgoing in http.requests.skip(1)) {
+          expect(outgoing.body.toString(), contains('Prior answer.'));
+          expect(outgoing.body.toString(), isNot(contains('opaque-history')));
+          expect(outgoing.body.toString(), isNot(contains('msg-prior')));
+        }
+      },
+    );
+
+    for (final siwc in [false, true]) {
+      test(
+        'siwc=$siwc rejects replay without leaking it or retrying without it',
+        () async {
+          const reflection = 'rejected-opaque-history';
+          const error = {'code': reflection, 'message': reflection};
+          final http = SiwcProviderHttp([
+            _priorResponse(),
+            _jsonError(400, {'error': error})
+              ..headers.set('x-request-id', reflection)
+              ..headers.set('retry-after', reflection),
+            SiwcProviderResponse()
+              ..headers.set('x-request-id', reflection)
+              ..send({
+                'type': 'response.failed',
+                'response': {
+                  'error': error,
+                  'model': reflection,
+                  'id': reflection,
+                },
+              }),
+          ]);
+          final client = siwc
+              ? _provider(http, session)
+              : OpenAiModelProvider(apiKey: 'fixture-key', httpClient: http);
+          if (!siwc) addTearDown(client.close);
+          final prior = _priorReplay(await client.invoke(_request()).toList());
+          for (final kind in [
+            ModelProviderFailureKind.invalidRequest,
+            ModelProviderFailureKind.providerFailure,
+          ]) {
+            final events = await client.invoke(_request(prior: prior)).toList();
+            final failure = _failed(events, kind);
+            expect(failure.providerDetails['httpAttemptCount'], 1);
+            _safeTerminal(events.single.terminal!, [
+              prior.scope,
+              'opaque-history',
+            ]);
+            expect(
+              http.requests.last.body.toString(),
+              contains('opaque-history'),
+            );
+          }
+          _expectPosts(http, 3);
+        },
+      );
+    }
+
+    test('incompatible API output remains current-Run evidence only', () async {
+      final responses = [
+        for (final model in [
+          'gpt-6.2-astra',
+          '$_model-mini',
+          '$_model-2026-11-99',
+          '',
+          1,
+        ])
+          SiwcProviderResponse()
+            ..send(_message('Done.'))
+            ..send({
+              'type': 'response.completed',
+              'response': {'model': model},
+            }),
+        for (final native in [
+          {'type': 'compaction', 'encrypted_content': 'opaque-context'},
+          {'type': 'compaction'},
+          {'type': 'reasoning', 'id': 'rs-id-only'},
+          {'type': 'reasoning', 'encrypted_content': 7},
+        ])
+          SiwcProviderResponse()
+            ..send(_item(native))
+            ..complete(),
+      ];
+      final http = SiwcProviderHttp(responses);
+      final api = OpenAiModelProvider(apiKey: 'fixture-key', httpClient: http);
+      addTearDown(api.close);
+      for (final _ in responses) {
+        final events = await api.invoke(_request()).toList();
+        expect(events.first.output, isNotNull);
+        expect(
+          _terminal(events, ModelProviderSettlement.completed).replayScope,
+          isNull,
+        );
+      }
+    });
+
+    test(
+      'replay follows renewal and retry but never another sign-in',
+      () async {
+        var now = _now;
+        final oauth = SiwcProviderAuthHttp(_replacement);
+        final auth = SiwcAuth(session, now: () => now, http: oauth);
+        addTearDown(auth.retire);
+        final source = _BindingSource(auth.bind());
+        final reset = SiwcProviderResponse();
+        final pending = SiwcProviderResponse();
+        final http = SiwcProviderHttp([
+          _priorResponse(),
+          reset,
+          _success(),
+          pending,
+          _success(),
+        ]);
+        final provider = _boundProvider(http, source);
+        final first = await provider.invoke(_request()).toList();
+        final prior = _priorReplay(first);
+        _safeTerminal(first.last.terminal!, _private(session));
+        final request = _request(prior: prior);
+        final retried = provider.invoke(request).last;
+        await reset.listening.future;
+        now = auth.renewalAt!;
+        reset.bytes.addError(const SocketException('reset'));
+        expect((await retried).terminal!.replayScope, prior.scope);
+        expect(oauth.refreshes, 1);
+        expect(
+          http.requests[2].headers.value('authorization') ==
+              'Bearer $_renewedAccess',
+          true,
+        );
+        expect(
+          http.requests[2].body.toString(),
+          http.requests[1].body.toString(),
+        );
+        expect(http.requests[2].body.toString(), contains('opaque-history'));
+
+        final old = provider.invoke(request).last;
+        await pending.listening.future;
+        expect(http.requests.last.body.toString(), contains('opaque-history'));
+        // Identical account and even identical tokens are not a renewed grant.
+        await auth.reauthorize((_, previous) async => previous!);
+        source.binding = auth.bind();
+        final fresh = (await provider.invoke(request).last).terminal!;
+        expect(fresh.replayScope, isNotNull);
+        expect(fresh.replayScope, isNot(prior.scope));
+        expect(
+          http.requests.last.body.toString(),
+          isNot(contains('opaque-history')),
+        );
+        expect(http.requests.last.body.toString(), contains('Prior answer.'));
+        pending
+          ..send(_message('Late.'))
+          ..complete();
+        expect((await old).terminal!.replayScope, prior.scope);
+        _expectPosts(http, 5);
+      },
+    );
+
+    test(
+      'account replacement during replay submission validation aborts before write',
+      () async {
+        final store = SiwcConsumerStore(session);
+        final auth = await SiwcAuth.open(
+          store,
+          http: SiwcProviderAuthHttp(),
+          now: () => _now,
+        );
+        addTearDown(auth.retire);
+        final http = SiwcProviderHttp([_priorResponse(), _success()]);
+        final provider = _boundProvider(http, auth.bind());
+        final prior = _priorReplay(await provider.invoke(_request()).toList());
+        final acquire = store.gateNextRead();
+        final result = provider.invoke(_request(prior: prior)).toList();
+        await acquire.entered.future;
+        final validation = store.gateNextRead();
+        acquire.release.complete();
+        await validation.entered.future;
+        await store.replace(
+          await tokens.session(
+            now: _now,
+            subject: 'another-account',
+            accessToken: 'different-access',
+          ),
+        );
+        validation.release.complete();
+        final failure = _failed(
+          await result,
+          ModelProviderFailureKind.authentication,
+        );
+        expect(failure.providerCode, 'siwc_sessionChanged');
+        expect(http.requests, hasLength(2));
+        final aborted = http.requests.last;
+        await aborted.aborted.future;
+        expect(aborted.headers.fields, isEmpty);
+        expect(aborted.body.isEmpty, true);
+        expect(aborted.submitted, false);
+      },
+    );
+
+    test(
       'only the selected bearer goes to the fixed Responses endpoint',
       () async {
         final other = await tokens.session(
@@ -550,6 +784,7 @@ void main() {
       expect(first.length, 2);
       expect(first.first.output!.text, 'Declined.');
       expect(rejected.usage, isNull);
+      expect(rejected.replayScope, isNull);
       expect(rejected.effectiveModel, isNull);
       final second = await provider.invoke(_request()).toList();
       final partial = _terminal(second, ModelProviderSettlement.incomplete);
@@ -560,6 +795,7 @@ void main() {
         ModelProviderIncompleteReason.outputLimit,
       );
       expect(partial.effectiveModel, isNull);
+      expect(partial.replayScope, isNull);
       expect(http.urls.length, 2);
     });
   });
@@ -595,7 +831,7 @@ OpenAiModelProvider _provider(
 
 OpenAiModelProvider _boundProvider(
   SiwcProviderHttp http,
-  SiwcAuthBinding binding, {
+  SiwcBindingSource binding, {
   Duration open = const Duration(seconds: 5),
   Duration idle = const Duration(seconds: 5),
   Duration retry = Duration.zero,
@@ -613,42 +849,89 @@ OpenAiModelProvider _boundProvider(
   return provider;
 }
 
-ModelProviderRequest _request({ModelProviderAffinity? affinity}) =>
-    ModelProviderRequest(
-      model: _model,
-      instructions: 'Fixture.',
-      input: [
-        ModelProviderInput(
-          kind: ModelProviderInputKind.message,
-          message: ModelProviderMessage(
-            role: ModelProviderMessageRole.user,
-            content: [
-              ModelProviderContent(
-                kind: ModelProviderContentKind.text,
-                text: 'Hello.',
-              ),
-            ],
+final class _BindingSource implements SiwcBindingSource {
+  _BindingSource(this.binding);
+  SiwcAuthBinding binding;
+
+  @override
+  SiwcAuthBinding selectBinding() => binding;
+}
+
+SiwcProviderResponse _priorResponse() => SiwcProviderResponse()
+  ..send(_native(encrypted: 'opaque-history'))
+  ..send(_message('Prior answer.', id: 'msg-prior', phase: 'final_answer'))
+  ..complete();
+
+ModelProviderReplay _priorReplay(List<ModelProviderEvent> events) =>
+    ModelProviderReplay(
+      scope: events.last.terminal!.replayScope!,
+      items: [
+        for (final output in events.map((e) => e.output).nonNulls)
+          ModelProviderReplayItem(
+            inputIndex: 0,
+            independent: output.kind == ModelProviderOutputKind.nativeItem,
+            itemId: output.itemId,
+            nativeMetadata: output.nativeMetadata,
           ),
-          toolProposal: null,
-          toolOutcome: null,
-          itemId: null,
-          nativeMetadata: null,
-        ),
       ],
-      tools: [
-        ModelProviderTool(
-          name: 'inspect',
-          description: 'Describe a value.',
-          argumentsSchema: {'type': 'object'},
-        ),
-      ],
-      toolChoice: ModelProviderToolChoice.auto,
-      maxOutputTokens: null,
-      reasoningEffort: null,
-      providerOptions: const {},
-      nativeState: null,
-      affinity: affinity,
     );
+
+ModelProviderRequest _request({
+  ModelProviderAffinity? affinity,
+  ModelProviderReplay? prior,
+}) => ModelProviderRequest(
+  historicalReplay: prior == null ? const [] : [prior],
+  model: _model,
+  instructions: 'Fixture.',
+  input: [
+    if (prior != null)
+      ModelProviderInput(
+        kind: ModelProviderInputKind.message,
+        message: ModelProviderMessage(
+          role: ModelProviderMessageRole.assistant,
+          content: [
+            ModelProviderContent(
+              kind: ModelProviderContentKind.text,
+              text: 'Prior answer.',
+            ),
+          ],
+        ),
+        toolProposal: null,
+        toolOutcome: null,
+        itemId: null,
+        nativeMetadata: null,
+      ),
+    ModelProviderInput(
+      kind: ModelProviderInputKind.message,
+      message: ModelProviderMessage(
+        role: ModelProviderMessageRole.user,
+        content: [
+          ModelProviderContent(
+            kind: ModelProviderContentKind.text,
+            text: 'Hello.',
+          ),
+        ],
+      ),
+      toolProposal: null,
+      toolOutcome: null,
+      itemId: null,
+      nativeMetadata: null,
+    ),
+  ],
+  tools: [
+    ModelProviderTool(
+      name: 'inspect',
+      description: 'Describe a value.',
+      argumentsSchema: {'type': 'object'},
+    ),
+  ],
+  toolChoice: ModelProviderToolChoice.auto,
+  maxOutputTokens: null,
+  reasoningEffort: null,
+  providerOptions: const {},
+  nativeState: null,
+  affinity: affinity,
+);
 
 ModelProviderTerminal _terminal(
   List<ModelProviderEvent> events,
@@ -658,6 +941,9 @@ ModelProviderTerminal _terminal(
   expect(events.last.kind, ModelProviderEventKind.terminal);
   final terminal = events.last.terminal!;
   expect(terminal.settlement, settlement);
+  if (settlement != ModelProviderSettlement.completed) {
+    expect(terminal.replayScope, isNull);
+  }
   return terminal;
 }
 
@@ -1547,6 +1833,7 @@ void _safeTerminal(ModelProviderTerminal t, List<String> private) {
     t.requestId,
     t.responseId,
     t.effectiveModel,
+    t.replayScope,
     t.providerStopReason,
     t.usage?.providerDetails,
     for (final envelope in [t.nativeState, t.affinityState].nonNulls)

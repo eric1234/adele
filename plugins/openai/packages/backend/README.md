@@ -278,9 +278,28 @@ to separate parser, transport and orchestration behavior.
 The [Contract](../contract/lib/openai_contract.dart) declares distinct native-item
 and safe-presentation identities. The backend preserves supported native reasoning
 and compaction items, including encrypted contents, in their original order for
-**current Run-local continuation**. Durable native evidence is not a prompt for
-a later Run. Neither an activity view nor a terminal response ID supplies replay
-authority; see [model invocation](../../../../docs/architecture/execution-model/inference.md#model-invocation).
+**current Run-local continuation**. Neither an activity view nor a terminal
+response ID supplies [historical replay eligibility](../../../../docs/architecture/execution-model/inference.md#historical-item-replay).
+
+Only the exact public API Responses URL and the fixed SIWC profile participate.
+The [API-key owner](lib/src/openai_replay.dart) compares each newly delivered
+key privately with a volatile, randomly keyed MAC. The comparison tag stays in
+the backend; an unrelated random scope changes on a different key or lost proof.
+SIWC uses the exact selected sign-in binding, which follows validated token
+renewal but not a new sign-in. The body is fixed for that owner; retries do not
+select a different account or drop replay items.
+
+The [normalizer and lowering](lib/openai_model_provider_backend.dart) support
+completed messages, function calls and opaque encrypted reasoning. Preserve
+assistant phase, item IDs, namespace and original argument spelling. Decline an
+exchange containing compaction, unsupported formats, reasoning without encrypted
+content, refusal or a known model substitution (the selected alias's dated
+snapshot is compatible). This is ordered [stateless conversation input](https://developers.openai.com/api/docs/guides/conversation-state),
+not lossless storage of the wire response: text parts are joined and annotations
+are not replayed. Changes before an item, including developer instructions,
+tool definitions and earlier portable-only history, may prevent [reasoning reuse](https://developers.openai.com/api/docs/guides/reasoning).
+The [installed request test](../../../../app/plugin_interactions_test/execution/durable_chat_openai_retry_interaction_test.dart)
+checks serialized input, not a remote cache hit.
 
 [Native projection](lib/src/openai_native_presentation.dart) can attach a bounded
 display of provider-supplied reasoning-summary text without changing the raw

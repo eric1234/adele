@@ -568,6 +568,7 @@ ModelProviderRequest _request({
   providerOptions: const <String, Object?>{},
   nativeState: null,
   affinity: null,
+  historicalReplay: const [],
 );
 
 ModelProviderInput _user({String text = 'Inspect.'}) => ModelProviderInput(

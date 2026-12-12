@@ -105,7 +105,9 @@ preserves the exact model-facing content even if no later inference received it.
 
 - **Completed Run:** Replay requires the whole exchange. Final text items stand
   in for the next canonical assistant entry only when their joined text matches
-  it exactly. Otherwise the Run stays observational.
+  it exactly. Only then does Chat select the Run and its first model-output
+  position for possible [native additions](../../../../docs/architecture/execution-model/historical-access.md#selecting-a-completed-exchange),
+  including the final turn. Otherwise the Run stays observational.
 - **Failed, cancelled or interrupted Run:** Chat replays the longest contiguous
   prefix of fully resolved turns. At the first incomplete or ambiguous batch,
   the entire batch (including any results) and everything after it stay in a
@@ -121,8 +123,9 @@ or a transport failure, propagates as an error instead.
 
 Historical items are not new instructions or execution authority. A retained
 tool result is not necessarily the full private transcript or current file
-content. Historical replay excludes native-only items, provider item IDs and
-native attachments. The aggregate prefix grows without compaction and can still
+content. Chat itself sends only portable history and frozen selections. It never
+copies provider item IDs or native envelopes from historical observations.
+The aggregate prefix grows without compaction and can still
 exceed inference transport or provider limits even when each read succeeds; neither
 provider-token savings nor improved prompt-cache reuse have been established.
 See [`_captureChatHistory`](lib/src/historical_projection.dart) and the

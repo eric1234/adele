@@ -30,6 +30,78 @@ void main() {
     expect(request.nativeState!.data, const <String, Object?>{'cursor': 'abc'});
   });
 
+  test(
+    'generated historical additions are separate, ordered and atomic',
+    () async {
+      final items = [
+        for (final id in ['first', 'second'])
+          ModelProviderReplayItem(
+            inputIndex: 1,
+            independent: true,
+            itemId: id,
+            nativeMetadata: _native(id),
+          ),
+        ModelProviderReplayItem(
+          inputIndex: 1,
+          independent: false,
+          itemId: 'proposal',
+          nativeMetadata: _native('original'),
+        ),
+        ModelProviderReplayItem(
+          inputIndex: 2,
+          independent: true,
+          itemId: 'last',
+          nativeMetadata: _native('last'),
+        ),
+      ];
+      final request = _request(
+        historicalReplay: [ModelProviderReplay(scope: 'origin', items: items)],
+        portable: true,
+      );
+      items.clear();
+      final service = _EventService(_terminal(replayScope: 'next'));
+      final frame = await _dispatchEvent(service, request: request);
+      final decoded = service.request!;
+      final terminal = (await ModelProviderServiceClient(
+        _Channel(event: frame['payload']! as Map<String, Object?>),
+      ).invoke(request).single).terminal!;
+      expect(terminal.replayScope, 'next');
+      expect(decoded.inputWithReplay((_) => false), decoded.input);
+      final replay = decoded.inputWithReplay(
+        (candidate) => candidate.scope == 'origin',
+      );
+      expect(replay.map((item) => item.itemId), [
+        null,
+        'first',
+        'second',
+        'proposal',
+        'last',
+        null,
+      ]);
+      expect(replay[3].toolProposal, same(decoded.input[1].toolProposal));
+      expect(replay.last.toolOutcome, same(decoded.input.last.toolOutcome));
+      expect(decoded.input[1].nativeMetadata, isNull);
+      expect(
+        () => decoded.historicalReplay.single.items.clear(),
+        throwsUnsupportedError,
+      );
+      expect(() => decoded.historicalReplay.clear(), throwsUnsupportedError);
+      for (final index in [-1, 0, 2, 4]) {
+        final bad = _EventService(_terminal());
+        final result = await _dispatchEvent(
+          bad,
+          request: request,
+          mutateRequest: (wire) {
+            final replay = (wire['historicalReplay']! as List).single as Map;
+            ((replay['items'] as List)[2] as Map)['inputIndex'] = index;
+          },
+        );
+        expect(result['kind'], 'streamFailure');
+        expect(bad.request, isNull);
+      }
+    },
+  );
+
   for (final ModelReasoningEffort? effort in <ModelReasoningEffort?>[
     null,
     ...ModelReasoningEffort.values,
@@ -702,6 +774,7 @@ void main() {
         requestId: null,
         nativeState: null,
         affinityState: null,
+        replayScope: null,
       ),
       throwsFormatException,
     );
@@ -866,6 +939,7 @@ void main() {
         providerOptions: providerOptions,
         nativeState: null,
         affinity: null,
+        historicalReplay: const [],
       );
       final _CapturingChannel channel = _CapturingChannel();
       final Stream<ModelProviderEvent> stream = ModelProviderServiceClient(
@@ -1055,9 +1129,12 @@ ModelProviderRequest _optionsRequest(Map<String, Object?> options) =>
       providerOptions: options,
       nativeState: null,
       affinity: null,
+      historicalReplay: const [],
     );
 
 ModelProviderRequest _request({
+  List<ModelProviderReplay> historicalReplay = const [],
+  bool portable = false,
   ModelProviderAffinity? affinity,
   ModelReasoningEffort? reasoningEffort,
 }) => ModelProviderRequest(
@@ -1082,7 +1159,7 @@ ModelProviderRequest _request({
     ),
     ModelProviderInput(
       kind: ModelProviderInputKind.toolProposal,
-      itemId: 'item-9',
+      itemId: portable ? null : 'item-9',
       message: null,
       toolProposal: ModelProviderToolProposal(
         callId: 'call-1',
@@ -1090,7 +1167,7 @@ ModelProviderRequest _request({
         arguments: const <String, Object?>{'uri': 'file:///tmp/a'},
       ),
       toolOutcome: null,
-      nativeMetadata: _native('item'),
+      nativeMetadata: portable ? null : _native('item'),
     ),
     ModelProviderInput(
       kind: ModelProviderInputKind.toolOutcome,
@@ -1117,6 +1194,7 @@ ModelProviderRequest _request({
   reasoningEffort: reasoningEffort,
   providerOptions: const <String, Object?>{'mode': 'fixture'},
   affinity: affinity,
+  historicalReplay: historicalReplay,
   nativeState: ModelProviderNativeEnvelope(
     kind: 'cursor-v1',
     compatibility: const <String, Object?>{'model': 'scripted-v1'},
@@ -1153,6 +1231,7 @@ ModelProviderOutput _textOutput(String text) => ModelProviderOutput(
 );
 
 ModelProviderEvent _terminal({
+  String? replayScope,
   ModelProviderUsage? usage,
   bool reportUsage = true,
   ModelProviderNativeEnvelope? affinityState,
@@ -1180,6 +1259,7 @@ ModelProviderEvent _terminal({
     requestId: 'request-1',
     nativeState: _native('invocation'),
     affinityState: affinityState,
+    replayScope: replayScope,
   ),
 );
 
@@ -1348,6 +1428,7 @@ Map<String, Object?> _encodedTerminal() {
       'responseId': terminal.responseId,
       'requestId': terminal.requestId,
       'affinityState': null,
+      'replayScope': null,
       'nativeState': <String, Object?>{
         'kind': terminal.nativeState!.kind,
         'compatibility': terminal.nativeState!.compatibility,

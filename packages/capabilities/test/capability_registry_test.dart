@@ -334,6 +334,7 @@ void main() {
       final first = registry.resolve(capability);
       final second = registry.resolve(capability);
       expect(first.isSameRegistration(second), isTrue);
+      expect(first.registrationIdentity, same(second.registrationIdentity));
       expect(registration.owns(second), isTrue);
       expect(group.owns(second), isTrue);
       final foreign = CapabilityRegistry()
@@ -346,6 +347,10 @@ void main() {
       );
       final fresh = registry.resolve(capability);
       expect(first.isSameRegistration(fresh), isFalse);
+      expect(
+        first.registrationIdentity,
+        isNot(same(fresh.registrationIdentity)),
+      );
       expect(registration.owns(first), isTrue);
       expect(replacement.owns(first), isFalse);
       expect(group.owns(fresh), isFalse);

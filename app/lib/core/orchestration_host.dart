@@ -6,6 +6,7 @@ import 'package:agent_kernel/agent_kernel.dart';
 
 import 'inference_context_host.dart';
 import 'model_invocation_limit.dart';
+import 'model_provider_host.dart';
 import 'product_lifecycle.dart';
 import 'run_activity_projection.dart';
 
@@ -338,10 +339,16 @@ final class SessionOrchestrationRun implements OrchestrationExecution {
     if (state == null) return;
     // Own the attempt even on storage failure: cleanup must not retry publication.
     _terminalRecordAttempted = true;
+    final snapshot = activity.snapshot;
     _lifecycle.retainTerminalRun(
       RunRecord(id: run.id, sessionId: run.sessionId, state: state),
-      activity.snapshot,
+      snapshot,
     );
+    final adapter = _host._model;
+    if (state == RunTerminalState.completed &&
+        adapter is ModelProviderCapabilityAdapter) {
+      adapter.retainReplayOrigin(_host._session, snapshot);
+    }
   }
 
   @override
@@ -426,6 +433,7 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
   InferenceContextRunCapture? _runCapture;
   final InferenceContextSourceContext Function() _sourceContextFactory;
   final ModelPort _model;
+  final _completedReads = <RunId, RunActivitySnapshot>{};
   final ToolCatalog _toolCatalog;
   final ToolPolicy _policy;
   final ApplicationExitExecutionFence _exitFence;
@@ -560,13 +568,17 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
       activity = recovered.activity;
     }
     try {
-      return HistoricalRunEvidence.fromActivity(
+      final evidence = HistoricalRunEvidence.fromActivity(
         status: record == null
             ? HistoricalRunStatus.interrupted
             : HistoricalRunStatus.terminal,
         record: record,
         activity: activity,
       );
+      if (activity.state == RunState.completed) {
+        _completedReads[runId] = activity;
+      }
+      return evidence;
     } on FormatException {
       // Malformed retained data must not disclose membership or contents.
       // Declared bounds failures retain their distinct result_too_large code.
@@ -636,6 +648,26 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
     // required, unlike the pure data copied from context-source bindings.
     validateBinding();
     _requireRunning();
+    final exchanges = <int, RunActivitySnapshot>{};
+    if (material.historicalExchanges.isNotEmpty) {
+      _lifecycle.validateSessionInput(_session);
+      final seen = <RunId>{};
+      var previous = -1;
+      for (final (:runId, :inputIndex) in material.historicalExchanges) {
+        final source = _completedReads[runId];
+        if (source == null ||
+            !identical(_lifecycle.runActivity(runId), source) ||
+            !seen.add(runId) ||
+            inputIndex <= previous ||
+            inputIndex >= context.input.length) {
+          throw const InvalidRunOperation(
+            'Invalid historical exchange selection.',
+          );
+        }
+        exchanges[inputIndex] = source;
+        previous = inputIndex;
+      }
+    }
     final MaterializedToolSet tools = _toolCatalog.materialize();
     _lastModelTools = tools;
     _exitFence.throwIfInterrupted();
@@ -653,7 +685,15 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
     try {
       final ModelInvocationObservation observation =
           await collectModelInvocation(
-            _exitFence._observe(_model.invoke(request)),
+            _exitFence._observe(
+              _model is ModelProviderCapabilityAdapter && exchanges.isNotEmpty
+                  ? _model.invoke(
+                      request,
+                      session: _session,
+                      exchanges: exchanges,
+                    )
+                  : _model.invoke(request),
+            ),
             invocationId: invocationId,
             onObservation: (ModelObservation observation) {
               if (_exitFence.isInterrupted) return;

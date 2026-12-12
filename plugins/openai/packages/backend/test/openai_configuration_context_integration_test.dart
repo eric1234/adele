@@ -850,6 +850,7 @@ ModelProviderServiceClient _client(
 
 ModelProviderRequest _request(String semanticRouteSpoof) =>
     ModelProviderRequest(
+      historicalReplay: const [],
       model: semanticRouteSpoof,
       instructions: 'Route only through the binding-owned context.',
       input: <ModelProviderInput>[

@@ -2631,6 +2631,7 @@ ModelProviderRequest _request({
   ModelProviderToolChoice toolChoice = ModelProviderToolChoice.auto,
   ModelProviderAffinity? affinity,
 }) => ModelProviderRequest(
+  historicalReplay: const [],
   model: model,
   instructions: 'Follow test instructions.',
   input: input ?? <ModelProviderInput>[_userInput()],

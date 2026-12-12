@@ -18,6 +18,7 @@ void main() {
       final List<ModelProviderEvent> events = await provider
           .invoke(
             ModelProviderRequest(
+              historicalReplay: const [],
               model: model,
               instructions: 'Answer concisely.',
               input: <ModelProviderInput>[

@@ -638,6 +638,10 @@ void main() {
       expect(await fixture.start(), RemoteRunState.completed);
       final material = fixture.host.materials.single;
       expect(_records(material), isEmpty);
+      expect(material.historicalExchanges, [
+        (runId: RunId('prior'), inputIndex: 1),
+        (runId: RunId('second'), inputIndex: 11),
+      ]);
       expect(
         material.input.map(
           (item) => switch (item) {
@@ -756,6 +760,7 @@ void main() {
       expect(await fixture.start(), RemoteRunState.completed);
       final material = fixture.host.materials.single;
       expect(_records(material).single['terminalStatus'], 'completed');
+      expect(material.historicalExchanges, isEmpty);
       expect(material.input, everyElement(isA<SemanticMessageInput>()));
     });
   }

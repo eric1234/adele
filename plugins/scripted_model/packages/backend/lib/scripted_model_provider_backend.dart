@@ -406,6 +406,7 @@ ModelProviderEvent _terminal(
     responseId: responseId,
     requestId: 'request-$responseId',
     affinityState: null,
+    replayScope: null,
     nativeState: ModelProviderNativeEnvelope(
       kind: 'scripted-invocation-v1',
       compatibility: const <String, Object?>{
@@ -440,6 +441,7 @@ ModelProviderEvent _outputLimitTerminal(
     requestId: 'request-$responseId',
     nativeState: null,
     affinityState: null,
+    replayScope: null,
   ),
 );
 
@@ -467,5 +469,6 @@ ModelProviderEvent _failure(
     requestId: null,
     nativeState: null,
     affinityState: null,
+    replayScope: null,
   ),
 );

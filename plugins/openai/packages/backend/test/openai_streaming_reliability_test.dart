@@ -1210,6 +1210,7 @@ OpenAiModelProvider _provider(
 }
 
 ModelProviderRequest _request() => ModelProviderRequest(
+  historicalReplay: const [],
   model: 'test-model',
   instructions: 'Test reliability.',
   input: const <ModelProviderInput>[],

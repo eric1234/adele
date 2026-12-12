@@ -292,6 +292,7 @@ final class _OutputSearchModel implements AdeleStreamChannel {
         'requestId': null,
         'nativeState': null,
         'affinityState': null,
+        'replayScope': null,
       },
     };
   }

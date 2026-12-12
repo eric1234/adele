@@ -1303,7 +1303,7 @@ final class _ChatExecution implements OrchestrationExecution {
   final ChatSessionState session;
   final String instructions;
   final List<SemanticModelInputItem> _runItems = <SemanticModelInputItem>[];
-  late final List<SemanticModelInputItem> _historyItems;
+  late final StrategyInferenceMaterial _history;
   bool _busy = false;
   bool _closed = false;
   Completer<void>? _advanceSettled;
@@ -1315,10 +1315,7 @@ final class _ChatExecution implements OrchestrationExecution {
   Future<void> start() async {
     await _exclusive(() async {
       host.start();
-      _historyItems = await _captureChatHistory(
-        host,
-        session.snapshot().entries,
-      );
+      _history = await _captureChatHistory(host, session.snapshot().entries);
       await _advanceModel();
     });
   }
@@ -1343,7 +1340,8 @@ final class _ChatExecution implements OrchestrationExecution {
     final StrategyModelTurn turn = await host.invokeModel(
       StrategyInferenceMaterial(
         instructions: instructions,
-        input: <SemanticModelInputItem>[..._historyItems, ..._runItems],
+        input: <SemanticModelInputItem>[..._history.input, ..._runItems],
+        historicalExchanges: _history.historicalExchanges,
       ),
     );
     final StringBuffer text = StringBuffer();

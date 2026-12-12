@@ -131,6 +131,7 @@ final class SiwcToolContinuation {
           'request-start requested=$selected effort=${effort?.name ?? 'unspecified'}',
         );
         final request = ModelProviderRequest(
+          historicalReplay: const [],
           model: selected,
           instructions:
               'First call $_echo with value "$_value". Do not call other tools. '

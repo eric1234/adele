@@ -731,6 +731,162 @@ void main() {
       );
     }
 
+    for (final scenario in [
+      'compatible',
+      'not opted in',
+      'mixed owners',
+      'different model',
+      'different provider',
+      'replaced',
+      'retired after read',
+      'foreign Session',
+      'unread',
+      'altered input',
+      'oversized native',
+    ]) {
+      test('historical replay boundary: $scenario', () async {
+        await fixture.runtime.plugins.start(installationRoot: '');
+        var choiceNow = _fixtureModel;
+        registerSource((_, _) async => choiceNow);
+        final controller = fixture.controller();
+        final mixed = scenario == 'mixed owners';
+        if (mixed) {
+          fixture.gatesFor(fixture.session).onStart = (host) async {
+            host.start();
+            await host.invokeModel(StrategyInferenceMaterial(input: []));
+            await host.invokeModel(StrategyInferenceMaterial(input: []));
+            host.complete();
+          };
+        }
+        final prior = await controller.startRun();
+        final advancing = controller.activeRunFuture!;
+        final first = await fixture.model.callAt(0);
+        if (scenario == 'oversized native') {
+          for (var i = 0; i < 9; i++) {
+            first.native(opaque: 'x' * (1024 * 1024));
+          }
+        } else {
+          first.native();
+        }
+        first.answer();
+        first.settle(
+          replayScope: scenario == 'not opted in' ? null : 'private-owner',
+        );
+        if (mixed) {
+          (await fixture.model.callAt(1))
+            ..answer()
+            ..settle(replayScope: 'other-owner');
+        }
+        await advancing;
+        expect(controller.currentRun!.run.state, RunState.completed);
+
+        var channel = fixture.model;
+        if (scenario == 'different model') {
+          choiceNow = choice(_providerId, 'other');
+        }
+        if (scenario == 'different provider') {
+          channel = _ModelChannel();
+          addTearDown(
+            fixture.registerModel(channel, providerId: alternateId).close,
+          );
+          choiceNow = choice(alternateId, _fixtureModel.modelId);
+        }
+        void replace() {
+          channel = _ModelChannel();
+          fixture.modelRegistration = fixture.registerModel(channel);
+        }
+
+        if (scenario == 'replaced') {
+          await fixture.modelRegistration.close();
+          replace();
+        }
+        final foreign = scenario == 'foreign Session';
+        final target = foreign ? fixture.anotherSession() : fixture.session;
+        final next = foreign ? fixture.controller(session: target) : controller;
+        final before = channel.calls.length;
+        final denied = foreign || scenario == 'unread';
+        final fails = [
+          'altered input',
+          'retired after read',
+          'oversized native',
+        ].contains(scenario);
+        Object? error;
+        fixture.gatesFor(target).onStart = (host) async {
+          host.start();
+          if (foreign) {
+            await expectLater(
+              host.readHistoricalRun(prior),
+              throwsA(isA<HistoricalRunEvidenceFailure>()),
+            );
+          } else if (scenario != 'unread') {
+            final history = await host.readHistoricalRun(prior);
+            final json = jsonEncode(history.toJson());
+            expect(json, isNot(contains('private-replay-data')));
+            expect(json, isNot(contains('private-owner')));
+          }
+          if (scenario == 'retired after read') {
+            await fixture.modelRegistration.close();
+            replace();
+          }
+          final material = StrategyInferenceMaterial(
+            input: [
+              for (var i = 0; i < (mixed ? 2 : 1); i++)
+                SemanticMessageInput(
+                  role: SemanticMessageRole.assistant,
+                  content: scenario == 'altered input' ? 'Wrong' : 'Answer',
+                ),
+              SemanticMessageInput(
+                role: SemanticMessageRole.user,
+                content: 'Next',
+              ),
+            ],
+            historicalExchanges: [(runId: prior, inputIndex: 0)],
+          );
+          if (denied) {
+            await expectLater(
+              host.invokeModel(material),
+              throwsA(isA<InvalidRunOperation>()),
+            );
+          } else {
+            error = (await host.invokeModel(material)).failure;
+          }
+          host.complete();
+        };
+        await next.startRun();
+        final settled = next.activeRunFuture!;
+        if (!denied && !fails) {
+          final call = await channel.callAt(before);
+          final replay = call.request['historicalReplay']! as List;
+          if (scenario == 'compatible') {
+            expect((replay.single as Map)['scope'], 'private-owner');
+            expect(jsonEncode(replay), contains('private-replay-data'));
+          } else {
+            expect(replay, isEmpty);
+          }
+          expect(jsonEncode(call.request['input']), contains('Answer'));
+          expect(
+            jsonEncode(call.request['input']),
+            isNot(contains('native-fixture')),
+          );
+          expect(call.request['nativeState'], isNull);
+          call.settle();
+        }
+        await settled;
+        expect(next.currentRun!.run.state, RunState.completed);
+        if (denied || fails) {
+          expect(fixture.model.calls, hasLength(1));
+          if (channel != fixture.model) expect(channel.calls, isEmpty);
+        }
+        expect(error, switch (scenario) {
+          'altered input' => isA<InvalidRunOperation>(),
+          'retired after read' => isA<ProviderUnavailable>(),
+          'oversized native' => isA<ModelInvocationContractException>(),
+          _ => isNull,
+        });
+        expect(fixture.tool.executions, 0);
+      });
+    }
+
     test(
       'chosen requests survive approval; later Runs isolate model and provider generations',
       () async {
@@ -4325,7 +4481,20 @@ final class _ModelCall {
   _ModelCall(this.request);
   final Map<String, Object?> request;
   final events = StreamController<Object?>();
-  void native() => events.add({
+  void answer() => events.add({
+    'kind': 'output',
+    'observation': null,
+    'terminal': null,
+    'output': {
+      'kind': 'text',
+      'text': 'Answer',
+      'itemId': 'answer-id',
+      'toolProposal': null,
+      'nativeMetadata': null,
+      'nativePresentation': null,
+    },
+  });
+  void native({String opaque = 'private-replay-data'}) => events.add({
     'kind': 'output',
     'observation': null,
     'terminal': null,
@@ -4337,7 +4506,7 @@ final class _ModelCall {
       'nativeMetadata': {
         'kind': 'dev.adele.test.native',
         'compatibility': <String, Object?>{},
-        'data': {'private': 'private-replay-data'},
+        'data': {'private': opaque},
       },
       'nativePresentation': {
         'kind': 'dev.adele.test.summary',
@@ -4370,6 +4539,7 @@ final class _ModelCall {
   });
   void settle({
     bool fails = false,
+    String? replayScope,
     Map<String, Object?>? affinityState,
     Map<String, Object?> failure = const {
       'kind': 'rateLimited',
@@ -4392,6 +4562,7 @@ final class _ModelCall {
       'requestId': null,
       'nativeState': null,
       'affinityState': affinityState,
+      'replayScope': replayScope,
     },
   });
 }

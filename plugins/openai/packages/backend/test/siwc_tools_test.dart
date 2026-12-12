@@ -75,6 +75,317 @@ void main() {
   }
 
   test(
+    'unsupported replay is omitted per exchange; corrupt v1 data fails before HTTP',
+    () async {
+      final http = SiwcProviderHttp([
+        for (var i = 0; i < 7; i++)
+          SiwcProviderResponse()
+            ..send(_done(_commentary))
+            ..complete(),
+      ]);
+      final client = provider(http);
+      final origin = await client.invoke(_request()).toList();
+      final scope = origin.last.terminal!.replayScope!;
+      final portable = [
+        _user,
+        _messageInput(ModelProviderMessageRole.assistant, 'Checking.'),
+        _user,
+      ];
+      ModelProviderReplayItem independent(
+        ModelProviderNativeEnvelope metadata,
+      ) => ModelProviderReplayItem(
+        inputIndex: 1,
+        independent: true,
+        itemId: null,
+        nativeMetadata: metadata,
+      );
+      final attachment = ModelProviderReplayItem(
+        inputIndex: 1,
+        independent: false,
+        itemId: origin.first.output!.itemId,
+        nativeMetadata: origin.first.output!.nativeMetadata,
+      );
+      final second = ModelProviderReplay(
+        scope: scope,
+        items: [
+          ModelProviderReplayItem(
+            inputIndex: portable.length,
+            independent: true,
+            itemId: 'rs_2',
+            nativeMetadata: _envelope({
+              ..._reasoning,
+              'id': 'rs_2',
+              'encrypted_content': 'opaque-second',
+            }),
+          ),
+        ],
+      );
+      final unknown = ModelProviderNativeEnvelope(
+        kind: openAiResponsesItemKind,
+        compatibility: {'version': 99},
+        data: {'item': _reasoning},
+      );
+      for (final (owner, items) in [
+        ('not-issued', [independent(_envelope(_reasoning)), attachment]),
+        (scope, [independent(unknown), attachment]),
+        (
+          scope,
+          [
+            independent(_envelope(_reasoning)),
+            independent(_envelope(_compaction)),
+            attachment,
+          ],
+        ),
+        (
+          scope,
+          [
+            independent(_envelope({'type': 'reasoning', 'id': 'only-id'})),
+            attachment,
+          ],
+        ),
+        (
+          scope,
+          [
+            independent(_envelope({'type': 'future_item'})),
+            attachment,
+          ],
+        ),
+        (
+          scope,
+          [
+            independent(_envelope(_reasoning)),
+            ModelProviderReplayItem(
+              inputIndex: 1,
+              independent: false,
+              itemId: 'msg_1',
+              nativeMetadata: unknown,
+            ),
+          ],
+        ),
+      ]) {
+        final terminal =
+            (await client
+                    .invoke(
+                      _request(
+                        input: portable,
+                        historicalReplay: [
+                          ModelProviderReplay(scope: owner, items: items),
+                          second,
+                        ],
+                      ),
+                    )
+                    .last)
+                .terminal!;
+        expect(terminal.settlement, ModelProviderSettlement.completed);
+        final body = http.requests.last.body.toString();
+        expect(body, contains('Checking.'));
+        expect(body, contains('opaque-second'));
+        for (final excluded in [
+          'opaque-test-ciphertext',
+          'opaque-context',
+          'msg_1',
+          'commentary',
+          'only-id',
+          'future_item',
+        ]) {
+          expect(body, isNot(contains(excluded)));
+        }
+      }
+      for (final corrupt in [
+        independent(_envelope({..._reasoning, 'encrypted_content': true})),
+        ModelProviderReplayItem(
+          inputIndex: 1,
+          independent: true,
+          itemId: 'conflict',
+          nativeMetadata: _envelope(_reasoning),
+        ),
+      ]) {
+        final failure =
+            (await client
+                    .invoke(
+                      _request(
+                        input: portable,
+                        historicalReplay: [
+                          ModelProviderReplay(
+                            scope: scope,
+                            items: [corrupt, attachment],
+                          ),
+                        ],
+                      ),
+                    )
+                    .single)
+                .terminal!
+                .failure!;
+        expect(failure.kind, ModelProviderFailureKind.invalidRequest);
+        expect(failure.providerDetails['httpAttemptCount'], 0);
+      }
+      expect(http.urls, hasLength(7));
+    },
+  );
+
+  for (final profile in ['SIWC', 'API key', 'API key with namespace']) {
+    test(
+      '$profile replays the live prefix and final items, not old settings',
+      () async {
+        const arguments = r'{ "text" : "\u0061bc" }';
+        final call = _call('lookup', '1', arguments: arguments);
+        if (profile == 'API key') call.remove('namespace');
+        if (profile == 'API key with namespace') call['namespace'] = 'fixture';
+        const finalReasoning = {
+          'type': 'reasoning',
+          'id': 'rs_2',
+          'encrypted_content': 'opaque-final',
+          'summary': <Object?>[],
+        };
+        final answer = {
+          ..._commentary,
+          'id': 'msg_2',
+          'phase': 'final_answer',
+          'content': [
+            {
+              'type': 'output_text',
+              'text': 'Done.',
+              'annotations': <Object?>[],
+            },
+          ],
+        };
+        const result = 'first line\nsecond line\n';
+        final http = SiwcProviderHttp([
+          SiwcProviderResponse()
+            ..send(_done(_reasoning))
+            ..send(_done(_commentary))
+            ..send(_done(call))
+            ..send({
+              'type': 'response.completed',
+              'response': {'model': 'gpt-6.2-sol-2026-11-24'},
+            }),
+          SiwcProviderResponse()
+            ..send(_done(finalReasoning))
+            ..send(_done(answer))
+            ..complete(),
+          for (var i = 0; i < 2; i++)
+            SiwcProviderResponse()
+              ..send(_done(answer))
+              ..complete(),
+        ]);
+        final siwc = profile == 'SIWC';
+        final client = siwc
+            ? provider(http)
+            : OpenAiModelProvider(apiKey: 'fixture-key', httpClient: http);
+        if (!siwc) addTearDown(client.close);
+        final first = await client.invoke(_request()).toList();
+        final scope = first.last.terminal!.replayScope!;
+        final outputs = [for (final event in first) ?event.output];
+        final outcome = _outcome('call_1', result);
+        final last = await client
+            .invoke(_request(input: [_user, ...outputs.map(_replay), outcome]))
+            .toList();
+        expect(last.last.terminal!.replayScope, scope);
+        final portable = [
+          _user,
+          _messageInput(ModelProviderMessageRole.assistant, outputs[1].text!),
+          ModelProviderInput(
+            kind: ModelProviderInputKind.toolProposal,
+            message: null,
+            toolProposal: outputs[2].toolProposal,
+            toolOutcome: null,
+            itemId: null,
+            nativeMetadata: null,
+          ),
+          outcome,
+          _messageInput(
+            ModelProviderMessageRole.assistant,
+            last[1].output!.text!,
+          ),
+          _messageInput(ModelProviderMessageRole.user, 'Next.'),
+        ];
+        final history = [
+          ModelProviderReplay(
+            scope: scope,
+            items: [
+              for (final (index, output) in [
+                (1, outputs.first),
+                (1, outputs[1]),
+                (2, outputs[2]),
+                (4, last.first.output!),
+                (4, last[1].output!),
+              ])
+                ModelProviderReplayItem(
+                  inputIndex: index,
+                  independent:
+                      output.kind == ModelProviderOutputKind.nativeItem,
+                  itemId: output.itemId,
+                  nativeMetadata: output.nativeMetadata,
+                ),
+            ],
+          ),
+        ];
+        await client
+            .invoke(_request(input: portable, historicalReplay: history))
+            .last;
+        await client
+            .invoke(
+              _request(
+                input: portable,
+                historicalReplay: history,
+                instructions: 'New instructions.',
+                tools: const [],
+                effort: ModelReasoningEffort.low,
+              ),
+            )
+            .last;
+
+        final bodies = http.requests
+            .map((r) => jsonDecode(r.body.toString()) as _Json)
+            .toList();
+        final live = bodies[1]['input'] as List;
+        expect(live, [
+          ...bodies.first['input'] as List,
+          _reasoning,
+          _commentary,
+          call,
+          {
+            'type': 'function_call_output',
+            'call_id': 'call_1',
+            'output': result,
+          },
+        ]);
+        final next = bodies[2]['input'] as List;
+        expect(jsonEncode(next.take(live.length).toList()), jsonEncode(live));
+        expect(next.skip(live.length), [
+          finalReasoning,
+          answer,
+          {
+            'type': 'message',
+            'role': 'user',
+            'content': [
+              {'type': 'input_text', 'text': 'Next.'},
+            ],
+          },
+        ]);
+        expect(bodies[2], {...bodies[1], 'input': next});
+        expect(bodies[2]['store'], false);
+        expect(bodies[2]['stream'], true);
+        expect(bodies[2].containsKey('previous_response_id'), false);
+        expect(bodies[2].containsKey('conversation'), false);
+        expect(http.requests[2].body.toString().contains(scope), false);
+        expect(bodies.last, {
+          ...bodies[2],
+          if (siwc)
+            'input': [
+              {'role': 'developer', 'content': 'New instructions.'},
+              ...next.skip(1),
+            ]
+          else
+            'instructions': 'New instructions.',
+          'tools': <Object?>[],
+          'reasoning': {'effort': 'low'},
+        });
+      },
+    );
+  }
+
+  test(
     'namespaces declarations, publishes only completed proposals, replays ordered native history and correlated outcomes',
     () async {
       final callZ = _call('lookup', 'z', arguments: '{ "text": "abc" }');
@@ -123,6 +434,7 @@ void main() {
         ModelProviderSettlement.completed,
       );
       expect(events.last.terminal!.effectiveModel, 'effective-model');
+      expect(events.last.terminal!.replayScope, isNull);
       final outputs = [for (final event in events) ?event.output];
       expect(outputs.map((o) => o.itemId), [
         'msg_1',
@@ -644,6 +956,7 @@ ModelProviderRequest _request({
   String instructions = _instructions,
   String model = 'gpt-6.2-sol',
   List<ModelProviderInput>? input,
+  List<ModelProviderReplay> historicalReplay = const [],
   List<ModelProviderTool>? tools,
   ModelProviderToolChoice choice = ModelProviderToolChoice.auto,
   ModelReasoningEffort? effort = ModelReasoningEffort.medium,
@@ -651,6 +964,7 @@ ModelProviderRequest _request({
   _Json options = const {},
   ModelProviderNativeEnvelope? nativeState,
 }) => ModelProviderRequest(
+  historicalReplay: historicalReplay,
   model: model,
   instructions: instructions,
   input: input ?? [_user],

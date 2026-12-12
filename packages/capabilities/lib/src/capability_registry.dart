@@ -98,6 +98,10 @@ final class ProviderBinding {
 
   ProviderDescriptor get provider => _registration.provider;
 
+  /// Live occurrence identity without retaining the endpoint or a binding.
+  /// Equality survives retirement and never authorizes a call.
+  Object get registrationIdentity => _registration.identity;
+
   /// Registration identity, not semantic identity or a resolution wrapper.
   bool isSameRegistration(ProviderBinding other) =>
       identical(_registration, other._registration);
@@ -420,6 +424,7 @@ final class CapabilityRegistry {
 final class _ActiveRegistration {
   _ActiveRegistration(this.provider, this.endpoint);
 
+  final Object identity = Object();
   final ProviderDescriptor provider;
   final CapabilityEndpoint endpoint;
   bool active = true;

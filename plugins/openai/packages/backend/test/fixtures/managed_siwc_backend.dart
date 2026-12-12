@@ -324,6 +324,7 @@ final class _Network implements HttpClient {
 }
 
 ModelProviderRequest _request() => ModelProviderRequest(
+  historicalReplay: const [],
   model: 'fixture-model',
   instructions: 'Reply briefly.',
   input: [

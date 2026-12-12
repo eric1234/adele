@@ -104,6 +104,7 @@ final class ReviewExecutionFixture
         'requestId': null,
         'nativeState': null,
         'affinityState': null,
+        'replayScope': null,
       },
     };
   }

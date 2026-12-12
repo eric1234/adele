@@ -24,6 +24,13 @@ live continuation. Do not substitute opaque replay data, display summaries or
 cache affinity for the canonical input. Terminal `nativeState` is not
 automatically fed back; affinity state is private to continuations of that Run.
 
+For [historical item replay](../../docs/architecture/execution-model/inference.md#historical-item-replay),
+return a nonsecret `replayScope` on eligible terminals only. Providers that do
+not participate return null and use `request.input`. Participants use
+`inputWithReplay` to accept or decline each `historicalReplay` group against
+the captured submission context. A scope is neither an authentication grant
+nor a request field for the upstream service.
+
 `ModelProviderServiceClient.invoke` opens its single-subscription stream on
 listen. As a provider, emit `ModelProviderEvent`s as follows:
 

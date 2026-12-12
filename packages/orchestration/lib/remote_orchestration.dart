@@ -287,15 +287,29 @@ final class RemoteStrategyFailure implements Exception {
   String toString() => 'RemoteStrategyFailure($code): $message';
 }
 
+@AdeleValue('orchestration.historicalExchange')
+final class RemoteHistoricalExchange {
+  const RemoteHistoricalExchange({
+    required this.runId,
+    required this.inputIndex,
+  });
+
+  final String runId;
+  final int inputIndex;
+}
+
 @AdeleValue('orchestration.inferenceMaterial')
 final class RemoteStrategyInferenceMaterial {
   RemoteStrategyInferenceMaterial({
     required this.instructions,
     required List<RemoteSemanticModelInput> input,
-  }) : input = List<RemoteSemanticModelInput>.unmodifiable(input);
+    required List<RemoteHistoricalExchange> historicalExchanges,
+  }) : input = List<RemoteSemanticModelInput>.unmodifiable(input),
+       historicalExchanges = List.unmodifiable(historicalExchanges);
 
   final String instructions;
   final List<RemoteSemanticModelInput> input;
+  final List<RemoteHistoricalExchange> historicalExchanges;
 
   static RemoteStrategyInferenceMaterial fromLocal(
     local.StrategyInferenceMaterial value,
@@ -304,11 +318,22 @@ final class RemoteStrategyInferenceMaterial {
     input: [
       for (final item in value.input) RemoteSemanticModelInput.fromLocal(item),
     ],
+    historicalExchanges: [
+      for (final exchange in value.historicalExchanges)
+        RemoteHistoricalExchange(
+          runId: exchange.runId.value,
+          inputIndex: exchange.inputIndex,
+        ),
+    ],
   );
 
   local.StrategyInferenceMaterial toLocal() => local.StrategyInferenceMaterial(
     instructions: instructions,
     input: input.map((item) => item.toLocal()),
+    historicalExchanges: [
+      for (final exchange in historicalExchanges)
+        (runId: product.RunId(exchange.runId), inputIndex: exchange.inputIndex),
+    ],
   );
 }
 

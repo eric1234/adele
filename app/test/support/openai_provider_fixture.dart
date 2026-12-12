@@ -1167,6 +1167,7 @@ ModelProviderRequest providerRequest(
   providerOptions: const {},
   nativeState: null,
   affinity: null,
+  historicalReplay: const [],
 );
 
 void expectProviderCompleted(List<ModelProviderEvent> events, String path) {
