@@ -15,7 +15,7 @@ final class ManagedSiwcPeer {
     this._newRegistrations,
     this._now,
     this._catalogModelIds,
-    this._responseItem,
+    this._responseItems,
   ) {
     if (issued > 0) _active.add(issued);
     _server.listen(_serve);
@@ -25,14 +25,14 @@ final class ManagedSiwcPeer {
     int newRegistrations = 1,
     DateTime Function()? now,
     List<String> catalogModelIds = const ['fixture-model'],
-    Map<String, Object?>? Function(Map<String, Object?>)? responseItem,
+    List<Map<String, Object?>>? Function(Map<String, Object?>)? responseItems,
   }) async => ManagedSiwcPeer._(
     await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     issued,
     newRegistrations,
     now,
     List.unmodifiable(catalogModelIds),
-    responseItem,
+    responseItems,
   );
 
   final HttpServer _server;
@@ -42,7 +42,8 @@ final class ManagedSiwcPeer {
   final int _newRegistrations;
   final DateTime Function()? _now;
   final List<String> _catalogModelIds;
-  final Map<String, Object?>? Function(Map<String, Object?>)? _responseItem;
+  final List<Map<String, Object?>>? Function(Map<String, Object?>)?
+  _responseItems;
   String? _host;
   bool matchesHost(String value) => _host == value;
   final _active = <int>{};
@@ -55,10 +56,12 @@ final class ManagedSiwcPeer {
       badRequests = 0,
       requests = 0;
   final models = <int>[], responses = <int>[], revocations = <int>[];
+  final requestBodyBytes = <int>[];
   final refreshed = <int>[];
   final requestedConsent = <bool>[];
   bool grantPlan = true;
   bool failResponse = false;
+  Map<String, Object?>? responseUsage;
   int expiresIn = 3600;
   int catalogStatus = HttpStatus.ok;
   ManagedPeerGate? browserGate, exchangeGate;
@@ -211,30 +214,41 @@ final class ManagedSiwcPeer {
             }
           } else {
             responses.add(used);
+            requestBodyBytes.add(utf8.encode(raw).length);
             final body = jsonDecode(raw) as Map<String, Object?>;
             _require(_catalogModelIds.contains(body['model']));
-            final item =
-                _responseItem?.call(body) ??
-                const {
-                  'type': 'message',
-                  'id': 'msg-test',
-                  'role': 'assistant',
-                  'status': 'completed',
-                  'content': [
-                    {
-                      'type': 'output_text',
-                      'text': 'Hello.',
-                      'annotations': <Object?>[],
-                    },
-                  ],
-                };
+            final items =
+                _responseItems?.call(body) ??
+                const [
+                  {
+                    'type': 'message',
+                    'id': 'msg-test',
+                    'role': 'assistant',
+                    'status': 'completed',
+                    'content': [
+                      {
+                        'type': 'output_text',
+                        'text': 'Hello.',
+                        'annotations': <Object?>[],
+                      },
+                    ],
+                  },
+                ];
             reply.headers.set('content-type', 'text/event-stream');
-            final event = {'type': 'response.output_item.done', 'item': item};
-            reply.write('data: ${jsonEncode(event)}\n\n');
+            void event(Map<String, Object?> value) =>
+                reply.write('data: ${jsonEncode(value)}\n\n');
+            for (final item in items) {
+              event({'type': 'response.output_item.done', 'item': item});
+            }
             final status = failResponse ? 'failed' : 'completed';
-            reply.write(
-              'data: {"type":"response.$status","response":{"id":"response-test","status":"$status"}}\n\n',
-            );
+            event({
+              'type': 'response.$status',
+              'response': {
+                'id': 'response-test',
+                'status': status,
+                'usage': ?responseUsage,
+              },
+            });
           }
         default:
           throw StateError('Unexpected protocol destination.');
