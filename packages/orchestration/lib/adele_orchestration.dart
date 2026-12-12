@@ -113,7 +113,9 @@ abstract interface class OrchestrationExecutionHost {
   SessionId get sessionId;
   RunState get state;
 
-  void validateBinding();
+  /// With [forHistoricalRead], also check that this advance can still receive
+  /// evidence for its canonical Session. This check grants no read by itself.
+  void validateBinding({bool forHistoricalRead = false});
   void start();
   void complete();
   void fail(Object error);

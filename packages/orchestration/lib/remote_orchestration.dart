@@ -1,6 +1,10 @@
 /// Data-only transport for strategy execution and operation-scoped host calls.
 library;
 
+import 'dart:convert' as convert;
+import 'dart:math' as math;
+import 'dart:typed_data' as typed;
+
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_model_tool/remote_model_tool.dart' as tool;
 import 'package:adele_product/adele_product.dart' as product;
@@ -60,22 +64,123 @@ final class RemoteExpectedSessionFeedback {
       );
 }
 
-/// Library-local wire wrapper over the narrowed public activity projection.
-@AdeleValue('orchestration.historicalRunEvidence')
-final class RemoteHistoricalRunEvidence {
-  RemoteHistoricalRunEvidence({required Map<String, Object?> payload})
-    : payload = adeleSnapshotJsonMap(payload) {
-    toLocal();
+/// One sequential portion of the same, already validated historical projection.
+@AdeleValue('orchestration.historicalRunPage')
+final class RemoteHistoricalRunPage {
+  const RemoteHistoricalRunPage({
+    required this.readId,
+    required this.offset,
+    required this.totalBytes,
+    required this.data,
+  });
+
+  // 256 KiB of unescaped ASCII on the wire, independent of evidence shape.
+  static const maxPageBytes = 192 * 1024;
+  static const transferLifetime = Duration(minutes: 2);
+  final String readId;
+  final int offset;
+  final int totalBytes;
+  final String data;
+
+  static RemoteHistoricalRunPage fromBytes({
+    required String readId,
+    required int offset,
+    required typed.Uint8List bytes,
+  }) => RemoteHistoricalRunPage(
+    readId: readId,
+    offset: offset,
+    totalBytes: bytes.length,
+    data: convert.base64Encode(
+      typed.Uint8List.sublistView(
+        bytes,
+        offset,
+        math.min(bytes.length, offset + maxPageBytes),
+      ),
+    ),
+  );
+}
+
+/// Collect privately. Only admission can report a declared historical miss;
+/// an invalid or interrupted transfer of admitted evidence is not absence.
+Future<local.HistoricalRunEvidence> collectHistoricalRun({
+  required local.RunId runId,
+  required local.SessionId sessionId,
+  required Future<RemoteHistoricalRunPage> Function(String? readId, int offset)
+  fetch,
+}) async {
+  String? readId;
+  typed.Uint8List? bytes;
+  final elapsed = Stopwatch();
+  var offset = 0;
+  while (true) {
+    final RemoteHistoricalRunPage page;
+    try {
+      final response = fetch(readId, offset);
+      // Admission has not allocated a partial result. Once collection starts,
+      // one deadline bounds its lifetime even if a continuation never replies.
+      page = elapsed.isRunning
+          ? await response.timeout(
+              RemoteHistoricalRunPage.transferLifetime - elapsed.elapsed,
+            )
+          : await response;
+    } on RemoteHistoricalRunEvidenceFailure {
+      if (offset == 0) rethrow;
+      throw const AdeleProtocolException(
+        'Historical snapshot lost during transfer.',
+      );
+    }
+    if (page.readId.isEmpty ||
+        page.readId.length > 128 ||
+        (readId != null && page.readId != readId) ||
+        page.offset != offset ||
+        page.totalBytes <= offset ||
+        page.totalBytes > local.HistoricalRunEvidenceLimits.maxBytes ||
+        (bytes != null && page.totalBytes != bytes.length)) {
+      throw const AdeleProtocolException('Inconsistent historical page.');
+    }
+    final count = math.min(
+      RemoteHistoricalRunPage.maxPageBytes,
+      page.totalBytes - offset,
+    );
+    if (page.data.length != ((count + 2) ~/ 3) * 4) {
+      throw const AdeleProtocolException('Incorrect historical page length.');
+    }
+    try {
+      final chunk = convert.base64Decode(page.data);
+      if (chunk.length != count || convert.base64Encode(chunk) != page.data) {
+        throw const FormatException();
+      }
+      bytes ??= typed.Uint8List(page.totalBytes);
+      bytes.setRange(offset, offset + count, chunk);
+    } on FormatException {
+      throw const AdeleProtocolException('Invalid historical page encoding.');
+    }
+    offset += count;
+    if (offset == bytes.length) break;
+    elapsed.start();
+    readId = page.readId;
   }
-
-  final Map<String, Object?> payload;
-
-  static RemoteHistoricalRunEvidence fromLocal(
-    local.HistoricalRunEvidence value,
-  ) => RemoteHistoricalRunEvidence(payload: value.toJson());
-
-  local.HistoricalRunEvidence toLocal() =>
-      local.HistoricalRunEvidence.fromJson(payload);
+  final local.HistoricalRunEvidence evidence;
+  try {
+    evidence = local.HistoricalRunEvidence.fromBytes(bytes);
+  } on local.HistoricalRunEvidenceFailure {
+    throw const AdeleProtocolException(
+      'Unbounded historical projection received.',
+    );
+  } on FormatException {
+    throw const AdeleProtocolException(
+      'Invalid historical projection received.',
+    );
+  } on ArgumentError {
+    throw const AdeleProtocolException('Invalid historical value received.');
+  }
+  if (evidence.activity.runId != runId ||
+      evidence.activity.sessionId != sessionId) {
+    throw const AdeleProtocolException(
+      'Historical Run or Session does not match.',
+    );
+  }
+  return evidence;
 }
 
 @AdeleFailure('orchestration.historicalRunEvidenceFailure')
@@ -663,8 +768,12 @@ abstract interface class RemoteOrchestrationService {
 
 @AdeleService('orchestrationExecutionHost')
 abstract interface class RemoteOrchestrationHostService {
-  @AdeleMethod('readHistoricalRun')
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId);
+  @AdeleMethod('readHistoricalRunPage')
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  );
 
   @AdeleMethod('transition')
   Future<RemoteRunState> transition(

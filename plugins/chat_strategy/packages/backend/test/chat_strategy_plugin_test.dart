@@ -1388,7 +1388,7 @@ final class _Host implements OrchestrationExecutionHost {
       throw UnimplementedError();
 
   @override
-  void validateBinding() {
+  void validateBinding({bool forHistoricalRead = false}) {
     timeline.add('validate');
     onValidate?.call();
   }

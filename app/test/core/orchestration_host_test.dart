@@ -601,7 +601,7 @@ void main() {
       () async {
         final large = retain(
           'large',
-          text: List.filled(600 * 1024, 'x').join(),
+          text: 'x' * HistoricalRunEvidenceLimits.maxBytes,
         );
         final empty = retain('empty');
         final retained = topology.lifecycle.runActivity(large.id);

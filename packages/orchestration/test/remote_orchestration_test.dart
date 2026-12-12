@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_orchestration/remote_orchestration.dart';
@@ -5,7 +7,7 @@ import 'package:adele_product/adele_product.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('historical wrapper validates and detaches both status shapes', () {
+  test('paged reads validate and detach both status shapes', () async {
     for (final status in HistoricalRunStatus.values) {
       final record = status == HistoricalRunStatus.terminal
           ? RunRecord(
@@ -25,28 +27,42 @@ void main() {
         ),
       );
       final payload = Map<String, Object?>.from(original.toJson());
-      final remote = RemoteHistoricalRunEvidence(payload: payload);
+      final bytes = utf8.encode(jsonEncode(payload));
+      final page = RemoteHistoricalRunPage.fromBytes(
+        readId: 'snapshot',
+        offset: 0,
+        bytes: bytes,
+      );
       payload['status'] = 'invalid';
       payload['record'] = {};
-      expect(remote.toLocal().toJson(), original.toJson());
-      expect(remote.toLocal().status, status);
-      expect(remote.toLocal().record?.state, record?.state);
-      expect(remote.payload.clear, throwsUnsupportedError);
-      expect((remote.payload['models'] as List).clear, throwsUnsupportedError);
-      expect(
-        RemoteHistoricalRunEvidence.fromLocal(original).payload,
-        remote.payload,
-      );
-      expect(
-        () => RemoteHistoricalRunEvidence(payload: payload),
-        throwsFormatException,
-      );
-      expect(
-        () => RemoteHistoricalRunEvidence(
-          payload: {...original.toJson()}..remove('record'),
-        ),
-        throwsFormatException,
-      );
+      bytes.fillRange(0, bytes.length, 0);
+      Future<HistoricalRunEvidence> collect(RemoteHistoricalRunPage page) =>
+          collectHistoricalRun(
+            runId: original.activity.runId,
+            sessionId: original.activity.sessionId,
+            fetch: (readId, offset) async => page,
+          );
+      final remote = await collect(page);
+      expect(remote.toJson(), original.toJson());
+      expect(remote.status, status);
+      expect(remote.record?.state, record?.state);
+      expect(remote.toJson().clear, throwsUnsupportedError);
+      expect((remote.toJson()['models'] as List).clear, throwsUnsupportedError);
+      for (final invalid in [
+        payload,
+        {...original.toJson()}..remove('record'),
+      ]) {
+        await expectLater(
+          collect(
+            RemoteHistoricalRunPage.fromBytes(
+              readId: 'snapshot',
+              offset: 0,
+              bytes: utf8.encode(jsonEncode(invalid)),
+            ),
+          ),
+          throwsA(isA<AdeleProtocolException>()),
+        );
+      }
     }
   });
 
@@ -855,8 +871,11 @@ final class _Host implements RemoteOrchestrationHostService {
   StrategyToolResult result = const StrategyToolWaiting();
   Object? failure;
   @override
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId) =>
-      throw UnimplementedError();
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  ) => throw UnimplementedError();
 
   @override
   Future<RemoteRunState> transition(

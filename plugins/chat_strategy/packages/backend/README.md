@@ -107,14 +107,15 @@ resume. These reads spend no model invocations and do not rewrite canonical hist
 - **Other Runs:** Failed, cancelled or interrupted Runs, and completed Runs with
   incomplete or ambiguous exchanges, stay historical observations for the whole
   Run. An observed approval is not a tool outcome; missing outcomes remain missing.
-  An unavailable or oversized whole-Run read leaves an explicit incomplete-history
-  notice. A response with the wrong Run or Session, or a transport failure,
-  propagates as an error instead.
+  Unavailable evidence or a Run exceeding the logical read limit leaves an
+  explicit incomplete-history notice. A response with the wrong Run or Session,
+  or a transport failure, propagates as an error instead.
 
 Historical items are not new instructions or execution authority. A retained
 tool result is not necessarily the full private transcript or current file
 content. Historical replay excludes native-only items, provider item IDs and
-native attachments. The aggregate prefix grows without compaction; neither
+native attachments. The aggregate prefix grows without compaction and can still
+exceed inference transport or provider limits even when each read succeeds; neither
 provider-token savings nor improved prompt-cache reuse have been established.
 See [`_captureChatHistory`](lib/src/historical_projection.dart) and the
 [model-input tests](test/chat_historical_projection_test.dart) for the matching

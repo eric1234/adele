@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
@@ -197,9 +198,9 @@ final class _RemoteExecution implements OrchestrationExecution {
 
   OrchestrationExecutionHost get host => context.host;
 
-  void validate() {
+  void validate({bool forHistoricalRead = false}) {
     remote.validate();
-    host.validateBinding();
+    host.validateBinding(forHistoricalRead: forHistoricalRead);
     if (_released || context.session.id != host.sessionId) {
       throw const InvalidRunOperation(
         'The remote execution is closed or foreign.',
@@ -228,6 +229,7 @@ final class _RemoteExecution implements OrchestrationExecution {
   Future<void> _advance(ToolApprovalResolution? resolution) async {
     validate();
     final services = _ExecutionHostOperation(this, resolution);
+    final detach = remote.onRetire(() async => services.discardHistory());
     try {
       await remote.invoke(
         {
@@ -248,7 +250,7 @@ final class _RemoteExecution implements OrchestrationExecution {
             // authority. Revoke first, drain evidence, then reject that response.
             final pending = services.pending;
             invocation.close();
-            if (pending != null) {
+            if (pending != null || services.unfinishedHistory) {
               await pending;
               throw const AdeleProtocolException(
                 'Remote advance returned with an outstanding host operation.',
@@ -264,6 +266,7 @@ final class _RemoteExecution implements OrchestrationExecution {
             }
           } finally {
             invocation.close();
+            services.discardHistory();
             services.approval = null;
             await services.pending;
           }
@@ -272,6 +275,8 @@ final class _RemoteExecution implements OrchestrationExecution {
     } on Object {
       await _release();
       rethrow;
+    } finally {
+      detach();
     }
     if (host.state != RunState.waiting) await _release();
   }
@@ -346,28 +351,55 @@ final class _ExecutionHostOperation implements RemoteOrchestrationHostService {
   ToolApprovalResolution? approval;
   PluginHostInvocation? invocation;
   Future<void>? pending;
+  _HistoricalTransfer? _history;
+  Timer? _historyDeadline;
+  bool _invalidHistory = false;
+
+  bool get unfinishedHistory => _history != null || _invalidHistory;
+
+  void discardHistory() {
+    _history = null;
+    _historyDeadline?.cancel();
+    _historyDeadline = null;
+  }
+
+  void _abortHistory() {
+    discardHistory();
+    _invalidHistory = true;
+  }
 
   OrchestrationExecutionHost get host => execution.host;
 
-  void validate() {
-    execution.validate();
-    if (invocation == null || invocation!.isClosed) {
-      throw const InvalidRunOperation(
-        'The orchestration host invocation ended.',
-      );
+  void validate({bool forHistoricalRead = false}) {
+    try {
+      execution.validate(forHistoricalRead: forHistoricalRead);
+      if (invocation == null || invocation!.isClosed) {
+        throw const InvalidRunOperation(
+          'The orchestration host invocation ended.',
+        );
+      }
+    } on Object {
+      if (_history != null) _abortHistory();
+      rethrow;
     }
   }
 
-  Future<T> perform<T>(FutureOr<T> Function() operation) async {
-    validate();
-    if (pending != null) {
+  Future<T> perform<T>(
+    FutureOr<T> Function() operation, {
+    bool historicalPage = false,
+  }) async {
+    validate(forHistoricalRead: historicalPage);
+    if (_invalidHistory) {
+      throw const InvalidRunOperation('The historical transfer failed.');
+    }
+    if (pending != null || (_history != null && !historicalPage)) {
       throw const InvalidRunOperation('An orchestration host call is active.');
     }
     final settled = Completer<void>();
     pending = settled.future;
     try {
       final value = await operation();
-      validate();
+      validate(forHistoricalRead: historicalPage);
       return value;
     } finally {
       pending = null;
@@ -395,19 +427,57 @@ final class _ExecutionHostOperation implements RemoteOrchestrationHostService {
   });
 
   @override
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId) =>
-      perform(() async {
-        try {
-          return RemoteHistoricalRunEvidence.fromLocal(
-            await host.readHistoricalRun(RunId(runId)),
-          );
-        } on HistoricalRunEvidenceFailure catch (error) {
-          throw RemoteHistoricalRunEvidenceFailure(
-            code: error.code,
-            message: error.message,
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  ) => perform(() async {
+    var transfer = _history;
+    try {
+      if (transfer == null && readId == null && offset == 0) {
+        final evidence = await host.readHistoricalRun(RunId(runId));
+        validate(forHistoricalRead: true);
+        if (evidence.activity.runId.value != runId ||
+            evidence.activity.sessionId != host.sessionId) {
+          throw const AdeleProtocolException(
+            'Historical evidence identity mismatch.',
           );
         }
-      });
+        transfer = _HistoricalTransfer(
+          runId,
+          execution._handle(),
+          utf8.encode(jsonEncode(evidence.toJson())),
+        );
+      } else if (transfer == null ||
+          transfer.runId != runId ||
+          transfer.readId != readId ||
+          transfer.nextOffset != offset) {
+        throw const AdeleProtocolException('Invalid historical continuation.');
+      }
+      final page = transfer.takePage();
+      if (transfer.complete) {
+        discardHistory();
+      } else {
+        _history = transfer;
+        // Even a backend that neither continues nor returns cannot pin a
+        // projection indefinitely. This is one deadline for the whole read.
+        _historyDeadline ??= Timer(
+          RemoteHistoricalRunPage.transferLifetime,
+          _abortHistory,
+        );
+      }
+      return page;
+    } on HistoricalRunEvidenceFailure catch (error) {
+      validate(forHistoricalRead: true);
+      throw RemoteHistoricalRunEvidenceFailure(
+        code: error.code,
+        message: error.message,
+      );
+    } on Object {
+      _abortHistory();
+      rethrow;
+    }
+  }, historicalPage: true);
 
   @override
   Future<void> requireModelInvocationAvailable() =>
@@ -463,4 +533,29 @@ final class _ExecutionHostOperation implements RemoteOrchestrationHostService {
       await host.resolveApproval(resolution),
     );
   });
+}
+
+/// Owned by one reverse invocation, never by a Session or registration.
+final class _HistoricalTransfer {
+  _HistoricalTransfer(this.runId, this.readId, this.bytes);
+
+  final String runId;
+  final String readId;
+  final Uint8List bytes;
+  int nextOffset = 0;
+
+  bool get complete => nextOffset == bytes.length;
+
+  RemoteHistoricalRunPage takePage() {
+    final page = RemoteHistoricalRunPage.fromBytes(
+      readId: readId,
+      offset: nextOffset,
+      bytes: bytes,
+    );
+    nextOffset = min(
+      nextOffset + RemoteHistoricalRunPage.maxPageBytes,
+      bytes.length,
+    );
+    return page;
+  }
 }

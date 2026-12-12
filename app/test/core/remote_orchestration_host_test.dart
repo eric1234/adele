@@ -235,7 +235,8 @@ void main() {
   test('history grant cannot migrate to a replacement generation', () async {
     final probe = await activate();
     final host = _RecordingHost()..waitForApproval = true;
-    host.historyReader = (_) async => _historyEvidence(host.sessionId);
+    host.historyReader = (_) async =>
+        _historyEvidence(host.sessionId, paged: true);
     final execution = await materialize(host);
     final starting = execution.start();
     final start = await _ready(probe.connection, 'execution-0/start');
@@ -246,29 +247,251 @@ void main() {
     );
     await _finish(probe.connection, 'execution-0/start', 'waiting');
     await starting;
-    await probe.retire();
+    final resuming = execution.resolveApproval(
+      ToolApprovalResolution(
+        interruptionId: RunInterruptionId('approval'),
+        toolInvocationId: ToolInvocationId('invocation'),
+        approved: true,
+      ),
+    );
+    final resume = await _ready(probe.connection, 'execution-0/resume');
+    final old = await _historyPage(probe.connection, resume);
+    expect(old['length'], lessThan(old['totalBytes'] as int));
+    final failed = expectLater(
+      resuming,
+      throwsA(
+        anyOf(isA<StaleExtensionBinding>(), isA<AdeleProtocolException>()),
+      ),
+    );
+    // Retirement revokes the invocation synchronously, but the serialized
+    // backend cannot acknowledge release until the held advance returns.
+    final retiring = probe.retire();
+    final readId = old['readId'] as String;
+    final offset = old['length'] as int;
+    final latePage = _historyPage(
+      probe.connection,
+      resume,
+      readId: readId,
+      offset: offset,
+    );
+    await _finish(probe.connection, 'execution-0/resume', 'waiting');
+    _expectDenied(await latePage, 'host_invocation_unavailable');
+    await failed;
+    await retiring;
+    expect(host.state, RunState.waiting);
+    expect(host.approvals, isEmpty);
+    expect(host.processed, hasLength(1));
     await probe.connection.close();
     final replacement = await activate();
     final replacementHost = _RecordingHost();
     replacementHost.historyReader = (_) async =>
-        _historyEvidence(host.sessionId);
+        _historyEvidence(replacementHost.sessionId, paged: true);
     final replacementExecution = await materialize(replacementHost);
     final advancing = replacementExecution.start();
     final fresh = await _ready(replacement.connection, 'execution-0/start');
     _expectDenied(
-      await _history(replacement.connection, start, 'previous'),
+      await _historyPage(
+        replacement.connection,
+        resume,
+        readId: readId,
+        offset: offset,
+      ),
       'host_invocation_unavailable',
     );
-    expect(host.historyReads, isEmpty);
+    expect(host.historyReads, [RunId('previous')]);
     expect(replacementHost.historyReads, isEmpty);
-    expect(
-      (await _history(replacement.connection, fresh, 'previous') as Map)['ok'],
-      isTrue,
+    final current = await _historyPage(replacement.connection, fresh);
+    expect(current['readId'], isNot(readId));
+    _expectPageRefused(
+      await _historyPage(
+        replacement.connection,
+        fresh,
+        readId: readId,
+        offset: offset,
+      ),
     );
     expect(replacementHost.historyReads, [RunId('previous')]);
-    await _finish(replacement.connection, 'execution-0/start');
-    await advancing;
+    final rejected = expectLater(
+      advancing,
+      throwsA(isA<AdeleProtocolException>()),
+    );
+    await _finish(replacement.connection, 'execution-0/start', 'detached');
+    await rejected;
+    expect(replacementHost.state, RunState.running);
+    expect(replacementHost.processed, isEmpty);
+    expect(replacementHost.approvals, isEmpty);
   });
+
+  test(
+    'unfinished history blocks other host operations without consuming authority',
+    () async {
+      final probe = await activate();
+      final host = _RecordingHost()..waitForApproval = true;
+      host.historyReader = (_) async =>
+          _historyEvidence(host.sessionId, paged: true);
+      final execution = await materialize(host);
+      final starting = execution.start();
+      final start = await _ready(probe.connection, 'execution-0/start');
+      final turns = (start['turns'] as List).cast<Map<Object?, Object?>>();
+      expect(await _proposal(probe.connection, start, turns.first), {
+        'ok': true,
+      });
+      await _finish(probe.connection, 'execution-0/start', 'waiting');
+      await starting;
+      final resolution = ToolApprovalResolution(
+        interruptionId: RunInterruptionId('approval'),
+        toolInvocationId: ToolInvocationId('invocation'),
+        approved: true,
+      );
+      final resuming = execution.resolveApproval(resolution);
+      final active = await _ready(probe.connection, 'execution-0/resume');
+      final first = await _historyPage(probe.connection, active);
+      final readId = first['readId'] as String;
+      final total = first['totalBytes'] as int;
+      var offset = first['length'] as int;
+      expect(offset, inInclusiveRange(1, total - 1));
+
+      final grant = {'context': active['context']};
+      for (final method in ['model', 'capacity', 'approval', 'complete']) {
+        _expectPageRefused(await _control(probe.connection, method, grant));
+      }
+      _expectPageRefused(await _proposal(probe.connection, active, turns.last));
+      expect(host.state, RunState.waiting);
+      expect(host.capacityChecks, 0);
+      expect(host.turns, hasLength(2));
+      expect(host.processed, hasLength(1));
+      expect(host.approvals, isEmpty);
+
+      while (offset < total) {
+        final page = await _historyPage(
+          probe.connection,
+          active,
+          readId: readId,
+          offset: offset,
+        );
+        expect(page['readId'], readId);
+        expect(page['offset'], offset);
+        expect(page['totalBytes'], total);
+        final length = page['length'] as int;
+        expect(length, inInclusiveRange(1, 192 * 1024));
+        offset += length;
+      }
+      expect(offset, total);
+      expect(host.historyReads, [RunId('previous')]);
+      expect(await _control(probe.connection, 'approval', grant), {'ok': true});
+      expect(host.approvals.single, same(resolution));
+      host.waitForApproval = false;
+      expect(await _proposal(probe.connection, active, turns.last), {
+        'ok': true,
+      });
+      expect(host.processed, hasLength(2));
+      await _finish(probe.connection, 'execution-0/resume');
+      await resuming;
+      expect(host.state, RunState.completed);
+      _expectDenied(
+        await _historyPage(
+          probe.connection,
+          active,
+          readId: readId,
+          offset: offset,
+        ),
+        'host_invocation_unavailable',
+      );
+    },
+  );
+
+  for (final violation in [
+    'changed run',
+    'changed read',
+    'skip',
+    'duplicate',
+    'restart',
+    'stale historical Session',
+    'abandoned',
+  ]) {
+    test('$violation cannot settle an unfinished history read', () async {
+      final probe = await activate();
+      final host = _RecordingHost()..waitForApproval = true;
+      host.historyReader = (_) async =>
+          _historyEvidence(host.sessionId, paged: true);
+      final execution = await materialize(host);
+      final advancing = execution.start();
+      final active = await _ready(probe.connection, 'execution-0/start');
+      final turns = (active['turns'] as List).cast<Map<Object?, Object?>>();
+      expect(await _proposal(probe.connection, active, turns.first), {
+        'ok': true,
+      });
+      final first = await _historyPage(probe.connection, active);
+      final readId = first['readId'] as String;
+      final offset = first['length'] as int;
+      expect(offset, lessThan(first['totalBytes'] as int));
+      Future<Map<Object?, Object?>> next() => _historyPage(
+        probe.connection,
+        active,
+        readId: readId,
+        offset: offset,
+      );
+      if (violation == 'duplicate') {
+        final accepted = await next();
+        expect(accepted['ok'], isTrue);
+        expect(
+          offset + (accepted['length'] as int),
+          lessThan(first['totalBytes'] as int),
+        );
+      }
+      if (violation != 'abandoned') {
+        if (violation == 'stale historical Session') {
+          host.historyIsCurrent = false;
+        }
+        _expectPageRefused(
+          await _historyPage(
+            probe.connection,
+            active,
+            runId: violation == 'changed run' ? 'other' : 'previous',
+            readId: switch (violation) {
+              'changed read' => '$readId-changed',
+              'restart' => null,
+              _ => readId,
+            },
+            offset: switch (violation) {
+              'restart' => 0,
+              'skip' => offset * 2,
+              _ => offset,
+            },
+          ),
+        );
+        host.historyIsCurrent = true;
+        _expectPageRefused(await next());
+        _expectPageRefused(await _historyPage(probe.connection, active));
+        _expectPageRefused(
+          await _proposal(probe.connection, active, turns.last),
+        );
+      }
+      // A matching waiting state is otherwise a legal return from start.
+      expect(host.state, RunState.waiting);
+      final rejected = expectLater(
+        advancing,
+        throwsA(isA<AdeleProtocolException>()),
+      );
+      await _finish(probe.connection, 'execution-0/start', 'waiting');
+      await rejected;
+      expect(await _control(probe.connection, 'released'), ['execution-0']);
+      _expectDenied(
+        await _historyPage(
+          probe.connection,
+          active,
+          readId: readId,
+          offset: offset,
+        ),
+        'host_invocation_unavailable',
+      );
+      expect(host.state, RunState.waiting);
+      expect(host.failure, isNull);
+      expect(host.historyReads, [RunId('previous')]);
+      expect(host.processed, hasLength(1));
+      expect(host.approvals, isEmpty);
+    });
+  }
 
   test('detached history read is revoked and drained before failure', () async {
     final probe = await activate();
@@ -910,11 +1133,28 @@ Future<Object?> _history(
 ) => _control(connection, 'history', {
   'context': active['context'],
   'runId': runId,
+  'sessionId': 'attack-session',
 });
+
+Future<Map<Object?, Object?>> _historyPage(
+  PluginBackendConnection connection,
+  Map<Object?, Object?> active, {
+  String runId = 'previous',
+  String? readId,
+  int offset = 0,
+}) async =>
+    (await _control(connection, 'historyPage', {
+          'context': active['context'],
+          'runId': runId,
+          'readId': readId,
+          'offset': offset,
+        }))!
+        as Map<Object?, Object?>;
 
 HistoricalRunEvidence _historyEvidence(
   SessionId sessionId, {
   bool interrupted = false,
+  bool paged = false,
 }) => HistoricalRunEvidence.fromActivity(
   status: interrupted
       ? HistoricalRunStatus.interrupted
@@ -938,7 +1178,10 @@ HistoricalRunEvidence _historyEvidence(
     ],
     failure: interrupted
         ? null
-        : ActivityFailure(kind: 'fixture', message: 'Earlier failure.'),
+        : ActivityFailure(
+            kind: 'fixture',
+            message: paged ? 'failure ' * 75000 : 'Earlier failure.',
+          ),
   ),
 );
 
@@ -948,6 +1191,16 @@ void _expectDenied(Object? result, [String code = 'internal_error']) {
   expect(response['ok'], isFalse, reason: '$response');
   expect(response['code'], code, reason: '$response');
   expect(response.containsKey('unexpected'), isFalse);
+}
+
+void _expectPageRefused(Object? result) {
+  expect(result, isA<Map<Object?, Object?>>());
+  final response = result! as Map;
+  expect(response['ok'], false, reason: '$response');
+  expect(response['code'], isA<String>(), reason: '$response');
+  expect(response.containsKey('unexpected'), isFalse);
+  expect(response.containsKey('readId'), isFalse);
+  expect(response.containsKey('length'), isFalse);
 }
 
 final class _Tools implements StrategyToolSnapshot {}
@@ -966,6 +1219,8 @@ final class _RecordingHost implements OrchestrationExecutionHost {
   final observedOutcomes = <ToolOutcome>[];
   final evidence = <String>[];
   final historyReads = <RunId>[];
+  int capacityChecks = 0;
+  bool historyIsCurrent = true;
   Future<HistoricalRunEvidence> Function(RunId)? historyReader;
   final proposalEntered = Completer<void>();
   Completer<void>? settleProposal;
@@ -979,7 +1234,11 @@ final class _RecordingHost implements OrchestrationExecutionHost {
   );
 
   @override
-  void validateBinding() {}
+  void validateBinding({bool forHistoricalRead = false}) {
+    if (forHistoricalRead && !historyIsCurrent) {
+      throw StateError('The canonical history Session has changed.');
+    }
+  }
 
   @override
   Future<HistoricalRunEvidence> readHistoricalRun(RunId runId) async {
@@ -1007,7 +1266,9 @@ final class _RecordingHost implements OrchestrationExecutionHost {
   }
 
   @override
-  Future<void> requireModelInvocationAvailable() => throw UnimplementedError();
+  Future<void> requireModelInvocationAvailable() async {
+    capacityChecks++;
+  }
 
   @override
   Future<StrategyModelTurn> invokeModel(

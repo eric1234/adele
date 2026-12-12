@@ -457,9 +457,26 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
   RunState get state => _run.state;
 
   @override
-  void validateBinding() {
-    _throwIfStopped();
+  void validateBinding({bool forHistoricalRead = false}) {
+    if (forHistoricalRead) {
+      _requireIdle();
+    } else {
+      _throwIfStopped();
+    }
     _strategy.validateBinding();
+    if (forHistoricalRead) {
+      _lifecycle.validateSessionInput(_session);
+      if (_session.id != sessionId) {
+        throw ArgumentError('History and Run Sessions must match.');
+      }
+      if (state == RunState.completed ||
+          state == RunState.failed ||
+          state == RunState.cancelled) {
+        throw InvalidRunOperation(
+          'Cannot read history while Run $id is $state.',
+        );
+      }
+    }
   }
 
   void _throwIfStopped() {
@@ -503,17 +520,7 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
 
   @override
   Future<HistoricalRunEvidence> readHistoricalRun(RunId runId) async {
-    _requireIdle();
-    validateBinding();
-    _lifecycle.validateSessionInput(_session);
-    if (_session.id != sessionId) {
-      throw ArgumentError('History and Run Sessions must match.');
-    }
-    if (state == RunState.completed ||
-        state == RunState.failed ||
-        state == RunState.cancelled) {
-      throw InvalidRunOperation('Cannot read history while Run $id is $state.');
-    }
+    validateBinding(forHistoricalRead: true);
     if (runId == id) {
       throw const HistoricalRunEvidenceFailure(
         code: 'current_run',

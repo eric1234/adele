@@ -275,11 +275,19 @@ final class _HostProxy implements OrchestrationExecutionHost {
   }
 
   @override
-  void validateBinding() {
+  void validateBinding({bool forHistoricalRead = false}) {
     if (_failure != null) Error.throwWithStackTrace(_failure!, _failureStack!);
     if (_client == null) {
       throw const InvalidRunOperation(
         'No active orchestration host operation.',
+      );
+    }
+    if (forHistoricalRead &&
+        (_state == RunState.completed ||
+            _state == RunState.failed ||
+            _state == RunState.cancelled)) {
+      throw const InvalidRunOperation(
+        'A terminal execution cannot read history.',
       );
     }
   }
@@ -333,17 +341,24 @@ final class _HostProxy implements OrchestrationExecutionHost {
   @override
   Future<HistoricalRunEvidence> readHistoricalRun(RunId runId) =>
       _operation(() async {
-        if (_state == RunState.completed ||
-            _state == RunState.failed ||
-            _state == RunState.cancelled) {
-          throw const InvalidRunOperation(
-            'A terminal execution cannot read history.',
-          );
-        }
         try {
-          final result = await _client!.readHistoricalRun(runId.value);
-          validateBinding();
-          return result.toLocal();
+          final client = _client!;
+          return await collectHistoricalRun(
+            runId: runId,
+            sessionId: sessionId,
+            fetch: (readId, offset) async {
+              validateBinding(forHistoricalRead: true);
+              try {
+                return await client.readHistoricalRunPage(
+                  runId.value,
+                  readId,
+                  offset,
+                );
+              } finally {
+                validateBinding(forHistoricalRead: true);
+              }
+            },
+          );
         } on RemoteHistoricalRunEvidenceFailure catch (error) {
           throw HistoricalRunEvidenceFailure(
             code: error.code,

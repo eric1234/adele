@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:adele_contract/adele_contract.dart';
@@ -484,9 +485,7 @@ void main() {
             reason: label,
           );
           await expectLater(
-            RemoteOrchestrationHostServiceClient(
-              _ResponseChannel({'payload': json}),
-            ).readHistoricalRun('history'),
+            _collect(_ResponseChannel(_singlePage(json))),
             throwsA(isA<AdeleProtocolException>()),
             reason: label,
           );
@@ -510,13 +509,11 @@ void main() {
             tools: source.tools,
           ),
         );
-        final remote = await RemoteOrchestrationHostServiceClient(
-          _ResponseChannel({'payload': json}),
-        ).readHistoricalRun('history');
+        final remote = await _collect(_ResponseChannel(_singlePage(json)));
         for (final history in [
           native,
           HistoricalRunEvidence.fromJson(json),
-          remote.toLocal(),
+          remote,
         ]) {
           expect(history.activity.state, state);
           expect(history.activity.lifecycle.first.state, state);
@@ -583,9 +580,7 @@ void main() {
           reason: field,
         );
         await expectLater(
-          RemoteOrchestrationHostServiceClient(
-            _ResponseChannel({'payload': json}),
-          ).readHistoricalRun('history'),
+          _collect(_ResponseChannel(_singlePage(json))),
           throwsA(isA<AdeleProtocolException>()),
           reason: field,
         );
@@ -703,6 +698,239 @@ void main() {
       }
     },
   );
+
+  group('historical page protocol', () {
+    const size = 192 * 1024;
+    late Map<String, Object?> json;
+    late List<int> bytes;
+    late List<Map<String, Object?>> pages;
+    setUp(() {
+      json = _copy(_project(_richActivity()).toJson());
+      final output = _at(json, ['models', 0, 'outputs', 0]);
+      output['content'] = 'UNIQUE_TEXT';
+      final encoded = jsonEncode(json);
+      final prefix = utf8
+          .encode(encoded.substring(0, encoded.indexOf('UNIQUE_TEXT')))
+          .length;
+      // Split the four-byte code point after its first byte, not between chars.
+      output['content'] = '${'x' * (size - prefix - 1)}\u{1f680}${'y' * size}';
+      bytes = utf8.encode(jsonEncode(json));
+      pages = [
+        for (var offset = 0; offset < bytes.length; offset += size)
+          {
+            'readId': 'snapshot',
+            'offset': offset,
+            'totalBytes': bytes.length,
+            'data': base64.encode(
+              bytes.sublist(offset, (offset + size).clamp(0, bytes.length)),
+            ),
+          },
+      ];
+    });
+
+    test(
+      'reassembles all bytes in order, including a split UTF-8 scalar',
+      () async {
+        expect(RemoteHistoricalRunPage.maxPageBytes, size);
+        expect(bytes.sublist(size - 1, size + 3), [0xf0, 0x9f, 0x9a, 0x80]);
+        expect(pages, hasLength(3));
+        final channel = _PageScript(pages);
+        expect((await _collect(channel)).toJson(), json);
+        expect(channel.requests, hasLength(3));
+      },
+    );
+
+    test(
+      'refuses replay, gaps, missing pages, and cursor or total changes',
+      () async {
+        final [first, second, last] = pages;
+        List<Object?> changed(int index, Map<String, Object?> fields) => [
+          ...pages.take(index),
+          {...pages[index], ...fields},
+        ];
+        for (final (label, script) in <(String, List<Object?>)>[
+          ('starts at later offset', [second]),
+          ('replay', [first, first]),
+          ('reordered', [first, last]),
+          ('overlap', changed(1, {'offset': size - 1})),
+          ('gap', changed(1, {'offset': size + 1})),
+          ('foreign cursor', changed(1, {'readId': 'another'})),
+          ('total grows', changed(1, {'totalBytes': bytes.length + 1})),
+          ('total shrinks', changed(1, {'totalBytes': bytes.length - 1})),
+          (
+            'short non-final',
+            changed(0, {'data': base64.encode(bytes.sublist(0, size - 1))}),
+          ),
+          (
+            'oversized chunk',
+            changed(0, {'data': base64.encode(bytes.sublist(0, size + 1))}),
+          ),
+          ('empty final page', changed(2, {'data': ''})),
+          (
+            'truncated final page',
+            changed(2, {
+              'data': base64.encode(bytes.sublist(size * 2, bytes.length - 1)),
+            }),
+          ),
+          (
+            'bytes after end',
+            changed(2, {
+              'data': base64.encode([...bytes.skip(size * 2), 32]),
+            }),
+          ),
+        ]) {
+          final channel = _PageScript(script);
+          await expectLater(
+            _collect(channel),
+            throwsA(isA<AdeleProtocolException>()),
+            reason: label,
+          );
+          expect(channel.requests, hasLength(script.length), reason: label);
+        }
+      },
+    );
+
+    test(
+      'a stalled continuation expires without a partial result or retry',
+      () async {
+        final stalled = Completer<RemoteHistoricalRunPage>();
+        final offsets = <int>[];
+        final read = runZoned(
+          () => collectHistoricalRun(
+            runId: RunId('history'),
+            sessionId: SessionId('session'),
+            fetch: (id, offset) async {
+              offsets.add(offset);
+              if (offset != 0) return stalled.future;
+              return RemoteHistoricalRunPage.fromBytes(
+                readId: 'snapshot',
+                offset: 0,
+                bytes: utf8.encode(jsonEncode(json)),
+              );
+            },
+          ),
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) =>
+                parent.createTimer(zone, Duration.zero, callback),
+          ),
+        );
+        await expectLater(read, throwsA(isA<TimeoutException>()));
+        expect(offsets, [0, size]);
+        stalled.completeError(StateError('Late failure'));
+      },
+    );
+
+    test(
+      'generated page decoder and collector reject malformed envelopes',
+      () async {
+        final first = pages.first;
+        for (final bad in <Object?>[
+          null,
+          [],
+          {'payload': json},
+          {...first, 'extra': 'untrusted'},
+          for (final key in first.keys) {...first}..remove(key),
+          {...first, 'readId': ''},
+          {...first, 'readId': 'x' * 129},
+          {...first, 'readId': 0},
+          {...first, 'offset': -1},
+          {...first, 'offset': '0'},
+          {...first, 'totalBytes': -1},
+          {...first, 'totalBytes': 0},
+          {...first, 'totalBytes': '1'},
+          {...first, 'totalBytes': _maxBytes + 1},
+          {...first, 'data': 1},
+        ]) {
+          final channel = _PageScript([bad]);
+          await expectLater(
+            _collect(channel),
+            throwsA(isA<AdeleProtocolException>()),
+          );
+          expect(channel.requests, hasLength(1));
+        }
+      },
+    );
+
+    test(
+      'refuses noncanonical encodings even when they decode to valid evidence',
+      () async {
+        final valid = utf8.encode(
+          jsonEncode(_project(_richActivity()).toJson()),
+        );
+        // Whitespace after the JSON is legal. Choose one byte of final data so
+        // unused bits, missing padding and escaped padding can encode the same bytes.
+        final padded = [
+          ...valid,
+          ...List<int>.filled((4 - valid.length % 3) % 3, 32),
+        ];
+        final data = base64.encode(padded);
+        expect(data, endsWith('=='));
+        const alphabet =
+            'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+        final padIndex = data.length - 3;
+        final padBits = alphabet.indexOf(data[padIndex]);
+        for (final invalid in [
+          data.substring(0, data.length - 2),
+          data.replaceAll('=', '%3D'),
+          data.replaceRange(padIndex, padIndex + 1, alphabet[padBits + 1]),
+          data.replaceRange(0, 1, '!'),
+        ]) {
+          await expectLater(
+            _collect(
+              _ResponseChannel({
+                'readId': 'snapshot',
+                'offset': 0,
+                'totalBytes': padded.length,
+                'data': invalid,
+              }),
+            ),
+            throwsA(isA<AdeleProtocolException>()),
+          );
+        }
+      },
+    );
+
+    test(
+      'bad UTF-8, JSON or evidence after valid prefix pages fails the entire read',
+      () async {
+        final [first, second, last] = pages;
+        for (final script in [
+          // A replacement decoder would produce valid JSON text in this string.
+          [
+            first,
+            {
+              ...second,
+              'data': base64.encode([
+                0xff,
+                ...bytes.sublist(size + 1, 2 * size),
+              ]),
+            },
+            last,
+          ],
+          [
+            first,
+            second,
+            {
+              ...last,
+              'data': base64.encode([
+                ...bytes.sublist(2 * size, bytes.length - 1),
+                0x5d,
+              ]),
+            },
+          ],
+          [_singlePage([])],
+          [_singlePage(null)],
+        ]) {
+          final channel = _PageScript(script);
+          await expectLater(
+            _collect(channel),
+            throwsA(isA<AdeleProtocolException>()),
+          );
+          expect(channel.requests, hasLength(script.length));
+        }
+      },
+    );
+  });
 
   for (final state in [RunState.failed, RunState.running, RunState.waiting]) {
     group('$state historical projection', () {
@@ -909,7 +1137,7 @@ void main() {
       );
 
       test(
-        'complete projected UTF-8 JSON accepts exactly 512 KiB, rejects one byte more',
+        'complete projected UTF-8 JSON accepts exactly 8 MiB, rejects one byte more',
         () async {
           final original = _richActivity(state: state);
           final value = _copy(_project(original).toJson());
@@ -917,21 +1145,18 @@ void main() {
           // Escaped controls and multibyte characters make character-count limits wrong.
           text['content'] = '\u00e9\n"';
           final overhead = utf8.encode(jsonEncode(value)).length;
-          text['content'] =
-              '${text['content']}${'x' * (512 * 1024 - overhead)}';
-          expect(utf8.encode(jsonEncode(value)), hasLength(512 * 1024));
+          text['content'] = '${text['content']}${'x' * (_maxBytes - overhead)}';
+          expect(utf8.encode(jsonEncode(value)), hasLength(_maxBytes));
           final history = HistoricalRunEvidence.fromJson(value);
           expect(_project(history.activity).toJson(), value);
           final dispatcher = RemoteOrchestrationHostServiceDispatcher(
             _HistoryHost(history),
           );
           addTearDown(dispatcher.close);
-          final transported = await RemoteOrchestrationHostServiceClient(
-            _Channel(dispatcher),
-          ).readHistoricalRun('history');
-          expect(transported.toLocal().toJson(), value);
+          final transported = await _collect(_Channel(dispatcher));
+          expect(transported.toJson(), value);
           text['content'] = '${text['content']}x';
-          expect(utf8.encode(jsonEncode(value)), hasLength(512 * 1024 + 1));
+          expect(utf8.encode(jsonEncode(value)), hasLength(_maxBytes + 1));
           expect(() => HistoricalRunEvidence.fromJson(value), _tooLarge);
           final models = history.activity.models.toList();
           final first = models.first;
@@ -965,21 +1190,21 @@ void main() {
           final arguments = _at(value, ['tools', 0, 'canonicalArguments']);
           arguments.clear();
           arguments['values'] = <Object?>[];
-          final remaining = 50000 - _nodes(value);
+          final remaining = _maxNodes - _nodes(value);
           arguments['values'] = List<Object?>.filled(
             remaining,
             null,
             growable: true,
           );
-          expect(_nodes(value), 50000);
-          expect(utf8.encode(jsonEncode(value)).length, lessThan(512 * 1024));
+          expect(_nodes(value), _maxNodes);
+          expect(utf8.encode(jsonEncode(value)).length, lessThan(_maxBytes));
           final history = HistoricalRunEvidence.fromJson(value);
           expect(history.activity.tools, hasLength(6));
           expect(_project(history.activity).toJson(), value);
           (arguments['values'] as List).add(null);
           expect(() => HistoricalRunEvidence.fromJson(value), _tooLarge);
           final shared = List<Object?>.filled(100, null);
-          arguments['values'] = List<Object?>.filled(500, shared);
+          arguments['values'] = List<Object?>.filled(_maxNodes ~/ 100, shared);
           expect(
             identical(
               (arguments['values'] as List).first,
@@ -1015,7 +1240,7 @@ void main() {
           deep = [deep];
         }
         for (final arguments in <Map<String, Object?>>[
-          {'values': List<Object?>.filled(50000, null)},
+          {'values': List<Object?>.filled(_maxNodes, null)},
           {'deep': deep},
         ]) {
           final activity = RunActivitySnapshot(
@@ -1055,7 +1280,7 @@ void main() {
           final native = ModelNativeEnvelope(
             kind: 'opaque',
             compatibility: {},
-            data: {'large': 'x' * (512 * 1024 + 1)},
+            data: {'large': 'x' * (_maxBytes + 1)},
           );
           final model = source.models.first;
           final activity = _withModels(source, [
@@ -1088,44 +1313,46 @@ void main() {
       );
 
       test(
-        'generated historical client/dispatcher roundtrip contains only the Run selector',
+        'generated history requests contain only the Run selector and cursor',
         () async {
           final history = _project(_richActivity(state: state));
           final host = _HistoryHost(history);
           final dispatcher = RemoteOrchestrationHostServiceDispatcher(host);
           addTearDown(dispatcher.close);
           final channel = _Channel(dispatcher);
-          final remote = await RemoteOrchestrationHostServiceClient(
-            channel,
-          ).readHistoricalRun('history');
+          final remote = await _collect(channel);
           expect(
             channel.method,
-            'orchestrationExecutionHost.readHistoricalRun',
+            'orchestrationExecutionHost.readHistoricalRunPage',
           );
-          expect(channel.payload, {'runId': 'history'});
+          const initial = {'runId': 'history', 'readId': null, 'offset': 0};
+          expect(channel.payload, initial);
           expect(host.reads, ['history']);
-          expect(remote.toLocal().toJson(), history.toJson());
-          expect(remote.toLocal().status, history.status);
-          expect(remote.toLocal().record?.state, history.record?.state);
-          expect(remote.toLocal().activity.state, state);
-          _expectFrozen(remote.payload);
-          expect(remote.toLocal().activity.models.first.metadata, isNull);
+          expect(remote.toJson(), history.toJson());
+          expect(remote.status, history.status);
+          expect(remote.record?.state, history.record?.state);
+          expect(remote.activity.state, state);
+          _expectFrozen(remote.toJson());
+          expect(remote.activity.models.first.metadata, isNull);
           expect(
-            remote.toLocal().activity.models.first.outputs.map(
+            remote.activity.models.first.outputs.map(
               (output) => output.sequence,
             ),
             [3, 5, 6, 7, 8, 9, 10, 11],
           );
           for (final payload in <Map<String, Object?>>[
             {},
-            {'runId': 1},
-            {'runId': 'history', 'sessionId': 'foreign'},
-            {'runId': 'history', 'projectId': 'foreign'},
+            {...initial, 'runId': 1},
+            {...initial, 'readId': 1},
+            {...initial, 'offset': '0'},
+            {...initial}..remove('offset'),
+            {...initial, 'sessionId': 'foreign'},
+            {...initial, 'projectId': 'foreign'},
           ]) {
             final response = await dispatcher.dispatch({
               'kind': 'request',
               'requestId': 2,
-              'method': remoteOrchestrationHostServiceReadHistoricalRunId,
+              'method': remoteOrchestrationHostServiceReadHistoricalRunPageId,
               'payload': payload,
             });
             expect((response['error'] as Map)['code'], 'invalid_request');
@@ -1151,7 +1378,7 @@ void main() {
             await expectLater(
               RemoteOrchestrationHostServiceClient(
                 channel,
-              ).readHistoricalRun('history'),
+              ).readHistoricalRunPage('history', null, 0),
               throwsA(
                 isA<RemoteHistoricalRunEvidenceFailure>()
                     .having((error) => error.code, 'code', code)
@@ -1174,37 +1401,22 @@ void main() {
       }
 
       test(
-        'generated decoder rejects native/unknown history payload fields',
+        'paged read rejects native/unknown fields and contradictory evidence',
         () async {
           final valid = _project(_richActivity(state: state)).toJson();
           for (final value in [
-            {'payload': valid, 'extra': true},
+            {...valid, 'providerNativeState': null},
+            {...valid}..remove('failure'),
+            {...valid}..remove('status'),
+            {...valid}..remove('record'),
+            {...valid, 'status': 'unknown'},
             {
-              'payload': {...valid, 'providerNativeState': null},
-            },
-            {
-              'payload': {...valid}..remove('failure'),
-            },
-            {
-              'payload': {...valid}..remove('status'),
-            },
-            {
-              'payload': {...valid}..remove('record'),
-            },
-            {
-              'payload': {...valid, 'status': 'unknown'},
-            },
-            {
-              'payload': {
-                ...valid,
-                'status': state == RunState.failed ? 'interrupted' : 'terminal',
-              },
+              ...valid,
+              'status': state == RunState.failed ? 'interrupted' : 'terminal',
             },
           ]) {
             await expectLater(
-              RemoteOrchestrationHostServiceClient(
-                _ResponseChannel(value),
-              ).readHistoricalRun('history'),
+              _collect(_ResponseChannel(_singlePage(value))),
               throwsA(isA<AdeleProtocolException>()),
             );
           }
@@ -1212,6 +1424,28 @@ void main() {
       );
     });
   }
+}
+
+const _maxBytes = 8 * 1024 * 1024;
+const _maxNodes = 250000;
+
+Map<String, Object?> _singlePage(Object? json) {
+  final bytes = utf8.encode(jsonEncode(json));
+  return {
+    'readId': 'snapshot',
+    'offset': 0,
+    'totalBytes': bytes.length,
+    'data': base64.encode(bytes),
+  };
+}
+
+Future<HistoricalRunEvidence> _collect(AdeleRequestChannel channel) {
+  final client = RemoteOrchestrationHostServiceClient(channel);
+  return collectHistoricalRun(
+    runId: RunId('history'),
+    sessionId: SessionId('session'),
+    fetch: (id, offset) => client.readHistoricalRunPage('history', id, offset),
+  );
 }
 
 final _tooLarge = throwsA(
@@ -1585,13 +1819,23 @@ RunActivitySnapshot _richActivity({RunState state = RunState.failed}) {
 final class _HistoryHost implements RemoteOrchestrationHostService {
   _HistoryHost(this.history);
   final HistoricalRunEvidence history;
+  late final _bytes = utf8.encode(jsonEncode(history.toJson()));
   final List<String> reads = [];
   RemoteHistoricalRunEvidenceFailure? failure;
   @override
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId) async {
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  ) async {
     reads.add(runId);
     if (failure != null) throw failure!;
-    return RemoteHistoricalRunEvidence.fromLocal(history);
+    expect(readId, offset == 0 ? isNull : 'snapshot');
+    return RemoteHistoricalRunPage.fromBytes(
+      readId: 'snapshot',
+      offset: offset,
+      bytes: _bytes,
+    );
   }
 
   @override
@@ -1636,6 +1880,26 @@ final class _Channel implements AdeleRequestChannel {
       throw _WireFailure(error!);
     }
     return response['payload'];
+  }
+}
+
+final class _PageScript implements AdeleRequestChannel {
+  _PageScript(this.pages);
+  final List<Object?> pages;
+  final requests = <Map<String, Object?>>[];
+
+  @override
+  Future<Object?> request(String method, Map<String, Object?> payload) async {
+    final index = requests.length;
+    expect(method, 'orchestrationExecutionHost.readHistoricalRunPage');
+    expect(payload, {
+      'runId': 'history',
+      'readId': index == 0 ? null : 'snapshot',
+      'offset': index * RemoteHistoricalRunPage.maxPageBytes,
+    });
+    expect(index, lessThan(pages.length), reason: 'unexpected continuation');
+    requests.add(payload);
+    return pages[index];
   }
 }
 

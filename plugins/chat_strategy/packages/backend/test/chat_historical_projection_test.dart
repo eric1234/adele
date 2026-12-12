@@ -1497,6 +1497,54 @@ void main() {
     });
   }
 
+  test(
+    'a lost continuation is not a notice or a partial Chat replay',
+    () async {
+      const size = RemoteHistoricalRunPage.maxPageBytes;
+      final fixture = await _Fixture.create(
+        entries: [
+          ('user', 'First.', 'first'),
+          ('user', 'Second.', 'second'),
+          ('user', 'Current.', null),
+        ],
+        history: {
+          'first': _evidence('first'),
+          'second': _evidence(
+            'second',
+            models: [
+              _model('model', 2, [ModelTextOutput('x' * size)]),
+            ],
+          ),
+        },
+      );
+      final pages = <(String, int)>[];
+      fixture.host.onHistoryPage = (runId, offset) {
+        pages.add((runId, offset));
+        if (offset > 0) {
+          throw const RemoteHistoricalRunEvidenceFailure(
+            code: 'unavailable',
+            message: 'Cannot continue an admitted read.',
+          );
+        }
+      };
+      await expectLater(
+        fixture.start(),
+        throwsA(isA<AdeleProtocolException>()),
+      );
+      expect(pages, [('first', 0), ('second', 0), ('second', size)]);
+      expect(fixture.host.materials, isEmpty);
+      expect(fixture.host.state, RemoteRunState.running);
+      expect(fixture.host.events, ['start', 'history-first', 'history-second']);
+      expect(
+        (await fixture.chat.snapshot(
+          'session',
+        )).entries.map((entry) => entry.role),
+        ['user', 'user', 'user'],
+      );
+      await fixture.chat.appendUserMessage('session', 'Claim released.');
+    },
+  );
+
   for (final code in [
     'current_run',
     'unexpected_history_error',
@@ -1576,9 +1624,15 @@ void main() {
               ),
             },
           );
-          await expectLater(fixture.start(), throwsStateError);
+          await expectLater(
+            fixture.start(),
+            throwsA(isA<AdeleProtocolException>()),
+          );
           expect(fixture.host.materials, isEmpty);
-          expect(fixture.host.state, RemoteRunState.failed);
+          // The proxy rejects foreign evidence before Chat sees it. It cannot
+          // make another reverse call, including a failure transition.
+          expect(fixture.host.state, RemoteRunState.running);
+          expect(fixture.host.events, ['start', 'history-prior']);
         },
       );
     }
@@ -2632,6 +2686,7 @@ final class _Host implements RemoteOrchestrationHostService {
   final reads = <String>[];
   final events = <String>[];
   final materials = <StrategyInferenceMaterial>[];
+  void Function(String runId, int offset)? onHistoryPage;
   List<List<ModelOutputItem>> turns = [
     [ModelTextOutput('Current answer.')],
   ];
@@ -2639,13 +2694,25 @@ final class _Host implements RemoteOrchestrationHostService {
   RemoteRunState state = RemoteRunState.created;
 
   @override
-  Future<RemoteHistoricalRunEvidence> readHistoricalRun(String runId) async {
+  Future<RemoteHistoricalRunPage> readHistoricalRunPage(
+    String runId,
+    String? readId,
+    int offset,
+  ) async {
     expect(state, RemoteRunState.running);
-    events.add('history-$runId');
-    reads.add(runId);
+    expect(readId, offset == 0 ? isNull : 'snapshot-$runId');
+    if (offset == 0) {
+      events.add('history-$runId');
+      reads.add(runId);
+    }
+    onHistoryPage?.call(runId, offset);
     final result = history[runId];
     if (result is HistoricalRunEvidence) {
-      return RemoteHistoricalRunEvidence.fromLocal(result);
+      return RemoteHistoricalRunPage.fromBytes(
+        readId: 'snapshot-$runId',
+        offset: offset,
+        bytes: utf8.encode(jsonEncode(result.toJson())),
+      );
     }
     throw result ?? StateError('Unexpected historical read: $runId');
   }
