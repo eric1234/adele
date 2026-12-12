@@ -165,7 +165,9 @@ void main() {
       final proposal = _proposal();
       final material = StrategyInferenceMaterial(
         instructions: '  exact instructions\n',
-        historicalExchanges: [(runId: RunId('prior'), inputIndex: 1)],
+        historicalExchanges: [
+          (runId: RunId('prior'), inputIndex: 1, throughSequence: 37),
+        ],
         input: [
           SemanticNativeInput(
             providerItemId: 'native-id',

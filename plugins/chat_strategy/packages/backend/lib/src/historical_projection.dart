@@ -35,8 +35,14 @@ Future<StrategyInferenceMaterial> _captureChatHistory(
       if (replay != null) {
         final start = input.length;
         input.addAll(replay.items);
+        if (evidence.status == HistoricalRunStatus.terminal) {
+          exchanges.add((
+            runId: evidence.activity.runId,
+            inputIndex: start,
+            throughSequence: replay.through,
+          ));
+        }
         if (evidence.activity.state == RunState.completed) {
-          exchanges.add((runId: evidence.activity.runId, inputIndex: start));
           index++; // Final text items already represent the canonical answer.
           continue;
         }

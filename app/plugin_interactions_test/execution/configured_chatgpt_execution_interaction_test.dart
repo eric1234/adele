@@ -1,6 +1,7 @@
 @Timeout(Duration(minutes: 4))
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -77,7 +78,7 @@ void main() {
   late ManagedSiwcPeer peer;
   late Directory source;
   final bodies = <Map<String, Object?>>[];
-  var propose = false;
+  Map<String, Object?>? nextItem;
   final record = ChatGptRecord(recordId: 'stock-chat');
   setUp(() async {
     host = await prepared.prepareFixture(
@@ -101,15 +102,15 @@ void main() {
       },
     );
     bodies.clear();
-    propose = false;
+    nextItem = null;
     peer = await ManagedSiwcPeer.start(
       now: DateTime.now,
       catalogModelIds: const [_model, 'fixture-unknown'],
       responseItem: (body) {
         bodies.add(body);
-        if (!propose) return null;
-        propose = false;
-        return _call;
+        final item = nextItem;
+        nextItem = null;
+        return item;
       },
     );
     addTearDown(peer.close);
@@ -130,6 +131,7 @@ void main() {
   late ChatSessionServiceClient chat;
   late SessionExecutionController owner;
   late ReviewExecutionFixture tool;
+  late ExtensionRegistration tools;
 
   Future<void> withSession(
     WidgetTester tester,
@@ -176,7 +178,7 @@ void main() {
           : app.store.session(restore)!;
       tool = ReviewExecutionFixture();
       // Register only the deterministic tool, never this fixture's model.
-      final tools = app.extensions.register(
+      tools = app.extensions.register(
         point: modelToolContributions,
         id: ExtensionId('test.review.tools'),
         value: tool,
@@ -304,7 +306,7 @@ void main() {
           reason: 'Reopen needs no OAuth or catalog request.',
         );
         final captured = pair();
-        propose = true;
+        nextItem = _call;
         const prompt = 'Review the evidence once.';
         final run = await advance(prompt, RunState.waiting);
         expect(peer.responses, [1]);
@@ -401,6 +403,151 @@ void main() {
   );
 
   testWidgets(
+    'ChatGPT replays a failed Run prefix natively only for the same sign-in',
+    (tester) => tester.runAsync(() async {
+      await createPreset(_siwc, effort: 'medium');
+      await withSession(tester, (ui) async {
+        await ui.dismiss();
+        await authorize(ChatGptAuthorizationIntent.initial);
+        await selectPreset();
+        await chat.configureSession(session.id.value, _instructions);
+        final captured = pair();
+        const prompt = 'Inspect once.';
+        const partial = 'The evidence suggests...';
+        const followUp = 'What was observed?';
+        const changed = 'Answer in one word.';
+        const count = 'How often?';
+        const afterReconnect = 'Check the history.';
+
+        Map<String, Object?> message(String role, String text, {String? id}) =>
+            {
+              'type': 'message',
+              'role': role,
+              'content': [
+                {
+                  'type': role == 'user' ? 'input_text' : 'output_text',
+                  'text': text,
+                  if (role == 'assistant') 'annotations': <Object?>[],
+                },
+              ],
+              'id': ?id,
+              if (role == 'assistant') 'status': 'completed',
+            };
+        List<Map<String, Object?>> input() =>
+            (bodies.last['input']! as List).cast<Map<String, Object?>>();
+        Future<List<Map<String, Object?>>> ask(String text) async {
+          final run = await advance(text, RunState.completed);
+          final activity = owner.retainedActivityForRun(run)!;
+          expect(activity.tools, isEmpty);
+          expect(activity.rejectedProposals, isEmpty);
+          expect(tool.executedSessions, [session.id.value]);
+          return input();
+        }
+
+        // Noncanonical spelling and item ID distinguish native from portable.
+        final call = {..._call, 'arguments': '{ }'};
+        nextItem = call;
+        final failed = await advance(prompt, RunState.waiting);
+        nextItem = message('assistant', partial, id: 'msg-partial');
+        peer.failResponse = true;
+        await approve();
+        peer.failResponse = false;
+        expect(owner.stateForRun(failed), RunState.failed);
+        final activity = owner.retainedActivityForRun(failed)!;
+        final result = activity.tools.single;
+        expect(result.outcome!.disposition, ToolOutcomeDisposition.success);
+        expect(activity.models, hasLength(2));
+        final tail = activity.models.last;
+        expect(tail.failure!.kind, 'providerFailure');
+        expect((tail.outputs.single.item as ModelTextOutput).content, partial);
+        expect(tool.executedSessions, [session.id.value]);
+        final live = input();
+        final offered = bodies.last['tools'];
+        expect(offered, isNotEmpty);
+        expect(live.first['role'], 'developer');
+        expect(live.first['content'], contains(_instructions));
+        expect(live.skip(1), [
+          message('user', prompt),
+          call,
+          {
+            'type': 'function_call_output',
+            'call_id': call['call_id'],
+            'output': result.outcome!.modelContent,
+          },
+        ]);
+
+        // Compare the actual peer-decoded inputs, including JSON key order.
+        final replay = await ask(followUp);
+        expect(jsonEncode(replay.sublist(0, live.length)), jsonEncode(live));
+        expect(bodies.last['tools'], offered);
+        final observation = replay[live.length];
+        final text = (observation['content']! as List).single['text'] as String;
+        expect(replay.skip(live.length), [
+          message('assistant', text),
+          message('user', followUp),
+        ]);
+        expect(text, startsWith('Historical execution observations '));
+        expect(text, isNot(contains('msg-partial')));
+        expect(text, isNot(contains(result.outcome!.modelContent)));
+        final record =
+            jsonDecode(text.split('Historical Run JSON:\n').last)
+                as Map<String, Object?>;
+        expect(record['runId'], failed.value);
+        expect(record['terminalStatus'], 'failed');
+        expect(record['replayedThroughSequence'], result.changes.last.sequence);
+        final events = (record['events']! as List).cast<Map<String, Object?>>();
+        expect(events.where((e) => e['kind'] == 'assistantText'), [
+          {
+            'sequence': tail.outputs.single.sequence,
+            'kind': 'assistantText',
+            'modelInvocationId': tail.id.value,
+            'content': partial,
+          },
+        ]);
+        expect(
+          events.lastWhere((e) => e['kind'] == 'modelTerminal')['failure'],
+          containsPair('kind', tail.failure!.kind),
+        );
+
+        await chat.configureSession(session.id.value, changed);
+        await tools.close();
+        nextItem = message('assistant', 'Once.', id: 'msg-count');
+        final fresh = await ask(count);
+        captured.expectSame(pair());
+        expect(bodies.last['tools'], isEmpty);
+        expect(fresh.first, {
+          'role': 'developer',
+          'content': (live.first['content']! as String).replaceFirst(
+            _instructions,
+            changed,
+          ),
+        });
+        expect(fresh.skip(1), [
+          ...replay.skip(1),
+          message('assistant', 'Hello.', id: 'msg-test'),
+          message('user', count),
+        ]);
+
+        await authorize(ChatGptAuthorizationIntent.reconnect);
+        expect(await ask(afterReconnect), [
+          fresh.first,
+          live[1],
+          Map.of(_call)..remove('id'),
+          live.last,
+          observation,
+          message('user', followUp),
+          message('assistant', 'Hello.'),
+          message('user', count),
+          message('assistant', 'Once.'),
+          message('user', afterReconnect),
+        ]);
+        expect(peer.responses, [1, 1, 1, 1, 2]);
+        expect(peer.badRequests, 0);
+      });
+    }),
+  );
+
+  testWidgets(
     'reconnect fences a waiting Run; renewal and explicit sign-in reuse only the saved semantic reference',
     (tester) => tester.runAsync(() async {
       await createPreset(_siwc, effort: 'medium');
@@ -423,7 +570,7 @@ void main() {
           unorderedEquals([_work, '$openaiRecordType.personal-openai', _siwc]),
         );
         final apiRequests = host.requests.length;
-        propose = true;
+        nextItem = _call;
         final waiting = await advance(
           'Check before proceeding.',
           RunState.waiting,

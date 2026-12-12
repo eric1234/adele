@@ -10,6 +10,7 @@ import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/adele_runtime.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
+import 'package:adele_desktop/core/model_provider_host.dart';
 import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
@@ -654,11 +655,30 @@ void main() {
         '${worktree.path}/details.txt',
       ).writeAsString(details);
       await chat.appendUserMessage(sessionId.value, prompt);
-      final model = _RecordingModel([
+      final [tableNative, tableText, tableCall] = _readTurn(
+        'table',
+        secondRead,
+        firstPath: 'details.txt',
+      );
+      final provider = _ReplayProvider([
         _readTurn('manifest', firstRead),
-        _readTurn('table', secondRead, firstPath: 'details.txt'),
+        [
+          tableText,
+          tableNative,
+          tableCall,
+          ModelNativeOutput(
+            providerItemId: 'after-table',
+            providerNativeMetadata:
+                (tableNative as ModelNativeOutput).providerNativeMetadata,
+          ),
+        ],
         _readTurn('unprocessed', unfinished),
+        for (var i = 1; i <= limit; i++) [_loopOutput(i, limit)],
       ]);
+      final binding = _registerContinuationModel(runtime, provider);
+      ModelProviderCapabilityAdapter adapter() =>
+          ModelProviderCapabilityAdapter(binding, selectedModel: 'fixture');
+      final model = adapter();
       final tool = RecordingReadTool(manifest, details: table);
       final policy = CountingToolPolicy(askAt: {limit});
       final run = await createChatRun(
@@ -682,16 +702,16 @@ void main() {
           limit,
         ),
       );
-      expect(model.requests, hasLength(limit));
-      expectChatModelInput(model.requests.first, before);
-      _expectReadContinuation(
-        model.requests[1],
-        before,
-        'manifest',
-        firstRead,
-        'baseline.txt:\n$baseline',
-      );
-      expect(_portablePriorInput(model.requests.last), [
+      expect(model.invocationCount, limit);
+      expect(provider.requests, hasLength(limit));
+      final prior = provider.requests.last;
+      expect(prior.instructions, contains(before.instructions));
+      for (final request in provider.requests) {
+        expect(request.instructions, prior.instructions);
+        expect(request.tools.map((tool) => tool.name), ['read_fixture']);
+        expect(request.historicalReplay, isEmpty);
+      }
+      final portable = [
         ['user', prompt],
         ['assistant', firstRead],
         [
@@ -700,7 +720,7 @@ void main() {
           'read_fixture',
           {'path': 'baseline.txt'},
         ],
-        ['outcome', 'manifest-read', 'baseline.txt:\n$baseline'],
+        ['outcome', 'manifest-read', 'success', 'baseline.txt:\n$baseline'],
         ['assistant', secondRead],
         [
           'call',
@@ -708,8 +728,28 @@ void main() {
           'read_fixture',
           {'path': 'details.txt'},
         ],
-        ['outcome', 'table-read', 'details.txt:\n$details'],
+        ['outcome', 'table-read', 'success', 'details.txt:\n$details'],
+      ];
+      List<Object?> native(String turn) => [
+        'test.continuity',
+        {'provider': 'deterministic'},
+        {'opaque': '$turn-native-secret'},
+      ];
+      final live = provider.submitted.last;
+      expect(live, [
+        portable.first,
+        ['native', 'manifest-native', native('manifest')],
+        [...portable[1], 'manifest-text', native('manifest')],
+        [...portable[2], 'manifest-read-item', native('manifest')],
+        portable[3],
+        [...portable[4], 'table-text', native('table')],
+        ['native', 'table-native', native('table')],
+        [...portable[5], 'table-read-item', native('table')],
+        ['native', 'after-table', native('table')],
+        portable[6],
       ]);
+      expect(provider.submitted.first, live.take(1));
+      expect(provider.submitted[1], live.take(5));
       final reads = [run.run.id.value, run.run.id.value];
       expect(tool.runIds, reads);
       expect(policy.calls, limit - 1);
@@ -733,6 +773,10 @@ void main() {
         'manifest-read',
         'table-read',
       ]);
+      expect(activity.tools.map((tool) => tool.outcome!.modelContent), [
+        'baseline.txt:\n$baseline',
+        'details.txt:\n$details',
+      ]);
       expect(activity.rejectedProposals, isEmpty);
       expect(
         runtime.store.runRecord(run.run.id)!.state,
@@ -749,7 +793,7 @@ void main() {
       await chat.appendUserMessage(sessionId.value, 'Continue');
       // Keep the reader available. Only the new loop calls may reach policy
       // and execution, with a fresh final slot for the non-tool answer.
-      final completingModel = _LoopModel(completeAt: limit);
+      final completingModel = adapter();
       final completingTool = _LoopTool();
       final completingPolicy = CountingToolPolicy();
       final completing = await createChatRun(
@@ -763,17 +807,42 @@ void main() {
       );
       await completing.start();
       expect(completing.run.state, RunState.completed);
-      expect(completingModel.calls, limit);
-      final prefix = _expectReadReplay(
-        completingModel.requests.first,
-        model.requests.last,
+      expect(completingModel.invocationCount, limit);
+      expect(provider.requests, hasLength(2 * limit));
+      final continued = provider.requests[limit].input;
+      final observation =
+          continued[portable.length].message!.content.single.text;
+      _expectReadObservations(
+        observation,
         activity,
-        nextPrompt: 'Continue',
         partial: unfinished,
         pendingCallId: 'unprocessed-read',
       );
-      for (final request in completingModel.requests.skip(1)) {
-        expect(request.input.take(prefix.length).map(_portableInput), prefix);
+      for (var i = 0; i < limit; i++) {
+        final request = provider.requests[limit + i];
+        expect(request.instructions, prior.instructions);
+        expect(request.nativeState, isNull);
+        expect(request.historicalReplay.single.scope, _ReplayProvider.scope);
+        expect(
+          request.tools.map((tool) => tool.name),
+          unorderedEquals(['read_fixture', 'continue_loop']),
+        );
+        final suffix = [
+          ['assistant', observation],
+          ['user', 'Continue'],
+          for (var call = 1; call <= i; call++) ...[
+            ['call', 'loop-$call', 'continue_loop', <String, Object?>{}],
+            ['outcome', 'loop-$call', 'success', 'Continue.'],
+          ],
+        ];
+        expect(request.input.map(_providerInput), [...portable, ...suffix]);
+        // Compare the provider's actual submission, not just portable history.
+        final submitted = provider.submitted[limit + i];
+        expect(
+          jsonEncode(submitted.take(live.length).toList()),
+          jsonEncode(live),
+        );
+        expect(submitted.skip(live.length), suffix);
       }
       expect(
         completing.activity.snapshot.tools.map((tool) => tool.providerCallId),
@@ -786,7 +855,7 @@ void main() {
       expect(runtime.lifecycle.runActivity(run.run.id), same(activity));
       expect(tool.runIds, reads);
       expect(policy.calls, limit - 1);
-      expect(model.requests, hasLength(limit));
+      expect(model.invocationCount, limit);
       await completing.close();
       final finalSnapshot = await chat.snapshot(sessionId.value);
       expectChatHistory(finalSnapshot, [
@@ -802,6 +871,42 @@ void main() {
       expect(finalSnapshot.draftRequest, _draftRequest);
       expect(_inspect(source, _coreRows), coreRows);
       _inspect(source, _expectSchema);
+
+      // Same provider ID, selected model and fixture scope after restore, but
+      // neither the failed prefix nor the completed Run has live provenance.
+      await runtime.close();
+      final reopened = await startPrepared(roots: roots);
+      await reopened.lifecycle.openProject(
+        sourceLocation: source.uri,
+        provider: reopened.lifecycle.resolveProjectProvider(
+          localDirectoryProviderId,
+        ),
+      );
+      await installedChat(
+        reopened,
+      ).appendUserMessage(sessionId.value, 'Recall');
+      final fresh = _ReplayProvider([
+        [ModelTextOutput('Recalled.')],
+      ]);
+      final restored = await createChatRun(
+        reopened,
+        sessionId,
+        'after-limit-reopen',
+        ModelProviderCapabilityAdapter(
+          _registerContinuationModel(reopened, fresh),
+          selectedModel: 'fixture',
+        ),
+      );
+      await restored.start();
+      expect(restored.run.state, RunState.completed);
+      expect(fresh.requests.single.historicalReplay, isEmpty);
+      expect(fresh.submitted.single, [
+        ...provider.requests.last.input.map(_providerInput),
+        ['assistant', 'Completed in the final permitted slot.'],
+        ['user', 'Recall'],
+      ]);
+      expect(restored.activity.snapshot.tools, isEmpty);
+      await restored.close();
     },
     skip: !Platform.isLinux,
   );
@@ -884,31 +989,13 @@ void main() {
             )
             .connection!,
       );
-      final provider = ProviderId('test.continuation-model');
       final channel = _ContinuationChannel();
-      addTearDown(
-        runtime.registry
-            .register(
-              provider: ProviderDescriptor(
-                id: provider,
-                capability: modelProviderCapability,
-                pluginId: 'test.model',
-                displayName: 'Continuation model',
-                serviceId: modelProviderServiceId,
-              ),
-              endpoint: AdeleRequestChannelEndpoint(
-                channel: channel,
-                serviceId: modelProviderServiceId,
-                isAvailable: () => true,
-              ),
-            )
-            .close,
-      );
+      final binding = _registerContinuationModel(runtime, channel);
       final controller = SessionExecutionController(
         runtime: runtime,
         session: session,
         directModel: RunModelPreference(
-          providerId: provider,
+          providerId: binding.provider.id,
           modelId: 'fixture',
         ),
       );
@@ -2605,25 +2692,46 @@ List<List<Object?>> _expectReadReplay(
     ['user', nextPrompt],
   ];
   expect(request.input.map(_portableInput), prefix);
+  expect(
+    activity.tools
+        .where((tool) => tool.outcome != null)
+        .map((read) => (read.providerCallId, read.outcome!.modelContent)),
+    prior.input.whereType<SemanticToolOutcomeInput>().map(
+      (reply) => (reply.providerCallId, reply.outcome.modelContent),
+    ),
+  );
+  _expectReadObservations(
+    message.content,
+    activity,
+    partial: partial,
+    pendingCallId: pendingCallId,
+  );
+  return prefix;
+}
 
+void _expectReadObservations(
+  String content,
+  RunActivitySnapshot activity, {
+  required String partial,
+  String? pendingCallId,
+}) {
   // Only the still-pending approval has full arguments and effects to reference.
   final waiting = activity.state == RunState.waiting;
   final framing = _historicalFraming(
     argumentsRef: waiting,
     effectsRef: waiting,
   );
-  expect(message.content, startsWith(framing));
+  expect(content, startsWith(framing));
   for (final excluded in [
     'native-secret',
     'provider-secret',
     'host-secret',
     'providerItemId',
   ]) {
-    expect(message.content, isNot(contains(excluded)));
+    expect(content, isNot(contains(excluded)));
   }
   final history =
-      jsonDecode(message.content.substring(framing.length))
-          as Map<String, Object?>;
+      jsonDecode(content.substring(framing.length)) as Map<String, Object?>;
   expect(history['runId'], activity.runId.value);
   expect(history, containsPair('failure', _historyFailure(activity.failure)));
   if (activity.state == RunState.failed) {
@@ -2643,12 +2751,6 @@ List<List<Object?>> _expectReadReplay(
   }
 
   final reads = activity.tools.where((tool) => tool.outcome != null);
-  expect(
-    reads.map((read) => (read.providerCallId, read.outcome!.modelContent)),
-    prior.input.whereType<SemanticToolOutcomeInput>().map(
-      (reply) => (reply.providerCallId, reply.outcome.modelContent),
-    ),
-  );
   expect(history['replayedThroughSequence'], reads.last.changes.last.sequence);
   expect(activity.rejectedProposals, isEmpty);
   final last = activity.models.last;
@@ -2729,7 +2831,6 @@ List<List<Object?>> _expectReadReplay(
       ]),
     );
   }
-  return prefix;
 }
 
 void _expectRecordedReads(
@@ -2884,7 +2985,11 @@ List<ModelOutputItem> _readTurn(
       providerItemId: '$turn-native',
       providerNativeMetadata: native,
     ),
-    ModelTextOutput(narration, providerNativeMetadata: native),
+    ModelTextOutput(
+      narration,
+      providerItemId: '$turn-text',
+      providerNativeMetadata: native,
+    ),
     for (final (id, path) in [
       ('$turn-read', firstPath),
       if (includeDetails) ('$turn-details', 'details.txt'),
@@ -2991,6 +3096,164 @@ final class _Ask implements ToolPolicy {
   ToolPolicyDecision evaluate(ToolPolicyInput input) => ToolPolicyDecision.ask;
 }
 
+ProviderBinding _registerContinuationModel(
+  AdeleRuntime runtime,
+  AdeleStreamChannel channel,
+) {
+  final registration = runtime.registry.register(
+    provider: ProviderDescriptor(
+      id: ProviderId('test.continuation-model'),
+      capability: modelProviderCapability,
+      pluginId: 'test.model',
+      displayName: 'Continuation model',
+      serviceId: modelProviderServiceId,
+    ),
+    endpoint: AdeleRequestChannelEndpoint(
+      channel: channel,
+      serviceId: modelProviderServiceId,
+      isAvailable: () => true,
+    ),
+  );
+  addTearDown(registration.close);
+  return registration.binding;
+}
+
+List<Object?> _providerInput(ModelProviderInput item) => [
+  if (item.kind == ModelProviderInputKind.nativeItem) 'native',
+  if (item.message case final message?) ...[
+    message.role.name,
+    message.content.single.text,
+  ],
+  if (item.toolProposal case final call?) ...[
+    'call',
+    call.callId,
+    call.name,
+    call.arguments,
+  ],
+  if (item.toolOutcome case final result?) ...[
+    'outcome',
+    result.callId,
+    result.status.name,
+    result.content,
+  ],
+  ?item.itemId,
+  if (item.nativeMetadata case final native?)
+    [native.kind, native.compatibility, native.data],
+];
+
+final class _ReplayProvider
+    implements AdeleStreamChannel, ModelProviderService {
+  _ReplayProvider(this.turns);
+  static const scope = 'deterministic/fixture';
+  final List<List<ModelOutputItem>> turns;
+  final requests = <ModelProviderRequest>[];
+  final submitted = <List<List<Object?>>>[];
+
+  @override
+  Stream<ModelProviderEvent> invoke(ModelProviderRequest request) async* {
+    requests.add(request);
+    final input = request.inputWithReplay((replay) => replay.scope == scope);
+    submitted.add(input.map(_providerInput).toList());
+    for (final item in turns[requests.length - 1]) {
+      final (kind, id, native) = switch (item) {
+        ModelNativeOutput() => (
+          ModelProviderOutputKind.nativeItem,
+          item.providerItemId,
+          item.providerNativeMetadata,
+        ),
+        ModelTextOutput() => (
+          ModelProviderOutputKind.text,
+          item.providerItemId,
+          item.providerNativeMetadata,
+        ),
+        ModelToolProposalOutput() => (
+          ModelProviderOutputKind.toolProposal,
+          item.providerItemId,
+          item.providerNativeMetadata,
+        ),
+      };
+      yield ModelProviderEvent(
+        kind: ModelProviderEventKind.output,
+        observation: null,
+        terminal: null,
+        output: ModelProviderOutput(
+          kind: kind,
+          itemId: id,
+          nativeMetadata: native == null
+              ? null
+              : ModelProviderNativeEnvelope(
+                  kind: native.kind,
+                  compatibility: native.compatibility,
+                  data: native.data,
+                ),
+          nativePresentation: null,
+          text: item is ModelTextOutput ? item.content : null,
+          toolProposal: item is ModelToolProposalOutput
+              ? ModelProviderToolProposal(
+                  callId: item.proposal.providerCallId,
+                  name: item.proposal.alias,
+                  arguments: item.proposal.arguments,
+                )
+              : null,
+        ),
+      );
+    }
+    yield ModelProviderEvent(
+      kind: ModelProviderEventKind.terminal,
+      observation: null,
+      output: null,
+      terminal: ModelProviderTerminal(
+        settlement: ModelProviderSettlement.completed,
+        incompleteReason: null,
+        failure: null,
+        usage: null,
+        providerStopReason: 'stop',
+        effectiveModel: request.model,
+        responseId: 'provider-secret',
+        requestId: null,
+        nativeState: ModelProviderNativeEnvelope(
+          kind: 'test.terminal',
+          compatibility: const {},
+          data: const {'state': 'native-secret'},
+        ),
+        affinityState: null,
+        replayScope: scope,
+      ),
+    );
+  }
+
+  @override
+  Future<Object?> request(String method, Map<String, Object?> payload) =>
+      throw UnsupportedError('Stream only.');
+
+  @override
+  Stream<Object?> stream(String method, Map<String, Object?> payload) async* {
+    final dispatcher = ModelProviderServiceDispatcher(this);
+    try {
+      await dispatcher.handle({
+        'kind': 'streamOpen',
+        'requestId': 1,
+        'method': method,
+        'payload': payload,
+      }, (frame) => fail('Provider stream failed to open: $frame'));
+      while (true) {
+        final next = Completer<Map<String, Object?>>();
+        await dispatcher.handle({
+          'kind': 'streamCredit',
+          'requestId': 1,
+          'credit': 1,
+        }, next.complete);
+        final frame = await next.future;
+        if (frame['kind'] == 'streamDone') return;
+        expect(frame['kind'], 'streamItem');
+        yield frame['payload'];
+      }
+    } finally {
+      await dispatcher.close();
+    }
+  }
+}
+
 /// The first request proposes a tool; only the next Run gets an answer.
 final class _ContinuationChannel implements AdeleStreamChannel {
   final requests = <Map<String, Object?>>[];
@@ -3044,9 +3307,17 @@ final class _ContinuationChannel implements AdeleStreamChannel {
   }
 }
 
+ModelOutputItem _loopOutput(int calls, [int? completeAt]) => calls == completeAt
+    ? ModelTextOutput('Completed in the final permitted slot.')
+    : ModelToolProposalOutput(
+        ProviderToolProposal(
+          providerCallId: 'loop-$calls',
+          alias: 'continue_loop',
+          arguments: const {},
+        ),
+      );
+
 final class _LoopModel implements ModelPort {
-  _LoopModel({this.completeAt});
-  final int? completeAt;
   final requests = <SemanticModelRequest>[];
   int get calls => requests.length;
 
@@ -3064,15 +3335,7 @@ final class _LoopModel implements ModelPort {
     );
     yield ModelOutputItemCompleted(
       invocationId: request.invocationId,
-      item: calls == completeAt
-          ? ModelTextOutput('Completed in the final permitted slot.')
-          : ModelToolProposalOutput(
-              ProviderToolProposal(
-                providerCallId: 'loop-$calls',
-                alias: 'continue_loop',
-                arguments: const {},
-              ),
-            ),
+      item: _loopOutput(calls),
     );
     yield ModelInvocationSettledEvent(
       invocationId: request.invocationId,

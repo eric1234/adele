@@ -50,21 +50,27 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
   final _scopes = Expando<String>();
 
   /// Called only after the host seals this Run's exact terminal snapshot.
-  /// All invocations must have opted in under one submission owner.
+  /// Selections always start with the first invocation. A gap or owner change
+  /// therefore ends eligibility even if a later invocation opts back in.
   void retainReplayOrigin(Session session, RunActivitySnapshot snapshot) {
     String? scope;
+    var coveredModels = 0;
     for (final model in snapshot.models) {
       final metadata = model.metadata;
       final current = metadata == null ? null : _scopes[metadata];
-      if (current == null || (scope != null && current != scope)) return;
+      if (current == null || (scope != null && current != scope)) break;
       scope = current;
+      coveredModels++;
     }
-    if (scope != null) {
+    if (scope != null &&
+        (snapshot.state != RunState.completed ||
+            coveredModels == snapshot.models.length)) {
       _origins[snapshot] = (
         session: session,
         registration: _binding.registrationIdentity,
         model: selectedModel,
         scope: scope,
+        coveredModels: coveredModels,
       );
     }
   }
@@ -76,7 +82,7 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
   Stream<ModelEvent> invoke(
     SemanticModelRequest request, {
     Session? session,
-    Map<int, RunActivitySnapshot> exchanges = const {},
+    Map<HistoricalExchange, RunActivitySnapshot> exchanges = const {},
   }) {
     late final StreamController<ModelEvent> controller;
     StreamSubscription<ModelProviderEvent>? subscription;
@@ -250,7 +256,7 @@ ModelProviderRequest _toProviderRequest(
   SemanticModelRequest request,
   ModelProviderCapabilityAdapter adapter,
   Session? session,
-  Map<int, RunActivitySnapshot> exchanges,
+  Map<HistoricalExchange, RunActivitySnapshot> exchanges,
 ) => ModelProviderRequest(
   model: adapter.selectedModel,
   instructions: renderInferenceInstructions(request.context),

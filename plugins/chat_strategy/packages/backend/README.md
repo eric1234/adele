@@ -105,9 +105,7 @@ preserves the exact model-facing content even if no later inference received it.
 
 - **Completed Run:** Replay requires the whole exchange. Final text items stand
   in for the next canonical assistant entry only when their joined text matches
-  it exactly. Only then does Chat select the Run and its first model-output
-  position for possible [native additions](../../../../docs/architecture/execution-model/historical-access.md#selecting-a-completed-exchange),
-  including the final turn. Otherwise the Run stays observational.
+  it exactly. Otherwise the Run stays observational.
 - **Failed, cancelled or interrupted Run:** Chat replays the longest contiguous
   prefix of fully resolved turns. At the first incomplete or ambiguous batch,
   the entire batch (including any results) and everything after it stay in a
@@ -115,6 +113,10 @@ preserves the exact model-facing content even if no later inference received it.
   preserves the actual failure or cancellation, or the last observed state without
   a terminal outcome for interrupted work. It also keeps failure classifications
   and effect uncertainty without repeating replayed results.
+
+Chat selects only the reconstructed exchange or resolved prefix for possible
+[native additions](../../../../docs/architecture/execution-model/historical-access.md#selecting-an-exchange).
+Recovered interruptions stay portable-only.
 
 An old approval request is not actionable. A decision neither establishes an
 effect nor authorizes new work. Unavailable or oversized evidence leaves an

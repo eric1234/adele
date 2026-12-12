@@ -92,9 +92,11 @@ both error paths, pre-dispatch failure, exit and fresh-process restore. Explicit
 volatile Projects retain terminal data in memory only, even if a plugin has
 requested temporary SQLite backing.
 
-Only after publication can the host associate the exact completed snapshot with
-live replay provenance. The Run adapter must recognize every invocation's actual
-terminal metadata and have one common non-null provider replay scope. The
+Only after publication can the host associate the exact terminal snapshot with
+live replay provenance. The Run adapter must recognize the actual terminal
+metadata of every invocation in the [selected exchange](historical-access.md#selecting-an-exchange)
+and prove one common non-null provider replay scope throughout it. An excluded
+suffix needs no provenance and contributes no native items. The
 [association](../../../app/lib/core/model_provider_host.dart) holds the canonical
 Session, registration identity, selected model and opaque scope, not a binding,
 credentials or another copy of the outputs. It is neither activity nor a database
