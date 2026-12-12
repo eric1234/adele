@@ -573,7 +573,7 @@ void main() {
   );
 
   test(
-    'backend-only Chat uses the core default 80 and the next startup override on the same durable Session',
+    'backend-only Chat uses the core default 80, then replays reads on Continue after exhausting the startup override',
     () async {
       final source = await createChatRepository();
       final global = await Directory.systemTemp.createTemp(
@@ -589,7 +589,8 @@ void main() {
       );
       final first = await startPrepared(roots: roots);
       expect(first.maxModelInvocations, 80);
-      final sessionId = (await createChatSession(first, source)).session.id;
+      final product = await createChatSession(first, source);
+      final sessionId = product.session.id;
       ChatSessionServiceClient installedChat(AdeleRuntime runtime) {
         final backend = runtime.plugins.backends.singleWhere(
           (backend) => backend.installation.metadata.id.value == chatPluginId,
@@ -603,7 +604,7 @@ void main() {
       await initialChat.setDraftRequest(sessionId.value, _draftRequest);
       final retained = _snapshot(await initialChat.snapshot(sessionId.value));
       final coreRows = _inspect(source, _coreRows);
-      const limit = 2;
+      const limit = 3;
       final service = GlobalSettingsService(
         catalog: applicationSettingsCatalog(first.plugins.catalog!),
         roots: roots,
@@ -635,19 +636,42 @@ void main() {
       final chat = installedChat(runtime);
       expect(_snapshot(await chat.snapshot(sessionId.value)), retained);
       expect(_inspect(source, _coreRows), coreRows);
-      await chat.appendUserMessage(sessionId.value, 'Loop with limit $limit.');
-      final model = _LoopModel();
-      final tool = _LoopTool();
-      final policy = CountingToolPolicy();
+      const prompt = 'Read the baseline and follow its references.';
+      const baseline = '  [manifest]\r\ninclude = "details.txt"\r\n';
+      const details = 'column\tvalue\nlatency\t17 \u00b5s\n\n  end  \n';
+      const firstRead = 'I will read the manifest.';
+      const secondRead = 'I will follow the reference to details.txt.';
+      const unfinished = 'I will recheck the manifest before answering.';
+      final worktree = Directory.fromUri(
+        source.uri.resolve(
+          product.environment.providerState!['worktreeRelativePath']! as String,
+        ),
+      );
+      final manifest = await File(
+        '${worktree.path}/baseline.txt',
+      ).writeAsString(baseline);
+      final table = await File(
+        '${worktree.path}/details.txt',
+      ).writeAsString(details);
+      await chat.appendUserMessage(sessionId.value, prompt);
+      final model = _RecordingModel([
+        _readTurn('manifest', firstRead),
+        _readTurn('table', secondRead, firstPath: 'details.txt'),
+        _readTurn('unprocessed', unfinished),
+      ]);
+      final tool = RecordingReadTool(manifest, details: table);
+      final policy = CountingToolPolicy(askAt: {limit});
       final run = await createChatRun(
         runtime,
         sessionId,
         'global-limit-$limit',
         model,
-        toolCatalog: _loopCatalog(tool),
+        toolCatalog: readCatalog(tool),
         policy: policy,
       );
-      final before = _snapshot(await chat.snapshot(sessionId.value));
+      final before = await chat.snapshot(sessionId.value);
+      expectChatHistory(before, [('user', prompt)]);
+      expect(before.entries.single.runId, run.run.id.value);
       await expectLater(run.start(), throwsA(isA<AdeleRemoteFailure>()));
       expect(run.run.state, RunState.failed);
       expect(
@@ -658,46 +682,123 @@ void main() {
           limit,
         ),
       );
-      expect(model.calls, limit);
-      expect(tool.calls, limit - 1);
+      expect(model.requests, hasLength(limit));
+      expectChatModelInput(model.requests.first, before);
+      _expectReadContinuation(
+        model.requests[1],
+        before,
+        'manifest',
+        firstRead,
+        'baseline.txt:\n$baseline',
+      );
+      expect(_portablePriorInput(model.requests.last), [
+        ['user', prompt],
+        ['assistant', firstRead],
+        [
+          'call',
+          'manifest-read',
+          'read_fixture',
+          {'path': 'baseline.txt'},
+        ],
+        ['outcome', 'manifest-read', 'baseline.txt:\n$baseline'],
+        ['assistant', secondRead],
+        [
+          'call',
+          'table-read',
+          'read_fixture',
+          {'path': 'details.txt'},
+        ],
+        ['outcome', 'table-read', 'details.txt:\n$details'],
+      ]);
+      final reads = [run.run.id.value, run.run.id.value];
+      expect(tool.runIds, reads);
       expect(policy.calls, limit - 1);
       expect(run.run.interruptions, isEmpty);
+      expect(
+        run.run.journal.records.where(
+          (record) => record.event is RunInterrupted,
+        ),
+        isEmpty,
+      );
       final activity = runtime.lifecycle.runActivity(run.run.id)!;
       expect(activity.state, RunState.failed);
       expect(activity.failure!.kind, 'modelInvocationLimit');
       expect(activity.failure!.message, contains('$limit model invocations'));
       expect(activity.models, hasLength(limit));
-      expect(activity.tools, hasLength(limit - 1));
+      expect(activity.models.last.settlement, ModelSettlement.completed);
+      final unprocessed =
+          activity.models.last.outputs.last.item as ModelToolProposalOutput;
+      expect(unprocessed.proposal.providerCallId, 'unprocessed-read');
+      expect(activity.tools.map((tool) => tool.providerCallId), [
+        'manifest-read',
+        'table-read',
+      ]);
+      expect(activity.rejectedProposals, isEmpty);
       expect(
         runtime.store.runRecord(run.run.id)!.state,
         RunTerminalState.failed,
       );
-      expect(_snapshot(await chat.snapshot(sessionId.value)), before);
+      expect(
+        _snapshot(await chat.snapshot(sessionId.value)),
+        _snapshot(before),
+      );
       await run.close();
 
+      await manifest.writeAsString('Replaced after the failed Run.');
+      await table.delete();
       await chat.appendUserMessage(sessionId.value, 'Continue');
-      // The next Run gets its own slots, including a final non-tool answer.
+      // Keep the reader available. Only the new loop calls may reach policy
+      // and execution, with a fresh final slot for the non-tool answer.
       final completingModel = _LoopModel(completeAt: limit);
       final completingTool = _LoopTool();
+      final completingPolicy = CountingToolPolicy();
       final completing = await createChatRun(
         runtime,
         sessionId,
         'global-limit-final-answer',
         completingModel,
-        toolCatalog: _loopCatalog(completingTool),
-        policy: CountingToolPolicy(),
+        toolCatalog: readCatalog(tool)
+          ..register(_loopRegistration(completingTool)),
+        policy: completingPolicy,
       );
       await completing.start();
       expect(completing.run.state, RunState.completed);
       expect(completingModel.calls, limit);
-      expect(completingTool.calls, limit - 1);
-      expect(
-        (await chat.snapshot(sessionId.value)).entries.last.content,
-        'Completed in the final permitted slot.',
+      final prefix = _expectReadReplay(
+        completingModel.requests.first,
+        model.requests.last,
+        activity,
+        nextPrompt: 'Continue',
+        partial: unfinished,
+        pendingCallId: 'unprocessed-read',
       );
+      for (final request in completingModel.requests.skip(1)) {
+        expect(request.input.take(prefix.length).map(_portableInput), prefix);
+      }
+      expect(
+        completing.activity.snapshot.tools.map((tool) => tool.providerCallId),
+        ['loop-1', 'loop-2'],
+      );
+      expect(completing.activity.snapshot.rejectedProposals, isEmpty);
+      expect(completing.run.interruptions, isEmpty);
+      expect(completingPolicy.calls, limit - 1);
+      expect(completingTool.calls, limit - 1);
+      expect(runtime.lifecycle.runActivity(run.run.id), same(activity));
+      expect(tool.runIds, reads);
+      expect(policy.calls, limit - 1);
+      expect(model.requests, hasLength(limit));
       await completing.close();
       final finalSnapshot = await chat.snapshot(sessionId.value);
-      expect(finalSnapshot.instructions, chatInstructions);
+      expectChatHistory(finalSnapshot, [
+        ('user', prompt),
+        ('user', 'Continue'),
+        ('assistant', 'Completed in the final permitted slot.'),
+      ]);
+      expect(finalSnapshot.entries.map((entry) => entry.runId), [
+        run.run.id.value,
+        completing.run.id.value,
+        null,
+      ]);
       expect(finalSnapshot.draftRequest, _draftRequest);
       expect(_inspect(source, _coreRows), coreRows);
       _inspect(source, _expectSchema);
@@ -727,7 +828,7 @@ void main() {
         session.id,
         'global-limit-approval',
         model,
-        toolCatalog: _loopCatalog(tool),
+        toolCatalog: ToolCatalog()..register(_loopRegistration(tool)),
         policy: policy,
       );
       await run.start();
@@ -881,9 +982,10 @@ void main() {
       const note = '  A note between Runs, not a new Run.\n';
       const thirdPrompt =
           'Compare the retained reads with the current baseline.';
-      const firstNarration = 'I will read the baseline before investigating.';
+      const firstNarration = 'I will read the baseline and its details first.';
       const partial =
-          'The first read succeeded, but the investigation is unfinished.';
+          'The reads succeeded, but the investigation is unfinished.';
+      const initialDetails = '  Original details:\n\trow 1\r\n  row 2  \n';
       const secondNarration = 'I will check the updated baseline.';
       final baselineText = largeChatManifest();
       const detailsText = '  Details:\n\tfirst line\r\n\nlast line  \n';
@@ -910,10 +1012,11 @@ void main() {
       );
       final file = File('${worktree.path}/baseline.txt');
       final details = File('${worktree.path}/details.txt');
+      await details.writeAsString(initialDetails);
       final tool = RecordingReadTool(file, details: details);
       final policy = CountingToolPolicy();
       final firstModel = _RecordingModel([
-        _readTurn('first', firstNarration),
+        _readTurn('first', firstNarration, includeDetails: true),
         [ModelTextOutput(partial)],
       ], failLast: true);
       // Deliberately reverse lexical Run order: canonical occurrences own order.
@@ -940,13 +1043,14 @@ void main() {
         'first',
         firstNarration,
         'baseline.txt:\nDurable Chat fixture.\n',
+        detailsContent: 'details.txt:\n$initialDetails',
       );
-      expect(tool.runIds, [first.run.id.value]);
-      expect(policy.calls, 1);
+      expect(tool.runIds, [first.run.id.value, first.run.id.value]);
+      expect(policy.calls, 2);
       final firstActivity = original.lifecycle.runActivity(first.run.id)!;
       expect(firstActivity.state, RunState.failed);
       expect(firstActivity.models, hasLength(2));
-      expect(firstActivity.tools, hasLength(1));
+      expect(firstActivity.tools, hasLength(2));
       expect(firstActivity.models.last.failure!.kind, 'providerFailure');
       expect(
         firstActivity.models.last.failure!.providerCode,
@@ -956,12 +1060,15 @@ void main() {
         firstActivity.models.last.failure!.message,
         'The follow-up model failed.',
       );
+      final failedEvidence = HistoricalRunEvidence.fromActivity(
+        record: original.store.runRecord(first.run.id),
+        activity: firstActivity,
+      ).toJson();
       await first.close();
 
       await file.writeAsString(baselineText);
       await details.writeAsString(detailsText);
       await chat.appendUserMessage(sessionId.value, secondPrompt);
-      final secondInput = await chat.snapshot(sessionId.value);
       final secondModel = _RecordingModel([
         _readTurn('second', secondNarration, includeDetails: true),
         [
@@ -980,34 +1087,34 @@ void main() {
       await second.start();
       expect(second.run.state, RunState.completed);
       expect(secondModel.requests, hasLength(2));
-      final firstHistory = _expectFailedHistory(
-        secondModel.requests.first.input[1],
-        firstActivity,
-        expectedText: [firstNarration, partial],
-        expectedToolContent: 'baseline.txt:\nDurable Chat fixture.\n',
-      );
-      final histories = {first.run.id.value: firstHistory};
-      expectChatModelInput(
+      final secondPrefix = _expectReadReplay(
         secondModel.requests.first,
-        secondInput,
-        histories: histories,
+        firstModel.requests.last,
+        firstActivity,
+        nextPrompt: secondPrompt,
+        partial: partial,
       );
-      _expectReadContinuation(
-        secondModel.requests.last,
-        secondInput,
+      final followUp = secondModel.requests.last;
+      expect(followUp.instructions, secondModel.requests.first.instructions);
+      expect(
+        followUp.input.take(secondPrefix.length).map(_portableInput),
+        secondPrefix,
+      );
+      _expectReadSuffix(
+        followUp.input.skip(secondPrefix.length).toList(),
         'second',
         secondNarration,
         'baseline.txt:\n$baselineText',
         detailsContent: 'details.txt:\n$detailsText',
-        histories: histories,
       );
       final originalReads = [
+        first.run.id.value,
         first.run.id.value,
         second.run.id.value,
         second.run.id.value,
       ];
       expect(tool.runIds, originalReads);
-      expect(policy.calls, 3);
+      expect(policy.calls, 4);
       final secondActivity = original.lifecycle.runActivity(second.run.id)!;
       expect(secondActivity.state, RunState.completed);
       expect(secondActivity.models, hasLength(2));
@@ -1134,24 +1241,7 @@ void main() {
         'current-read',
       );
       final prefix = [
-        ['user', firstPrompt],
-        ['assistant', firstHistory],
-        ['user', secondPrompt],
-        ['assistant', secondNarration],
-        [
-          'call',
-          'second-read',
-          'read_fixture',
-          {'path': 'baseline.txt'},
-        ],
-        [
-          'call',
-          'second-details',
-          'read_fixture',
-          {'path': 'details.txt'},
-        ],
-        ['outcome', 'second-read', 'baseline.txt:\n$baselineText'],
-        ['outcome', 'second-details', 'details.txt:\n$detailsText'],
+        ..._portablePriorInput(followUp),
         ['assistant', 'The continued investigation '],
         ['assistant', 'is complete.'],
         ['user', plainPrompt],
@@ -1180,9 +1270,16 @@ void main() {
         'baseline.txt:\n$currentText',
       );
       expect(tool.runIds, originalReads);
-      expect(policy.calls, 3);
+      expect(policy.calls, 4);
       expect(reopenedTool.runIds, [third.run.id.value]);
       expect(reopenedPolicy.calls, 1);
+      expect(
+        HistoricalRunEvidence.fromActivity(
+          record: reopened.store.runRecord(first.run.id),
+          activity: reopened.lifecycle.runActivity(first.run.id)!,
+        ).toJson(),
+        failedEvidence,
+      );
       final finalSnapshot = await restoredChat.snapshot(sessionId.value);
       expectChatHistory(finalSnapshot, [
         ('user', firstPrompt),
@@ -1309,6 +1406,8 @@ void main() {
         final prefix = first.activity.snapshot;
         expect(prefix.models, hasLength(2));
         expect(prefix.models.last.outputs, hasLength(3));
+        expect(prefix.models.last.failure, isNull);
+        if (!waiting) expect(prefix.models.last.terminalSequence, isNull);
         expect(
           prefix.models.last.settlement,
           waiting ? ModelSettlement.completed : isNull,
@@ -1421,7 +1520,6 @@ void main() {
         expect(tool.runIds, [first.run.id.value]);
 
         await restoredChat.appendUserMessage(sessionId.value, nextPrompt);
-        final nextInput = await restoredChat.snapshot(sessionId.value);
         final nextModel = _RecordingModel([
           [ModelTextOutput(answer)],
         ]);
@@ -1454,23 +1552,23 @@ void main() {
         expect(next.run.state, RunState.completed);
         expect(next.run.interruptions, isEmpty);
         expect(nextModel.requests, hasLength(1));
-        final request = nextModel.requests.single;
-        final history = _expectInterruptedHistory(
-          request.input[1],
+        _expectReadReplay(
+          nextModel.requests.single,
+          firstModel.requests.last,
           recovered.activity,
-          expectedText: [narration, partial],
+          nextPrompt: nextPrompt,
+          partial: partial,
+          pendingCallId: 'unfinished-read',
         );
-        expectChatModelInput(
-          request,
-          nextInput,
-          histories: {first.run.id.value: history},
-        );
+        expect(next.activity.snapshot.tools, isEmpty);
+        expect(next.activity.snapshot.rejectedProposals, isEmpty);
         expect(nextTool.runIds, isEmpty);
         expect(nextPolicy.calls, 0);
         expect(tool.runIds, [first.run.id.value]);
         expect(policy.calls, waiting ? 2 : 1);
         expect(firstModel.requests, hasLength(2));
         expect(first.run.journal.records, orderedEquals(journal));
+        expect(reopened.lifecycle.recoveredRun(first.run.id), same(recovered));
         expect(reopened.store.runRecord(first.run.id), isNull);
         expect(reopened.store.runsForSession(sessionId).map((run) => run.id), [
           next.run.id,
@@ -2292,16 +2390,10 @@ void _expectReadContinuation(
   String turn,
   String narration,
   String toolContent, {
-  Map<String, String> histories = const {},
   String? detailsContent,
 }) {
   final size = detailsContent == null ? 4 : 6;
-  expectChatModelInput(
-    request,
-    expected,
-    histories: histories,
-    runLocalItems: size,
-  );
+  expectChatModelInput(request, expected, runLocalItems: size);
   _expectReadSuffix(
     request.input.skip(request.input.length - size).toList(),
     turn,
@@ -2343,6 +2435,7 @@ void _expectReadSuffix(
     expect(proposal.proposal.providerCallId, callId);
     expect(proposal.proposal.alias, 'read_fixture');
     expect(proposal.proposal.arguments, {'path': path});
+    expect(proposal.providerItemId, '$callId-item');
     expect(proposal.providerNativeMetadata!.data, {
       'opaque': '$turn-native-secret',
     });
@@ -2354,17 +2447,26 @@ void _expectReadSuffix(
   }
 }
 
-// Compare exactly the portable fields received at the model port, independently
-// of the history projector. Historical items carry no native or host-only data.
-List<Object?> _portableInput(SemanticModelInputItem item) {
+// The live continuation at the model port is the oracle for the next Run.
+// Only the live side of the comparison may have native items or attachments.
+List<List<Object?>> _portablePriorInput(SemanticModelRequest request) => [
+  for (final item in request.input)
+    if (item is! SemanticNativeInput) _portableInput(item, live: true),
+];
+
+List<Object?> _portableInput(SemanticModelInputItem item, {bool live = false}) {
   switch (item) {
     case SemanticMessageInput():
-      expect(item.providerItemId, isNull);
-      expect(item.providerNativeMetadata, isNull);
+      if (!live) {
+        expect(item.providerItemId, isNull);
+        expect(item.providerNativeMetadata, isNull);
+      }
       return [item.role.name, item.content];
     case SemanticToolProposalInput(:final proposal):
-      expect(item.providerItemId, isNull);
-      expect(item.providerNativeMetadata, isNull);
+      if (!live) {
+        expect(item.providerItemId, isNull);
+        expect(item.providerNativeMetadata, isNull);
+      }
       return [
         'call',
         proposal.providerCallId,
@@ -2372,11 +2474,14 @@ List<Object?> _portableInput(SemanticModelInputItem item) {
         proposal.arguments,
       ];
     case SemanticToolOutcomeInput(:final outcome):
-      expect(outcome.hostData, isEmpty);
-      expect(outcome.cause, isNull);
-      expect(outcome.hostDiagnostic, isNull);
+      if (!live) {
+        expect(outcome.hostData, isEmpty);
+        expect(outcome.cause, isNull);
+        expect(outcome.hostDiagnostic, isNull);
+      }
       expect(outcome.disposition, ToolOutcomeDisposition.success);
       expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
+      expect(outcome.failureKind, isNull);
       return ['outcome', item.providerCallId, outcome.modelContent];
     default:
       fail('Unexpected historical input: ${item.runtimeType}');
@@ -2408,57 +2513,38 @@ String _historicalFraming({
   _historicalSeparator,
 ].join();
 
-String _expectedHistory(
-  RunActivitySnapshot activity,
-  List<Map<String, Object?>> observations,
-) {
-  Map<String, Object?>? failure(ActivityFailure? value) => value == null
-      ? null
-      : {
-          'kind': value.kind,
-          'message': value.message,
-          'providerCode': value.providerCode,
-        };
-  final events = [
-    for (final change in activity.lifecycle)
+Map<String, Object?>? _historyFailure(ActivityFailure? value) => value == null
+    ? null
+    : {
+        'kind': value.kind,
+        'message': value.message,
+        'providerCode': value.providerCode,
+      };
+
+List<Map<String, Object?>> _runAndModelEvents(RunActivitySnapshot activity) => [
+  for (final change in activity.lifecycle)
+    {
+      'kind': 'runState',
+      'sequence': change.sequence,
+      'state': change.state.name,
+    },
+  for (final model in activity.models) ...[
+    {
+      'kind': 'modelStarted',
+      'modelInvocationId': model.id.value,
+      'sequence': model.startSequence,
+    },
+    if (model.terminalSequence != null)
       {
-        'kind': 'runState',
-        'sequence': change.sequence,
-        'state': change.state.name,
-      },
-    for (final model in activity.models) ...[
-      {
-        'kind': 'modelStarted',
-        'modelInvocationId': model.id.value,
-        'sequence': model.startSequence,
-      },
-      {
-        'failure': failure(model.failure),
+        'failure': _historyFailure(model.failure),
         'incompleteReason': model.incompleteReason?.name,
         'kind': 'modelTerminal',
         'modelInvocationId': model.id.value,
         'sequence': model.terminalSequence,
         'settlement': model.settlement?.name,
       },
-    ],
-    ...observations,
-  ]..sort((a, b) => (a['sequence']! as int).compareTo(b['sequence']! as int));
-  // Stable key ordering is part of the exact model-facing text contract.
-  Object? ordered(Object? value) => switch (value) {
-    Map<String, Object?>() => {
-      for (final key in value.keys.toList()..sort()) key: ordered(value[key]),
-    },
-    List<Object?>() => value.map(ordered).toList(),
-    _ => value,
-  };
-  final framing = _historicalFraming(
-    argumentsRef: observations.any(
-      (event) => event.containsKey('canonicalArgumentsRef'),
-    ),
-    effectsRef: observations.any((event) => event.containsKey('effectsRef')),
-  );
-  return '$framing${jsonEncode(ordered({'events': events, 'failure': failure(activity.failure), 'missingObservations': <Object?>[], 'runId': activity.runId.value, 'terminalStatus': activity.state.name}))}';
-}
+  ],
+]..sort((a, b) => (a['sequence']! as int).compareTo(b['sequence']! as int));
 
 String _uncommittedAnswerHistory(
   RunActivitySnapshot activity, {
@@ -2473,330 +2559,319 @@ String _uncommittedAnswerHistory(
   final output = model.outputs.single;
   expect(output.item, isA<ModelTextOutput>());
   expect((output.item as ModelTextOutput).content, retainedText);
-  return _expectedHistory(activity, [
+  final events = [
+    ..._runAndModelEvents(activity),
     {
       'content': retainedText,
       'kind': 'assistantText',
       'modelInvocationId': model.id.value,
       'sequence': output.sequence,
     },
-  ]);
+  ]..sort((a, b) => (a['sequence']! as int).compareTo(b['sequence']! as int));
+  // Stable key ordering is part of the exact model-facing text contract.
+  Object? ordered(Object? value) => switch (value) {
+    Map<String, Object?>() => {
+      for (final key in value.keys.toList()..sort()) key: ordered(value[key]),
+    },
+    List<Object?>() => value.map(ordered).toList(),
+    _ => value,
+  };
+  final history = ordered({
+    'events': events,
+    'failure': _historyFailure(activity.failure),
+    'missingObservations': <Object?>[],
+    'runId': activity.runId.value,
+    'terminalStatus': activity.state.name,
+  });
+  return '${_historicalFraming()}${jsonEncode(history)}';
 }
 
-String _expectFailedHistory(
-  SemanticModelInputItem input,
+List<List<Object?>> _expectReadReplay(
+  SemanticModelRequest request,
+  SemanticModelRequest prior,
   RunActivitySnapshot activity, {
-  required List<String> expectedText,
-  required String expectedToolContent,
+  required String nextPrompt,
+  required String partial,
+  String? pendingCallId,
 }) {
-  expect(input, isA<SemanticMessageInput>());
-  final message = input as SemanticMessageInput;
-  expect(message.role, SemanticMessageRole.assistant);
-  expect(message.providerNativeMetadata, isNull);
-  expect(message.providerItemId, isNull);
-  expect(activity.models, hasLength(2));
-  expect(activity.rejectedProposals, isEmpty);
-  final tool = activity.tools.single;
-  final observations = <Map<String, Object?>>[];
-  var textIndex = 0;
-  for (final model in activity.models) {
-    for (final output in model.outputs) {
-      if (output.item is ModelTextOutput) {
-        observations.add({
-          'content': expectedText[textIndex++],
-          'kind': 'assistantText',
-          'modelInvocationId': model.id.value,
-          'sequence': output.sequence,
-        });
-      } else if (output.item is ModelToolProposalOutput) {
-        observations.add({
-          'kind': 'toolProposed',
-          'modelInvocationId': model.id.value,
-          'proposal': {
-            'providerCallId': tool.providerCallId,
-            'alias': 'read_fixture',
-            'arguments': {'path': 'baseline.txt'},
-          },
-          'sequence': output.sequence,
-        });
-      }
-    }
-  }
-  expect(textIndex, expectedText.length);
-  observations.add({
-    'kind': 'toolPrepared',
-    'toolInvocationId': tool.id.value,
-    'modelInvocationId': tool.modelInvocationId.value,
-    'proposalSequence': tool.proposalSequence,
-    'toolId': 'dev.adele.test.read-fixture',
-    'alias': 'read_fixture',
-    'providerCallId': tool.providerCallId,
-    'canonicalArgumentsRef': tool.proposalSequence,
-    'sequence': tool.preparedSequence,
-  });
-  expect(tool.changes.map((change) => change.kind), [
-    ToolActivityKind.prepared,
-    ToolActivityKind.policyEvaluated,
-    ToolActivityKind.executionStarted,
-    ToolActivityKind.progress,
-    ToolActivityKind.completed,
-  ]);
-  for (final change in tool.changes.skip(1)) {
-    observations.add({
-      'kind': 'toolObservation',
-      'toolInvocationId': tool.id.value,
-      'observation': change.kind.name,
-      'sequence': change.sequence,
-      if (change.kind == ToolActivityKind.policyEvaluated) ...{
-        'policyDecision': 'allow',
-        'effects': {
-          'effects': ['sourceRead'],
-          'targets': <String>[],
-          'summary': 'Read baseline.txt.',
-          'uncertainty': 'none',
-        },
-      },
-      if (change.kind == ToolActivityKind.progress)
-        'progress': {'kind': 'status', 'content': 'Reading baseline.txt.'},
-      if (change.kind == ToolActivityKind.completed)
-        'outcome': {
-          'disposition': 'success',
-          'effectCertainty': 'knownOccurred',
-          'failureKind': null,
-          'modelContent': expectedToolContent,
-        },
-    });
-  }
-  expect(message.content, _expectedHistory(activity, observations));
-  // Exact message equality above ties these independently expected events to
-  // the actual model input, including absence of duplicate full arguments.
-  _expectReadArgumentReference(observations, tool);
-  for (final excluded in ['native-secret', 'provider-secret', 'host-secret']) {
+  final replay = _portablePriorInput(prior);
+  expect(request.instructions, prior.instructions);
+  expect(request.input, hasLength(replay.length + 2));
+  expect(request.input[replay.length], isA<SemanticMessageInput>());
+  final message = request.input[replay.length] as SemanticMessageInput;
+  final prefix = [
+    ...replay,
+    ['assistant', message.content],
+    ['user', nextPrompt],
+  ];
+  expect(request.input.map(_portableInput), prefix);
+
+  // Only the still-pending approval has full arguments and effects to reference.
+  final waiting = activity.state == RunState.waiting;
+  final framing = _historicalFraming(
+    argumentsRef: waiting,
+    effectsRef: waiting,
+  );
+  expect(message.content, startsWith(framing));
+  for (final excluded in [
+    'native-secret',
+    'provider-secret',
+    'host-secret',
+    'providerItemId',
+  ]) {
     expect(message.content, isNot(contains(excluded)));
   }
-  return message.content;
-}
+  final history =
+      jsonDecode(message.content.substring(framing.length))
+          as Map<String, Object?>;
+  expect(history['runId'], activity.runId.value);
+  expect(history, containsPair('failure', _historyFailure(activity.failure)));
+  if (activity.state == RunState.failed) {
+    expect(history['terminalStatus'], 'failed');
+  } else {
+    expect(history['historyStatus'], 'interrupted');
+    expect(history['lastObservedState'], activity.state.name);
+    expect(history, containsPair('terminalStatus', isNull));
+    expect(
+      history['notice'],
+      'Incomplete history: this Run was interrupted without a recorded '
+      'terminal status. Its last observed state is historical, not live. '
+      'Missing observations do not establish whether work or effects '
+      'occurred or completed. Recorded approval requests are not current '
+      'actionable approvals; recorded decisions do not authorize new work.',
+    );
+  }
 
-void _expectReadArgumentReference(
-  List<Map<String, Object?>> events,
-  ToolInvocationActivity tool,
-) {
-  final prepared = events.singleWhere(
-    (event) =>
-        event['kind'] == 'toolPrepared' &&
-        event['toolInvocationId'] == tool.id.value,
-  );
-  expect(prepared, {
-    'kind': 'toolPrepared',
-    'sequence': tool.preparedSequence,
-    'toolInvocationId': tool.id.value,
-    'modelInvocationId': tool.modelInvocationId.value,
-    'proposalSequence': tool.proposalSequence,
-    'toolId': 'dev.adele.test.read-fixture',
-    'alias': 'read_fixture',
-    'providerCallId': tool.providerCallId,
-    'canonicalArgumentsRef': tool.proposalSequence,
-  });
-  final proposal = events.singleWhere(
-    (event) => event['sequence'] == prepared['canonicalArgumentsRef'],
-  );
-  expect(proposal, {
-    'kind': 'toolProposed',
-    'sequence': tool.proposalSequence,
-    'modelInvocationId': tool.modelInvocationId.value,
-    'proposal': {
-      'providerCallId': tool.providerCallId,
-      'alias': 'read_fixture',
-      'arguments': {'path': 'baseline.txt'},
-    },
-  });
-  expect(proposal['sequence'] as int, lessThan(tool.preparedSequence));
-  expect(tool.canonicalArguments, {'path': 'baseline.txt'});
-  expect((proposal['proposal'] as Map)['arguments'], tool.canonicalArguments);
-}
-
-String _expectInterruptedHistory(
-  SemanticModelInputItem input,
-  RunActivitySnapshot activity, {
-  required List<String> expectedText,
-}) {
-  expect(input, isA<SemanticMessageInput>());
-  final message = input as SemanticMessageInput;
-  expect(message.role, SemanticMessageRole.assistant);
-  expect(message.providerNativeMetadata, isNull);
-  expect(message.providerItemId, isNull);
-  final separator = message.content.indexOf(_historicalSeparator);
-  expect(separator, isNonNegative);
-  final jsonStart = separator + _historicalSeparator.length;
+  final reads = activity.tools.where((tool) => tool.outcome != null);
   expect(
-    message.content.substring(0, jsonStart),
-    _historicalFraming(
-      argumentsRef: true,
-      effectsRef: activity.state == RunState.waiting,
+    reads.map((read) => (read.providerCallId, read.outcome!.modelContent)),
+    prior.input.whereType<SemanticToolOutcomeInput>().map(
+      (reply) => (reply.providerCallId, reply.outcome.modelContent),
     ),
   );
-  final history =
-      jsonDecode(message.content.substring(jsonStart)) as Map<String, Object?>;
-  expect(history['runId'], activity.runId.value);
-  expect(history['historyStatus'], 'interrupted');
-  expect(history['lastObservedState'], activity.state.name);
-  expect(history.containsKey('terminalStatus'), isTrue);
-  expect(history['terminalStatus'], isNull);
-  expect(history['failure'], isNull);
+  expect(history['replayedThroughSequence'], reads.last.changes.last.sequence);
+  expect(activity.rejectedProposals, isEmpty);
+  final last = activity.models.last;
   final events = (history['events']! as List).cast<Map<String, Object?>>();
+  final lifecycle = _runAndModelEvents(activity);
+  expect(
+    events.where(
+      (event) => const {
+        'runState',
+        'modelStarted',
+        'modelTerminal',
+      }.contains(event['kind']),
+    ),
+    lifecycle,
+  );
   final sequences = [
-    for (final change in activity.lifecycle) change.sequence,
-    for (final model in activity.models) ...[
-      model.startSequence,
-      for (final output in model.outputs)
-        if (output.item is! ModelNativeOutput) output.sequence,
-      if (model.terminalSequence != null) model.terminalSequence!,
-    ],
+    for (final event in lifecycle) event['sequence']! as int,
+    for (final read in reads) read.proposalSequence,
+    for (final output in last.outputs)
+      if (output.item is! ModelNativeOutput) output.sequence,
     for (final tool in activity.tools)
       for (final change in tool.changes) change.sequence,
   ]..sort();
   expect(events.map((event) => event['sequence']), sequences);
-  expect(
-    events
-        .where((event) => event['kind'] == 'assistantText')
-        .map((event) => event['content']),
-    expectedText,
-  );
-  expect(
-    events.where((event) => event['kind'] == 'canonicalAssistantText'),
-    isEmpty,
-  );
-  expect(
-    events
-        .where((event) => event['kind'] == 'toolProposed')
-        .map((event) => event['proposal']),
-    [
-      for (final turn in ['finished', 'unfinished'])
-        {
-          'providerCallId': '$turn-read',
+  expect(events.where((event) => event['kind'] == 'assistantText'), [
+    {
+      'kind': 'assistantText',
+      'sequence': last.outputs
+          .singleWhere((output) => output.item is ModelTextOutput)
+          .sequence,
+      'modelInvocationId': last.id.value,
+      'content': partial,
+    },
+  ]);
+  expect(events.where((event) => event['kind'] == 'toolProposed'), [
+    if (pendingCallId != null)
+      {
+        'kind': 'toolProposed',
+        'sequence': last.outputs.last.sequence,
+        'modelInvocationId': last.id.value,
+        'proposal': {
+          'providerCallId': pendingCallId,
           'alias': 'read_fixture',
           'arguments': {'path': 'baseline.txt'},
         },
-    ],
-  );
-  expect(
-    events.where((event) => event['kind'] == 'toolPrepared'),
-    hasLength(activity.tools.length),
-  );
-  for (final tool in activity.tools) {
-    _expectReadArgumentReference(events, tool);
-  }
-  for (final observation in ['executionStarted', 'progress', 'completed']) {
-    expect(
-      events
-          .where((event) => event['observation'] == observation)
-          .map((event) => event['toolInvocationId']),
-      [activity.tools.first.id.value],
-    );
-  }
-  expect(
-    events
-        .where((event) => event['observation'] == 'completed')
-        .single['outcome'],
-    {
-      'disposition': 'success',
-      'effectCertainty': 'knownOccurred',
-      'failureKind': null,
-      'modelContent': 'baseline.txt:\nDurable Chat fixture.\n',
-    },
-  );
-  expect(
-    events.where((event) => event['observation'] == 'approvalResolved'),
-    isEmpty,
-  );
+      },
+  ]);
+  _expectRecordedReads(events, activity.tools, reads);
   final missing = (history['missingObservations']! as List)
       .cast<Map<String, Object?>>();
-  if (activity.state == RunState.waiting) {
+  if (waiting) {
     final pending = activity.tools.last;
     expect(pending.outcome, isNull);
-    expect(pending.changes.last.kind, ToolActivityKind.approvalRequested);
-    final approval = pending.changes.last;
-    final policy = pending.changes.singleWhere(
-      (change) => change.kind == ToolActivityKind.policyEvaluated,
-    );
-    expect(policy.sequence, lessThan(approval.sequence));
-    expect(
-      events.singleWhere((event) => event['sequence'] == policy.sequence),
-      {
-        'kind': 'toolObservation',
-        'toolInvocationId': pending.id.value,
-        'observation': 'policyEvaluated',
-        'sequence': policy.sequence,
-        'policyDecision': 'ask',
-        'effects': {
-          'effects': ['sourceRead'],
-          'targets': <String>[],
-          'summary': 'Read baseline.txt.',
-          'uncertainty': 'none',
-        },
-      },
-    );
-    expect(
-      events.where((event) => event['observation'] == 'approvalRequested'),
-      [
-        {
-          'kind': 'toolObservation',
-          'toolInvocationId': pending.id.value,
-          'observation': 'approvalRequested',
-          'sequence': approval.sequence,
-          'interruptionId': approval.interruptionId!.value,
-          'effectsRef': policy.sequence,
-        },
-      ],
-    );
-    expect(
-      missing,
-      unorderedEquals([
-        {
-          'kind': 'toolOutcomeNotRecorded',
-          'toolInvocationId': pending.id.value,
-        },
-        {
-          'kind': 'approvalResolutionNotRecorded',
-          'toolInvocationId': pending.id.value,
-          'interruptionId': approval.interruptionId!.value,
-          'approvalRequestedSequence': approval.sequence,
-        },
-      ]),
-    );
+    expect(pending.proposalSequence, last.outputs.last.sequence);
+    expect(pending.providerCallId, pendingCallId);
+    expect(pending.canonicalArguments, {'path': 'baseline.txt'});
+    _expectPendingRead(events, missing, pending);
   } else {
     expect(events.where((event) => event.containsKey('effectsRef')), isEmpty);
     expect(
       events.where((event) => event['observation'] == 'approvalRequested'),
       isEmpty,
     );
-    final unfinished = activity.models.last;
-    expect(unfinished.terminalSequence, isNull);
-    expect(unfinished.failure, isNull);
     expect(
       missing,
       unorderedEquals([
-        {
-          'kind': 'modelTerminalNotRecorded',
-          'modelInvocationId': unfinished.id.value,
-        },
-        {
-          'kind': 'proposalResolutionNotRecorded',
-          'modelInvocationId': unfinished.id.value,
-          'proposalSequence': unfinished.outputs.last.sequence,
-        },
+        if (activity.state == RunState.running)
+          {
+            'kind': 'modelTerminalNotRecorded',
+            'modelInvocationId': last.id.value,
+          },
+        if (pendingCallId != null)
+          {
+            'kind': 'proposalResolutionNotRecorded',
+            'modelInvocationId': last.id.value,
+            'proposalSequence': last.outputs.last.sequence,
+          },
       ]),
     );
   }
-  for (final excluded in ['native-secret', 'provider-secret', 'host-secret']) {
-    expect(message.content, isNot(contains(excluded)));
+  return prefix;
+}
+
+void _expectRecordedReads(
+  List<Map<String, Object?>> events,
+  List<ToolInvocationActivity> tools,
+  Iterable<ToolInvocationActivity> reads,
+) {
+  expect(events.where((event) => event['kind'] == 'replayedToolProposal'), [
+    for (final read in reads)
+      {
+        'kind': 'replayedToolProposal',
+        'sequence': read.proposalSequence,
+        'modelInvocationId': read.modelInvocationId.value,
+        'providerCallId': read.providerCallId,
+        'alias': 'read_fixture',
+      },
+  ]);
+  expect(events.where((event) => event['kind'] == 'toolPrepared'), [
+    for (final tool in tools)
+      {
+        'kind': 'toolPrepared',
+        'sequence': tool.preparedSequence,
+        'toolInvocationId': tool.id.value,
+        'modelInvocationId': tool.modelInvocationId.value,
+        'proposalSequence': tool.proposalSequence,
+        'toolId': 'dev.adele.test.read-fixture',
+        'alias': 'read_fixture',
+        'providerCallId': tool.providerCallId,
+        if (tool.outcome != null)
+          'canonicalArgumentsMatchProposal': true
+        else
+          'canonicalArgumentsRef': tool.proposalSequence,
+      },
+  ]);
+  expect(
+    events
+        .where((event) => event['kind'] == 'toolObservation')
+        .map(
+          (event) => (
+            event['toolInvocationId'],
+            event['sequence'],
+            event['observation'],
+          ),
+        ),
+    [
+      for (final tool in tools)
+        for (final change in tool.changes.skip(1))
+          (tool.id.value, change.sequence, change.kind.name),
+    ],
+  );
+  for (final read in reads) {
+    final observations = events.where(
+      (event) => event['toolInvocationId'] == read.id.value,
+    );
+    expect(read.changes.map((change) => change.kind), [
+      ToolActivityKind.prepared,
+      ToolActivityKind.policyEvaluated,
+      ToolActivityKind.executionStarted,
+      ToolActivityKind.progress,
+      ToolActivityKind.completed,
+    ]);
+    expect(observations.last['outcome'], {
+      'disposition': 'success',
+      'effectCertainty': 'knownOccurred',
+      'failureKind': null,
+    });
+    final path = read.canonicalArguments['path'];
+    final policy = observations.singleWhere(
+      (event) => event['observation'] == 'policyEvaluated',
+    );
+    expect(policy['policyDecision'], 'allow');
+    expect(policy['effects'], {
+      'effects': ['sourceRead'],
+      'targets': <String>[],
+      'summary': 'Read $path.',
+      'uncertainty': 'none',
+    });
+    expect(
+      observations.singleWhere(
+        (event) => event['observation'] == 'progress',
+      )['progress'],
+      {'kind': 'status', 'content': 'Reading $path.'},
+    );
   }
-  return message.content;
+}
+
+void _expectPendingRead(
+  List<Map<String, Object?>> events,
+  List<Map<String, Object?>> missing,
+  ToolInvocationActivity pending,
+) {
+  expect(pending.changes.map((change) => change.kind), [
+    ToolActivityKind.prepared,
+    ToolActivityKind.policyEvaluated,
+    ToolActivityKind.approvalRequested,
+  ]);
+  final approval = pending.changes.last;
+  final policy = pending.changes.singleWhere(
+    (change) => change.kind == ToolActivityKind.policyEvaluated,
+  );
+  expect(policy.sequence, lessThan(approval.sequence));
+  expect(events.singleWhere((event) => event['sequence'] == policy.sequence), {
+    'kind': 'toolObservation',
+    'toolInvocationId': pending.id.value,
+    'observation': 'policyEvaluated',
+    'sequence': policy.sequence,
+    'policyDecision': 'ask',
+    'effects': {
+      'effects': ['sourceRead'],
+      'targets': <String>[],
+      'summary': 'Read baseline.txt.',
+      'uncertainty': 'none',
+    },
+  });
+  expect(events.where((event) => event['observation'] == 'approvalRequested'), [
+    {
+      'kind': 'toolObservation',
+      'toolInvocationId': pending.id.value,
+      'observation': 'approvalRequested',
+      'sequence': approval.sequence,
+      'interruptionId': approval.interruptionId!.value,
+      'effectsRef': policy.sequence,
+    },
+  ]);
+  expect(
+    missing,
+    unorderedEquals([
+      {'kind': 'toolOutcomeNotRecorded', 'toolInvocationId': pending.id.value},
+      {
+        'kind': 'approvalResolutionNotRecorded',
+        'toolInvocationId': pending.id.value,
+        'interruptionId': approval.interruptionId!.value,
+        'approvalRequestedSequence': approval.sequence,
+      },
+    ]),
+  );
 }
 
 List<ModelOutputItem> _readTurn(
   String turn,
   String narration, {
+  String firstPath = 'baseline.txt',
   bool includeDetails = false,
 }) {
   final native = ModelNativeEnvelope(
@@ -2811,7 +2886,7 @@ List<ModelOutputItem> _readTurn(
     ),
     ModelTextOutput(narration, providerNativeMetadata: native),
     for (final (id, path) in [
-      ('$turn-read', 'baseline.txt'),
+      ('$turn-read', firstPath),
       if (includeDetails) ('$turn-details', 'details.txt'),
     ])
       ModelToolProposalOutput(
@@ -2971,16 +3046,19 @@ final class _ContinuationChannel implements AdeleStreamChannel {
 final class _LoopModel implements ModelPort {
   _LoopModel({this.completeAt});
   final int? completeAt;
-  int calls = 0;
+  final requests = <SemanticModelRequest>[];
+  int get calls => requests.length;
 
   @override
   Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
-    calls++;
+    requests.add(request);
     // Bound even a regressed implementation without a timing-based test oracle.
     expect(calls, lessThanOrEqualTo(100));
     expect(request.tools.byAlias('continue_loop'), isNotNull);
     expect(
-      request.input.whereType<SemanticToolOutcomeInput>(),
+      request.input
+          .skip(requests.first.input.length)
+          .whereType<SemanticToolOutcomeInput>(),
       hasLength(calls - 1),
     );
     yield ModelOutputItemCompleted(
@@ -3005,21 +3083,18 @@ final class _LoopModel implements ModelPort {
   }
 }
 
-ToolCatalog _loopCatalog(_LoopTool tool) => ToolCatalog()
-  ..register(
-    ToolRegistration(
-      definition: ToolDefinition(
-        id: ToolId('dev.adele.test.continue-loop'),
-        description: 'Continue the deterministic loop.',
-      ),
-      modelDefinition: ModelToolDefinition(
-        alias: 'continue_loop',
-        description: 'Continue the deterministic loop.',
-        argumentsSchema: const {},
-      ),
-      executable: tool,
-    ),
-  );
+ToolRegistration _loopRegistration(_LoopTool tool) => ToolRegistration(
+  definition: ToolDefinition(
+    id: ToolId('dev.adele.test.continue-loop'),
+    description: 'Continue the deterministic loop.',
+  ),
+  modelDefinition: ModelToolDefinition(
+    alias: 'continue_loop',
+    description: 'Continue the deterministic loop.',
+    argumentsSchema: const {},
+  ),
+  executable: tool,
+);
 
 final class _LoopTool implements ToolExecutable {
   int calls = 0;
