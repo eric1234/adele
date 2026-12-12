@@ -282,21 +282,8 @@ void expectChatModelInput(
   }
 }
 
-ToolCatalog readCatalog(RecordingReadTool tool) => ToolCatalog()
-  ..register(
-    ToolRegistration(
-      definition: ToolDefinition(
-        id: ToolId('dev.adele.test.read-fixture'),
-        description: 'Read baseline.txt.',
-      ),
-      modelDefinition: ModelToolDefinition(
-        alias: 'read_fixture',
-        description: 'Read baseline.txt.',
-        argumentsSchema: const {'type': 'object'},
-      ),
-      executable: tool,
-    ),
-  );
+ToolCatalog readCatalog(RecordingReadTool tool) =>
+    ToolCatalog()..register(tool._registration);
 
 /// A generated manifest with distinguishable lines, JSON escapes and UTF-8.
 /// A single read fits the old unary limit; retaining the outcome both on the
@@ -306,12 +293,32 @@ String largeChatManifest() => [
     'assets/batch_$i/report.csv\t"Report $i"\tlocale=fr_CA\tunit=\u00b5s\tmode=read-only\n',
 ].join();
 
-final class RecordingReadTool implements ToolExecutable {
+final class RecordingReadTool implements ToolExecutable, ModelToolContribution {
   RecordingReadTool(File baseline, {File? details})
     : _files = {'baseline.txt': baseline, 'details.txt': ?details};
   final Map<String, File> _files;
   final runIds = <String>[];
   final _invocations = <(String, String)>{};
+
+  String get _description => 'Read ${_files.keys.join(' or ')}.';
+
+  ToolRegistration get _registration => ToolRegistration(
+    definition: ToolDefinition(
+      id: ToolId('dev.adele.test.read-fixture'),
+      description: _description,
+    ),
+    modelDefinition: ModelToolDefinition(
+      alias: 'read_fixture',
+      description: _description,
+      argumentsSchema: const {'type': 'object'},
+    ),
+    executable: this,
+  );
+
+  @override
+  Future<Iterable<ToolRegistration>> materialize(
+    ModelToolHostContext context,
+  ) async => [_registration];
 
   @override
   void validateBinding() {}

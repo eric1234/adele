@@ -8,6 +8,7 @@ import 'dart:isolate';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_desktop/core/project_storage_host.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
 import 'package:adele_desktop/ui/execution/session_execution_owners.dart';
@@ -21,6 +22,8 @@ import 'package:chat_strategy_contract/chat_strategy_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:model_configuration_contract/model_configuration_contract.dart';
 import 'package:openai_contract/chatgpt_authentication.dart';
+import 'package:session_evaluator_backend/session_evaluator_backend.dart';
+import 'package:session_evaluator_contract/session_evaluator_contract.dart';
 
 import '../../../plugins/openai/packages/backend/test/support/managed_siwc_peer.dart';
 import '../../../tools/backend_artifacts.dart';
@@ -29,6 +32,7 @@ import '../../test/support/agent_selector_installation.dart'
 import '../../test/support/model_preset_fixture.dart'
     show modelConfigurationPluginId, presetRecordType;
 import '../../test/support/openai_provider_fixture.dart';
+import '../../test/support/prepared_durable_chat.dart' show RecordingReadTool;
 import '../../test/support/project_provider.dart';
 import '../../test/support/review_execution_fixture.dart';
 import '../../test/support/selection_sessions.dart';
@@ -78,7 +82,7 @@ void main() {
   late ManagedSiwcPeer peer;
   late Directory source;
   final bodies = <Map<String, Object?>>[];
-  Map<String, Object?>? nextItem;
+  List<Map<String, Object?>>? nextItems;
   final record = ChatGptRecord(recordId: 'stock-chat');
   setUp(() async {
     host = await prepared.prepareFixture(
@@ -102,15 +106,15 @@ void main() {
       },
     );
     bodies.clear();
-    nextItem = null;
+    nextItems = null;
     peer = await ManagedSiwcPeer.start(
       now: DateTime.now,
       catalogModelIds: const [_model, 'fixture-unknown'],
-      responseItem: (body) {
+      responseItems: (body) {
         bodies.add(body);
-        final item = nextItem;
-        nextItem = null;
-        return item;
+        final items = nextItems;
+        nextItems = null;
+        return items;
       },
     );
     addTearDown(peer.close);
@@ -125,6 +129,7 @@ void main() {
   });
 
   late Session session;
+  late NativeAdeleRuntime app;
   late ChatGptAuthenticationServiceClient auth;
   late ModelPresetSelectionServiceClient presets;
   late AgentSelectionServiceClient agents;
@@ -132,15 +137,15 @@ void main() {
   late SessionExecutionController owner;
   late ReviewExecutionFixture tool;
   late ExtensionRegistration tools;
+  var policyCalls = 0;
 
   Future<void> withSession(
     WidgetTester tester,
     Future<void> Function(ProviderSettings) exercise, {
     SessionId? restore,
+    ModelToolContribution? reader,
   }) async {
-    final app = NativeAdeleRuntime(
-      localStateRoot: () => host.roots.localStateRoot,
-    );
+    app = NativeAdeleRuntime(localStateRoot: () => host.roots.localStateRoot);
     final provider = TestProjectProvider(app.registry);
     addTearDown(provider.close);
     await host.withApplication(tester, app, (ui, _) async {
@@ -181,13 +186,17 @@ void main() {
       tools = app.extensions.register(
         point: modelToolContributions,
         id: ExtensionId('test.review.tools'),
-        value: tool,
+        value: reader ?? tool,
       );
+      policyCalls = 0;
       final policy = app.extensions.register(
         point: toolAuthorizationPolicies,
         id: ExtensionId('test.review.ask'),
         value: ToolAuthorizationPolicyContribution(
-          evaluate: (_) => ToolAuthorizationDecision.ask,
+          evaluate: (_) {
+            policyCalls++;
+            return ToolAuthorizationDecision.ask;
+          },
         ),
       );
       final owners = SessionExecutionOwners(runtime: app);
@@ -257,6 +266,29 @@ void main() {
     await owner.activeRunFuture!.timeout(_bound);
   }
 
+  Map<String, Object?> message(
+    String role,
+    String text, {
+    String? id,
+    String? phase,
+  }) => {
+    'type': 'message',
+    'role': role,
+    'content': [
+      {
+        'type': role == 'user' ? 'input_text' : 'output_text',
+        'text': text,
+        if (role == 'assistant') 'annotations': <Object?>[],
+      },
+    ],
+    'id': ?id,
+    'phase': ?phase,
+    if (role == 'assistant') 'status': 'completed',
+  };
+
+  List<Map<String, Object?>> input() =>
+      (bodies.last['input']! as List).cast<Map<String, Object?>>();
+
   testWidgets(
     'a browsed ChatGPT preset and independent Agent reopen into a stock Chat tool Run',
     (tester) => tester.runAsync(() async {
@@ -306,7 +338,7 @@ void main() {
           reason: 'Reopen needs no OAuth or catalog request.',
         );
         final captured = pair();
-        nextItem = _call;
+        nextItems = [_call];
         const prompt = 'Review the evidence once.';
         final run = await advance(prompt, RunState.waiting);
         expect(peer.responses, [1]);
@@ -419,22 +451,6 @@ void main() {
         const count = 'How often?';
         const afterReconnect = 'Check the history.';
 
-        Map<String, Object?> message(String role, String text, {String? id}) =>
-            {
-              'type': 'message',
-              'role': role,
-              'content': [
-                {
-                  'type': role == 'user' ? 'input_text' : 'output_text',
-                  'text': text,
-                  if (role == 'assistant') 'annotations': <Object?>[],
-                },
-              ],
-              'id': ?id,
-              if (role == 'assistant') 'status': 'completed',
-            };
-        List<Map<String, Object?>> input() =>
-            (bodies.last['input']! as List).cast<Map<String, Object?>>();
         Future<List<Map<String, Object?>>> ask(String text) async {
           final run = await advance(text, RunState.completed);
           final activity = owner.retainedActivityForRun(run)!;
@@ -446,9 +462,9 @@ void main() {
 
         // Noncanonical spelling and item ID distinguish native from portable.
         final call = {..._call, 'arguments': '{ }'};
-        nextItem = call;
+        nextItems = [call];
         final failed = await advance(prompt, RunState.waiting);
-        nextItem = message('assistant', partial, id: 'msg-partial');
+        nextItems = [message('assistant', partial, id: 'msg-partial')];
         peer.failResponse = true;
         await approve();
         peer.failResponse = false;
@@ -511,7 +527,7 @@ void main() {
 
         await chat.configureSession(session.id.value, changed);
         await tools.close();
-        nextItem = message('assistant', 'Once.', id: 'msg-count');
+        nextItems = [message('assistant', 'Once.', id: 'msg-count')];
         final fresh = await ask(count);
         captured.expectSame(pair());
         expect(bodies.last['tools'], isEmpty);
@@ -548,6 +564,317 @@ void main() {
   );
 
   testWidgets(
+    'configured ChatGPT preserves cumulative input and usage across ten live Chat Runs',
+    (tester) => tester.runAsync(() async {
+      const original =
+          'upload: "small"\nlatency=125\tunit=\u00b5s\nlimit=200\n';
+      const revised = 'upload: "small"\nlatency=170\tunit=\u00b5s\nlimit=200\n';
+      const rule = 'release gate\nmaximum=160\n';
+      const adjusted = 'release gate\nmaximum=180\n';
+      final baseline = await File(
+        '${source.path}/baseline.txt',
+      ).writeAsString(original);
+      final details = await File(
+        '${source.path}/details.txt',
+      ).writeAsString(rule);
+      final reader = RecordingReadTool(baseline, details: details);
+      await createPreset(_siwc, effort: 'medium');
+      await withSession(tester, reader: reader, (ui) async {
+        await ui.dismiss();
+        await authorize(ChatGptAuthorizationIntent.initial);
+        await selectPreset();
+        await chat.configureSession(session.id.value, _instructions);
+        final captured = pair();
+        final entries = <(String, String, String?)>[];
+        final invocations = <String>[];
+        final executions = <String>[];
+        var previous = <Map<String, Object?>>[];
+        var suffix = <Map<String, Object?>>[];
+        late RunActivitySnapshot failed;
+
+        Map<String, Object?> reasoning(String id) => {
+          'type': 'reasoning',
+          'id': 'rs-$id',
+          'summary': <Object?>[],
+          'encrypted_content': 'opaque-$id',
+        };
+
+        // The failed response still proposed a tool, but the proposal can
+        // appear only inside the observation, never as a replayable call.
+        Map<String, Object?> unfinished(Map<String, Object?> observation) {
+          final text =
+              (observation['content']! as List).single['text'] as String;
+          expect(text, startsWith('Historical execution observations '));
+          final record =
+              jsonDecode(text.split('Historical Run JSON:\n').last) as Map;
+          expect(record['runId'], failed.runId.value);
+          expect(record['terminalStatus'], 'failed');
+          expect(
+            record['replayedThroughSequence'],
+            failed.tools.last.changes.last.sequence,
+          );
+          final events = (record['events'] as List)
+              .cast<Map<String, Object?>>();
+          expect(
+            events.singleWhere((e) => e['kind'] == 'toolProposed')['proposal'],
+            containsPair('providerCallId', 'read-7'),
+          );
+          expect(
+            record['missingObservations'],
+            contains(containsPair('kind', 'proposalResolutionNotRecorded')),
+          );
+          for (final excluded in [
+            'rs-7',
+            'opaque-7',
+            'fc-7',
+            'latency=',
+            'maximum=',
+          ]) {
+            expect(text, isNot(contains(excluded)));
+          }
+          return message('assistant', text);
+        }
+
+        // Compare the peer's actual input, including key order. With fixed
+        // context the only growth in the POST is a comma and each new item.
+        void checkRequest(int n, {required bool continuing}) {
+          expect(bodies, hasLength(n));
+          final current = input();
+          if (n == 1) {
+            expect(current.first['role'], 'developer');
+            expect(current.first['content'], contains(_instructions));
+            suffix.insert(0, current.first);
+          } else {
+            expect(
+              jsonEncode(current.sublist(0, previous.length)),
+              jsonEncode(previous),
+              reason: 'request $n',
+            );
+            expect(bodies.last, {...bodies.first, 'input': current});
+          }
+          if (continuing) {
+            suffix.insert(0, unfinished(current[previous.length]));
+          }
+          expect(current.skip(previous.length), suffix, reason: 'request $n');
+          final bytes = peer.requestBodyBytes;
+          if (n > 1) {
+            expect(
+              bytes.last - bytes[n - 2],
+              suffix.fold<int>(
+                0,
+                (size, item) => size + 1 + utf8.encode(jsonEncode(item)).length,
+              ),
+              reason: 'request $n',
+            );
+          }
+          previous = current;
+        }
+
+        // One Run: approve each scripted read, then answer or fail with an
+        // unresolved proposal. Each response supplies the next expected suffix.
+        Future<void> send(
+          String prompt,
+          String? answer, {
+          List<(String, String)> reads = const [],
+        }) async {
+          suffix.add(message('user', prompt));
+          late RunId run;
+          for (var turn = 0; turn <= reads.length; turn++) {
+            final n = invocations.length + 1;
+            final read = turn < reads.length ? reads[turn] : null;
+            final failure = read == null && answer == null;
+            final output = [
+              reasoning('$n'),
+              if (read != null || answer == null)
+                {
+                  ..._call,
+                  'id': 'fc-$n',
+                  'call_id': 'read-$n',
+                  'name': 'read_fixture',
+                  'arguments': '{ "path" : "${read?.$1 ?? 'details.txt'}" }',
+                }
+              else
+                message(
+                  'assistant',
+                  answer,
+                  id: 'msg-$n',
+                  phase: 'final_answer',
+                ),
+              if (read != null) reasoning('after-$n'),
+            ];
+            nextItems = output;
+            peer.failResponse = failure;
+            // Synthetic counters, independent of request sizes and cache use.
+            peer.responseUsage = n == 3
+                ? null
+                : {
+                    'input_tokens': 100 * n,
+                    'output_tokens': n,
+                    'input_tokens_details': {
+                      if (!failure) 'cached_tokens': 10 * (n - 1),
+                      if (n == 1 || failure)
+                        'cache_write_tokens': failure ? 3 : 0,
+                    },
+                  };
+            final state = read != null
+                ? RunState.waiting
+                : failure
+                ? RunState.failed
+                : RunState.completed;
+            if (turn == 0) {
+              run = await advance(prompt, state);
+              entries.add(('user', prompt, run.value));
+            } else {
+              await approve();
+              expect(
+                owner.stateForRun(run),
+                state,
+                reason: owner.failureMessage,
+              );
+              executions.add(run.value);
+            }
+            invocations.add(run.value);
+            expect(reader.runIds, executions);
+            expect(policyCalls, executions.length + (read == null ? 0 : 1));
+            checkRequest(n, continuing: turn == 0 && prompt == 'Continue');
+            suffix = [
+              if (!failure) ...output,
+              if (read != null)
+                {
+                  'type': 'function_call_output',
+                  'call_id': 'read-$n',
+                  'output': '${read.$1}:\n${read.$2}',
+                },
+            ];
+          }
+          final activity = owner.retainedActivityForRun(run)!;
+          expect(activity.rejectedProposals, isEmpty);
+          expect(
+            activity.tools.map((t) => t.canonicalArguments['path']),
+            reads.map((r) => r.$1),
+          );
+          if (answer == null) {
+            failed = activity;
+            expect(failed.models.last.failure!.kind, 'providerFailure');
+            expect(failed.models.last.outputs.map((o) => o.item), [
+              isA<ModelNativeOutput>(),
+              isA<ModelToolProposalOutput>(),
+            ]);
+          } else {
+            entries.add(('assistant', answer, null));
+          }
+        }
+
+        await send(
+          'Read baseline.txt. Which upload?',
+          'Small.',
+          reads: [('baseline.txt', original)],
+        );
+        await baseline.writeAsString(revised);
+        await send('What was its latency?', '125 microseconds.');
+        await send('How far below the limit?', '75 microseconds.');
+        await send(
+          'Compare the revised baseline and details.txt gate.',
+          null,
+          reads: [('baseline.txt', revised), ('details.txt', rule)],
+        );
+        await details.writeAsString(adjusted);
+        await send(
+          'Continue',
+          'The adjusted gate now passes.',
+          reads: [('details.txt', adjusted)],
+        );
+        await send('By how much?', '10 microseconds.');
+        await send('Would the previous gate pass?', 'No, 170 exceeds 160.');
+        await send(
+          'What changed from the initial latency?',
+          'It rose by 45 microseconds.',
+        );
+        await send('Did the baseline limit change?', 'It stayed at 200.');
+        await send('List the two gate values in order.', '160, then 180.');
+        captured.expectSame(pair());
+        expect(peer.badRequests, 0);
+        expect(executions, hasLength(4));
+
+        // Use the existing collector directly over the same durable Project.
+        final evidence = await readSessionEvidence(
+          SessionEvidenceCollector(
+            ProjectStorageHost(
+              lifecycle: app.lifecycle,
+              owner: sessionEvaluatorPluginId,
+              validateAccess: () =>
+                  expect(app.store.session(session.id), same(session)),
+            ),
+          ),
+          session.id.value,
+        );
+        final conversation =
+            ((evidence['conversation'] as Map)['entries'] as List)
+                .cast<Map<String, Object?>>();
+        expect(
+          conversation.map((e) => (e['role'], e['content'], e['run_id'])),
+          entries,
+        );
+        final runs = {
+          for (final run
+              in (evidence['runs'] as List).cast<Map<String, Object?>>())
+            run['id']: run['evidence'] as Map,
+        };
+        expect(runs, hasLength(10));
+        final models = [
+          for (final entry in conversation)
+            if (entry['run_id'] case final String id)
+              ...(runs[id]!['model_invocations'] as List)
+                  .cast<Map<String, Object?>>(),
+        ];
+        expect(models, hasLength(14));
+        expect(models.map((m) => m['run_id']), invocations);
+        for (final (index, model) in models.indexed) {
+          final n = index + 1;
+          expect((
+            model['settlement'],
+            model['failure_kind'],
+          ), n == 7 ? (null, 'providerFailure') : ('completed', null));
+          expect(model['usage_present'], n == 3 ? 0 : 1);
+          expect(model['input_tokens'], n == 3 ? null : 100 * n);
+          expect(model['output_tokens'], n == 3 ? null : n);
+          expect(
+            model['cache_read_tokens'],
+            n == 3 || n == 7 ? null : 10 * index,
+          );
+          expect(model['cache_write_tokens'], switch (n) {
+            1 => 0,
+            7 => 3,
+            _ => null,
+          });
+        }
+        final summary = summarizeSessionEvidence(evidence);
+        final tools = summary['tools'] as Map;
+        expect(tools['observed_execution_starts'], 4);
+        expect(tools['recorded_completions'], 4);
+        expect((tools['approvals'] as Map)['requests'], 4);
+        expect((tools['approvals'] as Map)['approved'], 4);
+        final modelSummary = summary['models'] as Map;
+        expect(modelSummary['with_reported_usage'], 13);
+        expect(modelSummary['usage'], {
+          for (final (key, total, count) in [
+            ('input_tokens', 10200, 13),
+            ('output_tokens', 102, 13),
+            ('cache_read_tokens', 830, 12),
+            ('cache_write_tokens', 3, 2),
+          ])
+            key: {
+              'reported_total': total,
+              'contributing_invocations': count,
+              'denominator_invocations': 14,
+              'coverage': 'partial',
+            },
+        });
+      });
+    }),
+  );
+
+  testWidgets(
     'reconnect fences a waiting Run; renewal and explicit sign-in reuse only the saved semantic reference',
     (tester) => tester.runAsync(() async {
       await createPreset(_siwc, effort: 'medium');
@@ -570,7 +897,7 @@ void main() {
           unorderedEquals([_work, '$openaiRecordType.personal-openai', _siwc]),
         );
         final apiRequests = host.requests.length;
-        nextItem = _call;
+        nextItems = [_call];
         final waiting = await advance(
           'Check before proceeding.',
           RunState.waiting,
