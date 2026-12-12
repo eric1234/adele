@@ -58,6 +58,7 @@ final class ManagedSiwcPeer {
   final refreshed = <int>[];
   final requestedConsent = <bool>[];
   bool grantPlan = true;
+  bool failResponse = false;
   int expiresIn = 3600;
   int catalogStatus = HttpStatus.ok;
   ManagedPeerGate? browserGate, exchangeGate;
@@ -230,8 +231,9 @@ final class ManagedSiwcPeer {
             reply.headers.set('content-type', 'text/event-stream');
             final event = {'type': 'response.output_item.done', 'item': item};
             reply.write('data: ${jsonEncode(event)}\n\n');
+            final status = failResponse ? 'failed' : 'completed';
             reply.write(
-              'data: {"type":"response.completed","response":{"id":"response-test","status":"completed"}}\n\n',
+              'data: {"type":"response.$status","response":{"id":"response-test","status":"$status"}}\n\n',
             );
           }
         default:

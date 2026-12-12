@@ -345,8 +345,7 @@ final class SessionOrchestrationRun implements OrchestrationExecution {
       snapshot,
     );
     final adapter = _host._model;
-    if (state == RunTerminalState.completed &&
-        adapter is ModelProviderCapabilityAdapter) {
+    if (adapter is ModelProviderCapabilityAdapter) {
       adapter.retainReplayOrigin(_host._session, snapshot);
     }
   }
@@ -433,7 +432,7 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
   InferenceContextRunCapture? _runCapture;
   final InferenceContextSourceContext Function() _sourceContextFactory;
   final ModelPort _model;
-  final _completedReads = <RunId, RunActivitySnapshot>{};
+  final _terminalReads = <RunId, RunActivitySnapshot>{};
   final ToolCatalog _toolCatalog;
   final ToolPolicy _policy;
   final ApplicationExitExecutionFence _exitFence;
@@ -575,9 +574,7 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
         record: record,
         activity: activity,
       );
-      if (activity.state == RunState.completed) {
-        _completedReads[runId] = activity;
-      }
+      if (record != null) _terminalReads[runId] = activity;
       return evidence;
     } on FormatException {
       // Malformed retained data must not disclose membership or contents.
@@ -648,23 +645,26 @@ final class KernelOrchestrationHost implements OrchestrationExecutionHost {
     // required, unlike the pure data copied from context-source bindings.
     validateBinding();
     _requireRunning();
-    final exchanges = <int, RunActivitySnapshot>{};
+    final exchanges = <HistoricalExchange, RunActivitySnapshot>{};
     if (material.historicalExchanges.isNotEmpty) {
       _lifecycle.validateSessionInput(_session);
       final seen = <RunId>{};
       var previous = -1;
-      for (final (:runId, :inputIndex) in material.historicalExchanges) {
-        final source = _completedReads[runId];
+      for (final exchange in material.historicalExchanges) {
+        final (:runId, :inputIndex, :throughSequence) = exchange;
+        final source = _terminalReads[runId];
         if (source == null ||
             !identical(_lifecycle.runActivity(runId), source) ||
             !seen.add(runId) ||
             inputIndex <= previous ||
-            inputIndex >= context.input.length) {
+            inputIndex >= context.input.length ||
+            throughSequence <= 0 ||
+            throughSequence >= source.sequence) {
           throw const InvalidRunOperation(
             'Invalid historical exchange selection.',
           );
         }
-        exchanges[inputIndex] = source;
+        exchanges[exchange] = source;
         previous = inputIndex;
       }
     }

@@ -735,6 +735,7 @@ void main() {
       'compatible',
       'not opted in',
       'mixed owners',
+      'shortened completed exchange',
       'different model',
       'different provider',
       'replaced',
@@ -749,15 +750,8 @@ void main() {
         var choiceNow = _fixtureModel;
         registerSource((_, _) async => choiceNow);
         final controller = fixture.controller();
-        final mixed = scenario == 'mixed owners';
-        if (mixed) {
-          fixture.gatesFor(fixture.session).onStart = (host) async {
-            host.start();
-            await host.invokeModel(StrategyInferenceMaterial(input: []));
-            await host.invokeModel(StrategyInferenceMaterial(input: []));
-            host.complete();
-          };
-        }
+        final shortened = scenario == 'shortened completed exchange';
+        final multiple = scenario == 'mixed owners' || shortened;
         final prior = await controller.startRun();
         final advancing = controller.activeRunFuture!;
         final first = await fixture.model.callAt(0);
@@ -769,16 +763,18 @@ void main() {
           first.native();
         }
         first.answer();
+        if (multiple) first.propose('rejected', alias: 'missing_tool');
         first.settle(
           replayScope: scenario == 'not opted in' ? null : 'private-owner',
         );
-        if (mixed) {
+        if (multiple) {
           (await fixture.model.callAt(1))
             ..answer()
-            ..settle(replayScope: 'other-owner');
+            ..settle(replayScope: shortened ? 'private-owner' : 'other-owner');
         }
         await advancing;
         expect(controller.currentRun!.run.state, RunState.completed);
+        final snapshot = fixture.runtime.lifecycle.runActivity(prior)!;
 
         var channel = fixture.model;
         if (scenario == 'different model') {
@@ -807,6 +803,7 @@ void main() {
         final denied = foreign || scenario == 'unread';
         final fails = [
           'altered input',
+          'shortened completed exchange',
           'retired after read',
           'oversized native',
         ].contains(scenario);
@@ -830,17 +827,34 @@ void main() {
           }
           final material = StrategyInferenceMaterial(
             input: [
-              for (var i = 0; i < (mixed ? 2 : 1); i++)
+              SemanticMessageInput(
+                role: SemanticMessageRole.assistant,
+                content: scenario == 'altered input' ? 'Wrong' : 'Answer',
+              ),
+              if (multiple) ...[
+                SemanticToolProposalInput(
+                  proposal: snapshot.rejectedProposals.single.proposal,
+                ),
+                ...fixture.executions.first.outcomes,
                 SemanticMessageInput(
                   role: SemanticMessageRole.assistant,
-                  content: scenario == 'altered input' ? 'Wrong' : 'Answer',
+                  content: 'Answer',
                 ),
+              ],
               SemanticMessageInput(
                 role: SemanticMessageRole.user,
                 content: 'Next',
               ),
             ],
-            historicalExchanges: [(runId: prior, inputIndex: 0)],
+            historicalExchanges: [
+              (
+                runId: prior,
+                inputIndex: 0,
+                throughSequence: shortened
+                    ? snapshot.rejectedProposals.single.sequence
+                    : snapshot.models.last.terminalSequence!,
+              ),
+            ],
           );
           if (denied) {
             await expectLater(
@@ -874,16 +888,236 @@ void main() {
         await settled;
         expect(next.currentRun!.run.state, RunState.completed);
         if (denied || fails) {
-          expect(fixture.model.calls, hasLength(1));
+          expect(fixture.model.calls, hasLength(multiple ? 2 : 1));
           if (channel != fixture.model) expect(channel.calls, isEmpty);
         }
         expect(error, switch (scenario) {
-          'altered input' => isA<InvalidRunOperation>(),
+          'altered input' ||
+          'shortened completed exchange' => isA<InvalidRunOperation>(),
           'retired after read' => isA<ProviderUnavailable>(),
           'oversized native' => isA<ModelInvocationContractException>(),
           _ => isNull,
         });
         expect(fixture.tool.executions, 0);
+      });
+    }
+
+    for (final scenario in [
+      'failed before next invocation',
+      'cancelled',
+      'missing scope',
+      'mixed scopes',
+      'replaced registration',
+      'excluded failed invocation',
+      'excluded partial batch',
+      'inside model',
+      'inside batch',
+      'unresolved proposal',
+      'uncommitted answer',
+      'unrelated occurrence',
+      'changed disposition',
+      'changed certainty',
+      'changed result',
+      'reversed replies',
+      'overlapping selections',
+    ]) {
+      test('historical replay of unsuccessful prefix: $scenario', () async {
+        await fixture.runtime.plugins.start(installationRoot: '');
+        registerPolicy('permit', (_) => ToolAuthorizationDecision.allow);
+        final controller = fixture.controller();
+        final gates = fixture.gatesFor(fixture.session);
+        final model = fixture.model;
+        final partial =
+            scenario == 'excluded partial batch' ||
+            scenario == 'unresolved proposal';
+        final suffix =
+            partial ||
+            scenario == 'excluded failed invocation' ||
+            scenario == 'uncommitted answer';
+        final input = <SemanticModelInputItem>[];
+        gates.onStart = (host) async {
+          host.start();
+          for (var i = 0; i < (suffix ? 3 : 2); i++) {
+            final turn = await host.invokeModel(
+              StrategyInferenceMaterial(input: input),
+            );
+            if (turn.failure case final failure?) {
+              host.fail(failure);
+              return;
+            }
+            for (final output in turn.output) {
+              switch (output) {
+                case ModelToolProposalOutput(:final proposal):
+                  input.add(SemanticToolProposalInput(proposal: proposal));
+                case ModelTextOutput(:final content):
+                  input.add(
+                    SemanticMessageInput(
+                      role: SemanticMessageRole.assistant,
+                      content: content,
+                    ),
+                  );
+                case ModelNativeOutput():
+                  break;
+              }
+            }
+            final proposals = turn.output.whereType<ModelToolProposalOutput>();
+            final reversed = scenario == 'reversed replies' && i == 1;
+            final replies = <SemanticModelInputItem>[];
+            for (final item
+                in reversed ? proposals.toList().reversed : proposals) {
+              if (item.proposal.providerCallId == 'pending') break;
+              final result = await host.processProposal(
+                tools: turn.tools,
+                proposal: item.proposal,
+              );
+              replies.add((result as StrategyToolContinuation).item);
+            }
+            // Matching content cannot justify a different occurrence order.
+            input.addAll(reversed ? replies.reversed : replies);
+          }
+          if (scenario == 'cancelled') {
+            controller.currentRun!.run.cancel();
+          } else {
+            host.fail(StateError('Stopped after processing tools.'));
+          }
+        };
+        final prior = await controller.startRun();
+        final advancing = controller.activeRunFuture!;
+        (await model.callAt(0))
+          ..native(opaque: 'first-private')
+          ..propose('effect')
+          ..answer()
+          ..settle(replayScope: 'owner');
+        (await model.callAt(1))
+          ..propose('unknown', alias: 'missing_tool')
+          ..native(opaque: 'second-private')
+          ..propose('second', alias: 'missing_tool')
+          ..settle(
+            replayScope: switch (scenario) {
+              'missing scope' => null,
+              'mixed scopes' => 'different',
+              _ => 'owner',
+            },
+          );
+        if (suffix) {
+          final last = await model.callAt(2);
+          last.native(opaque: 'excluded-private');
+          if (partial) {
+            last.propose('resolved', alias: 'missing_tool');
+            last.propose('pending');
+          } else {
+            last.answer();
+          }
+          final fails = scenario == 'excluded failed invocation';
+          last.settle(fails: fails, replayScope: fails ? null : 'owner');
+        }
+        await advancing;
+        final activity = fixture.runtime.lifecycle.runActivity(prior)!;
+        expect(
+          activity.state,
+          scenario == 'cancelled' ? RunState.cancelled : RunState.failed,
+        );
+        expect(fixture.tool.executions, 1);
+        final through = activity.rejectedProposals[1].sequence;
+        final cutoff = switch (scenario) {
+          'inside model' => activity.models[1].outputs.last.sequence,
+          'inside batch' => activity.rejectedProposals.first.sequence,
+          'unresolved proposal' => activity.rejectedProposals.last.sequence,
+          'uncommitted answer' => activity.models.last.terminalSequence!,
+          'unrelated occurrence' => activity.tools.single.preparedSequence,
+          _ => through,
+        };
+        if (scenario.startsWith('changed')) {
+          input[2] = SemanticToolOutcomeInput(
+            providerCallId: 'effect',
+            outcome: ToolOutcome(
+              disposition: scenario == 'changed disposition'
+                  ? ToolOutcomeDisposition.indeterminate
+                  : ToolOutcomeDisposition.success,
+              effectCertainty: scenario == 'changed certainty'
+                  ? EffectCertainty.uncertain
+                  : EffectCertainty.knownOccurred,
+              modelContent: scenario == 'changed result'
+                  ? 'Wrong'
+                  : 'Executed fixture effect',
+            ),
+          );
+        }
+        // A second, independently selectable answer matches position 1 exactly,
+        // but that occurrence already belongs to the first batch.
+        RunId? other;
+        if (scenario == 'overlapping selections') {
+          gates.onStart = null;
+          other = await controller.startRun();
+          final answering = controller.activeRunFuture!;
+          (await model.callAt(2))
+            ..answer()
+            ..settle(replayScope: 'owner');
+          await answering;
+        }
+        var channel = model;
+        if (scenario == 'replaced registration') {
+          await fixture.modelRegistration.close();
+          channel = _ModelChannel();
+          fixture.modelRegistration = fixture.registerModel(channel);
+        }
+        final before = channel.calls.length;
+        Object? failure;
+        gates.onStart = (host) async {
+          host.start();
+          final evidence = await host.readHistoricalRun(prior);
+          expect(jsonEncode(evidence.toJson()), isNot(contains('-private')));
+          final selections = <HistoricalExchange>[
+            (runId: prior, inputIndex: 0, throughSequence: cutoff),
+          ];
+          if (other case final id?) {
+            final answer = await host.readHistoricalRun(id);
+            selections.add((
+              runId: id,
+              inputIndex: 1,
+              throughSequence: answer.activity.models.single.terminalSequence!,
+            ));
+          }
+          failure = (await host.invokeModel(
+            StrategyInferenceMaterial(
+              input: scenario == 'excluded partial batch'
+                  ? input.take(7)
+                  : input,
+              historicalExchanges: selections,
+            ),
+          )).failure;
+          host.complete();
+        };
+        await controller.startRun();
+        final settled = controller.activeRunFuture!;
+        final invalid =
+            cutoff != through ||
+            other != null ||
+            scenario == 'reversed replies' ||
+            scenario.startsWith('changed');
+        if (!invalid) {
+          final call = await channel.callAt(before);
+          final replay = call.request['historicalReplay']! as List;
+          if ([
+            'mixed scopes',
+            'missing scope',
+            'replaced registration',
+          ].contains(scenario)) {
+            expect(replay, isEmpty);
+          } else {
+            expect(jsonEncode(replay.single), contains('first-private'));
+            expect(jsonEncode(replay.single), contains('second-private'));
+          }
+          expect(jsonEncode(call.request), isNot(contains('excluded-private')));
+          expect(call.request['input'], hasLength(7));
+          expect(call.request['nativeState'], isNull);
+          call.settle();
+        }
+        await settled;
+        expect(controller.currentRun!.run.state, RunState.completed);
+        expect(failure, invalid ? isA<InvalidRunOperation>() : isNull);
+        expect(channel.calls, hasLength(before + (invalid ? 0 : 1)));
+        expect(fixture.tool.executions, 1);
       });
     }
 

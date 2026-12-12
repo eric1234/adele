@@ -19,11 +19,17 @@ final class StrategyInferenceMaterial {
   final List<HistoricalExchange> historicalExchanges;
 }
 
-/// Select one previously read completed Run for possible native augmentation.
+/// Select a previously read terminal Run's exchange for native augmentation.
 /// [inputIndex] points to the first portable model output, after user input.
-/// The host checks the complete ordered exchange, including all tool replies.
+/// [throughSequence] is the inclusive Run occurrence of the last resolved reply
+/// for a failed or cancelled Run, or the final model settlement for a completed
+/// Run. The host checks the ordered exchange from the start, including replies.
 /// This selects no provider and grants no access to the underlying native data.
-typedef HistoricalExchange = ({RunId runId, int inputIndex});
+typedef HistoricalExchange = ({
+  RunId runId,
+  int inputIndex,
+  int throughSequence,
+});
 
 enum SemanticMessageRole { user, assistant }
 

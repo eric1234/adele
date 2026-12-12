@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Amends the current-Run restriction in [ADR 0025](0025-ordered-provider-native-model-items.md)
+Accepted, [amended below](#amendment-resolved-prefixes). Originally amended the
+current-Run restriction in [ADR 0025](0025-ordered-provider-native-model-items.md)
 for explicitly selected completed exchanges only. Native items remain distinct
 from Session meaning and invocation-level continuation.
 
@@ -25,3 +26,12 @@ would need new evidence of ownership across those boundaries. No item restores
 an invocation, routing state, tool authority, approval or model allowance. See
 [historical item replay](../architecture/execution-model/inference.md#historical-item-replay)
 for the current boundary.
+
+## Amendment: resolved prefixes
+
+A later failure or cancellation does not undo an earlier settled tool turn or
+its recorded replies. Permit the same live replay for an explicitly selected,
+fully resolved prefix of such a Run. Require one proven owner across the entire
+selection, not across an unfinished suffix that contributes nothing. This does
+not imply the model saw the replies, commit a final answer or establish live
+ownership for recovered evidence.

@@ -639,8 +639,8 @@ void main() {
       final material = fixture.host.materials.single;
       expect(_records(material), isEmpty);
       expect(material.historicalExchanges, [
-        (runId: RunId('prior'), inputIndex: 1),
-        (runId: RunId('second'), inputIndex: 11),
+        (runId: RunId('prior'), inputIndex: 1, throughSequence: 23),
+        (runId: RunId('second'), inputIndex: 11, throughSequence: 4),
       ]);
       expect(
         material.input.map(
@@ -770,6 +770,9 @@ void main() {
     () async {
       final evidence = _richEvidence(resolved: true);
       final material = await _continueFrom(evidence);
+      expect(material.historicalExchanges, [
+        (runId: RunId('prior'), inputIndex: 1, throughSequence: 85),
+      ]);
       final input = material.input;
       expect(input.map((item) => item.runtimeType), [
         SemanticMessageInput,
@@ -880,6 +883,10 @@ void main() {
           ],
         );
         final material = await _continueFrom(evidence, following: 'Same text.');
+        expect(material.historicalExchanges, [
+          if (state != RunState.running)
+            (runId: RunId('prior'), inputIndex: 1, throughSequence: 5),
+        ]);
         expect(material.input.map((item) => item.runtimeType), [
           SemanticMessageInput,
           SemanticToolProposalInput,
@@ -981,6 +988,10 @@ void main() {
       final invalidatesFirst =
           problem.endsWith('first') || problem.startsWith('reused');
       expect(record['replayedThroughSequence'], invalidatesFirst ? null : 17);
+      expect(material.historicalExchanges, [
+        if (!invalidatesFirst)
+          (runId: RunId('prior'), inputIndex: 1, throughSequence: 17),
+      ]);
       expect(
         material.input.whereType<SemanticToolOutcomeInput>(),
         invalidatesFirst ? isEmpty : hasLength(1),
@@ -1973,6 +1984,7 @@ void main() {
 
   for (final stage in [
     'terminal',
+    'resolved before failure',
     'lossless references',
     'completed turn then unfinished model',
     'waiting approval',
@@ -1988,6 +2000,7 @@ void main() {
           history: {
             'prior': switch (stage) {
               'terminal' => _richEvidence(),
+              'resolved before failure' => _richEvidence(resolved: true),
               'lossless references' => _evidenceForRecord(_referenceRecord()),
               'unavailable' ||
               'result_too_large' => RemoteHistoricalRunEvidenceFailure(
@@ -2057,11 +2070,19 @@ void main() {
           );
           _expectExpandedEvents(record, _referenceRecord());
         }
-        final length = stage == 'completed turn then unfinished model' ? 6 : 3;
+        final length = switch (stage) {
+          'completed turn then unfinished model' => 6,
+          'resolved before failure' => 18,
+          _ => 3,
+        };
         expect(first.input, hasLength(length));
         final captured = _semanticItems(first.input);
         for (final material in fixture.host.materials) {
           expect(material.instructions, first.instructions);
+          expect(material.historicalExchanges, [
+            if (stage == 'resolved before failure')
+              (runId: RunId('prior'), inputIndex: 1, throughSequence: 85),
+          ]);
           expect(_semanticItems(material.input.take(length)), captured);
           expect(
             _historyMessages(material).single.content,

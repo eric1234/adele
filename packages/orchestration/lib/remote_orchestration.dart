@@ -292,10 +292,12 @@ final class RemoteHistoricalExchange {
   const RemoteHistoricalExchange({
     required this.runId,
     required this.inputIndex,
+    required this.throughSequence,
   });
 
   final String runId;
   final int inputIndex;
+  final int throughSequence;
 }
 
 @AdeleValue('orchestration.inferenceMaterial')
@@ -323,6 +325,7 @@ final class RemoteStrategyInferenceMaterial {
         RemoteHistoricalExchange(
           runId: exchange.runId.value,
           inputIndex: exchange.inputIndex,
+          throughSequence: exchange.throughSequence,
         ),
     ],
   );
@@ -332,7 +335,11 @@ final class RemoteStrategyInferenceMaterial {
     input: input.map((item) => item.toLocal()),
     historicalExchanges: [
       for (final exchange in historicalExchanges)
-        (runId: product.RunId(exchange.runId), inputIndex: exchange.inputIndex),
+        (
+          runId: product.RunId(exchange.runId),
+          inputIndex: exchange.inputIndex,
+          throughSequence: exchange.throughSequence,
+        ),
     ],
   );
 }

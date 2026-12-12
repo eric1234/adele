@@ -220,7 +220,8 @@ final class ModelProviderAffinity {
   final ModelProviderNativeEnvelope? state;
 }
 
-/// Candidate native additions to one complete historical exchange. Only the
+/// Candidate native additions to one historical exchange (a whole completed
+/// conversation or the resolved prefix of a failed or cancelled Run). Only the
 /// originating provider can decide whether its live submission still matches
 /// [scope]. Reject incompatible exchanges as a unit, not item by item.
 @AdeleValue('modelProvider.replay')

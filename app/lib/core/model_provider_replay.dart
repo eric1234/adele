@@ -4,13 +4,19 @@ part of 'model_provider_host.dart';
 // No binding, adapter, execution handle or second copy of output survives here.
 final _origins =
     Expando<
-      ({Session session, Object registration, String model, String scope})
+      ({
+        Session session,
+        Object registration,
+        String model,
+        String scope,
+        int coveredModels,
+      })
     >();
 
 List<ModelProviderReplay> _historicalReplay(
   ModelProviderCapabilityAdapter adapter,
   Session? session,
-  Map<int, RunActivitySnapshot> exchanges,
+  Map<HistoricalExchange, RunActivitySnapshot> exchanges,
   List<SemanticModelInputItem> input,
 ) {
   if (exchanges.isEmpty) return const [];
@@ -26,28 +32,51 @@ List<ModelProviderReplay> _historicalReplay(
   }
 
   for (final entry in exchanges.entries) {
+    final (:runId, :inputIndex, :throughSequence) = entry.key;
     final snapshot = entry.value;
-    final origin = _origins[snapshot];
-    if (origin == null ||
-        !identical(origin.session, session) ||
-        !identical(
-          origin.registration,
-          adapter._binding.registrationIdentity,
-        ) ||
-        origin.model != adapter.selectedModel) {
-      continue;
+    final completed = snapshot.state == RunState.completed;
+    final models = snapshot.models.takeWhile(
+      (model) => model.startSequence <= throughSequence,
+    );
+    final count = models.length;
+    if (snapshot.runId != runId ||
+        index > inputIndex ||
+        count == 0 ||
+        (completed && count != snapshot.models.length)) {
+      throw invalid;
     }
-    if (index > entry.key) throw invalid;
-    index = entry.key;
+    index = inputIndex;
+    final origin = _origins[snapshot];
+    final eligible =
+        origin != null &&
+        identical(origin.session, session) &&
+        identical(origin.registration, adapter._binding.registrationIdentity) &&
+        origin.model == adapter.selectedModel &&
+        origin.coveredModels >= count;
     final items = <ModelProviderReplayItem>[];
+    // Terminal retention already validated unique occurrences, proposal
+    // origins and tool changes across the *entire* snapshot, including suffix.
     final tools = {for (final t in snapshot.tools) t.proposalSequence: t};
     final rejected = {
       for (final r in snapshot.rejectedProposals) r.proposalSequence: r,
     };
 
-    // Match the strategy's selection against the actual output occurrences.
-    // Native-only peers consume no portable position, including at turn end.
-    for (final model in snapshot.models) {
+    // Model starts are ordered. Require each batch to finish before the next
+    // start and the last one to end exactly at the claimed occurrence.
+    var end = snapshot.lifecycle.first.sequence;
+    for (final model in models) {
+      final answer = completed && identical(model, snapshot.models.last);
+      final terminal = model.terminalSequence;
+      if (model.startSequence <= end ||
+          terminal == null ||
+          terminal > throughSequence ||
+          (model.settlement != ModelSettlement.completed &&
+              !(answer && model.settlement == ModelSettlement.refused))) {
+        throw invalid;
+      }
+      end = terminal;
+      final start = index;
+      // Native-only peers consume no portable position, including at turn end.
       for (final output in model.outputs) {
         final position = index;
         final String? id;
@@ -81,7 +110,7 @@ List<ModelProviderReplay> _historicalReplay(
             id = item.providerItemId;
             metadata = item.providerNativeMetadata;
         }
-        if (id == null && metadata == null) continue;
+        if (!eligible || (id == null && metadata == null)) continue;
         budget.charge(id);
         if (metadata != null) {
           budget.charge(metadata.kind);
@@ -97,13 +126,18 @@ List<ModelProviderReplay> _historicalReplay(
           ),
         );
       }
+      final calls = <String>{};
       for (final output in model.outputs) {
         if (output.item case ModelToolProposalOutput(:final proposal)) {
+          if (answer || !calls.add(proposal.providerCallId)) throw invalid;
           final reply = take();
-          final outcome = tools[output.sequence]?.outcome;
+          final tool = tools[output.sequence];
           final rejection = rejected[output.sequence];
-          if (outcome != null) {
-            if (reply is! SemanticToolOutcomeInput ||
+          if (tool != null) {
+            final outcome = tool.outcome;
+            if (tool.preparedSequence <= end ||
+                outcome == null ||
+                reply is! SemanticToolOutcomeInput ||
                 reply.providerCallId != proposal.providerCallId ||
                 reply.outcome.modelContent != outcome.modelContent ||
                 reply.outcome.disposition != outcome.disposition ||
@@ -111,18 +145,25 @@ List<ModelProviderReplay> _historicalReplay(
                 reply.outcome.failureKind != outcome.failureKind) {
               throw invalid;
             }
-          } else if (rejection == null ||
-              reply is! SemanticToolProposalFailureInput ||
-              reply.failure.providerCallId != proposal.providerCallId ||
-              reply.failure.alias != proposal.alias ||
-              reply.failure.kind != rejection.kind ||
-              reply.failure.message != rejection.message) {
-            throw invalid;
+            end = tool.changes.last.sequence;
+          } else {
+            if (rejection == null ||
+                rejection.sequence <= end ||
+                reply is! SemanticToolProposalFailureInput ||
+                reply.failure.providerCallId != proposal.providerCallId ||
+                reply.failure.alias != proposal.alias ||
+                reply.failure.kind != rejection.kind ||
+                reply.failure.message != rejection.message) {
+              throw invalid;
+            }
+            end = rejection.sequence;
           }
         }
       }
+      if (answer ? index == start : calls.isEmpty) throw invalid;
     }
-    if (items.isNotEmpty) {
+    if (end != throughSequence) throw invalid;
+    if (eligible && items.isNotEmpty) {
       budget.charge(origin.scope);
       result.add(ModelProviderReplay(scope: origin.scope, items: items));
     }

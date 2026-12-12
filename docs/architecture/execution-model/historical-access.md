@@ -63,19 +63,21 @@ prove current file contents. See the [projection and decoder](../../../packages/
 [presentation history](evidence.md#presentation-history) has a different reader
 and can show safe presentation data omitted here.
 
-## Selecting a completed exchange
+## Selecting an exchange
 
-After a successful read, a strategy can identify a completed exchange in
-`StrategyInferenceMaterial.historicalExchanges` by Run ID and starting position
-in its portable input. The [host](../../../app/lib/core/orchestration_host.dart)
-checks distinct ordered selections against this execution's completed reads and
-the exact retained snapshots. It does not grant another read channel. Selections
-can survive an approval wait in this execution, not authorize another execution.
+After a successful read, a strategy can select a whole completed exchange or a
+contiguous prefix of fully resolved model/tool batches from a failed or cancelled
+Run. The [host](../../../app/lib/core/orchestration_host.dart) checks distinct,
+ordered selections against this execution's reads and exact retained snapshots.
+Selections can survive an approval wait in this execution, not authorize another
+execution.
 
-For a compatible [live origin](evidence.md#terminal-run-retention), the
-[adapter](../../../app/lib/core/model_provider_replay.dart) matches the ordered
-semantic outputs and correlated replies, inserts native-only candidates at their
-original positions and targets attachments at their exact semantic occurrences.
+The [adapter](../../../app/lib/core/model_provider_replay.dart) checks that the
+ordered semantic outputs and correlated replies match the portable input without
+overlap and end at a complete batch or final settlement. For a compatible
+[live origin](evidence.md#terminal-run-retention), it inserts native-only
+candidates at their original positions and targets attachments at their exact
+semantic occurrences.
 It does not transfer native evidence or scope to the strategy. A mismatched
 selection fails. Candidate payloads count against the provider inference
 transport, not the portable historical read. Overflow never truncates the input.
@@ -86,7 +88,7 @@ each exchange; earlier portable-only history does not disable later additions.
 
 Stock Chat can preserve ordered portable conversation across a Run boundary
 even when execution failed, was cancelled or was interrupted. Historical
-observations distinguish unfinished work from resolved turns. Only completed
-exchanges can receive native additions. Neither path grants execution authority. The
+observations distinguish unfinished work from resolved turns. Recovered
+interruptions remain portable-only. Neither path grants execution authority. The
 [Chat backend policy](../../../plugins/chat_strategy/packages/backend/README.md#historical-execution-projection)
 explains how Chat selects and freezes this input.

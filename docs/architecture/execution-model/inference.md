@@ -122,13 +122,13 @@ streaming and item boundaries.
 
 ## Historical item replay
 
-Portable input remains authoritative. For a [selected completed exchange](historical-access.md#selecting-a-completed-exchange),
+Portable input remains authoritative. For a [selected exchange](historical-access.md#selecting-an-exchange),
 the host can offer native additions to the **same live provider registration**
 for the **same exact selected model**. Neither a provider ID nor a matching
 envelope format identifies an executable registration. Retirement still fences
 dispatch. A new adapter never inherits the old adapter or its continuation state.
 
-The provider must opt in on the originating invocation and check its actual
+The provider must opt in on each contributing invocation and check its actual
 submission context again before using the items. It owns authentication
 continuity, endpoint, request profile, model compatibility and native format.
 Absent proof or incompatibility leaves that exchange portable. Broken transport,

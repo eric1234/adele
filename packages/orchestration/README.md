@@ -204,7 +204,8 @@ not empty results. These failures alone need not fail the advancing Run; do not
 turn revocation or transport failure into a history miss. The [bounded projection](lib/src/historical_run.dart)
 contains semantic facts, not native envelopes or execution authority. Use
 [`historicalExchanges`](lib/src/model.dart) to select whole completed exchanges
-in portable input without handling their native payloads. See
+or resolved prefixes of failed or cancelled Runs in portable input without
+handling their native payloads. See
 [historical access](../../docs/architecture/execution-model/historical-access.md)
 and the [scope and failure tests](../../app/test/core/historical_run_integration_test.dart).
 
