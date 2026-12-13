@@ -539,14 +539,15 @@ void validateEnvironmentDiscoveryPath(String path) {
   _requireProcessText('Discovered file path', path);
 }
 
-/// Case-sensitive, line-oriented regular expression over the Environment root.
+/// Case-sensitive, line-oriented regular expression over eligible files.
 /// Syntax belongs to the described engine; preserve the pattern verbatim.
 final class EnvironmentContentSearchRequest {
   EnvironmentContentSearchRequest({
     required this.expectedProfileId,
     required this.pattern,
+    String relativePath = '',
     this.includeIgnored = false,
-  }) {
+  }) : relativePath = _scope(relativePath) {
     _requireProfileId('Search', expectedProfileId);
     if (pattern.isEmpty ||
         pattern.length > 512 ||
@@ -559,7 +560,29 @@ final class EnvironmentContentSearchRequest {
 
   final String expectedProfileId;
   final String pattern;
+
+  /// Literal existing file or directory, not an inclusion override. Empty or
+  /// dot means the root. Only '/' separates components; never trim filenames.
+  final String relativePath;
   final bool includeIgnored;
+
+  static String _scope(String path) {
+    if (path.startsWith('/') ||
+        path.length > environmentDiscoveryPathByteLimit ||
+        convert.utf8.encode(path).length > environmentDiscoveryPathByteLimit) {
+      throw const FormatException(
+        'Expected a bounded Environment-relative path.',
+      );
+    }
+    _requireProcessText('Content search path', path);
+    final parts = path.split('/');
+    if (parts.contains('..')) {
+      throw const FormatException(
+        'Content search paths cannot traverse parents.',
+      );
+    }
+    return parts.where((part) => part.isNotEmpty && part != '.').join('/');
+  }
 }
 
 @AdeleValue('environment.contentMatch')
@@ -1133,6 +1156,7 @@ abstract interface class EnvironmentProviderService {
     String environmentId,
     String expectedProfileId,
     String pattern,
+    String relativePath,
     bool includeIgnored,
   );
 
@@ -1482,6 +1506,7 @@ final class GeneratedEnvironmentProvider
       environmentId.value,
       request.expectedProfileId,
       request.pattern,
+      request.relativePath,
       request.includeIgnored,
     ),
   );
@@ -1710,6 +1735,7 @@ final class EnvironmentProviderServiceAdapter
     String environmentId,
     String expectedProfileId,
     String pattern,
+    String relativePath,
     bool includeIgnored,
   ) async* {
     yield* _search.searchContent(
@@ -1717,6 +1743,7 @@ final class EnvironmentProviderServiceAdapter
       EnvironmentContentSearchRequest(
         expectedProfileId: expectedProfileId,
         pattern: pattern,
+        relativePath: relativePath,
         includeIgnored: includeIgnored,
       ),
     );
@@ -1836,8 +1863,9 @@ abstract interface class EnvironmentSearchProvider {
     EnvironmentFileDiscoveryRequest request,
   );
 
-  /// Search eligible regular files from the root. Same single-result, clean
-  /// EOF and cancellation requirements as [discoverFiles].
+  /// Restrict eligible regular files to the direct file or directory scope.
+  /// Invalid or missing scopes fail; an empty result does not establish why
+  /// nothing matched. Same termination and cancellation as [discoverFiles].
   Stream<EnvironmentContentSearchResult> searchContent(
     product.EnvironmentId environmentId,
     EnvironmentContentSearchRequest request,

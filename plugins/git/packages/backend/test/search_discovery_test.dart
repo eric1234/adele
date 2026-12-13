@@ -102,10 +102,12 @@ void main() {
   EnvironmentContentSearchRequest query(
     EnvironmentSearchProfile profile, {
     bool includeIgnored = false,
+    String scope = '',
   }) => EnvironmentContentSearchRequest(
     expectedProfileId: profile.profileId,
     pattern: '--version',
     includeIgnored: includeIgnored,
+    relativePath: scope,
   );
 
   EnvironmentFileDiscoveryRequest request(
@@ -346,7 +348,7 @@ void main() {
   }
 
   Future<void> holdContent(int count) async {
-    await rootFile('ok').create();
+    await rootFile('ok').writeAsString(_content(count, complete: false));
     await rootFile('content').writeAsString(_content(count, complete: false));
     await rootFile('hold').create();
   }
@@ -361,7 +363,7 @@ void main() {
             environmentId: id,
             environment: environment,
             requireBinding: () => 1,
-            request: query(profile),
+            request: query(profile, scope: 'ok'),
           )
         : supervisor.discoverFiles(
             environmentId: id,
@@ -404,6 +406,7 @@ void main() {
     test('cancellation retains ownership of a late $operation start', () async {
       await install();
       await rootFile(content ? 'content' : 'files').create();
+      if (content) await rootFile('ok').create();
       await rootFile('hold').create();
       final pending = Completer<Process>();
       final release = Completer<void>();
@@ -463,13 +466,103 @@ void main() {
       await install();
       profile = await provider.describeSearch(id);
       records = await rootFile('content').writeAsString(_content(1));
-      await rootFile('ok').create();
+      await rootFile('ok').writeAsString(_content(1));
       action = rootFile('mode');
       searching = rootFile('started');
     });
 
-    Future<EnvironmentContentSearchResult> search({bool all = false}) =>
-        provider.searchContent(id, query(profile, includeIgnored: all)).single;
+    Future<EnvironmentContentSearchResult> search({
+      bool all = false,
+      String scope = '',
+    }) => provider
+        .searchContent(id, query(profile, includeIgnored: all, scope: scope))
+        .single;
+
+    test('fences new sibling reads and rejects out-of-scope records', () async {
+      for (final all in [true, false]) {
+        expect((await search(scope: 'ok', all: all)).matches.single.path, 'ok');
+      }
+      String at(String path) => _content(1)
+          .replaceAll('./ok', './$path')
+          .replaceAll('b2s=', base64.encode(utf8.encode(path)));
+      await rootFile('ok').writeAsString(at('ok/child'));
+      await expectLater(
+        search(scope: 'ok'),
+        throwsA(_failure('search_invalid_output')),
+      );
+      await rootFile('ok').delete();
+      await rootFile('ok/records').create(recursive: true);
+      await rootFile('ok/records').writeAsString(at('ok-other/file'));
+      await expectLater(
+        search(scope: 'ok'),
+        throwsA(_failure('search_invalid_output')),
+      );
+    });
+
+    test('rechecks the direct scope even with no matching paths', () async {
+      await rootFile('ok').writeAsString(_content(0));
+      await rootFile('empty').create();
+      final pause = await rootFile('hold').create();
+      final result = search(scope: 'ok');
+      await waitForStart(rootFile('ready'));
+      await rootFile('ok').delete();
+      await Link(rootFile('ok').path).create('content');
+      final rejected = expectLater(
+        result,
+        throwsA(_failure('path_alias_unsupported')),
+      );
+      await pause.delete();
+      await rejected;
+    });
+
+    test('generated cancellation owns native scope preparation', () async {
+      final path = '${temp.path}/preparing-helper';
+      final built = await Process.run('cc', [
+        'native/git_pty_helper.c',
+        'test/fixtures/search_scope_hold.c',
+        '-Wl,--wrap=fdopendir',
+        '-o',
+        path,
+        '-lutil',
+      ]);
+      expect(built.exitCode, 0, reason: '${built.stderr}');
+      final local = GitWorktreeEnvironmentProvider(
+        ptyHelperPath: path,
+        searchInstallationDirectories: [installation.path],
+      );
+      addTearDown(local.close);
+      local.liveObjects.bind(id, environment);
+      final current = await local.describeSearch(id);
+      final dispatcher = EnvironmentProviderServiceDispatcher(
+        EnvironmentProviderServiceAdapter(local),
+      );
+      addTearDown(dispatcher.close);
+      final frames = <String>[];
+      Future<void> send(
+        String kind, [
+        Map<String, Object?> fields = const {},
+      ]) => dispatcher.handle({
+        'kind': kind,
+        'requestId': 1,
+        ...fields,
+      }, (frame) => frames.add(frame['kind']! as String));
+      await send('streamOpen', {
+        'method': 'environment.searchContent',
+        'payload': {
+          'environmentId': id.value,
+          'expectedProfileId': current.profileId,
+          'pattern': '--version',
+          'includeIgnored': true,
+          'relativePath': 'ok',
+        },
+      });
+      await send('streamCredit', {'credit': 1});
+      final pid = await waitForStart(rootFile('preparing'));
+      await send('streamCancel');
+      expect(frames, ['streamCancelled']);
+      expect(await Directory('/proc/$pid').exists(), isFalse);
+      expect(await searching.exists(), isFalse);
+    });
 
     test(
       'split records, encoded bytes, fixed argv and confined reads',
@@ -562,10 +655,10 @@ void main() {
       'rejects stale bindings and replaced or missing installations',
       () async {
         await mode.writeAsString('v');
-        await expectLater(search(), throwsA(stale));
+        await expectLater(search(scope: 'ok'), throwsA(stale));
         await mode.delete();
         await invalidate('rebind');
-        await expectLater(search(), throwsA(stale));
+        await expectLater(search(scope: 'ok'), throwsA(stale));
         profile = await provider.describeSearch(id);
         await rg.delete();
         await expectLater(search(), throwsA(unavailable));
@@ -581,7 +674,7 @@ void main() {
       );
       addTearDown(local.close);
       local.liveObjects.bind(id, environment);
-      final current = query(await local.describeSearch(id));
+      final current = query(await local.describeSearch(id), scope: 'ok');
       await copy.writeAsBytes([0], mode: FileMode.append);
       await expectLater(
         local.searchContent(id, current).single,
@@ -597,7 +690,7 @@ void main() {
     for (final invalidation in invalidations) {
       test('no late publication after $invalidation', () async {
         final pause = await rootFile('hold').create();
-        final result = search();
+        final result = search(scope: 'ok');
         await waitForStart(searching);
         final code = await invalidate(invalidation);
         final rejected = expectLater(result, throwsA(_failure(code)));
@@ -609,7 +702,7 @@ void main() {
     test('shutdown reaps a held search instead of publishing', () async {
       await rootFile('hold').create();
       final rejected = expectLater(
-        search(),
+        search(scope: 'ok'),
         throwsA(_failure('process_provider_closed')),
       );
       final pid = await waitForStart(searching);

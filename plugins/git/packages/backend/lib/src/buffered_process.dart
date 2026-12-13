@@ -270,6 +270,10 @@ final class _BufferedProcessExecution {
           );
         }
         _requireLive();
+        if (discovery.records case final _ContentRecords content) {
+          await content.validateScope(environment, _requireLive);
+          _requireLive();
+        }
         await discovery.prepare();
         _requireLive();
       }
@@ -330,7 +334,7 @@ final class _BufferedProcessExecution {
             if (search == null)
               ...request.arguments
             else if (discovery == null)
-              'probe-search'
+              'probe-scoped-search'
             else
               ...discovery.records.arguments,
           ],
@@ -395,6 +399,9 @@ final class _BufferedProcessExecution {
         for (final path in discovery.paths) {
           _requireLive();
           await environment.validateDiscoveredFile(path);
+        }
+        if (discovery.records case final _ContentRecords content) {
+          await content.validateScope(environment, _requireLive);
         }
         await environment.validateGitCheckout();
       }

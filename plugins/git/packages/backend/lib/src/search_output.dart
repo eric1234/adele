@@ -97,6 +97,20 @@ final class _SearchOutput<T extends Object> {
   }
 
   Future<void> seal(int exitCode, List<int> stderr) async {
+    if (exitCode == 122) {
+      throw const EnvironmentFailure(
+        code: 'search_invalid_scope',
+        message: 'The scope could not be safely inspected or read.',
+        details: {},
+      );
+    }
+    if (exitCode == 123) {
+      throw const EnvironmentFailure(
+        code: 'search_scope_overflow',
+        message: 'The required scope exclusions exceeded the argument budget.',
+        details: {},
+      );
+    }
     if (exitCode == 121) {
       throw const EnvironmentFailure(
         code: 'search_unsafe_ignore',

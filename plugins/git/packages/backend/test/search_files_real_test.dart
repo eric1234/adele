@@ -132,12 +132,14 @@ Future<void> main() async {
   Future<EnvironmentContentSearchResult> search(
     String pattern, {
     bool includeIgnored = false,
+    String scope = '',
   }) => provider
       .searchContent(
         id,
         EnvironmentContentSearchRequest(
           expectedProfileId: profile.profileId,
           pattern: pattern,
+          relativePath: scope,
           includeIgnored: includeIgnored,
         ),
       )
@@ -148,8 +150,13 @@ Future<void> main() async {
     List<(String, int, String)> matches, {
     bool includeIgnored = false,
     bool truncated = false,
+    String scope = '',
   }) async {
-    final result = await search(pattern, includeIgnored: includeIgnored);
+    final result = await search(
+      pattern,
+      includeIgnored: includeIgnored,
+      scope: scope,
+    );
     expect(
       result.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
       matches,
@@ -162,9 +169,13 @@ Future<void> main() async {
   Future<void> checkNeedles(
     List<String> paths, {
     bool includeIgnored = false,
-  }) => checkContent('needle', [
-    for (final path in paths.toList()..sort()) (path, 1, 'needle'),
-  ], includeIgnored: includeIgnored);
+    String scope = '',
+  }) => checkContent(
+    'needle',
+    [for (final path in paths.toList()..sort()) (path, 1, 'needle')],
+    includeIgnored: includeIgnored,
+    scope: scope,
+  );
 
   void put(String path, [String contents = '']) {
     final file = File('${root.path}/$path')..createSync(recursive: true);
@@ -326,6 +337,7 @@ Future<void> main() async {
       await expectLater(discover('**'), unsafeIgnore);
       await check('**', ['visible.dart'], includeIgnored: true);
       await expectLater(search('needle'), unsafeIgnore);
+      await expectLater(search('needle', scope: 'visible.dart'), unsafeIgnore);
       await checkNeedles(['visible.dart'], includeIgnored: true);
     });
   }
@@ -376,6 +388,229 @@ Future<void> main() async {
   });
 
   test(
+    'scopes restrict the same native ignore walk, never re-include',
+    () async {
+      put('.gitignore', '*.gen\nblocked/\n');
+      put('.ignore', '*.log\n!override.gen\n');
+      put('.rgignore', 'hidden.txt\n!kept.log\n');
+      put('src/.gitignore', '!keep.gen\n');
+      put('src/ui/.ignore', '/local\n!hidden.txt\n');
+      const visible = [
+        'src/ui/keep.gen',
+        'src/ui/override.gen',
+        'src/ui/kept.log',
+        'src/ui/deep/local',
+        'src/.hidden/.file',
+        'src/other',
+        'src-other/peer',
+        'root',
+      ];
+      const ignored = [
+        'src/ui/drop.gen',
+        'src/ui/drop.log',
+        'src/ui/hidden.txt',
+        'src/ui/local',
+        'src/blocked/child',
+      ];
+      for (final path in [...visible, ...ignored]) {
+        put(path, 'needle');
+      }
+      put('src/ui/.GiT/HEAD', 'needle');
+      for (final all in [false, true]) {
+        final whole = await search('needle', includeIgnored: all);
+        expect(whole.complete, isTrue);
+        expect(
+          whole.matches.map((m) => m.path),
+          unorderedEquals([...visible, if (all) ...ignored]),
+        );
+        for (final scope in [
+          'root',
+          'src',
+          'src/ui',
+          'src/ui/keep.gen',
+          'src/ui/drop.gen',
+          'src/blocked',
+          'src/blocked/child',
+          'src/.hidden',
+          'src/.hidden/.file',
+        ]) {
+          await checkNeedles(
+            [
+              for (final m in whole.matches)
+                if (m.path == scope || m.path.startsWith('$scope/')) m.path,
+            ],
+            scope: scope,
+            includeIgnored: all,
+          );
+        }
+      }
+    },
+  );
+
+  test(
+    'literal components, anchored siblings and whitespace survive glob parsing',
+    () async {
+      const dir = '--glob=!a [*]{b,c}\\\né';
+      const names = [
+        'src',
+        'SRC',
+        'src\n',
+        'src\t',
+        'src ',
+        'src\u2003',
+        'src-other',
+        'é',
+        'ê',
+        'e\u0301',
+        '!',
+        '#',
+        '--version',
+        '--glob=*',
+        'a*b',
+        'a?b',
+        'a[b]',
+        'ab',
+        'a{b,c}',
+        r'a\b',
+        'a,b',
+        'a}b',
+        'a{b',
+        '\ufeffx',
+        'line\nbreak',
+      ];
+      for (final name in names) {
+        put(name, 'needle');
+        put('$dir/$name', 'needle');
+      }
+      await checkNeedles([
+        for (final name in names) '$dir/$name',
+      ], scope: './$dir//.');
+      for (final name in names) {
+        await checkNeedles(['$dir/$name'], scope: '$dir/$name');
+      }
+      await checkNeedles(['--version'], scope: '--version');
+    },
+  );
+
+  Matcher failure(String code) =>
+      throwsA(isA<EnvironmentFailure>().having((e) => e.code, 'code', code));
+
+  test(
+    'rejects missing, nonregular, Git and linked scopes in both modes',
+    () async {
+      put('src/file', 'needle');
+      put('src/.GiT/HEAD', 'needle');
+      put('module/.git', marker);
+      File('${root.parent.path}/external').writeAsStringSync('needle');
+      Link('${root.path}/outside').createSync('../external');
+      Link('${root.path}/alias').createSync('src');
+      Link('${root.path}/inside').createSync('src/file');
+      await _run('/usr/bin/mkfifo', ['${root.path}/pipe']);
+      for (final all in [false, true]) {
+        for (final (path, code) in [
+          ('missing', 'not_found'),
+          ('pipe', 'search_invalid_scope'),
+          ('module/.git', 'search_git_metadata'),
+          ('src/.GiT/HEAD', 'search_git_metadata'),
+          for (final link in ['alias', 'inside', 'outside', 'alias/file'])
+            (link, 'path_alias_unsupported'),
+        ]) {
+          await expectLater(
+            search('needle', scope: path, includeIgnored: all),
+            failure(code),
+            reason: path,
+          );
+        }
+      }
+    },
+  );
+
+  test('ignored and empty scopes still compile the regex', () async {
+    put('.ignore', 'blocked/\n');
+    put('blocked/file', 'needle');
+    Directory('${root.path}/empty').createSync();
+    for (final scope in ['blocked', 'blocked/file', 'empty']) {
+      await checkNeedles([], scope: scope);
+      await expectLater(
+        search('[', scope: scope),
+        failure('search_invalid_pattern'),
+      );
+    }
+  });
+
+  test(
+    'prunes earlier oversized, unreadable and dense sibling sources before matching',
+    () async {
+      put('a/large', '${'x' * (2 * 1024 * 1024)}needle');
+      await expectLater(search('needle'), failure('search_record_overflow'));
+      put('b', 'needle\n' * 200);
+      put('z/a', 'needle\n' * 200);
+      put('z/target', 'needle\n' * 100);
+      put('b-denied', 'needle');
+      await _run('/usr/bin/chmod', ['000', '${root.path}/b-denied']);
+      if (!await _readable(File('${root.path}/b-denied'))) {
+        await expectLater(
+          search('needle', scope: 'b-denied'),
+          failure('search_invalid_scope'),
+        );
+      }
+      final first = [for (var i = 1; i <= 100; i++) ('z/target', i, 'needle')];
+      await checkContent('needle', first, scope: 'z/target');
+      put('z/target', 'needle\n' * 101);
+      await checkContent(
+        'needle',
+        first,
+        scope: 'z/target',
+        truncated: true,
+        includeIgnored: true,
+      );
+      await checkContent(
+        'needle',
+        [for (var i = 1; i <= 100; i++) ('z/a', i, 'needle')],
+        scope: 'z',
+        truncated: true,
+      );
+    },
+  );
+
+  test(
+    'unrepresentable and over-budget exclusions cannot broaden the walk',
+    () async {
+      put('wanted', 'needle');
+      final raw = File.fromRawPath(
+        Uint8List.fromList([...utf8.encode('${root.path}/bad'), 0xff]),
+      );
+      raw.createSync();
+      await expectLater(
+        search('needle', scope: 'wanted'),
+        failure('search_traversal_failed'),
+      );
+      raw.deleteSync();
+      for (var i = 0; i < 2049; i++) {
+        put('$i');
+      }
+      await expectLater(
+        search('needle', scope: 'wanted'),
+        failure('search_scope_overflow'),
+      );
+    },
+  );
+
+  test(
+    'bounds escaped argument bytes independently of sibling count',
+    () async {
+      put('wanted', 'needle');
+      for (var i = 0; i < 160; i++) {
+        put('${'*' * 220}$i');
+      }
+      await expectLater(
+        search('needle', scope: 'wanted', includeIgnored: true),
+        failure('search_scope_overflow'),
+      );
+    },
+  );
+
+  test(
     'root search reaches source past tracked and ignored binaries',
     () async {
       put('.gitignore', 'node_modules/\n');
@@ -391,6 +626,13 @@ Future<void> main() async {
       put('src/app.dart', 'import "ui.dart";\nclass App extends Widget {}');
       const app = ('src/app.dart', 2, 'class App extends Widget {}');
       await checkContent('Widget', [app]);
+      await checkContent('Widget', [], scope: 'assets/0.png');
+      await checkContent(
+        'Widget',
+        [],
+        scope: 'node_modules/0.png',
+        includeIgnored: true,
+      );
       await checkContent('Widget', [
         ('node_modules/index.js', 1, 'export Widget'),
         app,
@@ -507,6 +749,15 @@ Future<void> main() async {
       expect(utf8.decode(utf8.encode(snippet)), snippet);
     },
   );
+}
+
+Future<bool> _readable(File file) async {
+  try {
+    await (await file.open()).close();
+    return true;
+  } on FileSystemException {
+    return false;
+  }
 }
 
 Future<String> _run(String executable, List<String> args) async {
