@@ -9,6 +9,144 @@ import 'desktop_artifact_cache.dart';
 
 const _compilerOptions = ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror'];
 
+/// The compiler writes directly into host storage. Neither a checkout cache
+/// receipt nor a file found in a Project can seed an executable generation.
+final class DesktopGitHelper {
+  DesktopGitHelper._(this._cache, this._artifact, this._digest);
+
+  final DesktopArtifactCache _cache;
+  final File _artifact;
+  final String _digest;
+
+  static Future<DesktopGitHelper> prepare({
+    required Directory repositoryRoot,
+    required DesktopArtifactCache checkout,
+    required Map<String, Object> nativeIdentity,
+    Map<String, String>? environment,
+  }) async {
+    // The launcher also runs before pub resolution. Match the Linux local
+    // data domain of PlatformStorageRoots without importing package:path.
+    final env = environment ?? Platform.environment;
+    final xdg = env['XDG_DATA_HOME'];
+    final home = env['HOME'];
+    final String base;
+    if (xdg != null && xdg.startsWith('/')) {
+      base = xdg;
+    } else if (home != null && home.startsWith('/')) {
+      base = '$home/.local/share';
+    } else {
+      throw const PluginBuildFailure(
+        'No absolute Linux application data home.',
+      );
+    }
+    final root = Directory.fromUri(
+      Directory(base).uri.resolve('adele/data/desktop-git'),
+    );
+    final source = await repositoryRoot.resolveSymbolicLinks();
+    if (root.path == source || root.path.startsWith('$source/')) {
+      throw const PluginBuildFailure(
+        'Git helper storage must be outside the checkout.',
+      );
+    }
+    await _requireHostDirectory(root);
+    final cache = DesktopArtifactCache(root);
+    const stage = 'git-pty-helper-compilation';
+    final identity = await digestJson(nativeIdentity);
+    checkout.componentIdentities[stage] = identity;
+    late String digest;
+    final artifact = await cache.component(
+      name: stage,
+      identity: identity,
+      filename: 'pty-helper',
+      build: (artifact) async {
+        if (await artifact.parent.resolveSymbolicLinks() !=
+            artifact.parent.path) {
+          throw const PluginBuildFailure(
+            'Git helper storage cannot redirect staging.',
+          );
+        }
+        await prepareGitPtyHelper(
+          repositoryRoot: repositoryRoot,
+          output: artifact,
+        );
+      },
+      onValidated: (value) => digest = value,
+    );
+    return DesktopGitHelper._(cache, artifact, digest);
+  }
+
+  static Future<void> _requireHostDirectory(Directory root) async {
+    final parents = <String>[];
+    for (var dir = root; dir.path != '/'; dir = dir.parent) {
+      parents.add(dir.path);
+    }
+    // Require a private leaf. Only root or the current user may control its
+    // ancestors, including sticky system directories such as /tmp.
+    for (final path in parents.reversed) {
+      if (await FileSystemEntity.type(path, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        // Do not inherit a group-writable umask or chmod an existing tree.
+        // A concurrent creator is subject to the same checks below.
+        await Process.run('/usr/bin/mkdir', ['-m', '700', '--', path]);
+      }
+      // Check each parent before creating children. GNU stat without -L
+      // inspects the link itself; /proc/self/. supplies the launcher's UID.
+      final stat = await Process.run('/usr/bin/stat', [
+        '-c',
+        '%u:%f',
+        '/proc/self/.',
+        path,
+      ]);
+      if (stat.exitCode != 0) {
+        throw PluginBuildFailure('Unable to verify Git helper storage: $path');
+      }
+      final [self, entry] = const LineSplitter().convert(stat.stdout as String);
+      final user = self.split(':').first;
+      final [owner, mode] = entry.split(':');
+      final bits = int.parse(mode, radix: 16);
+      final directory = bits & 0xf000 == 0x4000;
+      final private = owner == user && bits & 0x3f == 0;
+      final writableByOthers = bits & 0x12 != 0;
+      final sticky = bits & 0x200 != 0;
+      if (!directory ||
+          (path == root.path && !private) ||
+          (owner != user && owner != '0') ||
+          (writableByOthers && !sticky)) {
+        throw PluginBuildFailure(
+          'Git helper storage must be direct, host-owned and private: $path.',
+        );
+      }
+    }
+  }
+
+  /// Publish only after the launcher's final input fence. Startup metadata
+  /// belongs with the executable, not in the checkout being opened as a Project.
+  Future<File> publish() async {
+    final published = await _cache.publishComponents();
+    final directory = published[_artifact.parent.path] ?? _artifact.parent;
+    final helper = File.fromUri(directory.uri.resolve('pty-helper'));
+    if (await helper.resolveSymbolicLinks() != helper.path ||
+        (await helper.stat()).mode & 0x49 == 0 ||
+        (await hashBuildFiles([helper.path]))[helper.path] != _digest) {
+      throw const PluginBuildFailure(
+        'Prepared Git helper changed before publication.',
+      );
+    }
+    final startup = await _cache.startupArguments({
+      'dev.adele.plugin.git': [
+        '--pty-helper=${helper.path}',
+        '--pty-helper-sha256=$_digest',
+      ],
+    });
+    if (await startup.resolveSymbolicLinks() != startup.path) {
+      throw const PluginBuildFailure(
+        'Git startup arguments must be a direct file.',
+      );
+    }
+    return startup;
+  }
+}
+
 /// Preprocessing accounts for the selected compiler's macros and system headers,
 /// without generating machine code. Public startup configuration is not an input.
 Future<Map<String, Object>> gitPtyBuildIdentity(

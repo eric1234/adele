@@ -221,6 +221,61 @@ void main() {
     },
   );
 
+  test(
+    'even identical helper bytes under the Project or an alias are unavailable',
+    () async {
+      await install();
+      final copy = await File(helperPath!).copy('${repository.path}/helper');
+      final alias = await Link('${temp.path}/helper').create(helperPath!);
+      for (final path in [null, copy.path, alias.path]) {
+        final local = GitWorktreeEnvironmentProvider(
+          ptyHelperPath: path,
+          searchInstallationDirectories: [installation.path],
+        );
+        addTearDown(local.close);
+        local.liveObjects.bind(id, environment);
+        await expectLater(local.describeSearch(id), throwsA(unavailable));
+        await local.readDirectory(id, '');
+      }
+      expect(await started.exists(), isFalse);
+    },
+  );
+
+  test(
+    'unsupported helper or Landlock probe is optional without fallback',
+    () async {
+      await install();
+      for (final exit in [64, 120]) {
+        final supervisor = GitBufferedProcessSupervisor(
+          searchHelper: helperPath,
+          searchInstallationDirectories: [installation.path],
+          startProcess:
+              (
+                launcher,
+                args, {
+                required workingDirectory,
+                required environment,
+              }) => Process.start(launcher, [
+                '--',
+                '/bin/sh',
+                '-c',
+                'exit $exit',
+              ]),
+        );
+        addTearDown(supervisor.close);
+        await expectLater(
+          supervisor.describeSearch(
+            environmentId: id,
+            environment: environment,
+            requireBinding: () => 1,
+          ),
+          throwsA(unavailable),
+        );
+      }
+      expect(await started.exists(), isFalse);
+    },
+  );
+
   test('non-executable files and script wrappers are not launched', () async {
     await rg.writeAsString('#!/bin/sh\ntouch "${started.path}"\n');
     await expectLater(provider.describeSearch(id), throwsA(unavailable));

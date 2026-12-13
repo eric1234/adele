@@ -61,7 +61,11 @@ instead inherits the host environment minus selected Git routing variables.
 `describeSearch` is a provider observation, not a user command. On Linux x64 it
 checks for a direct native `rg` installation in `/usr/bin` then `/usr/local/bin`,
 never the inherited `PATH`. [Discovery](packages/backend/lib/src/search_discovery.dart)
-excludes Project paths, symlinks and script wrappers. The [bounded probe](packages/backend/test/search_discovery_test.dart)
+excludes Project paths, symlinks and script wrappers. The stock launcher supplies
+the [prepared helper](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation)
+path and SHA-256 through host startup arguments. Search probes and terminal
+creation check those bytes on use. Neither operation selects a Project copy.
+The [bounded probe](packages/backend/test/search_discovery_test.dart)
 checks enumeration, exclusion and JSON search flags with `--version` from `/` in a
 clean environment. `discoverFiles` and `searchContent` repeat it against the exact
 live binding and reject a stale profile. The 30-second deadline covers
@@ -150,7 +154,7 @@ death can interrupt cleanup. A lost result is not permission to replay a write.
 **If terminal creation alone fails, check preparation first.** Git needs the
 [prepared PTY helper](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation)
 on Linux x64 with pidfd support, readable `/proc` and working `devpts`. An
-omitted or unavailable helper does not disable other Worktree operations. The
+omitted or unavailable helper also disables search, not other Worktree operations. The
 [native helper](packages/backend/native/git_pty_helper.c), not the shared Dart
 host, establishes the controlling terminal and reaps the child.
 
@@ -193,6 +197,7 @@ boundary that failed:
 | Symptom | Start here |
 | --- | --- |
 | Wrong cwd, shell profile, missing text or incomplete drain | [Worktree provider tests](packages/backend/test/git_worktree_environment_provider_test.dart); [AOT shared-host tests](packages/backend/test/backend_host_integration_test.dart) for generated transport. Neither requires a PTY helper. |
+| Stock search availability, restart or helper lifetime | [Prepared self-development integration](packages/desktop_tests/test/prepared_search_integration_test.dart) in `git_desktop_tests`. Set `ADELE_REQUIRE_RIPGREP=1` to require the real system search case locally. |
 | Partial binary input/output or late process start | [Buffered supervisor tests](packages/backend/test/buffered_process_test.dart); [prepared Git integration](packages/desktop_tests/test/prepared_git_buffered_process_integration_test.dart) for exact bytes through a separate caller. |
 | Wrong terminal resource, blocked close or failed cleanup | [Terminal supervisor tests](packages/backend/test/terminal_resources_test.dart) for handles and admission; [native PTY host tests](packages/backend/test/pty_host_test.dart) for real job control, overflow and helper loss. |
 | Authority or host retention rather than provider execution | Host [buffered grant and retirement](../../app/test/prepared_environment_buffered_process_integration_test.dart) or [terminal integration](../../app/test/environment_terminal_integration_test.dart) tests. |

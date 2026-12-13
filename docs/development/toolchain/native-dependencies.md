@@ -187,11 +187,16 @@ not profile packaging, other platforms or [PTY execution](#git-pty-preparation).
   package source and adds no license grant for the checkout.
 - **Run:** Linux 5.3+ pidfd syscalls, readable `/proc` and working `devpts` are
   required; the focused job-control test also needs Bash. Linux desktop `run` and
-  `build` [prepare or reuse the helper](../../../tools/backend_artifacts.dart)
-  before publishing `git/pty-helper` under the installation root. Git receives
-  `--pty-helper=<absolute path>` via the generic startup-arguments file. Direct
-  callers prepare it explicitly; activation never compiles or downloads it.
-  Without it, terminal creation is unavailable, not other Git operations.
+  `build` [prepare or reuse the helper](../../../tools/git_pty_artifact.dart)
+  under `$XDG_DATA_HOME/adele/data/desktop-git` (default
+  `~/.local/share/adele/data/desktop-git`). Use a direct, user-owned location
+  outside the checkout, not a symlink or shared writable tree. Preparation uses
+  Linux `stat` and `mkdir` to check ownership and create private directories.
+  Keep the selected generation and its startup file for the [bundle's lifetime](desktop-artifacts.md#publication-and-lifetime).
+- **Optional search:** the same helper needs Landlock headers at build time,
+  compatible kernel support and a [direct system ripgrep installation](../../../plugins/git/processes.md#search-discovery)
+  at execution. Neither activation nor Project opening installs or requires ripgrep.
+  A missing helper disables search and terminal creation, not other Git operations.
 
 The version-1 helper process keeps fork, session and signal handling out of the
 shared Dart AOT host. Before adding another platform, compare custom code with
