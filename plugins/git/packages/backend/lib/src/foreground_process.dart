@@ -16,8 +16,10 @@ import 'package:path/path.dart' as p;
 import 'worktree_environment.dart';
 
 part 'buffered_process.dart';
+part 'search_content.dart';
 part 'search_discovery.dart';
 part 'search_files.dart';
+part 'search_output.dart';
 part 'shell_process.dart';
 
 // The pinned Dart Process pipe stream aggregates up to 4 MiB plus one native

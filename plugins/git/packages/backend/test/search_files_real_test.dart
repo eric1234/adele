@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
@@ -127,6 +129,43 @@ Future<void> main() async {
     expect(result.complete, !truncated, reason: pattern);
   }
 
+  Future<EnvironmentContentSearchResult> search(
+    String pattern, {
+    bool includeIgnored = false,
+  }) => provider
+      .searchContent(
+        id,
+        EnvironmentContentSearchRequest(
+          expectedProfileId: profile.profileId,
+          pattern: pattern,
+          includeIgnored: includeIgnored,
+        ),
+      )
+      .single;
+
+  Future<void> checkContent(
+    String pattern,
+    List<(String, int, String)> matches, {
+    bool includeIgnored = false,
+    bool truncated = false,
+  }) async {
+    final result = await search(pattern, includeIgnored: includeIgnored);
+    expect(
+      result.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
+      matches,
+      reason: pattern,
+    );
+    expect(result.truncated, truncated, reason: pattern);
+    expect(result.complete, !truncated, reason: pattern);
+  }
+
+  Future<void> checkNeedles(
+    List<String> paths, {
+    bool includeIgnored = false,
+  }) => checkContent('needle', [
+    for (final path in paths.toList()..sort()) (path, 1, 'needle'),
+  ], includeIgnored: includeIgnored);
+
   void put(String path, [String contents = '']) {
     final file = File('${root.path}/$path')..createSync(recursive: true);
     if (contents.isNotEmpty) file.writeAsStringSync(contents);
@@ -181,13 +220,15 @@ Future<void> main() async {
       'src/local.dart',
     ];
     for (final path in [...visible, ...ignored]) {
-      put(path);
+      put(path, 'needle');
     }
     const pattern = '{*.dart,**/*.dart}';
     await check(pattern, visible);
     await check('src/local.dart', []);
     await check('.*', ['.gitignore', '.ignore', '.rgignore']);
     await check(pattern, [...visible, ...ignored], includeIgnored: true);
+    await checkNeedles(visible);
+    await checkNeedles([...visible, ...ignored], includeIgnored: true);
   });
 
   test(
@@ -195,8 +236,9 @@ Future<void> main() async {
     () async {
       // Even --no-ignore-parent can let a malformed ancestor rule fail rg.
       File('${root.parent.path}/.gitignore').writeAsStringSync('{unclosed\n');
-      put('visible');
+      put('visible', 'needle');
       await check('**', ['visible']);
+      await checkNeedles(['visible']);
     },
   );
 
@@ -210,21 +252,23 @@ Future<void> main() async {
       ' leading and trailing ',
     ];
     for (final path in visible) {
-      put(path);
+      put(path, 'needle');
     }
-    put('src/.git/info/exclude', 'live\n');
-    put('nested/.GiT/HEAD');
+    put('src/.git/info/exclude', 'live\nneedle\n');
+    put('nested/.GiT/HEAD', 'needle');
     put('module/.git', marker);
-    put('.GIT');
-    File('${root.parent.path}/outside').createSync();
+    put('.GIT', 'needle');
+    File('${root.parent.path}/outside').writeAsStringSync('needle');
     Link('${root.path}/outside-file').createSync('../outside');
     Link('${root.path}/outside-dir').createSync('..');
     Link('${root.path}/inside-file').createSync('src/live');
     Link('${root.path}/inside-dir').createSync('src');
     Link('${root.path}/dangling').createSync('missing');
     await _run('/usr/bin/mkfifo', ['${root.path}/pipe']);
-    await check('**', visible);
-    await check('**', visible, includeIgnored: true);
+    for (final includeIgnored in [false, true]) {
+      await check('**', visible, includeIgnored: includeIgnored);
+      await checkNeedles(visible, includeIgnored: includeIgnored);
+    }
   });
 
   final unsafeIgnore = throwsA(
@@ -237,7 +281,8 @@ Future<void> main() async {
 
   test('local parse diagnostics cannot produce exhaustive success', () async {
     put('.ignore', '{unclosed\n');
-    put('visible');
+    put('visible', 'needle');
+    await expectLater(search('needle'), throwsA(isA<EnvironmentFailure>()));
     await expectLater(
       discover('**'),
       throwsA(
@@ -253,19 +298,23 @@ Future<void> main() async {
   test(
     'the sorted walker can inspect ignores even at pruned metadata',
     () async {
-      put('visible');
+      put('visible', 'needle');
       put('sub/.git/HEAD');
       await _run('/usr/bin/mkfifo', ['${root.path}/sub/.git/.ignore']);
       await expectLater(discover('**'), unsafeIgnore);
       await check('**', ['visible'], includeIgnored: true);
+      await expectLater(search('needle'), unsafeIgnore);
+      await checkNeedles(['visible'], includeIgnored: true);
     },
   );
 
   test('rejects a parent ignore FIFO before rg can open it', () async {
     await _run('/usr/bin/mkfifo', ['${root.parent.path}/.rgignore']);
-    put('visible');
+    put('visible', 'needle');
     await expectLater(discover('**'), unsafeIgnore);
     await check('**', ['visible'], includeIgnored: true);
+    await expectLater(search('needle'), unsafeIgnore);
+    await checkNeedles(['visible'], includeIgnored: true);
   });
 
   for (final path in ['.gitignore', 'sub/.ignore', '.hidden/.rgignore']) {
@@ -273,15 +322,17 @@ Future<void> main() async {
       final outside = File('${root.parent.path}/rules')
         ..writeAsStringSync('*.dart\n');
       Link('${root.path}/$path').createSync(outside.path, recursive: true);
-      put('visible.dart');
+      put('visible.dart', 'needle');
       await expectLater(discover('**'), unsafeIgnore);
       await check('**', ['visible.dart'], includeIgnored: true);
+      await expectLater(search('needle'), unsafeIgnore);
+      await checkNeedles(['visible.dart'], includeIgnored: true);
     });
   }
 
   for (final kind in ['FIFO', 'directory']) {
     test('rejects an ignore $kind unless ignores are disabled', () async {
-      put('sub/visible');
+      put('sub/visible', 'needle');
       final path = '${root.path}/sub/.gitignore';
       if (kind == 'FIFO') {
         await _run('/usr/bin/mkfifo', [path]);
@@ -290,6 +341,8 @@ Future<void> main() async {
       }
       await expectLater(discover('**'), unsafeIgnore);
       await check('**', ['sub/visible'], includeIgnored: true);
+      await expectLater(search('needle'), unsafeIgnore);
+      await checkNeedles(['sub/visible'], includeIgnored: true);
     });
   }
 
@@ -317,9 +370,143 @@ Future<void> main() async {
     for (var i = 0; i < 10001; i++) {
       File('${dir.path}/$i').createSync();
     }
-    put('z/last.dart');
+    put('z/last.dart', 'needle');
     await check('**/*.dart', ['z/last.dart']);
+    await checkNeedles(['z/last.dart']);
   });
+
+  test(
+    'root search reaches source past tracked and ignored binaries',
+    () async {
+      put('.gitignore', 'node_modules/\n');
+      final binary = [0xff, 0, ...'Widget'.codeUnits];
+      for (final name in ['assets', 'node_modules']) {
+        final dir = Directory('${root.path}/$name')..createSync();
+        for (var i = 0; i < 40; i++) {
+          File('${dir.path}/$i.png').writeAsBytesSync(binary);
+        }
+      }
+      await _run('/usr/bin/git', ['-C', root.path, 'add', '--', 'assets']);
+      put('node_modules/index.js', 'export Widget');
+      put('src/app.dart', 'import "ui.dart";\nclass App extends Widget {}');
+      const app = ('src/app.dart', 2, 'class App extends Widget {}');
+      await checkContent('Widget', [app]);
+      await checkContent('Widget', [
+        ('node_modules/index.js', 1, 'export Widget'),
+        app,
+      ], includeIgnored: true);
+    },
+  );
+
+  test(
+    'ripgrep regex returns each matching line once, preserving text',
+    () async {
+      const path = '.hidden/space :\n\u00e9.txt';
+      put(path, 'FOO1\n  foo2 foo3  \r\nbar\n--version');
+      await checkContent(r'foo\d+|bar', [
+        (path, 2, '  foo2 foo3  '),
+        (path, 3, 'bar'),
+      ]);
+      await checkContent(r'(?i)^foo1$', [(path, 1, 'FOO1')]);
+      await checkContent('--version', [(path, 4, '--version')]);
+      await checkContent('absent', []);
+      for (final invalid in ['[', '(?=foo)', r'foo\nbar', 'a{100000000}']) {
+        await expectLater(
+          search(invalid),
+          throwsA(
+            isA<EnvironmentFailure>().having(
+              (e) => e.code,
+              'code',
+              'search_invalid_pattern',
+            ),
+          ),
+        );
+      }
+    },
+  );
+
+  test(
+    'only line 101 truncates; retained hits sort by path then line',
+    () async {
+      put('a/b.txt', 'hit');
+      put('a/b/c', 'hit hit\n' * 99);
+      final first = [
+        ('a/b.txt', 1, 'hit'),
+        for (var i = 1; i <= 99; i++) ('a/b/c', i, 'hit hit'),
+      ];
+      await checkContent('hit', first);
+      // Lexically earlier, but visited after a/ by ripgrep.
+      put('a.txt', 'hit');
+      await checkContent('hit', first, truncated: true);
+      put('dense', 'match\n' * 101);
+      await checkContent(
+        'match',
+        [for (var i = 1; i <= 100; i++) ('dense', i, 'match')],
+        includeIgnored: true,
+        truncated: true,
+      );
+    },
+  );
+
+  test(
+    'byte records replace invalid text but never repair a filename',
+    () async {
+      final bytes = [0xff, ...'needle\r\n'.codeUnits];
+      File('${root.path}/bytes').writeAsBytesSync(bytes);
+      await checkContent('needle', [('bytes', 1, '\ufffdneedle')]);
+      File.fromRawPath(
+        Uint8List.fromList([...utf8.encode('${root.path}/z-'), 0xff]),
+      ).writeAsStringSync('needle');
+      await expectLater(
+        search('needle'),
+        throwsA(
+          isA<EnvironmentFailure>().having(
+            (e) => e.code,
+            'code',
+            'search_invalid_output',
+          ),
+        ),
+      );
+    },
+  );
+
+  test('search reaches text beyond 16 MiB in a single file', () async {
+    final line = '${'x' * 1023}\n';
+    put('large', '${line * 16385}needle');
+    await checkContent('needle', [('large', 16386, 'needle')]);
+  });
+
+  test('bounds each native event rather than total output', () async {
+    final line = '${'x' * 40000}needle';
+    put('lines', '$line\n' * 80);
+    final streamed = await search('needle');
+    expect(streamed.matches, hasLength(80));
+    expect(streamed.matches.last.snippet, endsWith('needle'));
+    put('huge', '${'x' * (2 * 1024 * 1024)}needle');
+    await expectLater(
+      search('needle'),
+      throwsA(
+        isA<EnvironmentFailure>().having(
+          (e) => e.code,
+          'code',
+          'search_record_overflow',
+        ),
+      ),
+    );
+  });
+
+  test(
+    'long Unicode snippets surround the first match without splitting pairs',
+    () async {
+      final padding = '\u{1d11e}' * 600;
+      put('long', '${padding}needle first ${padding}needle last');
+      final snippet = (await search('needle')).matches.single.snippet;
+      expect(snippet, contains('needle first'));
+      expect(snippet.length, lessThanOrEqualTo(500));
+      expect(snippet, isNot(contains('\ufffd')));
+      expect(utf8.decode(utf8.encode(snippet)), snippet);
+    },
+  );
 }
 
 Future<String> _run(String executable, List<String> args) async {

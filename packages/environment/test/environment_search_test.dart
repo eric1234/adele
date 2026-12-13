@@ -161,6 +161,161 @@ void main() {
     },
   );
 
+  group('content search', () {
+    EnvironmentContentSearchRequest query(
+      String pattern, {
+      String profile = 'expected',
+    }) => EnvironmentContentSearchRequest(
+      expectedProfileId: profile,
+      pattern: pattern,
+    );
+    EnvironmentContentMatch line(
+      int number, {
+      String path = 'a b/\né',
+      String snippet = 'found',
+    }) => EnvironmentContentMatch(
+      path: path,
+      lineNumber: number,
+      snippet: snippet,
+    );
+    EnvironmentContentSearchResult hits(
+      List<EnvironmentContentMatch> matches, {
+      bool capped = false,
+    }) => EnvironmentContentSearchResult(
+      matches: matches,
+      coverage: capped
+          ? EnvironmentContentSearchCoverage.matchLimit
+          : EnvironmentContentSearchCoverage.complete,
+    );
+
+    test('bounded line-oriented patterns, locations and display text', () {
+      expect(query(' ' * 512).includeIgnored, isFalse);
+      expect(() => query('x', profile: 'bad id'), throwsFormatException);
+      for (final bad in ['', 'x' * 513, 'a\nb', 'a\rb', '\x00', '\ud800']) {
+        expect(() => query(bad), throwsFormatException);
+      }
+      expect(() => line(0), throwsFormatException);
+      for (final bad in ['../x', '/x', 'a//b', 'é' * 2049, '\ud800']) {
+        expect(() => line(1, path: bad), throwsFormatException);
+      }
+      for (final bad in ['x' * 501, 'a\nb', 'a\rb', '\x00', '\ud800']) {
+        expect(() => line(1, snippet: bad), throwsFormatException);
+      }
+      final values = List.generate(100, (i) => line(i + 1, snippet: 'x' * 500));
+      final exact = hits(values);
+      expect(exact.complete, isTrue);
+      values.add(line(101));
+      expect(exact.matches, hasLength(100));
+      expect(() => exact.matches.clear(), throwsUnsupportedError);
+      expect(() => hits(values), throwsFormatException);
+      expect(() => hits([], capped: true), throwsFormatException);
+      expect(() => hits([line(1), line(1)]), throwsFormatException);
+      expect(() => hits([line(2), line(1)]), throwsFormatException);
+      expect(() => hits([line(1, path: 'b'), line(2)]), throwsFormatException);
+    });
+
+    test(
+      'generated transport reconstructs lines and observed coverage',
+      () async {
+        final provider = _Search();
+        final sent = EnvironmentContentSearchRequest(
+          expectedProfileId: 'expected',
+          pattern: '-a|b',
+          includeIgnored: true,
+        );
+        final result = hits(
+          List.generate(100, (i) => line(i + 1)),
+          capped: true,
+        );
+        provider.content = Stream.value(result);
+        final stream = _host(provider).searchContent(id, sent);
+        expect(provider.observed, isNull);
+        final received = await stream.single;
+        expect(provider.observed, id);
+        expect(provider.query, isNot(same(sent)));
+        expect(provider.query!.expectedProfileId, 'expected');
+        expect(provider.query!.pattern, '-a|b');
+        expect(provider.query!.includeIgnored, isTrue);
+        expect(received.truncated, isTrue);
+        final last = received.matches.last;
+        expect(last, isNot(same(result.matches.last)));
+        expect(
+          (last.path, last.lineNumber, last.snippet),
+          ('a b/\né', 100, 'found'),
+        );
+      },
+    );
+
+    test('requires one valid result and clean termination', () async {
+      final provider = _Search();
+      final host = _host(provider);
+      for (final count in [0, 2]) {
+        provider.content = Stream.fromIterable(List.filled(count, hits([])));
+        await expectLater(
+          host.searchContent(id, query('x')),
+          emitsInOrder([emitsError(isA<AdeleProtocolException>()), emitsDone]),
+        );
+      }
+      provider.content = (() async* {
+        yield hits([]);
+        throw const EnvironmentFailure(
+          code: 'stale',
+          message: 'Changed',
+          details: {'test': 1},
+        );
+      })();
+      await expectLater(
+        host.searchContent(id, query('x')),
+        emitsInOrder([
+          emitsError(
+            isA<EnvironmentFailure>()
+                .having((e) => e.code, 'code', 'stale')
+                .having((e) => e.details, 'details', {'test': 1}),
+          ),
+          emitsDone,
+        ]),
+      );
+      await expectLater(
+        _host(_Provider()).searchContent(id, query('x')).single,
+        throwsA(
+          isA<EnvironmentFailure>().having(
+            (e) => e.code,
+            'code',
+            environmentSearchUnavailableCode,
+          ),
+        ),
+      );
+    });
+
+    test('invalid wire lines fail reconstruction', () async {
+      final host = GeneratedEnvironmentProvider(
+        providerId: _Provider().providerId,
+        service: EnvironmentProviderServiceClient(_MalformedChannel()),
+      );
+      await expectLater(
+        host.searchContent(id, query('x')),
+        emitsInOrder([emitsError(isA<AdeleProtocolException>()), emitsDone]),
+      );
+    });
+
+    test('cancels the exact open provider stream', () async {
+      final opened = Completer<void>();
+      final cancelled = Completer<void>();
+      final held = StreamController<EnvironmentContentSearchResult>(
+        onListen: opened.complete,
+        onCancel: cancelled.complete,
+      );
+      final provider = _Search()..content = held.stream;
+      final subscription = _host(
+        provider,
+      ).searchContent(id, query('x')).listen((_) => fail('Late result'));
+      await opened.future;
+      await subscription.cancel();
+      expect(cancelled.isCompleted, isTrue);
+      await held.close();
+    });
+  });
+
   test('profile contains only bounded immutable tokens', () {
     final profile = _profile(
       id: 'a' * 256,
@@ -269,6 +424,18 @@ final class _Search extends _Provider implements EnvironmentSearchProvider {
   EnvironmentFailure? failure;
   EnvironmentFileDiscoveryRequest? request;
   late Stream<EnvironmentFileDiscoveryResult> results;
+  EnvironmentContentSearchRequest? query;
+  late Stream<EnvironmentContentSearchResult> content;
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentId environmentId,
+    EnvironmentContentSearchRequest request,
+  ) {
+    observed = environmentId;
+    query = request;
+    return content;
+  }
 
   @override
   Stream<EnvironmentFileDiscoveryResult> discoverFiles(
@@ -366,7 +533,16 @@ final class _RemoteFailure implements AdeleRemoteFailure {
       Map<String, Object?>.from(error['details']! as Map);
 }
 
-final class _MalformedChannel implements AdeleRequestChannel {
+final class _MalformedChannel implements AdeleStreamChannel {
+  @override
+  Stream<Object?> stream(String method, Map<String, Object?> payload) =>
+      Stream.value({
+        'coverage': 'complete',
+        'matches': [
+          {'path': 'file', 'lineNumber': 0, 'snippet': 'x'},
+        ],
+      });
+
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) async =>
       {'profileId': 'profile', 'engine': 'invalid/path', 'version': '1'};

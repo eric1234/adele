@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,10 +16,14 @@ static int read_mode(const char *path) {
 
 // Enumeration can only read controls beneath the Environment root. Flush
 // records before waiting so a bounded consumer must stop a live process.
-static int enumerate(int all) {
-  FILE *records = fopen(all ? "all" : "files", "rb");
+static int enumerate(const char *name) {
+  FILE *records = fopen(name, "rb");
   if (!records) return 12;
   int action = read_mode("mode");
+  if (action == 'l') {
+    // Do not rely on the real walker's symlink policy for this assertion.
+    if (fopen("outside", "r") || errno != EACCES) return 14;
+  }
   if (action == 's') {
     // Wait for the first byte to be consumed before completing the record.
     fputc(fgetc(records), stdout);
@@ -44,17 +49,31 @@ static int enumerate(int all) {
 // Native stand-in for a system installation. Each test owns its control files.
 int main(int argc, char **argv, char **envp) {
   const char *expected[] = {
-    FIXTURE "/installed/rg", "--no-config", "--files", "--null", "--hidden",
+    FIXTURE "/installed/rg", "--no-config", "--hidden",
     "--no-ignore-parent", "--no-ignore-global", "--no-ignore-exclude",
-    "--no-require-git", "--sort", "path", "--iglob", "!.git", "--no-ignore",
-    "--version"
+    "--no-require-git", "--sort", "path", "--iglob", "!.git"
   };
-  const int full = sizeof(expected) / sizeof(expected[0]);
-  if (argc < full - 2 || argc > full) return 11;
-  for (int i = 0; i < argc; i++) {
+  const int common = sizeof(expected) / sizeof(expected[0]);
+  if (argc < common + 2) return 11;
+  for (int i = 0; i < common; i++) {
     if (strcmp(argv[i], expected[i])) return 11;
   }
-  int probe = argc == full;
+  int all = !strcmp(argv[common], "--no-ignore");
+  int n = common + all;
+  int files = !strcmp(argv[n], "--files");
+  if (files) {
+    if (++n == argc || strcmp(argv[n++], "--null")) return 11;
+  }
+  int probe = files && n < argc;
+  if (!files || probe) {
+    if (argc - n < 3 || strcmp(argv[n++], "--json") ||
+        strcmp(argv[n++], "--line-number") || strcmp(argv[n++], "--case-sensitive")) return 11;
+    if (probe) {
+      if (!all || argc - n != 1 || strcmp(argv[n], "--version")) return 11;
+    } else if (argc - n != 4 || strcmp(argv[n++], "-e") ||
+               strcmp(argv[n++], "--version") || strcmp(argv[n++], "--") ||
+               strcmp(argv[n], ".")) return 11;
+  }
   char cwd[PATH_MAX];
   if (!getcwd(cwd, sizeof(cwd)) || strcmp(cwd, probe ? "/" : ROOT) ||
       !envp[0] || strcmp(envp[0], "LC_ALL=C") || envp[1] || getchar() != EOF)
@@ -64,14 +83,15 @@ int main(int argc, char **argv, char **envp) {
   if (!started) return 10;
   fprintf(started, "%d\n", getpid());
   fclose(started);
-  if (!probe) return enumerate(argc == full - 1);
+  if (!probe) return enumerate(files ? (all ? "all" : "files") :
+                                      (all ? "content-all" : "content"));
 
   while (access(FIXTURE "/hold", F_OK) == 0) usleep(10000);
   int action = read_mode(FIXTURE "/mode");
   switch (action) {
     case 'i': puts("another program 1.2.3"); return 0;
     case 'b': puts("ripgrep 14.1"); return 0;
-    case 'u': fputs("rg: unrecognized flag --no-config\n", stderr); return 2;
+    case 'u': fputs("rg: unrecognized flag --json\n", stderr); return 2;
     case 'x': fputs("unexpected failure with --no-config\n", stderr); return 2;
     case 'f': return 127;
     case 'o': case 'e':

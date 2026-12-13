@@ -1166,8 +1166,18 @@ void main() {
             expectedProfileId: profileId,
             pattern: 'README.md',
           );
+      EnvironmentContentSearchRequest content(String profileId) =>
+          EnvironmentContentSearchRequest(
+            expectedProfileId: profileId,
+            pattern: 'Git fixture',
+            includeIgnored: false,
+          );
       await expectLater(
         providerA.discoverFiles(provisional.id, readme('unbound')).single,
+        throwsA(_failureWithCode('environment_not_live')),
+      );
+      await expectLater(
+        providerA.searchContent(provisional.id, content('unbound')).single,
         throwsA(_failureWithCode('environment_not_live')),
       );
       final EnvironmentProviderResult established = await providerA.establish(
@@ -1230,6 +1240,15 @@ void main() {
             .single;
         expect(found.paths, ['README.md']);
         expect(found.complete, isTrue);
+        final result = await providerA
+            .searchContent(durable.id, content(profile.profileId))
+            .single;
+        expect(result.complete, isTrue);
+        expect(result.truncated, isFalse);
+        final match = result.matches.single;
+        expect(match.path, 'README.md');
+        expect(match.lineNumber, 1);
+        expect(match.snippet, 'AOT Git fixture A');
       }
       final EnvironmentTextFileCreation creation = await providerA
           .createTextFile(

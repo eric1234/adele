@@ -1,5 +1,5 @@
 // Linux x64, included only by the prepared Git helper. Keep the read policy
-// here with the complete, fixed argv it covers. No path/pattern from a caller.
+// here with the fixed argv it covers. Only a content regex is caller data.
 #if __has_include(<linux/landlock.h>) && defined(SYS_landlock_create_ruleset)
 #include <linux/landlock.h>
 #include <sys/stat.h>
@@ -99,26 +99,50 @@ static int check_ancestors(void) {
   }
 }
 
-static int launch_search(char *executable, const char *mode) {
-  int probe = !strcmp(mode, "probe"), all = !strcmp(mode, "all");
-  if (*executable != '/' || (!probe && !all && strcmp(mode, "files"))) return 64;
+static int launch_search(char *executable, const char *mode, char *pattern) {
+  int probe = !strcmp(mode, "probe-search");
+  int content = !strcmp(mode, "content") || !strcmp(mode, "content-all");
+  int all = !strcmp(mode, "all") || !strcmp(mode, "content-all");
+  if (*executable != '/' || (!probe && !content && !all && strcmp(mode, "files")) ||
+      content != (pattern != NULL) ||
+      (pattern && (!*pattern || strlen(pattern) > 3 * 512 || strpbrk(pattern, "\r\n"))))
+    return 64;
   if (restrict_search_reads(executable)) return 120;
   int binary = open(executable, O_PATH | O_NOFOLLOW | O_CLOEXEC);
   if (binary < 0) return 126;
   if (!probe && !all && (check_ancestors() ||
       check_tree(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), 0, 0))) return 121;
-  char *args[] = {executable, "--no-config", "--files", "--null", "--hidden",
+  char *args[24] = {executable, "--no-config", "--hidden",
     "--no-ignore-parent", "--no-ignore-global", "--no-ignore-exclude",
-    "--no-require-git", "--sort", "path", "--iglob", "!.git",
-    (all || probe) ? "--no-ignore" : NULL, probe ? "--version" : NULL, NULL};
+    "--no-require-git", "--sort", "path", "--iglob", "!.git"};
+  size_t n = 0;
+  while (args[n]) ++n;
+  if (all || probe) args[n++] = "--no-ignore";
+  if (!content) {
+    args[n++] = "--files";
+    args[n++] = "--null";
+  }
+  if (content || probe) {
+    args[n++] = "--json";
+    args[n++] = "--line-number";
+    args[n++] = "--case-sensitive";
+  }
+  if (probe) args[n++] = "--version";
+  if (content) {
+    args[n++] = "-e";
+    args[n++] = pattern;
+    args[n++] = "--";
+    args[n++] = ".";
+  }
   // Pin the selection across preflight, which can take most of the deadline.
   fexecve(binary, args, environ);
   return 126;
 }
 #else
-static int launch_search(char *executable, const char *mode) {
+static int launch_search(char *executable, const char *mode, char *pattern) {
   (void)executable;
   (void)mode;
+  (void)pattern;
   return 120;
 }
 #endif
