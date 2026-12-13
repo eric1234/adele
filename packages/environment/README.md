@@ -89,11 +89,18 @@ on the selected live Environment. The opaque `profileId` is local to that Enviro
 and provider generation. It grants no execution and selects no executable. Only
 `search_unavailable` means no compatible support; preserve other failures.
 
-Pass that ID to either root search. `discoverFiles` takes a case-sensitive
-POSIX glob and returns regular-file paths. `searchContent` takes a single-line
-regular expression and returns matching lines in path and line-number order.
+Pass that ID to either search. `discoverFiles` takes a case-sensitive POSIX glob
+over the root and returns regular-file paths. `searchContent` takes a single-line
+regular expression and an optional literal `relativePath`. Omitted, empty or `.`
+means the root; otherwise name an existing direct file or directory. `/` separates
+components, redundant separators and `.` are removed, and `..` is invalid.
+Missing or unsupported scopes fail. Project ignores still apply to explicit
+scopes unless `includeIgnored` is true. An empty result means no eligible match,
+not that the scope was missing or necessarily ignored.
+
+Matching lines retain Environment-relative paths in path and line-number order.
 Snippets are bounded display context, not exact source or file revisions. Read
-the file before editing. Project ignores apply unless `includeIgnored` is true.
+the file before editing.
 Neither provider read grants Session authority or changes the Search Tools plugin.
 
 Require exactly one bounded result and clean EOF. Check `coverage`: `matchLimit`

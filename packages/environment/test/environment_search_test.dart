@@ -165,9 +165,11 @@ void main() {
     EnvironmentContentSearchRequest query(
       String pattern, {
       String profile = 'expected',
+      String relativePath = '',
     }) => EnvironmentContentSearchRequest(
       expectedProfileId: profile,
       pattern: pattern,
+      relativePath: relativePath,
     );
     EnvironmentContentMatch line(
       int number, {
@@ -187,6 +189,41 @@ void main() {
           ? EnvironmentContentSearchCoverage.matchLimit
           : EnvironmentContentSearchCoverage.complete,
     );
+
+    test('canonical literal scopes and explicit root on the wire', () async {
+      final root = EnvironmentContentSearchRequest(
+        expectedProfileId: 'p',
+        pattern: 'x',
+      );
+      final provider = _Search()..content = Stream.value(hits([]));
+      expect(root.relativePath, isEmpty);
+      expect(
+        (await _host(provider).searchContent(id, root).single).complete,
+        isTrue,
+      );
+      expect(provider.query!.relativePath, isEmpty);
+      String scope(String path) => query('x', relativePath: path).relativePath;
+      expect(scope('././/'), '');
+      expect(scope('./src//./ui/'), 'src/ui');
+      for (final path in [' ', 'a b/\n\u00e9', r'--[a]*\?', 'é' * 2048]) {
+        expect(scope(path), path);
+      }
+      for (final path in [
+        '/',
+        '//a',
+        '/absolute',
+        '..',
+        './a//../b',
+        '\x00',
+        'a/\ud800',
+        '\udc00',
+        'x' * 4097,
+        'é' * 2049,
+        './' * 2049,
+      ]) {
+        expect(() => scope(path), throwsFormatException);
+      }
+    });
 
     test('bounded line-oriented patterns, locations and display text', () {
       expect(query(' ' * 512).includeIgnored, isFalse);
@@ -221,6 +258,7 @@ void main() {
         final sent = EnvironmentContentSearchRequest(
           expectedProfileId: 'expected',
           pattern: '-a|b',
+          relativePath: './a b//\né',
           includeIgnored: true,
         );
         final result = hits(
@@ -235,6 +273,7 @@ void main() {
         expect(provider.query, isNot(same(sent)));
         expect(provider.query!.expectedProfileId, 'expected');
         expect(provider.query!.pattern, '-a|b');
+        expect(provider.query!.relativePath, 'a b/\né');
         expect(provider.query!.includeIgnored, isTrue);
         expect(received.truncated, isTrue);
         final last = received.matches.last;
@@ -306,10 +345,11 @@ void main() {
         onCancel: cancelled.complete,
       );
       final provider = _Search()..content = held.stream;
-      final subscription = _host(
-        provider,
-      ).searchContent(id, query('x')).listen((_) => fail('Late result'));
+      final subscription = _host(provider)
+          .searchContent(id, query('x', relativePath: 'src/'))
+          .listen((_) => fail('Late result'));
       await opened.future;
+      expect(provider.query!.relativePath, 'src');
       await subscription.cancel();
       expect(cancelled.isCompleted, isTrue);
       await held.close();

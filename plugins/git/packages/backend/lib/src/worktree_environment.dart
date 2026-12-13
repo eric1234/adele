@@ -432,6 +432,38 @@ final class WorktreeEnvironment {
     await _resolveRegularFile(relativePath);
   }
 
+  /// Direct paths only, including directories. Do not read source bytes or
+  /// impose the text reader's size/encoding limits to identify a search scope.
+  Future<FileStat> inspectSearchScope(
+    String relativePath,
+    void Function() requireLive,
+  ) async {
+    validateEnvironmentDiscoveryPath(relativePath);
+    if (relativePath.split('/').any((part) => part.toLowerCase() == '.git')) {
+      throw _failure(
+        'search_git_metadata',
+        'Git metadata cannot be searched.',
+        relativePath: relativePath,
+      );
+    }
+    final candidate = _candidate(relativePath);
+    await _rejectSymbolicLinkComponents(relativePath, requireLive: requireLive);
+    await _requireExisting(candidate, relativePath, 'search scope');
+    if (await _resolve(candidate, relativePath, 'search scope') != candidate) {
+      throw _pathAliasUnsupported(relativePath);
+    }
+    final stat = await FileStat.stat(candidate);
+    if (stat.type != FileSystemEntityType.file &&
+        stat.type != FileSystemEntityType.directory) {
+      throw _failure(
+        'search_invalid_scope',
+        'Search requires a regular file or directory.',
+        relativePath: relativePath,
+      );
+    }
+    return stat;
+  }
+
   Future<File> _resolveRegularFile(String relativePath) async {
     final String candidate = _candidate(relativePath);
     await _rejectSymbolicLinkComponents(relativePath);
@@ -553,9 +585,13 @@ final class WorktreeEnvironment {
     }
   }
 
-  Future<void> _rejectSymbolicLinkComponents(String relativePath) async {
+  Future<void> _rejectSymbolicLinkComponents(
+    String relativePath, {
+    void Function()? requireLive,
+  }) async {
     String candidate = root.path;
     for (final String segment in relativePath.split('/')) {
+      requireLive?.call();
       candidate = '$candidate${Platform.pathSeparator}$segment';
       final FileSystemEntityType type;
       try {

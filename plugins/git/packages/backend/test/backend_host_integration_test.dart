@@ -1170,6 +1170,7 @@ void main() {
           EnvironmentContentSearchRequest(
             expectedProfileId: profileId,
             pattern: 'Git fixture',
+            relativePath: './README.md',
             includeIgnored: false,
           );
       await expectLater(

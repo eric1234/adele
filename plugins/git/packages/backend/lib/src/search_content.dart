@@ -9,6 +9,7 @@ final class _ContentRecords
 
   static const _recordLimit = 2 * 1024 * 1024;
   final EnvironmentContentSearchRequest request;
+  FileStat? _scope;
   final _matches = <EnvironmentContentMatch>[];
   late final _record = Uint8List(_recordLimit);
   int _length = 0;
@@ -24,7 +25,33 @@ final class _ContentRecords
   List<String> get arguments => [
     request.includeIgnored ? 'content-all' : 'content',
     request.pattern,
+    if (request.relativePath.isNotEmpty) ...[
+      _scope!.type == FileSystemEntityType.file ? 'file' : 'directory',
+      request.relativePath,
+    ],
   ];
+
+  Future<void> validateScope(
+    WorktreeEnvironment environment,
+    void Function() requireLive,
+  ) async {
+    if (request.relativePath.isEmpty) return;
+    final current = await environment.inspectSearchScope(
+      request.relativePath,
+      requireLive,
+    );
+    final observed = _scope;
+    if (observed != null &&
+        (current.type != observed.type ||
+            current.changed != observed.changed)) {
+      throw const EnvironmentFailure(
+        code: 'search_scope_changed',
+        message: 'The search scope changed during search.',
+        details: {},
+      );
+    }
+    _scope = current;
+  }
 
   static bool invalidPattern(List<int> stderr) {
     final diagnostic = utf8.decode(stderr, allowMalformed: true);
@@ -74,6 +101,13 @@ final class _ContentRecords
     final raw = utf8.decode([0, ..._bytes(data['path'])]).substring(1);
     final path = raw.startsWith('./') ? raw.substring(2) : raw;
     _validateSearchPath(path);
+    final scope = request.relativePath;
+    if (scope.isNotEmpty &&
+        (_scope!.type == FileSystemEntityType.file
+            ? path != scope
+            : !path.startsWith('$scope/'))) {
+      throw const FormatException('Unexpected path outside the search scope.');
+    }
     if (type == 'begin') {
       if (_path != null || _matches.any((m) => m.path == path)) {
         throw const FormatException('Unexpected file start.');

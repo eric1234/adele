@@ -38,6 +38,13 @@ static int enumerate(const char *name) {
   while ((byte = fgetc(records)) != EOF) fputc(byte, stdout);
   fclose(records);
   fflush(stdout);
+  if (access("empty", F_OK) == 0) {
+    FILE *ready = fopen("ready", "w");
+    if (!ready) return 12;
+    fprintf(ready, "%d\n", getpid());
+    fclose(ready);
+    action = '1';
+  }
   if (action == 'd') fputs("traversal warning\n", stderr);
   if (action == 'e') {
     for (int i = 0; i < 8193; i++) fputc('x', stderr);
@@ -65,14 +72,22 @@ int main(int argc, char **argv, char **envp) {
     if (++n == argc || strcmp(argv[n++], "--null")) return 11;
   }
   int probe = files && n < argc;
+  int scoped = 0;
   if (!files || probe) {
     if (argc - n < 3 || strcmp(argv[n++], "--json") ||
         strcmp(argv[n++], "--line-number") || strcmp(argv[n++], "--case-sensitive")) return 11;
     if (probe) {
-      if (!all || argc - n != 1 || strcmp(argv[n], "--version")) return 11;
-    } else if (argc - n != 4 || strcmp(argv[n++], "-e") ||
-               strcmp(argv[n++], "--version") || strcmp(argv[n++], "--") ||
-               strcmp(argv[n], ".")) return 11;
+      if (!all || argc - n != 2 || strcmp(argv[n++], "--glob=!/{probe}") ||
+          strcmp(argv[n], "--version")) return 11;
+    } else {
+      while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) {
+        scoped = 1;
+        ++n;
+      }
+      if (argc - n != 4 || strcmp(argv[n++], "-e") ||
+          strcmp(argv[n++], "--version") || strcmp(argv[n++], "--") ||
+          strcmp(argv[n], ".")) return 11;
+    }
   }
   char cwd[PATH_MAX];
   if (!getcwd(cwd, sizeof(cwd)) || strcmp(cwd, probe ? "/" : ROOT) ||
@@ -83,6 +98,11 @@ int main(int argc, char **argv, char **envp) {
   if (!started) return 10;
   fprintf(started, "%d\n", getpid());
   fclose(started);
+  if (scoped) {
+    // Ignore the filters deliberately: even a newly created sibling is fenced.
+    if (fopen("started", "r") || errno != EACCES) return 15;
+    return enumerate(access("ok/records", F_OK) == 0 ? "ok/records" : "ok");
+  }
   if (!probe) return enumerate(files ? (all ? "all" : "files") :
                                       (all ? "content-all" : "content"));
 
