@@ -25,8 +25,8 @@ are known to have occurred.
 ## Remote materialization
 
 `RemoteModelToolMaterialization` describes the captured Session and optional
-Environment. A supplied `shellProfile` requires an Environment ID. This snapshot
-does not authorize execution or a new binding lookup.
+Environment. A supplied `shellProfile` or `searchProfile` requires an Environment
+ID. This snapshot does not authorize execution or a new binding lookup.
 
 The generic host requests shell discovery only for an exposure declaring
 `authorizedEnvironmentShellServiceId`. A null profile means that the exposure
@@ -36,6 +36,14 @@ silent null profile or fallback interpreter.
 
 Use `RemoteEnvironmentShellProfile.fromLocal` / `toLocal` to preserve the
 provider's exact [Environment shell profile](../environment/lib/adele_environment.dart).
+
+Declaring `authorizedEnvironmentSearchServiceId` requests one search observation.
+Only `search_unavailable` yields a null profile for that dependency. Omit search
+descriptors in that case; unrelated tools may remain. Otherwise retain the
+`RemoteEnvironmentSearchProfile` with the exact executable route, not as shared
+backend state. A descriptor requesting search must describe only a certain
+`sourceRead` and may additionally request independently declared file reads.
+See the [remote probe](../../app/test/core/fixtures/remote_model_tool_probe.dart).
 
 Materialization, argument validation and effect description receive no invocation
 authority. Only execution can receive the host-issued operation context; an empty

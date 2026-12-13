@@ -33,6 +33,7 @@ void main() {
           sessionId: 'session',
           environmentId: null,
           shellProfile: null,
+          searchProfile: null,
         ),
       );
       expect(descriptors.map((tool) => tool.modelAlias), _routes.keys);

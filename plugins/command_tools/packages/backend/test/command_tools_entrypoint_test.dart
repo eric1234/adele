@@ -134,6 +134,7 @@ void main() {
               'sessionId': 'session',
               'environmentId': null,
               'shellProfile': null,
+              'searchProfile': null,
             },
           },
         );
@@ -197,6 +198,7 @@ void main() {
             'sessionId': 'session',
             'environmentId': null,
             'shellProfile': null,
+            'searchProfile': null,
           },
         },
       );

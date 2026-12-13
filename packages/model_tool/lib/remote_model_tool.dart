@@ -35,7 +35,7 @@ enum RemoteToolProgressKind { status, stdout, stderr }
 enum RemoteToolExecutionEventKind { progress, terminal }
 
 /// Immutable data scoped to the exact host-captured Session, Environment and
-/// tool materialization. Neither identity nor shell metadata grants authority;
+/// tool materialization. Neither identity nor profile metadata grants authority;
 /// this snapshot contains no invocation token and must not select a new binding.
 @AdeleValue('modelTool.materialization')
 final class RemoteModelToolMaterialization {
@@ -43,12 +43,18 @@ final class RemoteModelToolMaterialization {
     required this.sessionId,
     required this.environmentId,
     required this.shellProfile,
+    required this.searchProfile,
   }) {
     product.SessionId(sessionId);
     if (environmentId case final String value) product.EnvironmentId(value);
     if (shellProfile != null && environmentId == null) {
       throw const FormatException(
         'A shell profile requires an Environment ID.',
+      );
+    }
+    if (searchProfile != null && environmentId == null) {
+      throw const FormatException(
+        'A search profile requires an Environment ID.',
       );
     }
   }
@@ -61,6 +67,41 @@ final class RemoteModelToolMaterialization {
   /// discovery failure. Only exposures declaring the authorized Environment shell
   /// service request discovery; this data does not grant that service.
   final RemoteEnvironmentShellProfile? shellProfile;
+
+  /// Null when search was not requested or the captured Environment explicitly
+  /// reported `search_unavailable`. Unexpected discovery failures propagate.
+  final RemoteEnvironmentSearchProfile? searchProfile;
+}
+
+/// Immutable observation for this materialization, not a provider selector.
+@AdeleValue('modelTool.environmentSearchProfile')
+final class RemoteEnvironmentSearchProfile {
+  RemoteEnvironmentSearchProfile({
+    required this.profileId,
+    required this.engine,
+    required this.version,
+  }) {
+    toLocal();
+  }
+
+  final String profileId;
+  final String engine;
+  final String version;
+
+  static RemoteEnvironmentSearchProfile fromLocal(
+    environment.EnvironmentSearchProfile value,
+  ) => RemoteEnvironmentSearchProfile(
+    profileId: value.profileId,
+    engine: value.engine,
+    version: value.version,
+  );
+
+  environment.EnvironmentSearchProfile toLocal() =>
+      environment.EnvironmentSearchProfile(
+        profileId: profileId,
+        engine: engine,
+        version: version,
+      );
 }
 
 /// Local wire projection of the canonical Environment shell profile.

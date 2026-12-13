@@ -40,6 +40,7 @@ void main() {
           'sessionId': 'session',
           'environmentId': null,
           'shellProfile': null,
+          'searchProfile': null,
         },
       });
       final response = await backend.next();
@@ -96,6 +97,7 @@ void main() {
               'sessionId': 'session',
               'environmentId': null,
               'shellProfile': null,
+              'searchProfile': null,
             },
           },
         ),
