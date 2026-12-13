@@ -36,6 +36,7 @@ void main() {
           'sessionId': 'session',
           'environmentId': null,
           'shellProfile': null,
+          'searchProfile': null,
         },
       });
       final materialized = await backend.next();

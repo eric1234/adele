@@ -43,6 +43,7 @@ final class RemoteModelToolAdapter
 
 const _knownHostServices = {
   authorizedEnvironmentReadServiceId,
+  authorizedEnvironmentSearchServiceId,
   authorizedEnvironmentMutationServiceId,
   authorizedEnvironmentProcessServiceId,
   authorizedEnvironmentShellServiceId,
@@ -80,12 +81,24 @@ final class _RemoteModelTools implements ModelToolContribution {
     final shell = wantsShell
         ? await context.requireHostService<AuthorizedEnvironmentShellFacet>()
         : null;
+    final wantsSearch = hostServices.contains(
+      authorizedEnvironmentSearchServiceId,
+    );
+    final searchDescription = wantsSearch
+        ? await context
+              .requireHostService<AuthorizedEnvironmentSearchDescriptionFacet>()
+        : null;
+    final search = wantsSearch
+        ? await context.requireHostService<AuthorizedEnvironmentSearchFacet>()
+        : null;
     final authorities = <AuthorizedEnvironmentAuthority>[
       ?files,
       ?mutations,
       ?process,
       ?shellDescription,
       ?shell,
+      ?searchDescription,
+      ?search,
     ];
     if (authorities.any(
       (authority) => authority.sessionId != context.sessionId,
@@ -98,20 +111,41 @@ final class _RemoteModelTools implements ModelToolContribution {
         'Captured Environment facets must share an Environment.',
       );
     }
-    EnvironmentShellProfile? shellProfile;
-    if (shellDescription != null) {
-      // Discovery is read-only; no reverse host invocation exists here.
-      try {
-        shellDescription.validateBinding();
-        shellProfile = await shellDescription.describeShell();
-      } on EnvironmentFailure catch (error) {
-        if (error.code != environmentShellUnavailableCode) rethrow;
-      } finally {
-        shellDescription.validateBinding();
-        shell!.validateBinding();
-        remote.validate();
+    void validateCapture() {
+      remote.validate();
+      for (final authority in authorities) {
+        authority.validateBinding();
       }
     }
+
+    // Neither a profile nor declared absence survives a stale capture.
+    Future<T?> discover<T>(
+      Future<T> Function() describe,
+      String unavailable,
+    ) async {
+      validateCapture();
+      try {
+        return await describe();
+      } on EnvironmentFailure catch (error) {
+        if (error.code != unavailable) rethrow;
+        return null;
+      } finally {
+        validateCapture();
+      }
+    }
+
+    final shellProfile = shellDescription == null
+        ? null
+        : await discover(
+            shellDescription.describeShell,
+            environmentShellUnavailableCode,
+          );
+    final searchProfile = searchDescription == null
+        ? null
+        : await discover(
+            searchDescription.describeSearch,
+            environmentSearchUnavailableCode,
+          );
     final binding = _ModelToolBinding(
       remote,
       context.sessionId,
@@ -120,6 +154,8 @@ final class _RemoteModelTools implements ModelToolContribution {
       process,
       shell,
       shellProfile,
+      search,
+      searchProfile,
     );
     // Capturing host dependencies does not grant the backend invocation authority.
     final descriptors = await binding.invoke(
@@ -130,9 +166,15 @@ final class _RemoteModelTools implements ModelToolContribution {
           shellProfile: shellProfile == null
               ? null
               : RemoteEnvironmentShellProfile.fromLocal(shellProfile),
+          searchProfile: searchProfile == null
+              ? null
+              : RemoteEnvironmentSearchProfile.fromLocal(searchProfile),
         ),
       ),
     );
+    // Description facets are only needed until descriptor publication.
+    shellDescription?.validateBinding();
+    searchDescription?.validateBinding();
     for (final descriptor in descriptors) {
       final services = descriptor.executionHostServices;
       if (services.toSet().length != services.length ||
@@ -144,6 +186,22 @@ final class _RemoteModelTools implements ModelToolContribution {
         throw const ExtensionContractException(
           'Tool execution host services must be unique, known captured dependencies.',
         );
+      }
+      if (services.contains(authorizedEnvironmentSearchServiceId)) {
+        if (searchProfile == null) {
+          throw const ExtensionContractException(
+            'Search execution requires a captured search profile.',
+          );
+        }
+        if (services.any(
+          (service) =>
+              service != authorizedEnvironmentSearchServiceId &&
+              service != authorizedEnvironmentReadServiceId,
+        )) {
+          throw const ExtensionContractException(
+            'Only file reads may accompany search execution.',
+          );
+        }
       }
     }
     return List<ToolRegistration>.unmodifiable([
@@ -167,6 +225,8 @@ final class _ModelToolBinding {
     this.process,
     this.shell,
     this.shellProfile,
+    this.search,
+    this.searchProfile,
   );
 
   final RemoteExtensionContext remote;
@@ -176,12 +236,15 @@ final class _ModelToolBinding {
   final AuthorizedEnvironmentProcessFacet? process;
   final AuthorizedEnvironmentShellFacet? shell;
   final EnvironmentShellProfile? shellProfile;
+  final AuthorizedEnvironmentSearchFacet? search;
+  final EnvironmentSearchProfile? searchProfile;
 
   EnvironmentId? get environmentId =>
       files?.environmentId ??
       mutations?.environmentId ??
       process?.environmentId ??
-      shell?.environmentId;
+      shell?.environmentId ??
+      search?.environmentId;
 
   void validate() {
     try {
@@ -190,6 +253,7 @@ final class _ModelToolBinding {
       mutations?.validateBinding();
       process?.validateBinding();
       shell?.validateBinding();
+      search?.validateBinding();
     } on StaleExtensionBinding catch (error) {
       throw StaleToolBindingException(
         'The remote model-tool contributor generation is stale.',
@@ -199,6 +263,30 @@ final class _ModelToolBinding {
       throw StaleToolBindingException(error.message, cause: error);
     } on AuthorizedEnvironmentBindingUnavailable catch (error) {
       throw ToolBindingUnavailableException(error.message, cause: error);
+    }
+  }
+
+  // Observe the enclosing invocation, including periods with no reverse stream.
+  void Function() observeRetirement(void Function(Object) invalidate) {
+    void retire() => invalidate(
+      const StaleToolBindingException(
+        'The authorized Environment provider generation retired.',
+        cause: AuthorizedEnvironmentBindingStale(
+          'The authorized Environment provider generation retired.',
+        ),
+      ),
+    );
+
+    final detachShell = shell?.onRetire(retire);
+    try {
+      final detachSearch = search?.onRetire(retire);
+      return () {
+        detachSearch?.call();
+        detachShell?.call();
+      };
+    } on Object {
+      detachShell?.call();
+      rethrow;
     }
   }
 
@@ -284,6 +372,16 @@ final class _RemoteToolExecutable implements ToolExecutable {
           'Shell execution requires uncertain process-execution effects.',
         );
       }
+      if (descriptor.executionHostServices.contains(
+            authorizedEnvironmentSearchServiceId,
+          ) &&
+          (result.effects.length != 1 ||
+              result.effects.single != RemoteToolEffect.sourceRead ||
+              result.uncertainty != RemoteEffectUncertainty.none)) {
+        throw const ExtensionContractException(
+          'Search requires a certain source-read effect.',
+        );
+      }
       return result.toLocal();
     });
   }
@@ -334,18 +432,7 @@ final class _RemoteToolExecutable implements ToolExecutable {
                   ),
                 );
           },
-          observeBindingInvalidation: binding.shell == null
-              ? null
-              : (invalidate) => binding.shell!.onRetire(
-                  () => invalidate(
-                    const StaleToolBindingException(
-                      'The authorized Environment provider generation retired.',
-                      cause: AuthorizedEnvironmentBindingStale(
-                        'The authorized Environment provider generation retired.',
-                      ),
-                    ),
-                  ),
-                ),
+          observeBindingInvalidation: binding.observeRetirement,
         )
         .handleError((Object error, StackTrace stackTrace) {
           // Recognize exact binding retirement without relabeling protocol failures.
@@ -359,6 +446,7 @@ final class _RemoteToolExecutable implements ToolExecutable {
 final class _ModelToolEnvironmentServices
     implements
         AuthorizedEnvironmentReadService,
+        AuthorizedEnvironmentSearchService,
         AuthorizedEnvironmentMutationService,
         AuthorizedEnvironmentProcessService,
         AuthorizedEnvironmentShellService {
@@ -371,6 +459,9 @@ final class _ModelToolEnvironmentServices
     if (allowed.contains(authorizedEnvironmentReadServiceId))
       authorizedEnvironmentReadServiceId:
           AuthorizedEnvironmentReadServiceDispatcher(this),
+    if (allowed.contains(authorizedEnvironmentSearchServiceId))
+      authorizedEnvironmentSearchServiceId:
+          AuthorizedEnvironmentSearchServiceDispatcher(this),
     if (allowed.contains(authorizedEnvironmentMutationServiceId))
       authorizedEnvironmentMutationServiceId:
           AuthorizedEnvironmentMutationServiceDispatcher(this),
@@ -415,6 +506,51 @@ final class _ModelToolEnvironmentServices
   Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
       perform(() => binding.files!.readDirectory(relativePath));
 
+  String _searchProfileId(String expected) {
+    // A search dispatcher cannot be installed without a captured profile.
+    final captured = binding.searchProfile!.profileId;
+    if (expected != captured) {
+      throw const EnvironmentFailure(
+        code: environmentSearchProfileChangedCode,
+        message: 'The request does not match the captured search profile.',
+        details: {'reason': 'captured_profile_mismatch'},
+      );
+    }
+    return captured;
+  }
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  ) => _performStream(
+    () => binding.search!.discoverFiles(
+      EnvironmentFileDiscoveryRequest(
+        expectedProfileId: _searchProfileId(expectedProfileId),
+        pattern: pattern,
+        includeIgnored: includeIgnored,
+      ),
+    ),
+  );
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    String expectedProfileId,
+    String pattern,
+    String relativePath,
+    bool includeIgnored,
+  ) => _performStream(
+    () => binding.search!.searchContent(
+      EnvironmentContentSearchRequest(
+        expectedProfileId: _searchProfileId(expectedProfileId),
+        pattern: pattern,
+        relativePath: relativePath,
+        includeIgnored: includeIgnored,
+      ),
+    ),
+  );
+
   @override
   Future<EnvironmentTextFileCreation> createTextFile(
     String relativePath,
@@ -448,12 +584,12 @@ final class _ModelToolEnvironmentServices
   @override
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentForegroundProcessRequest request,
-  ) => _performProcess(() => binding.process!.runForegroundProcess(request));
+  ) => _performStream(() => binding.process!.runForegroundProcess(request));
 
   @override
   Stream<EnvironmentProcessEvent> runShellCommand(
     EnvironmentShellCommandRequest request,
-  ) => _performProcess(() {
+  ) => _performStream(() {
     final profile = binding.shellProfile;
     if (profile == null) {
       throw const EnvironmentFailure(
@@ -479,11 +615,9 @@ final class _ModelToolEnvironmentServices
     );
   });
 
-  Stream<EnvironmentProcessEvent> _performProcess(
-    Stream<EnvironmentProcessEvent> Function() operation,
-  ) {
-    late final StreamController<EnvironmentProcessEvent> controller;
-    StreamSubscription<EnvironmentProcessEvent>? subscription;
+  Stream<T> _performStream<T>(Stream<T> Function() operation) {
+    late final StreamController<T> controller;
+    StreamSubscription<T>? subscription;
     Future<void>? cancellation;
     var terminated = false;
     var failed = false;
@@ -514,12 +648,16 @@ final class _ModelToolEnvironmentServices
     }
 
     // An idle provider must receive cancellation without waiting for another event.
-    controller = StreamController<EnvironmentProcessEvent>(
+    controller = StreamController<T>(
       sync: true,
       onListen: () {
         try {
           validate();
-          subscription = operation().listen(
+          final source = operation();
+          // A facet can invalidate the grant synchronously while returning.
+          if (terminated) return;
+          validate();
+          subscription = source.listen(
             (event) {
               if (terminated) return;
               try {

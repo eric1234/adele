@@ -1241,6 +1241,26 @@ abstract interface class AuthorizedEnvironmentReadService {
   Future<EnvironmentDirectoryListing> readDirectory(String relativePath);
 }
 
+/// Bounded source reads on the invocation's captured Environment. The expected
+/// profile is a precondition, not a selector or a grant of process authority.
+@AdeleService('authorizedEnvironmentSearch')
+abstract interface class AuthorizedEnvironmentSearchService {
+  @AdeleMethod('discoverFiles')
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  );
+
+  @AdeleMethod('searchContent')
+  Stream<EnvironmentContentSearchResult> searchContent(
+    String expectedProfileId,
+    String pattern,
+    String relativePath,
+    bool includeIgnored,
+  );
+}
+
 /// Mutation access over authority already bound by the host invocation context.
 /// No method selects authority from transported product identities.
 @AdeleService('authorizedEnvironmentMutation')

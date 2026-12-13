@@ -365,6 +365,7 @@ void main() {
           sessionId: fixture.process.sessionId.value,
           environmentId: fixture.process.environmentId.value,
           shellProfile: null,
+          searchProfile: null,
         ),
       )).single;
       expect(direct.executionHostServices, [
@@ -378,6 +379,7 @@ void main() {
         RemoteModelToolMaterialization(
           sessionId: fixture.process.sessionId.value,
           environmentId: fixture.process.environmentId.value,
+          searchProfile: null,
           shellProfile: RemoteEnvironmentShellProfile(
             profileId: 'forged-profile',
             interpreter: '/forged/interpreter',

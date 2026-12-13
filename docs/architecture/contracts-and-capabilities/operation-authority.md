@@ -118,8 +118,8 @@ the Run remains `running`. Callback completion alone does not establish settleme
 Materialization captures the exact contribution and coherent Session/Environment facets:
 **declared dependencies, not grants**. Neither materialization, argument validation
 nor effect description receives execution authority. Only execution after host
-policy or approval gets that tool descriptor's validated subset: read, mutation,
-direct process and shell remain independent. An empty subset gets no token.
+policy or approval gets that tool descriptor's validated subset: file read, search,
+mutation, direct process and shell remain independent. An empty subset gets no token.
 Continuations validate the retained bindings, never select by transported IDs.
 
 For shell, a read-only facet describes the selected Environment, not the host OS.
@@ -133,14 +133,22 @@ profile; an old catalog never refreshes it. Shell-provider retirement revokes ev
 execution. See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
 and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
 
-**Native search.** The Session host exposes description separately from bounded
-source reads, not command execution. The native caller retains its observation;
-the provider checks the expected profile. Neither facet grants remote tool access.
-Discovery and execution validate the exact binding at admission and settlement,
-including failures. A search item stays provisional until clean EOF with exactly
-one result. Retirement cancels even idle or paused subscriptions; cancellation
-requests cleanup without proving process termination. See the [held-stream tests](../../../app/test/core/model_tool_search_host_test.dart)
-and [generated provider integration](../../../app/test/core/environment_capability_invocation_integration_test.dart).
+**Search.** Declaring `AuthorizedEnvironmentSearchService` captures separate
+Session description and execution facets. Materialization describes search once;
+only `search_unavailable` means absence. The contribution decides which tools to
+omit. The host rejects a search descriptor without a profile or with services
+beyond search and separately declared file reads. Before policy it requires a
+certain `sourceRead`, not command execution.
+
+The service offers only file discovery and scoped content search. The host checks
+the expected ID against the exact materialization's immutable observation; the
+provider checks its live installation. Neither mismatch refreshes the catalog or
+retries the call. Discovery and execution revalidate captured bindings at
+settlement, including failures. The [native facet](../../../app/test/core/model_tool_search_host_test.dart)
+publishes one bounded result only after clean provider EOF. Provider retirement
+revokes the [enclosing remote invocation](../../../app/test/core/remote_model_tool_search_cases.dart)
+even before a reverse call, while paused, or between a terminal tool item and
+outer EOF. Cancellation requests cleanup without proving process termination.
 
 **Native Environment settlement gap.** In the [native Environment facets](../../../app/lib/core/model_tool_host.dart),
 `_SessionEnvironmentAuthority._perform` validates before file reads and mutations

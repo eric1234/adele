@@ -28,6 +28,7 @@ void main() {
           sessionId: 'session',
           environmentId: null,
           shellProfile: null,
+          searchProfile: null,
         ),
       )).single;
       expect(descriptor.routeId, runCommandToolId.value);
@@ -50,6 +51,7 @@ void main() {
       sessionId: 'session',
       environmentId: null,
       shellProfile: null,
+      searchProfile: null,
     );
     final run = (await fixture.client.materialize(materialization)).single;
     final search = (await fixture.searchClient.materialize(
@@ -265,6 +267,7 @@ void main() {
           sessionId: 'session',
           environmentId: null,
           shellProfile: null,
+          searchProfile: null,
         ),
       );
       final next = await execute(
@@ -464,6 +467,7 @@ void main() {
           sessionId: 'direct-session',
           environmentId: 'direct-environment',
           shellProfile: null,
+          searchProfile: null,
         ),
       )).single;
       expect({bash.routeId, powershell.routeId, direct.routeId}, hasLength(3));
@@ -884,6 +888,7 @@ void main() {
               'sessionId': 'session',
               'environmentId': null,
               'shellProfile': null,
+              'searchProfile': null,
             },
           },
         ),
@@ -1011,6 +1016,7 @@ final class _Fixture {
     RemoteModelToolMaterialization(
       sessionId: 'session-$id',
       environmentId: 'environment-$id',
+      searchProfile: null,
       shellProfile: RemoteEnvironmentShellProfile(
         profileId: id,
         interpreter: interpreter,

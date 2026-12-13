@@ -24,6 +24,7 @@ void main() {
           sessionId: 'session',
           environmentId: null,
           shellProfile: null,
+          searchProfile: null,
         ),
       );
       expect(descriptors.map((d) => d.modelAlias), ['search', 'glob']);
@@ -165,6 +166,7 @@ void main() {
           sessionId: 'session',
           environmentId: null,
           shellProfile: null,
+          searchProfile: null,
         ),
       )).first;
       final arguments = await fixture.client.validateAndNormalize(

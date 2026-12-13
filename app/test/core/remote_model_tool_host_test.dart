@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_desktop/core/remote_inference_context_host.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
@@ -15,6 +16,7 @@ import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart'
     show
         AgentRun,
+        InvalidRunOperation,
         MaterializedToolSet,
         ModelToolComposer,
         ProviderToolProposal,
@@ -24,11 +26,15 @@ import 'package:agent_kernel/agent_kernel.dart'
         RunState,
         ToolApprovalRequired,
         ToolApprovalResolution,
+        ToolEffectDescriptionFailed,
+        ToolExecutionAllowed,
         ToolInvocationId,
         ToolInvocationResolver,
         ToolMaterializationException,
         ToolPolicyGate,
         ToolPolicyDecision,
+        ToolPolicy,
+        ToolPolicyInput,
         ToolExecutionDenied,
         ToolProposalFailureKind,
         ToolProposalResolution;
@@ -37,7 +43,10 @@ import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../support/fixed_tool_policy.dart';
+import '../support/model_tool_host_fixture.dart';
 import '../support/remote_tool_authority_fixture.dart';
+
+part 'remote_model_tool_search_cases.dart';
 
 const _probeId = 'dev.adele.test.remote-model-tool';
 const _extensionId = 'dev.adele.test.remote-model-tool.tools';
@@ -138,6 +147,8 @@ void main() {
 
   Future<MaterializedToolSet> compose() async =>
       (await ModelToolComposer(extensions).materialize(context)).materialize();
+
+  group('remote search', () => _searchCases(start, () => extensions));
 
   for (final count in [0, 1, 3]) {
     test('generated remote contribution materializes $count tools without '

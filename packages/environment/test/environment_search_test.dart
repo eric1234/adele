@@ -161,6 +161,22 @@ void main() {
     },
   );
 
+  EnvironmentContentMatch line(
+    int number, {
+    String path = 'a b/\né',
+    String snippet = 'found',
+  }) =>
+      EnvironmentContentMatch(path: path, lineNumber: number, snippet: snippet);
+  EnvironmentContentSearchResult hits(
+    List<EnvironmentContentMatch> matches, {
+    bool capped = false,
+  }) => EnvironmentContentSearchResult(
+    matches: matches,
+    coverage: capped
+        ? EnvironmentContentSearchCoverage.matchLimit
+        : EnvironmentContentSearchCoverage.complete,
+  );
+
   group('content search', () {
     EnvironmentContentSearchRequest query(
       String pattern, {
@@ -170,24 +186,6 @@ void main() {
       expectedProfileId: profile,
       pattern: pattern,
       relativePath: relativePath,
-    );
-    EnvironmentContentMatch line(
-      int number, {
-      String path = 'a b/\né',
-      String snippet = 'found',
-    }) => EnvironmentContentMatch(
-      path: path,
-      lineNumber: number,
-      snippet: snippet,
-    );
-    EnvironmentContentSearchResult hits(
-      List<EnvironmentContentMatch> matches, {
-      bool capped = false,
-    }) => EnvironmentContentSearchResult(
-      matches: matches,
-      coverage: capped
-          ? EnvironmentContentSearchCoverage.matchLimit
-          : EnvironmentContentSearchCoverage.complete,
     );
 
     test('canonical literal scopes and explicit root on the wire', () async {
@@ -356,6 +354,217 @@ void main() {
     });
   });
 
+  group('generated authorized search', () {
+    late _AuthorizedSearch service;
+    late _Channel channel;
+    late AuthorizedEnvironmentSearchServiceClient client;
+
+    setUp(() {
+      service = _AuthorizedSearch();
+      final dispatcher = AuthorizedEnvironmentSearchServiceDispatcher(service);
+      addTearDown(dispatcher.close);
+      channel = _Channel(dispatcher);
+      client = AuthorizedEnvironmentSearchServiceClient(channel);
+    });
+
+    const discoveryPayload = {
+      'expectedProfileId': 'captured:1',
+      'pattern': '**/*.dart',
+      'includeIgnored': true,
+    };
+    const contentPayload = {
+      'expectedProfileId': 'captured:2',
+      'pattern': '-a|b',
+      'relativePath': 'a b',
+      'includeIgnored': false,
+    };
+    Stream<EnvironmentFileDiscoveryResult> discover() =>
+        client.discoverFiles('captured:1', '**/*.dart', true);
+    Stream<EnvironmentContentSearchResult> search() =>
+        client.searchContent('captured:2', '-a|b', 'a b', false);
+    List<String> paths(int count) =>
+        List.generate(count, (i) => '${100 + i}.dart');
+
+    test('discovery reconstructs immutable paths at the match limit', () async {
+      final found = result(paths(environmentFileDiscoveryLimit), capped: true);
+      service.files = Stream.value(found);
+      final stream = discover();
+      expect(channel.payload, isNull);
+      final received = await stream.single;
+      expect(channel.method, 'authorizedEnvironmentSearch.discoverFiles');
+      expect(channel.payload, discoveryPayload);
+      expect(service.discovery, ('captured:1', '**/*.dart', true));
+      expect(received, isNot(same(found)));
+      expect(received.truncated, isTrue);
+      expect(received.paths, found.paths);
+      expect(() => received.paths[0] = 'other', throwsUnsupportedError);
+    });
+
+    test('content reconstructs immutable matches and exact coverage', () async {
+      final snippet = 'a' * environmentSearchSnippetLimit;
+      final found = hits(
+        List.generate(
+          environmentContentSearchLimit,
+          (i) => line(i + 1, snippet: snippet),
+        ),
+      );
+      service.content = Stream.value(found);
+      final stream = search();
+      expect(channel.payload, isNull);
+      final received = await stream.single;
+      expect(channel.method, 'authorizedEnvironmentSearch.searchContent');
+      expect(channel.payload, contentPayload);
+      expect(service.query, ('captured:2', '-a|b', 'a b', false));
+      expect(received, isNot(same(found)));
+      expect(received.complete, isTrue);
+      expect(received.matches, hasLength(environmentContentSearchLimit));
+      final last = received.matches.last;
+      expect(last, isNot(same(found.matches.last)));
+      expect(
+        (last.path, last.lineNumber, last.snippet),
+        ('a b/\né', environmentContentSearchLimit, snippet),
+      );
+      expect(() => received.matches[0] = last, throwsUnsupportedError);
+    });
+
+    test('rejects out-of-bounds wire results before publishing', () async {
+      AuthorizedEnvironmentSearchService malformed(
+        String field,
+        List<Object> items,
+      ) => AuthorizedEnvironmentSearchServiceClient(
+        _MalformedChannel({'coverage': 'complete', field: items}),
+      );
+      final files = malformed(
+        'paths',
+        paths(environmentFileDiscoveryLimit + 1),
+      );
+      final lines = malformed('matches', [
+        {
+          'path': 'a',
+          'lineNumber': 1,
+          'snippet': 'x' * (environmentSearchSnippetLimit + 1),
+        },
+      ]);
+      for (final stream in [
+        files.discoverFiles('p', '*', false),
+        lines.searchContent('p', 'x', '', true),
+      ]) {
+        await expectLater(
+          stream,
+          emitsInOrder([emitsError(isA<AdeleProtocolException>()), emitsDone]),
+        );
+      }
+    });
+
+    test(
+      'rejects malformed opens, selectors and unrelated operations',
+      () async {
+        Future<void> reject(
+          String method,
+          Map<String, Object?> payload,
+          String code,
+        ) => expectLater(
+          channel.stream(method, payload).toList(),
+          throwsA(
+            isA<AdeleRemoteFailure>().having((e) => e.code, 'code', code),
+          ),
+          reason: '$method $payload',
+        );
+
+        for (final (method, valid) in [
+          (authorizedEnvironmentSearchServiceDiscoverFilesId, discoveryPayload),
+          (authorizedEnvironmentSearchServiceSearchContentId, contentPayload),
+        ]) {
+          for (final payload in [
+            for (final key in valid.keys) ...[
+              {...valid}..remove(key),
+              {...valid, key: 1},
+            ],
+            for (final field in [
+              'sessionId',
+              'taskId',
+              'runId',
+              'environmentId',
+              'providerId',
+              'profileId',
+              'configurationContext',
+              'hostInvocationContext',
+              'engine',
+              'executable',
+              if (!valid.containsKey('relativePath')) 'relativePath',
+            ])
+              {...valid, field: 'forged'},
+          ]) {
+            await reject(method, payload, 'invalid_request');
+          }
+        }
+        for (final method in [
+          environmentProviderServiceDiscoverFilesId,
+          environmentProviderServiceSearchContentId,
+          'authorizedEnvironmentSearch.describeSearch',
+          'authorizedEnvironmentSearch.authority',
+          'authorizedEnvironmentSearch.readFile',
+          'authorizedEnvironmentSearch.runShellCommand',
+        ]) {
+          await reject(method, {}, 'unknown_method');
+        }
+        expect(service.discovery, isNull);
+        expect(service.query, isNull);
+      },
+    );
+
+    test('cancelling either held search settles only its producer', () async {
+      final filesOpen = Completer<void>();
+      final linesOpen = Completer<void>();
+      final files = StreamController<EnvironmentFileDiscoveryResult>(
+        onListen: filesOpen.complete,
+      );
+      final lines = StreamController<EnvironmentContentSearchResult>(
+        onListen: linesOpen.complete,
+      );
+      service.files = files.stream;
+      service.content = lines.stream;
+      final discovery = discover().listen((_) => fail('Late path'));
+      final content = search().listen((_) => fail('Late match'));
+      await Future.wait([filesOpen.future, linesOpen.future]);
+      await discovery.cancel();
+      expect(files.hasListener, isFalse);
+      expect(lines.hasListener, isTrue);
+      await content.cancel();
+      expect(lines.hasListener, isFalse);
+      await files.close();
+      await lines.close();
+    });
+
+    test('both operations reconstruct declared search failures', () async {
+      for (final code in [
+        environmentSearchProfileChangedCode,
+        environmentSearchUnavailableCode,
+      ]) {
+        final failure = EnvironmentFailure(
+          code: code,
+          message: 'Rejected.',
+          details: {'test': 1},
+        );
+        service.files = Stream.error(failure);
+        service.content = Stream.error(failure);
+        final declared = isA<EnvironmentFailure>()
+            .having((e) => e.code, 'code', code)
+            .having((e) => e.message, 'message', failure.message)
+            .having((e) => e.details, 'details', failure.details);
+        for (final stream in [discover(), search()]) {
+          await expectLater(
+            stream,
+            emitsInOrder([
+              emitsError(allOf(isNot(same(failure)), declared)),
+              emitsDone,
+            ]),
+          );
+        }
+      }
+    });
+  });
+
   test('profile contains only bounded immutable tokens', () {
     final profile = _profile(
       id: 'a' * 256,
@@ -497,6 +706,34 @@ final class _Search extends _Provider implements EnvironmentSearchProvider {
   }
 }
 
+final class _AuthorizedSearch implements AuthorizedEnvironmentSearchService {
+  (String, String, bool)? discovery;
+  (String, String, String, bool)? query;
+  late Stream<EnvironmentFileDiscoveryResult> files;
+  late Stream<EnvironmentContentSearchResult> content;
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  ) {
+    discovery = (expectedProfileId, pattern, includeIgnored);
+    return files;
+  }
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    String expectedProfileId,
+    String pattern,
+    String relativePath,
+    bool includeIgnored,
+  ) {
+    query = (expectedProfileId, pattern, relativePath, includeIgnored);
+    return content;
+  }
+}
+
 GeneratedEnvironmentProvider _host(EnvironmentProvider provider) {
   final dispatcher = EnvironmentProviderServiceDispatcher(
     EnvironmentProviderServiceAdapter(provider),
@@ -511,10 +748,14 @@ GeneratedEnvironmentProvider _host(EnvironmentProvider provider) {
 final class _Channel implements AdeleStreamChannel {
   _Channel(this.dispatcher);
   final AdeleBackendDispatcher dispatcher;
+  String? method;
+  Map<String, Object?>? payload;
   int nextId = 0;
 
   @override
   Stream<Object?> stream(String method, Map<String, Object?> payload) {
+    this.method = method;
+    this.payload = payload;
     final id = nextId++;
     late final StreamController<Object?> controller;
     Future<void> send(String kind, [Map<String, Object?> fields = const {}]) =>
@@ -574,14 +815,19 @@ final class _RemoteFailure implements AdeleRemoteFailure {
 }
 
 final class _MalformedChannel implements AdeleStreamChannel {
+  _MalformedChannel([
+    this.item = const {
+      'coverage': 'complete',
+      'matches': [
+        {'path': 'file', 'lineNumber': 0, 'snippet': 'x'},
+      ],
+    },
+  ]);
+  final Map<String, Object?> item;
+
   @override
   Stream<Object?> stream(String method, Map<String, Object?> payload) =>
-      Stream.value({
-        'coverage': 'complete',
-        'matches': [
-          {'path': 'file', 'lineNumber': 0, 'snippet': 'x'},
-        ],
-      });
+      Stream.value(item);
 
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) async =>

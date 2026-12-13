@@ -40,6 +40,8 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
                     authorizedEnvironmentMutationServiceId,
                   if (options['shell'] == true)
                     authorizedEnvironmentShellServiceId,
+                  if (options['search'] == true)
+                    authorizedEnvironmentSearchServiceId,
                 ],
               },
       ).toMap(),
@@ -68,7 +70,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       }
       if (message['kind'] == 'streamCancel' &&
           options['cancellableHold'] == true) {
-        for (final operation in ['execute', 'done']) {
+        for (final operation in ['execute', 'paused', 'searched', 'done']) {
           final hold = probe.releases[operation];
           if (hold != null && !hold.isCompleted) hold.complete();
         }
@@ -198,6 +200,7 @@ final class _Probe implements RemoteModelToolService {
             : const {'relativePath': 'probe.txt'},
       ),
       'shellReplay' => await shellReplay(payload),
+      'searchReplay' => await searchReplay(payload),
       _ => throw StateError('Unknown probe command ${request['method']}'),
     };
     responses.send({
@@ -207,6 +210,30 @@ final class _Probe implements RemoteModelToolService {
       // Contract snapshots may contain views that spawnUri ports cannot send.
       'payload': jsonDecode(jsonEncode(result)),
     });
+  }
+
+  Future<Map<String, Object?>> searchReplay(
+    Map<String, Object?> payload,
+  ) async {
+    final channel = hostRequests.bind(
+      hostInvocationContext:
+          payload['token'] as String? ?? 'invented-pre-policy',
+      serviceId: authorizedEnvironmentSearchServiceId,
+    );
+    try {
+      await channel.stream(authorizedEnvironmentSearchServiceDiscoverFilesId, {
+        'expectedProfileId': 'first',
+        'pattern': '*.dart',
+        'includeIgnored': false,
+        ...?payload['extra'] as Map<String, Object?>?,
+      }).single;
+      return {'ok': true};
+    } on AdeleRemoteFailure catch (error) {
+      return {
+        'ok': false,
+        'error': {'code': error.code},
+      };
+    }
   }
 
   Future<Map<String, Object?>> shellReplay(Map<String, Object?> payload) async {
@@ -258,6 +285,8 @@ final class _Probe implements RemoteModelToolService {
         ),
         if (options['shell'] == true)
           'shell': await shellReplay({'token': lastExecutionToken}),
+        if (options['search'] == true)
+          'search': await searchReplay({'token': lastExecutionToken}),
       };
     }
     final services = routes[record['routeId']] ?? const <String>[];
@@ -314,37 +343,48 @@ final class _Probe implements RemoteModelToolService {
     RemoteModelToolMaterialization materialization,
   ) async {
     final generation = nextMaterialization++;
+    final profile = materialization.searchProfile;
+    final search = options['search'] == true;
     final descriptors = [
       for (var index = 0; index < (options['count'] as int? ?? 1); index++)
-        RemoteToolDescriptor(
-          toolId: 'probe-tool-${options['collision'] == 'id' ? 0 : index}',
-          toolDescription: 'Host probe tool $index',
-          modelAlias: 'probe_${options['collision'] == 'alias' ? 0 : index}',
-          modelDescription: 'Model probe tool $index',
-          argumentsSchema: const {
-            'type': 'object',
-            'properties': {
-              'value': {'type': 'string'},
+        // Only the first probe depends on search. Explicit subsets can also
+        // exercise invalid descriptors, even when the profile is absent.
+        if (!search ||
+            index != 0 ||
+            profile != null ||
+            options.containsKey('executionServices'))
+          RemoteToolDescriptor(
+            toolId: 'probe-tool-${options['collision'] == 'id' ? 0 : index}',
+            toolDescription: 'Host probe tool $index',
+            modelAlias: 'probe_${options['collision'] == 'alias' ? 0 : index}',
+            modelDescription: 'Model probe tool $index',
+            argumentsSchema: const {
+              'type': 'object',
+              'properties': {
+                'value': {'type': 'string'},
+              },
+              'required': ['value'],
+              'additionalProperties': false,
             },
-            'required': ['value'],
-            'additionalProperties': false,
-          },
-          routeId:
-              'route-$generation-$index${options['shell'] == true ? '|${materialization.shellProfile?.profileId ?? 'unavailable'}' : ''}',
-          executionHostServices: options.containsKey('executionServices')
-              ? List<String>.from(
-                  (options['executionServices']! as List)[index] as List,
-                )
-              : [
-                  if (options['read'] != false)
-                    authorizedEnvironmentReadServiceId,
-                  if (options['mutation'] == true)
-                    authorizedEnvironmentMutationServiceId,
-                  if (options['shell'] == true &&
-                      materialization.shellProfile != null)
-                    authorizedEnvironmentShellServiceId,
-                ],
-        ),
+            routeId: search && profile != null
+                ? 'route-$generation-$index|${Uri.encodeComponent(profile.profileId)}'
+                : 'route-$generation-$index${options['shell'] == true ? '|${materialization.shellProfile?.profileId ?? 'unavailable'}' : ''}',
+            executionHostServices: options.containsKey('executionServices')
+                ? List<String>.from(
+                    (options['executionServices']! as List)[index] as List,
+                  )
+                : [
+                    if (options['read'] != false)
+                      authorizedEnvironmentReadServiceId,
+                    if (options['mutation'] == true)
+                      authorizedEnvironmentMutationServiceId,
+                    if (search && index == 0)
+                      authorizedEnvironmentSearchServiceId,
+                    if (options['shell'] == true &&
+                        materialization.shellProfile != null)
+                      authorizedEnvironmentShellServiceId,
+                  ],
+          ),
     ];
     routes.addEntries(
       descriptors.map(
@@ -356,6 +396,13 @@ final class _Probe implements RemoteModelToolService {
       'operation': 'materialize',
       'sessionId': materialization.sessionId,
       'environmentId': materialization.environmentId,
+      'searchProfile': profile == null
+          ? null
+          : {
+              'profileId': profile.profileId,
+              'engine': profile.engine,
+              'version': profile.version,
+            },
       'shellProfile': materialization.shellProfile == null
           ? null
           : {
@@ -418,9 +465,19 @@ final class _Probe implements RemoteModelToolService {
       'toolInvocationId': toolInvocationId,
       'environmentId': environmentId,
     });
+    final services = routes[routeId]!;
+    final search = services.contains(authorizedEnvironmentSearchServiceId);
+    final process = services.contains(authorizedEnvironmentProcessServiceId);
     return RemoteEffectDescription.fromLocal(
       EffectDescription(
-        effects: options['shell'] == true && options['falseRead'] != true
+        effects: search
+            ? [
+                for (final name
+                    in options['effects'] as List? ?? ['sourceRead'])
+                  ToolEffect.values.byName(name as String),
+              ]
+            : process ||
+                  options['shell'] == true && options['falseRead'] != true
             ? [ToolEffect.processExecution]
             : options['mutation'] == true
             ? [ToolEffect.sourceMutation]
@@ -433,7 +490,9 @@ final class _Probe implements RemoteModelToolService {
           ),
         ],
         summary: 'Inspect the captured probe authority',
-        uncertainty: options['mutation'] == true
+        uncertainty:
+            search && options['uncertain'] != true ||
+                options['mutation'] == true
             ? EffectUncertainty.none
             : EffectUncertainty.uncertain,
       ),
@@ -463,6 +522,74 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
       'token': hostInvocationContext,
     });
+    if (routes[routeId]!.contains(authorizedEnvironmentSearchServiceId)) {
+      final client = AuthorizedEnvironmentSearchServiceClient(
+        hostRequests.bind(
+          hostInvocationContext: hostInvocationContext!,
+          serviceId: authorizedEnvironmentSearchServiceId,
+        ),
+      );
+      final profile =
+          options['expectedProfileId'] as String? ??
+          Uri.decodeComponent(routeId.split('|').last);
+      final pattern = arguments.snapshot['value']! as String;
+      final ignored = options['includeIgnored'] == true;
+      final stream = options['scope'] == null
+          ? client.discoverFiles(profile, pattern, ignored)
+          : client.searchContent(
+              profile,
+              pattern,
+              options['scope']! as String,
+              ignored,
+            );
+      ToolOutcome outcome;
+      try {
+        final Map<String, Object?> data;
+        if (options['hold'] == 'paused') {
+          final subscription = stream.listen(null);
+          final pending = subscription.asFuture<void>();
+          subscription.pause(hold('paused'));
+          await pending;
+          throw StateError('Paused search unexpectedly completed.');
+        } else if (options['detachSearch'] == true) {
+          stream.listen(null, onError: (Object _) {});
+          await hold('detached');
+          data = const {'detached': true};
+        } else {
+          data = switch (await stream.single) {
+            EnvironmentFileDiscoveryResult(:final paths, :final coverage) => {
+              'paths': paths,
+              'coverage': coverage.name,
+            },
+            EnvironmentContentSearchResult(:final matches, :final coverage) => {
+              'matches': [
+                for (final m in matches) [m.path, m.lineNumber, m.snippet],
+              ],
+              'coverage': coverage.name,
+            },
+            _ => throw StateError('Unexpected search response.'),
+          };
+        }
+        await hold('searched');
+        outcome = ToolOutcome(
+          disposition: ToolOutcomeDisposition.success,
+          effectCertainty: EffectCertainty.knownOccurred,
+          modelContent: 'Search probe completed',
+          hostData: data,
+        );
+      } on EnvironmentFailure catch (error) {
+        outcome = ToolOutcome(
+          disposition: ToolOutcomeDisposition.failure,
+          failureKind: ToolFailureKind.domain,
+          effectCertainty: EffectCertainty.uncertain,
+          modelContent: error.message,
+          hostData: {'code': error.code, 'details': error.details},
+        );
+      }
+      yield RemoteToolExecutionEvent.fromLocal(ToolExecutionTerminal(outcome));
+      await hold('done');
+      return;
+    }
     if (options['shell'] == true &&
         routes[routeId]!.contains(authorizedEnvironmentShellServiceId)) {
       var completed = false;

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_environment/adele_environment.dart'
+    show EnvironmentSearchProfile;
 import 'package:adele_model_tool/adele_model_tool.dart' as local;
 import 'package:adele_model_tool/remote_model_tool.dart';
 import 'package:test/test.dart';
@@ -19,6 +21,23 @@ void main() {
   });
   tearDown(() => dispatcher.close());
 
+  Future<void> expectInvalidMaterialization(
+    Map<String, Object?> invalid,
+  ) async {
+    service.materialization = null;
+    final response = await dispatcher.dispatch(
+      _request(remoteModelToolServiceMaterializeId, {
+        'materialization': invalid,
+      }),
+    );
+    expect(
+      response['error'],
+      containsPair('code', 'invalid_request'),
+      reason: '$invalid',
+    );
+    expect(service.materialization, isNull);
+  }
+
   test(
     'materialize preserves descriptor fields and opaque executable route',
     () async {
@@ -32,9 +51,11 @@ void main() {
           'sessionId': 'session-1',
           'environmentId': null,
           'shellProfile': null,
+          'searchProfile': null,
         },
       });
       expect(service.materialization!.sessionId, 'session-1');
+      expect(service.materialization!.searchProfile, isNull);
       final descriptor = descriptors.single;
       expect(descriptor.toolId, 'dev.adele.tool.test');
       expect(descriptor.toolDescription, 'Semantic tool description');
@@ -70,9 +91,11 @@ void main() {
         sessionId: 'session',
         environmentId: 'environment',
         shellProfile: profile,
+        searchProfile: null,
       );
       await client.materialize(materialization);
       expect(service.materialization, isNot(same(materialization)));
+      expect(service.materialization!.searchProfile, isNull);
       expect(service.materialization!.shellProfile, isNot(same(profile)));
       expect(
         service.materialization!.shellProfile!.toLocal().profileId,
@@ -87,6 +110,7 @@ void main() {
             'interpreter': '/remote/bash',
             'dialect': 'bash',
           },
+          'searchProfile': null,
         },
       });
       final encoded = Map<String, Object?>.from(
@@ -115,23 +139,177 @@ void main() {
           'shellProfile': {...shell, 'authority': 'forged'},
         },
       ]) {
-        service.materialization = null;
-        final response = await dispatcher.dispatch(
-          _request(remoteModelToolServiceMaterializeId, {
-            'materialization': invalid,
-          }),
-        );
-        expect((response['error']! as Map)['code'], 'invalid_request');
-        expect(service.materialization, isNull);
+        await expectInvalidMaterialization(invalid);
       }
       expect(
         () => RemoteModelToolMaterialization(
           sessionId: 'session',
           environmentId: null,
           shellProfile: profile,
+          searchProfile: null,
         ),
         throwsFormatException,
       );
+    },
+  );
+
+  test(
+    'materialization preserves search metadata with or without a shell',
+    () async {
+      final original = EnvironmentSearchProfile(
+        profileId: 'opaque:search-1',
+        engine: 'custom.engine',
+        version: 'v1-RC+build',
+      );
+      final search = RemoteEnvironmentSearchProfile.fromLocal(original);
+      for (final shell in [
+        null,
+        RemoteEnvironmentShellProfile(
+          profileId: 'opaque:shell',
+          interpreter: '/remote/bash',
+          dialect: 'bash',
+        ),
+      ]) {
+        final materialization = RemoteModelToolMaterialization(
+          sessionId: 'session',
+          environmentId: 'environment',
+          shellProfile: shell,
+          searchProfile: search,
+        );
+        await client.materialize(materialization);
+        expect(channel.payload, {
+          'materialization': {
+            'sessionId': 'session',
+            'environmentId': 'environment',
+            'shellProfile': shell == null
+                ? null
+                : {
+                    'profileId': shell.profileId,
+                    'interpreter': shell.interpreter,
+                    'dialect': shell.dialect,
+                  },
+            'searchProfile': {
+              'profileId': original.profileId,
+              'engine': original.engine,
+              'version': original.version,
+            },
+          },
+        });
+        final received = service.materialization!;
+        expect(received, isNot(same(materialization)));
+        expect(received.sessionId, 'session');
+        expect(received.environmentId, 'environment');
+        expect(received.shellProfile?.profileId, shell?.profileId);
+        expect(received.searchProfile, isNot(same(search)));
+        final restored = received.searchProfile!.toLocal();
+        expect(restored.profileId, original.profileId);
+        expect(restored.engine, original.engine);
+        expect(restored.version, original.version);
+      }
+    },
+  );
+
+  test(
+    'search materialization requires valid Session and Environment IDs',
+    () async {
+      final search = RemoteEnvironmentSearchProfile(
+        profileId: 'opaque:search',
+        engine: 'custom',
+        version: '1',
+      );
+      for (final (sessionId, environmentId) in [
+        ('session', null),
+        ('session', ''),
+        ('session', ' environment'),
+        ('', 'environment'),
+        ('session ', 'environment'),
+      ]) {
+        expect(
+          () => RemoteModelToolMaterialization(
+            sessionId: sessionId,
+            environmentId: environmentId,
+            shellProfile: null,
+            searchProfile: search,
+          ),
+          throwsFormatException,
+        );
+        await expectInvalidMaterialization({
+          'sessionId': sessionId,
+          'environmentId': environmentId,
+          'shellProfile': null,
+          'searchProfile': {
+            'profileId': search.profileId,
+            'engine': search.engine,
+            'version': search.version,
+          },
+        });
+      }
+    },
+  );
+
+  test(
+    'search profiles reject malformed tokens, selectors and authority',
+    () async {
+      const search = {
+        'profileId': 'opaque:search',
+        'engine': 'custom',
+        'version': '1',
+      };
+      const encoded = <String, Object?>{
+        'sessionId': 'session',
+        'environmentId': 'environment',
+        'shellProfile': null,
+        'searchProfile': search,
+      };
+      for (final invalid in [
+        {...search, 'profileId': ''},
+        {...search, 'profileId': 'bad token'},
+        {...search, 'profileId': 'p' * 257},
+        {...search, 'engine': ''},
+        {...search, 'engine': 'RG'},
+        {...search, 'engine': '/usr/bin/rg'},
+        {...search, 'engine': 'e' * 65},
+        {...search, 'version': ''},
+        {...search, 'version': '--version'},
+        {...search, 'version': '1' * 65},
+      ]) {
+        expect(
+          () => RemoteEnvironmentSearchProfile(
+            profileId: invalid['profileId']!,
+            engine: invalid['engine']!,
+            version: invalid['version']!,
+          ),
+          throwsFormatException,
+          reason: '$invalid',
+        );
+        await expectInvalidMaterialization({
+          ...encoded,
+          'searchProfile': invalid,
+        });
+      }
+      for (final invalid in [
+        {...encoded}..remove('environmentId'),
+        {...encoded}..remove('searchProfile'),
+        {...encoded, 'hostInvocationContext': 'forged'},
+        {...encoded, 'providerId': 'forged'},
+        for (final field in search.keys)
+          {
+            ...encoded,
+            'searchProfile': {...search}..remove(field),
+          },
+        for (final field in [
+          'executable',
+          'providerId',
+          'authority',
+          'hostInvocationContext',
+        ])
+          {
+            ...encoded,
+            'searchProfile': {...search, field: 'forged'},
+          },
+      ]) {
+        await expectInvalidMaterialization(invalid);
+      }
     },
   );
 
@@ -426,6 +604,7 @@ void main() {
           'sessionId': 'session',
           'environmentId': null,
           'shellProfile': null,
+          'searchProfile': null,
         },
         'hostInvocationContext': null,
       }),
@@ -831,6 +1010,7 @@ RemoteModelToolMaterialization _materialization(String sessionId) =>
       sessionId: sessionId,
       environmentId: null,
       shellProfile: null,
+      searchProfile: null,
     );
 
 RemoteToolDescriptor _descriptor({

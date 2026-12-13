@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_environment/adele_environment.dart';
@@ -8,6 +10,7 @@ import 'package:test/test.dart';
 
 Future<ModelToolHostFixture> createModelToolHostFixture({
   ModelToolHostProvider? selectedProvider,
+  int identity = 1,
 }) async {
   final ProviderId providerId = ProviderId('dev.adele.environment.host-test');
   final ModelToolHostProvider provider =
@@ -34,7 +37,7 @@ Future<ModelToolHostFixture> createModelToolHostFixture({
     store: store,
     registry: registry,
     extensions: extensions,
-    ids: const _Ids(),
+    ids: _Ids(identity),
     providerForBinding: (binding) =>
         binding.endpointAs<ModelToolHostEndpoint>().provider,
   );
@@ -255,17 +258,75 @@ class ModelToolHostProvider implements EnvironmentProvider {
   }
 }
 
-final class _Ids implements ProductIdSource {
-  const _Ids();
+final class ModelToolSearchProvider extends ModelToolHostProvider
+    implements EnvironmentSearchProvider {
+  ModelToolSearchProvider()
+    : super(ProviderId('dev.adele.environment.host-test'));
+
+  static const changed = EnvironmentFailure(
+    code: environmentSearchProfileChangedCode,
+    message: 'Search changed.',
+    details: {},
+  );
+
+  EnvironmentSearchProfile profile = EnvironmentSearchProfile(
+    profileId: 'first',
+    engine: 'fixture',
+    version: '1',
+  );
+  Future<EnvironmentSearchProfile>? description;
+  final describing = Completer<void>();
+  final descriptions = <EnvironmentId>[];
+  final environments = <EnvironmentId>[];
+  final requests = <Object>[];
+  void Function()? beforeReturn;
+  late Stream<EnvironmentFileDiscoveryResult> files;
+  late Stream<EnvironmentContentSearchResult> content;
 
   @override
-  EnvironmentId nextEnvironmentId() => EnvironmentId('environment-1');
+  Future<EnvironmentSearchProfile> describeSearch(EnvironmentId environmentId) {
+    descriptions.add(environmentId);
+    if (!describing.isCompleted) describing.complete();
+    return description ?? Future.value(profile);
+  }
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentId environmentId,
+    EnvironmentFileDiscoveryRequest request,
+  ) {
+    environments.add(environmentId);
+    requests.add(request);
+    if (request.expectedProfileId != profile.profileId) throw changed;
+    beforeReturn?.call();
+    return files;
+  }
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentId environmentId,
+    EnvironmentContentSearchRequest request,
+  ) {
+    environments.add(environmentId);
+    requests.add(request);
+    if (request.expectedProfileId != profile.profileId) throw changed;
+    beforeReturn?.call();
+    return content;
+  }
+}
+
+final class _Ids implements ProductIdSource {
+  const _Ids(this.identity);
+  final int identity;
+
+  @override
+  EnvironmentId nextEnvironmentId() => EnvironmentId('environment-$identity');
 
   @override
   ProjectId nextProjectId() => ProjectId('project-1');
 
   @override
-  SessionId nextSessionId() => SessionId('session-1');
+  SessionId nextSessionId() => SessionId('session-$identity');
 
   @override
   TaskId nextTaskId() => TaskId('task-1');

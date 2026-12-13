@@ -4,7 +4,6 @@ import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_environment/adele_environment.dart';
-import 'package:adele_product/adele_product.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
@@ -15,11 +14,7 @@ const _absent = EnvironmentFailure(
   message: 'No compatible search.',
   details: {'reason': 'missing'},
 );
-const _changed = EnvironmentFailure(
-  code: environmentSearchProfileChangedCode,
-  message: 'Search changed.',
-  details: {},
-);
+const _changed = ModelToolSearchProvider.changed;
 const _transport = PluginConnectionClosed('Lost provider connection.');
 const _bound = Duration(seconds: 2);
 
@@ -85,13 +80,13 @@ void main() {
   });
 
   group('captured search', () {
-    late _SearchProvider provider;
+    late ModelToolSearchProvider provider;
     late ModelToolHostFixture fixture;
     late SessionModelToolHostContext context;
     late AuthorizedEnvironmentSearchDescriptionFacet description;
     late AuthorizedEnvironmentSearchFacet search;
     setUp(() async {
-      provider = _SearchProvider();
+      provider = ModelToolSearchProvider();
       fixture = await createModelToolHostFixture(selectedProvider: provider);
       context = _context(fixture);
       final pending = context
@@ -258,7 +253,8 @@ void main() {
         expect(notified, 1);
         detach();
         detach();
-        final replacement = _SearchProvider()..files = Stream.value(paths);
+        final replacement = ModelToolSearchProvider()
+          ..files = Stream.value(paths);
         final registration = fixture.registry.register(
           provider: ProviderDescriptor(
             id: fixture.providerId,
@@ -499,47 +495,3 @@ void main() {
 
 EnvironmentSearchProfile _profile(String id) =>
     EnvironmentSearchProfile(profileId: id, engine: 'fixture', version: '1');
-
-final class _SearchProvider extends ModelToolHostProvider
-    implements EnvironmentSearchProvider {
-  _SearchProvider() : super(ProviderId('dev.adele.environment.host-test'));
-
-  EnvironmentSearchProfile profile = _profile('first');
-  Future<EnvironmentSearchProfile>? description;
-  final descriptions = <EnvironmentId>[];
-  final environments = <EnvironmentId>[];
-  final requests = <Object>[];
-  void Function()? beforeReturn;
-  late Stream<EnvironmentFileDiscoveryResult> files;
-  late Stream<EnvironmentContentSearchResult> content;
-
-  @override
-  Future<EnvironmentSearchProfile> describeSearch(EnvironmentId environmentId) {
-    descriptions.add(environmentId);
-    return description ?? Future.value(profile);
-  }
-
-  @override
-  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
-    EnvironmentId environmentId,
-    EnvironmentFileDiscoveryRequest request,
-  ) {
-    environments.add(environmentId);
-    requests.add(request);
-    if (request.expectedProfileId != profile.profileId) throw _changed;
-    beforeReturn?.call();
-    return files;
-  }
-
-  @override
-  Stream<EnvironmentContentSearchResult> searchContent(
-    EnvironmentId environmentId,
-    EnvironmentContentSearchRequest request,
-  ) {
-    environments.add(environmentId);
-    requests.add(request);
-    if (request.expectedProfileId != profile.profileId) throw _changed;
-    beforeReturn?.call();
-    return content;
-  }
-}
