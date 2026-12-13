@@ -133,6 +133,15 @@ profile; an old catalog never refreshes it. Shell-provider retirement revokes ev
 execution. See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
 and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
 
+**Native search.** The Session host exposes description separately from bounded
+source reads, not command execution. The native caller retains its observation;
+the provider checks the expected profile. Neither facet grants remote tool access.
+Discovery and execution validate the exact binding at admission and settlement,
+including failures. A search item stays provisional until clean EOF with exactly
+one result. Retirement cancels even idle or paused subscriptions; cancellation
+requests cleanup without proving process termination. See the [held-stream tests](../../../app/test/core/model_tool_search_host_test.dart)
+and [generated provider integration](../../../app/test/core/environment_capability_invocation_integration_test.dart).
+
 **Native Environment settlement gap.** In the [native Environment facets](../../../app/lib/core/model_tool_host.dart),
 `_SessionEnvironmentAuthority._perform` validates before file reads and mutations
 but does not recheck the binding after `await`. The original provider can return a

@@ -1014,6 +1014,31 @@ abstract interface class AuthorizedEnvironmentProcessFacet
   );
 }
 
+/// Current search support on the captured Environment, without execution.
+abstract interface class AuthorizedEnvironmentSearchDescriptionFacet
+    implements AuthorizedEnvironmentAuthority {
+  /// Only [environmentSearchUnavailableCode] denotes absent support.
+  Future<EnvironmentSearchProfile> describeSearch();
+}
+
+/// Bounded source reads, not arbitrary file or command access. The provider
+/// checks the expected profile in each request. Each single-subscription stream
+/// starts on listen and publishes one result only after clean provider EOF.
+abstract interface class AuthorizedEnvironmentSearchFacet
+    implements AuthorizedEnvironmentAuthority {
+  /// Observes retirement of this exact provider registration, not a replacement.
+  /// Returns an idempotent detach callback; stale bindings reject subscription.
+  void Function() onRetire(void Function() observer);
+
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentFileDiscoveryRequest request,
+  );
+
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentContentSearchRequest request,
+  );
+}
+
 /// Shell selection discovery without shell execution authority.
 abstract interface class AuthorizedEnvironmentShellDescriptionFacet
     implements AuthorizedEnvironmentAuthority {

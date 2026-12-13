@@ -67,6 +67,7 @@ remote host services take no authority selectors:
 | --- | --- |
 | File or directory reader | `AuthorizedEnvironmentFileReadFacet` / `AuthorizedEnvironmentReadService`. [`authority()`](test/authorized_environment_read_test.dart) identifies the capture, not a choice. |
 | File writer | `AuthorizedEnvironmentFileMutationFacet` / `AuthorizedEnvironmentMutationService`; no read or identity query. |
+| Source search | `AuthorizedEnvironmentSearchDescriptionFacet` describes only. `AuthorizedEnvironmentSearchFacet` searches without granting arbitrary file reads or command execution. Both are native only. |
 | Direct command | `AuthorizedEnvironmentProcessFacet` / `AuthorizedEnvironmentProcessService`; no shell, buffered execution or terminal. |
 | Shell command | `AuthorizedEnvironmentShellDescriptionFacet` describes only. `AuthorizedEnvironmentShellFacet` / `AuthorizedEnvironmentShellService` execute; the service cannot discover a profile. |
 | Binary operation | `AuthorizedEnvironmentBufferedProcessService`. Its `capturedIdentity()` checks the live capture without calling the provider or granting reads. |
@@ -89,7 +90,12 @@ on the selected live Environment. The opaque `profileId` is local to that Enviro
 and provider generation. It grants no execution and selects no executable. Only
 `search_unavailable` means no compatible support; preserve other failures.
 
-Pass that ID to either search. `discoverFiles` takes a case-sensitive POSIX glob
+Native tool contributions retain the observed ID and pass it to either search.
+The provider checks its current selection; `search_profile_changed` is a failure,
+not a request to rediscover and retry. The Session host does not cache profiles.
+There is no remote tool search grant; Search Tools still uses file reads.
+
+`discoverFiles` takes a case-sensitive POSIX glob
 over the root and returns regular-file paths. `searchContent` takes a single-line
 regular expression and an optional literal `relativePath`. Omitted, empty or `.`
 means the root; otherwise name an existing direct file or directory. `/` separates
@@ -101,7 +107,6 @@ not that the scope was missing or necessarily ignored.
 Matching lines retain Environment-relative paths in path and line-number order.
 Snippets are bounded display context, not exact source or file revisions. Read
 the file before editing.
-Neither provider read grants Session authority or changes the Search Tools plugin.
 
 Require exactly one bounded result and clean EOF. Check `coverage`: `matchLimit`
 means an additional path or matching line was observed. Other failures invalidate

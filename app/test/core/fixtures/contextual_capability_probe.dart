@@ -253,6 +253,62 @@ final class _EnvironmentService implements EnvironmentProviderService {
   }
 
   @override
+  Future<EnvironmentSearchProfile> describeSearch(String environmentId) async {
+    final provider = state.environments[environmentId]!;
+    if (environmentId == 'primary') {
+      throw EnvironmentFailure(
+        code: environmentSearchUnavailableCode,
+        message: 'No search here.',
+        details: {'provider': provider},
+      );
+    }
+    return EnvironmentSearchProfile(
+      profileId: '$provider:$environmentId',
+      engine: 'probe',
+      version: '1',
+    );
+  }
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    String environmentId,
+    String expectedProfileId,
+    String pattern,
+    String relativePath,
+    bool includeIgnored,
+  ) async* {
+    final profile = await describeSearch(environmentId);
+    if (expectedProfileId != profile.profileId) {
+      throw const EnvironmentFailure(
+        code: environmentSearchProfileChangedCode,
+        message: 'Unexpected profile.',
+        details: {},
+      );
+    }
+    yield EnvironmentContentSearchResult(
+      matches: [
+        EnvironmentContentMatch(
+          path: relativePath,
+          lineNumber: 3,
+          snippet: '$pattern:$includeIgnored',
+        ),
+      ],
+      coverage: EnvironmentContentSearchCoverage.complete,
+    );
+  }
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    String environmentId,
+    String expectedProfileId,
+    String pattern,
+    bool includeIgnored,
+  ) => StreamController<EnvironmentFileDiscoveryResult>(
+    onListen: () => state.checkpoint('discover:$environmentId'),
+    onCancel: () => state.checkpoint('cancel:$environmentId'),
+  ).stream;
+
+  @override
   Future<EnvironmentTextFile> readFile(
     String environmentId,
     String relativePath,

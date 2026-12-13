@@ -10,6 +10,7 @@ import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/core/environment_capability_invocation.dart';
 import 'package:adele_desktop/core/environment_capability_selection.dart';
+import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/frontend/environment_capability_access_bridge.dart';
 import 'package:adele_environment/adele_environment.dart';
@@ -107,6 +108,60 @@ void main() {
   }
 
   setUp(() async => h = await start());
+
+  test(
+    'native search uses the Session Environment over generated AOT transport',
+    () async {
+      SessionModelToolHostContext context(Session session) =>
+          SessionModelToolHostContext(
+            sessionId: session.id,
+            environmentRuntime: h.environmentRuntime,
+          );
+      final additional = context(h.sessionA);
+      final description = await additional
+          .requireHostService<AuthorizedEnvironmentSearchDescriptionFacet>();
+      final search = await additional
+          .requireHostService<AuthorizedEnvironmentSearchFacet>();
+      final profile = await description.describeSearch();
+      expect(profile.profileId, 'test.environment.a:additional');
+      final primary = context(h.sessionB);
+      final unsupported = await primary
+          .requireHostService<AuthorizedEnvironmentSearchDescriptionFacet>();
+      final absent = throwsA(
+        isA<EnvironmentFailure>()
+            .having((e) => e.code, 'code', environmentSearchUnavailableCode)
+            .having((e) => e.details, 'details', {
+              'provider': 'test.environment.b',
+            }),
+      );
+      await expectLater(unsupported.describeSearch(), absent);
+      final request = EnvironmentContentSearchRequest(
+        expectedProfileId: profile.profileId,
+        pattern: r'left|right\b',
+        relativePath: 'primary/[literal] file',
+        includeIgnored: true,
+      );
+      final match = (await search.searchContent(request).single).matches.single;
+      expect(match.path, request.relativePath);
+      expect(match.snippet, '${request.pattern}:true');
+      final other = await primary
+          .requireHostService<AuthorizedEnvironmentSearchFacet>();
+      await expectLater(other.searchContent(request).single, absent);
+
+      final subscription = search
+          .discoverFiles(
+            EnvironmentFileDiscoveryRequest(
+              expectedProfileId: profile.profileId,
+              pattern: '**',
+            ),
+          )
+          .listen((_) => fail('Unexpected result'));
+      await h.control('wait', {'key': 'discover:additional'});
+      await subscription.cancel().timeout(_bound);
+      await h.control('wait', {'key': 'cancel:additional'});
+      expect((await h.snapshot())['reads'], isEmpty);
+    },
+  );
 
   test(
     'canonical nonprimary capture reads its exact materialization over AOT',
