@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
+import 'package:adele_contract/adele_contract.dart' show AdeleProtocolException;
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
@@ -49,6 +50,12 @@ final class SessionModelToolHostContext implements ModelToolHostContext {
     if (T == AuthorizedEnvironmentProcessFacet) {
       return (await _requireEnvironmentFacets()).process as T;
     }
+    if (T == AuthorizedEnvironmentSearchDescriptionFacet) {
+      return (await _requireEnvironmentFacets()).searchDescription as T;
+    }
+    if (T == AuthorizedEnvironmentSearchFacet) {
+      return (await _requireEnvironmentFacets()).search as T;
+    }
     if (T == AuthorizedEnvironmentShellDescriptionFacet) {
       return (await _requireEnvironmentFacets()).shellDescription as T;
     }
@@ -85,6 +92,8 @@ final class _SessionEnvironmentFacets {
     : read = _SessionEnvironmentFileReadFacet(authority),
       mutation = _SessionEnvironmentFileMutationFacet(authority),
       process = _SessionEnvironmentProcessFacet(authority),
+      searchDescription = _SessionEnvironmentSearchDescriptionFacet(authority),
+      search = _SessionEnvironmentSearchFacet(authority),
       shellDescription = _SessionEnvironmentShellDescriptionFacet(authority),
       shell = _SessionEnvironmentShellFacet(authority);
 
@@ -92,9 +101,13 @@ final class _SessionEnvironmentFacets {
   final AuthorizedEnvironmentFileReadFacet read;
   final AuthorizedEnvironmentFileMutationFacet mutation;
   final AuthorizedEnvironmentProcessFacet process;
+  final AuthorizedEnvironmentSearchDescriptionFacet searchDescription;
+  final AuthorizedEnvironmentSearchFacet search;
   final AuthorizedEnvironmentShellDescriptionFacet shellDescription;
   final AuthorizedEnvironmentShellFacet shell;
 }
+
+enum _StreamKind { directProcess, shell, search }
 
 final class _SessionEnvironmentAuthority
     implements AuthorizedEnvironmentFileSystem {
@@ -191,10 +204,42 @@ final class _SessionEnvironmentAuthority
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentForegroundProcessRequest request,
   ) => _performStream(
+    _StreamKind.directProcess,
     () => _materialization.provider.runForegroundProcess(
       _authority.environmentId,
       request,
     ),
+  );
+
+  EnvironmentSearchProvider get _searchProvider {
+    final provider = _materialization.provider;
+    if (provider is EnvironmentSearchProvider) {
+      return provider as EnvironmentSearchProvider;
+    }
+    throw const EnvironmentFailure(
+      code: environmentSearchUnavailableCode,
+      message: 'This Environment provider does not support search.',
+      details: <String, Object?>{},
+    );
+  }
+
+  Future<EnvironmentSearchProfile> describeSearch() => _perform(
+    () => _searchProvider.describeSearch(environmentId),
+    validateOnSettlement: true,
+  );
+
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentFileDiscoveryRequest request,
+  ) => _performStream(
+    _StreamKind.search,
+    () => _searchProvider.discoverFiles(environmentId, request),
+  );
+
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentContentSearchRequest request,
+  ) => _performStream(
+    _StreamKind.search,
+    () => _searchProvider.searchContent(environmentId, request),
   );
 
   EnvironmentShellProvider get _shellProvider {
@@ -209,28 +254,27 @@ final class _SessionEnvironmentAuthority
     );
   }
 
-  Future<EnvironmentShellProfile> describeShell() => _perform(() async {
-    try {
-      return await _shellProvider.describeShell(_authority.environmentId);
-    } finally {
-      // Retirement must fence both successful discovery and unavailable results.
-      validateBinding();
-    }
-  });
+  Future<EnvironmentShellProfile> describeShell() => _perform(
+    () => _shellProvider.describeShell(environmentId),
+    validateOnSettlement: true,
+  );
 
   Stream<EnvironmentProcessEvent> runShellCommand(
     EnvironmentShellCommandRequest request,
   ) => _performStream(
+    _StreamKind.shell,
     () => _shellProvider.runShellCommand(_authority.environmentId, request),
-    observeRetirement: onShellRetire,
   );
 
-  void Function() onShellRetire(void Function() observer) {
+  void Function() onRetire(void Function() observer) {
     validateBinding();
     return _materialization.binding.onRetire(observer);
   }
 
-  Future<T> _perform<T>(Future<T> Function() operation) async {
+  Future<T> _perform<T>(
+    Future<T> Function() operation, {
+    bool validateOnSettlement = false,
+  }) async {
     validateBinding();
     try {
       return await operation();
@@ -250,14 +294,25 @@ final class _SessionEnvironmentAuthority
         'The authorized Environment provider endpoint is unavailable.',
         cause: error,
       );
+    } finally {
+      // Retirement fences both successful discovery and unavailable results.
+      if (validateOnSettlement) validateBinding();
     }
   }
 
-  Stream<T> _performStream<T>(
-    Stream<T> Function() operation, {
-    void Function() Function(void Function())? observeRetirement,
-  }) {
+  Stream<T> _performStream<T extends Object>(
+    _StreamKind kind,
+    Stream<T> Function() operation,
+  ) {
     Object mapError(Object error) {
+      if (kind == _StreamKind.search) {
+        // Even a declared search failure must come from the live binding.
+        try {
+          validateBinding();
+        } on Object catch (bindingError) {
+          return bindingError;
+        }
+      }
       if (error is ProviderUnavailable) {
         return error.stale
             ? AuthorizedEnvironmentBindingStale(
@@ -275,7 +330,9 @@ final class _SessionEnvironmentAuthority
           cause: error,
         );
       }
-      if (error is EnvironmentFailure) return error;
+      if (kind == _StreamKind.search || error is EnvironmentFailure) {
+        return error;
+      }
       try {
         validateBinding();
       } on AuthorizedEnvironmentBindingStale {
@@ -300,6 +357,7 @@ final class _SessionEnvironmentAuthority
     StreamSubscription<T>? subscription;
     Future<void>? cancellation;
     void Function()? detachRetirement;
+    T? searchResult;
     var terminated = false;
     var failed = false;
 
@@ -323,35 +381,69 @@ final class _SessionEnvironmentAuthority
       unawaited(controller.close());
     }
 
-    // Forward cancellation directly, even while the process produces no output.
+    // Forward cancellation directly, even while the provider produces no output.
     controller = StreamController<T>(
       sync: true,
       onListen: () {
         try {
-          validateBinding();
+          if (kind == _StreamKind.directProcess) {
+            validateBinding();
+          } else {
+            detachRetirement = onRetire(() {
+              fail(
+                const AuthorizedEnvironmentBindingStale(
+                  'The authorized Environment provider generation retired.',
+                ),
+                StackTrace.current,
+              );
+            });
+          }
         } on Object catch (error, stackTrace) {
           fail(error, stackTrace);
           return;
         }
         try {
-          detachRetirement = observeRetirement?.call(() {
-            fail(
-              const AuthorizedEnvironmentBindingStale(
-                'The authorized Environment provider generation retired.',
-              ),
-              StackTrace.current,
-            );
-          });
-          subscription = operation().listen(
+          final source = operation();
+          // A native provider can retire synchronously while returning its stream.
+          if (terminated) return;
+          subscription = source.listen(
             (event) {
-              if (!terminated) controller.add(event);
+              if (terminated) return;
+              if (kind != _StreamKind.search) {
+                controller.add(event);
+              } else if (searchResult != null) {
+                fail(
+                  mapError(
+                    const AdeleProtocolException('Duplicate search result.'),
+                  ),
+                  StackTrace.current,
+                );
+              } else {
+                searchResult = event;
+              }
             },
             onError: (Object error, StackTrace stackTrace) =>
                 fail(mapError(error), stackTrace),
             onDone: () {
               if (terminated) return;
+              // A search item is provisional until clean EOF, even for a
+              // native provider with no generated transport checking cardinality.
+              if (kind == _StreamKind.search) {
+                try {
+                  validateBinding();
+                  if (searchResult == null) {
+                    throw const AdeleProtocolException(
+                      'Missing search result.',
+                    );
+                  }
+                } on Object catch (error, stackTrace) {
+                  fail(error, stackTrace);
+                  return;
+                }
+              }
               terminated = true;
               detachRetirement?.call();
+              if (searchResult != null) controller.add(searchResult!);
               unawaited(controller.close());
             },
           );
@@ -456,9 +548,9 @@ final class _SessionEnvironmentProcessFacet
   ) => _authority.runForegroundProcess(request);
 }
 
-final class _SessionEnvironmentShellDescriptionFacet
-    implements AuthorizedEnvironmentShellDescriptionFacet {
-  const _SessionEnvironmentShellDescriptionFacet(this._authority);
+abstract base class _SessionEnvironmentFacet
+    implements AuthorizedEnvironmentAuthority {
+  const _SessionEnvironmentFacet(this._authority);
 
   final _SessionEnvironmentAuthority _authority;
 
@@ -470,29 +562,53 @@ final class _SessionEnvironmentShellDescriptionFacet
 
   @override
   void validateBinding() => _authority.validateBinding();
+}
+
+final class _SessionEnvironmentSearchDescriptionFacet
+    extends _SessionEnvironmentFacet
+    implements AuthorizedEnvironmentSearchDescriptionFacet {
+  const _SessionEnvironmentSearchDescriptionFacet(super.authority);
+
+  @override
+  Future<EnvironmentSearchProfile> describeSearch() =>
+      _authority.describeSearch();
+}
+
+final class _SessionEnvironmentSearchFacet extends _SessionEnvironmentFacet
+    implements AuthorizedEnvironmentSearchFacet {
+  const _SessionEnvironmentSearchFacet(super.authority);
+
+  @override
+  void Function() onRetire(void Function() observer) =>
+      _authority.onRetire(observer);
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentFileDiscoveryRequest request,
+  ) => _authority.discoverFiles(request);
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentContentSearchRequest request,
+  ) => _authority.searchContent(request);
+}
+
+final class _SessionEnvironmentShellDescriptionFacet
+    extends _SessionEnvironmentFacet
+    implements AuthorizedEnvironmentShellDescriptionFacet {
+  const _SessionEnvironmentShellDescriptionFacet(super.authority);
 
   @override
   Future<EnvironmentShellProfile> describeShell() => _authority.describeShell();
 }
 
-final class _SessionEnvironmentShellFacet
+final class _SessionEnvironmentShellFacet extends _SessionEnvironmentFacet
     implements AuthorizedEnvironmentShellFacet {
-  const _SessionEnvironmentShellFacet(this._authority);
-
-  final _SessionEnvironmentAuthority _authority;
-
-  @override
-  SessionId get sessionId => _authority.sessionId;
-
-  @override
-  EnvironmentId get environmentId => _authority.environmentId;
-
-  @override
-  void validateBinding() => _authority.validateBinding();
+  const _SessionEnvironmentShellFacet(super.authority);
 
   @override
   void Function() onRetire(void Function() observer) =>
-      _authority.onShellRetire(observer);
+      _authority.onRetire(observer);
 
   @override
   Stream<EnvironmentProcessEvent> runShellCommand(
