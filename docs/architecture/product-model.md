@@ -52,9 +52,15 @@ presents the live graph; it does not own Task identity or Environment selection.
 An Environment is the Task's practical source and process context. A Task has
 one finalized primary Environment and may have additional ones. Creation
 currently establishes only the primary; the model can retain additional
-Environments and associate a Session with one. Git worktrees are one provider's
-implementation, not a universal Workspace identity or a guarantee of process,
-network, credential or external-service isolation.
+Environments and associate a Session with one. A Git worktree is one provider's
+implementation, not a universal Workspace identity.
+
+Tool authority determines which ADELE operations an agent may invoke. The
+Environment provider determines how execution is isolated. Git worktrees
+separate working copies; they are not an OS sandbox. For example, a search
+grant permits source search, not arbitrary commands, but does not confine the
+search process's filesystem access. Stronger isolation belongs in providers
+such as containers or remote VMs, not in individual worktree operations.
 
 [Establishment and restoration](product-model/environment-lifecycle.md) distinguish
 the provider-owned snapshot in the product record from the live binding that

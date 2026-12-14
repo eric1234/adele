@@ -26,7 +26,6 @@ Future<void> main() async {
   }
 
   final id = EnvironmentId('search-files');
-  late File helper;
   late Directory repository;
   late Directory checkout;
   late Directory gitDirectory;
@@ -39,14 +38,6 @@ Future<void> main() async {
     final temp = await Directory.systemTemp.createTemp('adele-rg-');
     addTearDown(() => temp.delete(recursive: true));
     final base = await temp.resolveSymbolicLinks();
-    helper = File('$base/helper');
-    await _run('/usr/bin/cc', [
-      '-B/usr/bin/', // Locate the linker without inheriting PATH.
-      'native/git_pty_helper.c',
-      '-o',
-      helper.path,
-      '-lutil',
-    ]);
     repository = await Directory('$base/repository').create();
     checkout = Directory('${repository.path}/.adele/worktrees/task');
     Future<String> git(List<String> args) =>
@@ -84,7 +75,6 @@ Future<void> main() async {
     addTearDown(() => parent.delete(recursive: true));
     root = await Directory('${parent.path}/scope').create();
     provider = GitWorktreeEnvironmentProvider(
-      ptyHelperPath: helper.path,
       searchInstallationDirectories: [installation],
     );
     addTearDown(provider.close);
@@ -242,17 +232,6 @@ Future<void> main() async {
     await checkNeedles([...visible, ...ignored], includeIgnored: true);
   });
 
-  test(
-    'does not open parent ignore files even to discard their rules',
-    () async {
-      // Even --no-ignore-parent can let a malformed ancestor rule fail rg.
-      File('${root.parent.path}/.gitignore').writeAsStringSync('{unclosed\n');
-      put('visible', 'needle');
-      await check('**', ['visible']);
-      await checkNeedles(['visible']);
-    },
-  );
-
   test('both modes exclude Git metadata, links and nonregular files', () async {
     const visible = [
       '.github/workflow',
@@ -282,14 +261,6 @@ Future<void> main() async {
     }
   });
 
-  final unsafeIgnore = throwsA(
-    isA<EnvironmentFailure>().having(
-      (error) => error.code,
-      'code',
-      'search_unsafe_ignore',
-    ),
-  );
-
   test('local parse diagnostics cannot produce exhaustive success', () async {
     put('.ignore', '{unclosed\n');
     put('visible', 'needle');
@@ -305,58 +276,6 @@ Future<void> main() async {
       ),
     );
   });
-
-  test(
-    'the sorted walker can inspect ignores even at pruned metadata',
-    () async {
-      put('visible', 'needle');
-      put('sub/.git/HEAD');
-      await _run('/usr/bin/mkfifo', ['${root.path}/sub/.git/.ignore']);
-      await expectLater(discover('**'), unsafeIgnore);
-      await check('**', ['visible'], includeIgnored: true);
-      await expectLater(search('needle'), unsafeIgnore);
-      await checkNeedles(['visible'], includeIgnored: true);
-    },
-  );
-
-  test('rejects a parent ignore FIFO before rg can open it', () async {
-    await _run('/usr/bin/mkfifo', ['${root.parent.path}/.rgignore']);
-    put('visible', 'needle');
-    await expectLater(discover('**'), unsafeIgnore);
-    await check('**', ['visible'], includeIgnored: true);
-    await expectLater(search('needle'), unsafeIgnore);
-    await checkNeedles(['visible'], includeIgnored: true);
-  });
-
-  for (final path in ['.gitignore', 'sub/.ignore', '.hidden/.rgignore']) {
-    test('rejects symlink $path unless ignores are disabled', () async {
-      final outside = File('${root.parent.path}/rules')
-        ..writeAsStringSync('*.dart\n');
-      Link('${root.path}/$path').createSync(outside.path, recursive: true);
-      put('visible.dart', 'needle');
-      await expectLater(discover('**'), unsafeIgnore);
-      await check('**', ['visible.dart'], includeIgnored: true);
-      await expectLater(search('needle'), unsafeIgnore);
-      await expectLater(search('needle', scope: 'visible.dart'), unsafeIgnore);
-      await checkNeedles(['visible.dart'], includeIgnored: true);
-    });
-  }
-
-  for (final kind in ['FIFO', 'directory']) {
-    test('rejects an ignore $kind unless ignores are disabled', () async {
-      put('sub/visible', 'needle');
-      final path = '${root.path}/sub/.gitignore';
-      if (kind == 'FIFO') {
-        await _run('/usr/bin/mkfifo', [path]);
-      } else {
-        Directory(path).createSync();
-      }
-      await expectLater(discover('**'), unsafeIgnore);
-      await check('**', ['sub/visible'], includeIgnored: true);
-      await expectLater(search('needle'), unsafeIgnore);
-      await checkNeedles(['sub/visible'], includeIgnored: true);
-    });
-  }
 
   test(
     'only match 101 truncates the sorted first 100 traversal hits',
@@ -476,6 +395,7 @@ Future<void> main() async {
         'a}b',
         'a{b',
         '\ufeffx',
+        '\ufffd',
         'line\nbreak',
       ];
       for (final name in names) {
@@ -551,7 +471,7 @@ Future<void> main() async {
       if (!await _readable(File('${root.path}/b-denied'))) {
         await expectLater(
           search('needle', scope: 'b-denied'),
-          failure('search_invalid_scope'),
+          failure('search_traversal_failed'),
         );
       }
       final first = [for (var i = 1; i <= 100; i++) ('z/target', i, 'needle')];
@@ -623,8 +543,13 @@ Future<void> main() async {
       }
       await _run('/usr/bin/git', ['-C', root.path, 'add', '--', 'assets']);
       put('node_modules/index.js', 'export Widget');
+      // An ignored dependency's ignore metadata must not veto the whole search.
+      Link(
+        '${root.path}/node_modules/pkg/.ignore',
+      ).createSync('../../.gitignore', recursive: true);
       put('src/app.dart', 'import "ui.dart";\nclass App extends Widget {}');
       const app = ('src/app.dart', 2, 'class App extends Widget {}');
+      await check('**/*.dart', ['src/app.dart']);
       await checkContent('Widget', [app]);
       await checkContent('Widget', [], scope: 'assets/0.png');
       await checkContent(

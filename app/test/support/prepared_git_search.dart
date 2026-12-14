@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -6,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../../tools/desktop_artifact_cache.dart';
 import '../../../tools/git_pty_artifact.dart';
-import 'git_worktree_fixture.dart';
 
 /// Skip only for missing local prerequisites, never on provider failure or CI.
 String? get stockSearchSkipReason {
@@ -36,17 +34,4 @@ Future<DesktopGitHelper> prepareTestGitHelper(
     nativeIdentity: await gitPtyBuildIdentity(repository),
     environment: {'XDG_DATA_HOME': data.path},
   );
-}
-
-/// Reuse the launcher's verified helper and digest across Git generations in
-/// suites which compile their own AOT artifacts rather than a full deployment.
-Future<List<String>> prepareGitSearchArguments(Directory repository) async {
-  final root = await Directory.systemTemp.createTemp('adele-git-search-');
-  addTearDown(() => root.delete(recursive: true));
-  return withDesktopArtifactCache(root, (cache) async {
-    final helper = await prepareTestGitHelper(repository, cache);
-    final file = await helper.publish();
-    final startup = jsonDecode(await file.readAsString()) as Map;
-    return (startup[gitPluginId] as List).cast<String>();
-  });
 }

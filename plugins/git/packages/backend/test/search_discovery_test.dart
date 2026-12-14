@@ -14,7 +14,6 @@ void main() {
   final other = EnvironmentId('search-two');
   final unavailable = _failure(environmentSearchUnavailableCode);
   final stale = _failure(environmentSearchProfileChangedCode);
-  String? helperPath;
   late Directory temp;
   late Directory repository;
   late Directory checkout;
@@ -29,7 +28,6 @@ void main() {
 
   GitWorktreeEnvironmentProvider createProvider(List<String> directories) {
     final instance = GitWorktreeEnvironmentProvider(
-      ptyHelperPath: helperPath,
       searchInstallationDirectories: directories,
     );
     instance.liveObjects.bind(id, environment);
@@ -71,20 +69,6 @@ void main() {
     });
     return;
   }
-
-  setUpAll(() async {
-    final dir = await Directory.systemTemp.createTemp('adele-search-helper-');
-    addTearDown(() => dir.delete(recursive: true));
-    final path = '${await dir.resolveSymbolicLinks()}/helper';
-    final result = await Process.run('cc', [
-      'native/git_pty_helper.c',
-      '-o',
-      path,
-      '-lutil',
-    ]);
-    expect(result.exitCode, 0, reason: '${result.stderr}');
-    helperPath = path;
-  });
 
   Future<void> install() async {
     final result = await Process.run('cc', [
@@ -221,61 +205,6 @@ void main() {
     },
   );
 
-  test(
-    'even identical helper bytes under the Project or an alias are unavailable',
-    () async {
-      await install();
-      final copy = await File(helperPath!).copy('${repository.path}/helper');
-      final alias = await Link('${temp.path}/helper').create(helperPath!);
-      for (final path in [null, copy.path, alias.path]) {
-        final local = GitWorktreeEnvironmentProvider(
-          ptyHelperPath: path,
-          searchInstallationDirectories: [installation.path],
-        );
-        addTearDown(local.close);
-        local.liveObjects.bind(id, environment);
-        await expectLater(local.describeSearch(id), throwsA(unavailable));
-        await local.readDirectory(id, '');
-      }
-      expect(await started.exists(), isFalse);
-    },
-  );
-
-  test(
-    'unsupported helper or Landlock probe is optional without fallback',
-    () async {
-      await install();
-      for (final exit in [64, 120]) {
-        final supervisor = GitBufferedProcessSupervisor(
-          searchHelper: helperPath,
-          searchInstallationDirectories: [installation.path],
-          startProcess:
-              (
-                launcher,
-                args, {
-                required workingDirectory,
-                required environment,
-              }) => Process.start(launcher, [
-                '--',
-                '/bin/sh',
-                '-c',
-                'exit $exit',
-              ]),
-        );
-        addTearDown(supervisor.close);
-        await expectLater(
-          supervisor.describeSearch(
-            environmentId: id,
-            environment: environment,
-            requireBinding: () => 1,
-          ),
-          throwsA(unavailable),
-        );
-      }
-      expect(await started.exists(), isFalse);
-    },
-  );
-
   test('non-executable files and script wrappers are not launched', () async {
     await rg.writeAsString('#!/bin/sh\ntouch "${started.path}"\n');
     await expectLater(provider.describeSearch(id), throwsA(unavailable));
@@ -403,7 +332,7 @@ void main() {
   }
 
   Future<void> holdContent(int count) async {
-    await rootFile('ok').writeAsString(_content(count, complete: false));
+    await rootFile('ok').create();
     await rootFile('content').writeAsString(_content(count, complete: false));
     await rootFile('hold').create();
   }
@@ -433,7 +362,6 @@ void main() {
         await install();
         final supervisor = GitBufferedProcessSupervisor(
           searchDeadline: const Duration(seconds: 1),
-          searchHelper: helperPath,
           searchInstallationDirectories: [installation.path],
         );
         addTearDown(supervisor.close);
@@ -466,7 +394,6 @@ void main() {
       final pending = Completer<Process>();
       final release = Completer<void>();
       final supervisor = GitBufferedProcessSupervisor(
-        searchHelper: helperPath,
         searchInstallationDirectories: [installation.path],
         startProcess:
             (
@@ -475,6 +402,7 @@ void main() {
               required workingDirectory,
               required environment,
             }) async {
+              expect(argv.take(2), ['--', rg.path]);
               final process = await Process.start(
                 launcher,
                 argv,
@@ -482,7 +410,7 @@ void main() {
                 environment: environment,
                 includeParentEnvironment: false,
               );
-              if (argv.contains(content ? 'content' : 'files')) {
+              if (workingDirectory != '/') {
                 pending.complete(process);
                 await release.future;
               }
@@ -521,7 +449,7 @@ void main() {
       await install();
       profile = await provider.describeSearch(id);
       records = await rootFile('content').writeAsString(_content(1));
-      await rootFile('ok').writeAsString(_content(1));
+      await rootFile('ok').create();
       action = rootFile('mode');
       searching = rootFile('started');
     });
@@ -533,21 +461,22 @@ void main() {
         .searchContent(id, query(profile, includeIgnored: all, scope: scope))
         .single;
 
-    test('fences new sibling reads and rejects out-of-scope records', () async {
+    test('rejects out-of-scope records for files and directories', () async {
       for (final all in [true, false]) {
+        if (all) await rootFile('content-all').writeAsString(_content(1));
         expect((await search(scope: 'ok', all: all)).matches.single.path, 'ok');
       }
       String at(String path) => _content(1)
           .replaceAll('./ok', './$path')
           .replaceAll('b2s=', base64.encode(utf8.encode(path)));
-      await rootFile('ok').writeAsString(at('ok/child'));
+      await records.writeAsString(at('ok/child'));
       await expectLater(
         search(scope: 'ok'),
         throwsA(_failure('search_invalid_output')),
       );
       await rootFile('ok').delete();
-      await rootFile('ok/records').create(recursive: true);
-      await rootFile('ok/records').writeAsString(at('ok-other/file'));
+      await Directory(rootFile('ok').path).create();
+      await records.writeAsString(at('ok-other/file'));
       await expectLater(
         search(scope: 'ok'),
         throwsA(_failure('search_invalid_output')),
@@ -555,7 +484,7 @@ void main() {
     });
 
     test('rechecks the direct scope even with no matching paths', () async {
-      await rootFile('ok').writeAsString(_content(0));
+      await records.writeAsString(_content(0));
       await rootFile('empty').create();
       final pause = await rootFile('hold').create();
       final result = search(scope: 'ok');
@@ -570,26 +499,10 @@ void main() {
       await rejected;
     });
 
-    test('generated cancellation owns native scope preparation', () async {
-      final path = '${temp.path}/preparing-helper';
-      final built = await Process.run('cc', [
-        'native/git_pty_helper.c',
-        'test/fixtures/search_scope_hold.c',
-        '-Wl,--wrap=fdopendir',
-        '-o',
-        path,
-        '-lutil',
-      ]);
-      expect(built.exitCode, 0, reason: '${built.stderr}');
-      final local = GitWorktreeEnvironmentProvider(
-        ptyHelperPath: path,
-        searchInstallationDirectories: [installation.path],
-      );
-      addTearDown(local.close);
-      local.liveObjects.bind(id, environment);
-      final current = await local.describeSearch(id);
+    test('generated cancellation reaps a held scoped search', () async {
+      await rootFile('hold').create();
       final dispatcher = EnvironmentProviderServiceDispatcher(
-        EnvironmentProviderServiceAdapter(local),
+        EnvironmentProviderServiceAdapter(provider),
       );
       addTearDown(dispatcher.close);
       final frames = <String>[];
@@ -605,35 +518,26 @@ void main() {
         'method': 'environment.searchContent',
         'payload': {
           'environmentId': id.value,
-          'expectedProfileId': current.profileId,
+          'expectedProfileId': profile.profileId,
           'pattern': '--version',
-          'includeIgnored': true,
+          'includeIgnored': false,
           'relativePath': 'ok',
         },
       });
       await send('streamCredit', {'credit': 1});
-      final pid = await waitForStart(rootFile('preparing'));
+      final pid = await waitForStart(searching);
       await send('streamCancel');
       expect(frames, ['streamCancelled']);
       expect(await Directory('/proc/$pid').exists(), isFalse);
-      expect(await searching.exists(), isFalse);
     });
 
-    test(
-      'split records, encoded bytes, fixed argv and confined reads',
-      () async {
-        await action.writeAsString('s');
-        expect((await search()).matches.single.snippet, 'é--version');
-        final external = await File(
-          '${temp.path}/secret',
-        ).writeAsString('outside');
-        await Link(rootFile('outside').path).create(external.path);
-        await action.writeAsString('l');
-        await rootFile('content-all').writeAsString(_content(2));
-        expect((await search(all: true)).matches.last.lineNumber, 2);
-        expect((await search()).matches.single.path, 'ok');
-      },
-    );
+    test('split records, encoded bytes and fixed argv', () async {
+      await action.writeAsString('s');
+      expect((await search()).matches.single.snippet, 'é--version');
+      await rootFile('content-all').writeAsString(_content(2));
+      expect((await search(all: true)).matches.last.lineNumber, 2);
+      expect((await search()).matches.single.path, 'ok');
+    });
 
     test(
       'rejects incomplete, inconsistent and malformed JSON events',
@@ -720,27 +624,6 @@ void main() {
         expect(await searching.exists(), isFalse);
       },
     );
-
-    test('helper identity is checked on re-probe', () async {
-      final copy = await File(helperPath!).copy('${temp.path}/helper');
-      final local = GitWorktreeEnvironmentProvider(
-        ptyHelperPath: copy.path,
-        searchInstallationDirectories: [installation.path],
-      );
-      addTearDown(local.close);
-      local.liveObjects.bind(id, environment);
-      final current = query(await local.describeSearch(id), scope: 'ok');
-      await copy.writeAsBytes([0], mode: FileMode.append);
-      await expectLater(
-        local.searchContent(id, current).single,
-        throwsA(stale),
-      );
-      await copy.delete();
-      await expectLater(
-        local.searchContent(id, current).single,
-        throwsA(unavailable),
-      );
-    });
 
     for (final invalidation in invalidations) {
       test('no late publication after $invalidation', () async {

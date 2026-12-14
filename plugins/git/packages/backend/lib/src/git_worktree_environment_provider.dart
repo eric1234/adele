@@ -40,8 +40,6 @@ final class GitWorktreeEnvironmentProvider
            liveObjects ??
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
        _bufferedProcesses = GitBufferedProcessSupervisor(
-         searchHelper: ptyHelperPath,
-         searchHelperSha256: ptyHelperSha256,
          searchInstallationDirectories: searchInstallationDirectories,
        ),
        _processes = GitForegroundProcessSupervisor(

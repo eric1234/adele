@@ -1,4 +1,3 @@
-#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,16 +13,11 @@ static int read_mode(const char *path) {
   return action;
 }
 
-// Enumeration can only read controls beneath the Environment root. Flush
-// records before waiting so a bounded consumer must stop a live process.
+// Flush records before waiting so a bounded consumer must stop a live process.
 static int enumerate(const char *name) {
   FILE *records = fopen(name, "rb");
   if (!records) return 12;
   int action = read_mode("mode");
-  if (action == 'l') {
-    // Do not rely on the real walker's symlink policy for this assertion.
-    if (fopen("outside", "r") || errno != EACCES) return 14;
-  }
   if (action == 's') {
     // Wait for the first byte to be consumed before completing the record.
     fputc(fgetc(records), stdout);
@@ -72,7 +66,6 @@ int main(int argc, char **argv, char **envp) {
     if (++n == argc || strcmp(argv[n++], "--null")) return 11;
   }
   int probe = files && n < argc;
-  int scoped = 0;
   if (!files || probe) {
     if (argc - n < 3 || strcmp(argv[n++], "--json") ||
         strcmp(argv[n++], "--line-number") || strcmp(argv[n++], "--case-sensitive")) return 11;
@@ -80,10 +73,7 @@ int main(int argc, char **argv, char **envp) {
       if (!all || argc - n != 2 || strcmp(argv[n++], "--glob=!/{probe}") ||
           strcmp(argv[n], "--version")) return 11;
     } else {
-      while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) {
-        scoped = 1;
-        ++n;
-      }
+      while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) ++n;
       if (argc - n != 4 || strcmp(argv[n++], "-e") ||
           strcmp(argv[n++], "--version") || strcmp(argv[n++], "--") ||
           strcmp(argv[n], ".")) return 11;
@@ -98,11 +88,6 @@ int main(int argc, char **argv, char **envp) {
   if (!started) return 10;
   fprintf(started, "%d\n", getpid());
   fclose(started);
-  if (scoped) {
-    // Ignore the filters deliberately: even a newly created sibling is fenced.
-    if (fopen("started", "r") || errno != EACCES) return 15;
-    return enumerate(access("ok/records", F_OK) == 0 ? "ok/records" : "ok");
-  }
   if (!probe) return enumerate(files ? (all ? "all" : "files") :
                                       (all ? "content-all" : "content"));
 

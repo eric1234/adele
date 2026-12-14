@@ -74,14 +74,12 @@ final class RemoteToolFixture {
 
   Future<PluginBackendActivation> start(
     RemoteToolBackend backend, {
-    List<String> arguments = const [],
     Map<String, AdeleBackendDispatcher> Function(PluginBackendConnection)?
     createInfrastructureServices,
   }) async {
     final connection = await host.startPlugin(
       pluginId: backend.pluginId,
       artifactUri: _artifact(backend.name).uri,
-      arguments: arguments,
       createInfrastructureServices: createInfrastructureServices,
     );
     addTearDown(connection.close);

@@ -72,7 +72,6 @@ void main() {
     HttpServer responses, {
     required String apiKey,
     Map<String, File> peers = const {},
-    List<String> gitArguments = const [],
   }) async {
     final container = await Directory.systemTemp.createTemp(
       'adele-openai-agent-',
@@ -87,7 +86,6 @@ void main() {
       dartAotRuntime: suite.runtime,
       hostArtifact: suite.host,
       backends: {openaiId: suite.openai, ...peers},
-      gitArguments: gitArguments,
     );
     final storage = await artifacts.start(
       runtime: runtime,
@@ -554,7 +552,6 @@ void main() {
       final agent = await startAgent(
         responses,
         apiKey: 'fake-source-coding-key',
-        gitArguments: await prepareGitSearchArguments(suite.repository),
         peers: {
           _gitPluginId: gitArtifact,
           'dev.adele.plugin.search-tools': searchToolsArtifact,
@@ -650,7 +647,7 @@ void main() {
       expect(runtime.plugins.host!.processId, sharedBackendHostProcess);
       expect(outbound, hasLength(3));
       // Compare the native definitions with the real AOT catalog and HTTP
-      // request. The helperless workbench intentionally omits both aliases.
+      // request.
       final native = ExtensionRegistry();
       addTearDown(const SearchToolsPlugin().activate(native).close);
       final sourceTools = (await buildModelToolCatalogForSession(

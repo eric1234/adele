@@ -13,8 +13,12 @@ final class _PathRecords
   int _length = 0;
   @override
   String get expectedProfileId => request.expectedProfileId;
-  @override
-  List<String> get arguments => [request.includeIgnored ? 'all' : 'files'];
+
+  List<String> get arguments => [
+    ..._searchFlags,
+    if (request.includeIgnored) '--no-ignore',
+    ..._fileFlags,
+  ];
 
   @override
   void prepare() {

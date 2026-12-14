@@ -1005,7 +1005,6 @@ void main() {
     'real Git lifecycle confines remote Search to the authorized Task worktree; '
     'Search and Environment generations retire independently',
     () async {
-      final gitArguments = await prepareGitSearchArguments(remote.repository);
       final container = await Directory.systemTemp.createTemp(
         'adele-search-git-',
       );
@@ -1045,7 +1044,6 @@ void main() {
         remote,
         RemoteToolBackend.git,
         lifecycle,
-        arguments: gitArguments,
       );
       final project = lifecycle.createProject(source.uri);
       final created = await lifecycle.createTask(
@@ -1138,7 +1136,6 @@ void main() {
         remote,
         RemoteToolBackend.git,
         lifecycle,
-        arguments: gitArguments,
       );
       final toolsC = await sessionTools();
       final materializationB = lifecycle.environmentRuntime

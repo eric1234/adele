@@ -40,11 +40,9 @@ Future<Link> startSelectedShellHost(RemoteToolFixture remote) async {
 Future<PluginBackendActivation> startWithProjectStorage(
   RemoteToolFixture remote,
   RemoteToolBackend backend,
-  ProductLifecycleCoordinator lifecycle, {
-  List<String> arguments = const [],
-}) => remote.start(
+  ProductLifecycleCoordinator lifecycle,
+) => remote.start(
   backend,
-  arguments: arguments,
   createInfrastructureServices: (connection) =>
       projectStorageServices(lifecycle, connection),
 );

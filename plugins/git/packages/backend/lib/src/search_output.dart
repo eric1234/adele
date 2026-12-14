@@ -9,7 +9,6 @@ void _validateSearchPath(String path) {
 
 sealed class _SearchRecords<T extends Object> {
   String get expectedProfileId;
-  List<String> get arguments;
   bool capped = false;
   bool sawHit = false;
   void prepare() {}
@@ -97,27 +96,6 @@ final class _SearchOutput<T extends Object> {
   }
 
   Future<void> seal(int exitCode, List<int> stderr) async {
-    if (exitCode == 122) {
-      throw const EnvironmentFailure(
-        code: 'search_invalid_scope',
-        message: 'The scope could not be safely inspected or read.',
-        details: {},
-      );
-    }
-    if (exitCode == 123) {
-      throw const EnvironmentFailure(
-        code: 'search_scope_overflow',
-        message: 'The required scope exclusions exceeded the argument budget.',
-        details: {},
-      );
-    }
-    if (exitCode == 121) {
-      throw const EnvironmentFailure(
-        code: 'search_unsafe_ignore',
-        message: 'Ignore sources could not be safely inspected.',
-        details: {},
-      );
-    }
     if (exitCode == 2 &&
         records is _ContentRecords &&
         _ContentRecords.invalidPattern(stderr)) {

@@ -193,10 +193,10 @@ not profile packaging, other platforms or [PTY execution](#git-pty-preparation).
   outside the checkout, not a symlink or shared writable tree. Preparation uses
   Linux `stat` and `mkdir` to check ownership and create private directories.
   Keep the selected generation and its startup file for the [bundle's lifetime](desktop-artifacts.md#publication-and-lifetime).
-- **Optional search:** the same helper needs Landlock headers at build time,
-  compatible kernel support and a [direct system ripgrep installation](../../../plugins/git/processes.md#search-discovery)
-  at execution. Neither activation nor Project opening installs or requires ripgrep.
-  A missing helper disables search and terminal creation, not other Git operations.
+
+[Optional Git search](../../../plugins/git/processes.md#search-discovery) uses
+system ripgrep and `setsid` independently of the terminal helper. Neither plugin
+activation nor Project opening installs or requires ripgrep.
 
 The version-1 helper process keeps fork, session and signal handling out of the
 shared Dart AOT host. Before adding another platform, compare custom code with
