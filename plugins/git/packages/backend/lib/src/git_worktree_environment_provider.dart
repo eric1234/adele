@@ -32,6 +32,7 @@ final class GitWorktreeEnvironmentProvider
     LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>? liveObjects,
     GitTerminalDriver? terminalDriver,
     String? ptyHelperPath,
+    String? ptyHelperSha256,
     Map<String, String>? terminalEnvironment,
     Map<String, String>? shellEnvironment,
     List<String>? searchInstallationDirectories,
@@ -40,6 +41,7 @@ final class GitWorktreeEnvironmentProvider
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
        _bufferedProcesses = GitBufferedProcessSupervisor(
          searchHelper: ptyHelperPath,
+         searchHelperSha256: ptyHelperSha256,
          searchInstallationDirectories: searchInstallationDirectories,
        ),
        _processes = GitForegroundProcessSupervisor(
@@ -48,6 +50,7 @@ final class GitWorktreeEnvironmentProvider
        _terminals = GitTerminalSupervisor(
          driver: terminalDriver,
          helperPath: ptyHelperPath,
+         helperSha256: ptyHelperSha256,
          parentEnvironment: terminalEnvironment,
        );
 

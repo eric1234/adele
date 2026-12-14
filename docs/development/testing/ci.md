@@ -48,11 +48,12 @@ executable name, to determine what to install:
 - `linuxDesktopDeps` selects Flutter desktop build dependencies; `linuxPtyDeps`
   selects `gcc` and `libc6-dev` for the [Git PTY helper](../toolchain/native-dependencies.md#git-pty-preparation).
   The flags apply to all shards of a target even when only some files use the helper.
-- Only `git_backend` provisions checksum-pinned ripgrep 14.1.1 in the runner's
-  temporary directory. `ADELE_TEST_RIPGREP_DIR` selects that fixture for the
-  [native ignore regressions](../../../plugins/git/packages/backend/test/search_files_real_test.dart),
-  not production. Locally these tests can use a direct system installation or
-  skip if absent. See [Git search prerequisites](../../../plugins/git/processes.md#search-discovery).
+- `git_backend` and `git_desktop_tests` require checksum-pinned ripgrep 14.1.1.
+  The former selects a temporary fixture via `ADELE_TEST_RIPGREP_DIR` for the
+  [native ignore regressions](../../../plugins/git/packages/backend/test/search_files_real_test.dart).
+  Only the latter installs the verified executable at `/usr/bin/rg` on its
+  disposable runner: the stock backend does not read fixture settings or `PATH`.
+  See [Git search prerequisites](../../../plugins/git/processes.md#search-discovery).
 - Either `nativeCodeEditor` or `nativeToml` triggers installation of pinned
   Rust. A transitive [TOML hook](../toolchain/native-dependencies.md#native-toml-documents) may need
   it even under `dart test`. The standalone [credential targets](../toolchain/native-dependencies.md#native-credential-storage)

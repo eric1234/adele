@@ -60,6 +60,12 @@ final class _SearchProbe {
       }
       await _requireNativeExecutableFormat(helper);
       _helperStat = await FileStat.stat(helper);
+      final digest = owner.searchHelperSha256;
+      if (digest != null &&
+          (await sha256.bind(File(helper).openRead()).single).toString() !=
+              digest) {
+        throw _searchUnavailable;
+      }
     } on FormatException {
       throw _searchUnavailable;
     } on FileSystemException {

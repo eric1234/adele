@@ -31,6 +31,7 @@ final class GitBufferedProcessSupervisor {
     GitBufferedProcessStarter? startProcess,
     List<String>? searchInstallationDirectories,
     this.searchHelper,
+    this.searchHelperSha256,
     this.searchDeadline = const Duration(seconds: 30),
   }) : _startProcess = startProcess ?? _startBufferedProcess,
        _searchDirectories = List.unmodifiable(
@@ -40,6 +41,7 @@ final class GitBufferedProcessSupervisor {
   final GitBufferedProcessStarter _startProcess;
   final List<String> _searchDirectories;
   final String? searchHelper;
+  final String? searchHelperSha256;
   final Duration searchDeadline;
   late final String _searchGeneration = _newProfileGeneration();
   final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};

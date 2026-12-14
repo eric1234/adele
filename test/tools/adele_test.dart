@@ -681,6 +681,7 @@ exit "$CLIPPY_EXIT"
               .map((target) => target.name),
           unorderedEquals([
             'git_backend',
+            'git_desktop_tests',
             'adele_desktop',
             'adele_plugin_interactions',
           ]),
@@ -1799,6 +1800,7 @@ exit "$CLIPPY_EXIT"
       const hostedGitSuites = {
         'git_task_anchor_store_test.dart',
         'prepared_git_buffered_process_integration_test.dart',
+        'prepared_search_integration_test.dart',
       };
       final hosted = lookupTestTarget('git_desktop_tests');
       final hostedFiles = checkoutSuites(hosted.path, hosted.testDirectory);

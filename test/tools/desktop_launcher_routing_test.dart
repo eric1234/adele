@@ -170,7 +170,7 @@ void main() {
         'nativeToml': true,
         'nativeCodeEditor': false,
         'linuxDesktopDeps': false,
-        'linuxPtyDeps': false,
+        'linuxPtyDeps': true,
       });
       expect(fixture.commands.existsSync(), isFalse);
       expect(fixture.generatedContract.existsSync(), isFalse);

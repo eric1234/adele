@@ -235,6 +235,7 @@ const List<TestTarget> testTargets = <TestTarget>[
     executable: 'flutter',
     arguments: <String>['test'],
     ciTestConcurrency: 1,
+    linuxPtyDeps: true,
     nativeToml: true,
   ),
   TestTarget(
