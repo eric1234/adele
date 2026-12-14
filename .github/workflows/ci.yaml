@@ -112,15 +112,15 @@ jobs:
         if: ${{ matrix.linuxPtyDeps }}
         run: sudo apt-get update && sudo apt-get install -y gcc libc6-dev
 
-      - name: Prepare verified ripgrep for Git search tests
-        if: ${{ matrix.name == 'git_backend' || matrix.name == 'git_desktop_tests' }}
+      - name: Prepare verified ripgrep for Git and stock search tests
+        if: ${{ matrix.name == 'git_backend' || matrix.name == 'git_desktop_tests' || matrix.name == 'adele_plugin_interactions' }}
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --location --retry 3 -o rg.deb https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb
           echo '2f0c732ef166b4f7be7190d4012d60b3f8467bdd6f795c0598817bd2ac1706ae  rg.deb' | sha256sum --check
           dpkg-deb -x rg.deb rg-test
           echo 'ADELE_REQUIRE_RIPGREP=1' >> "$GITHUB_ENV"
-          if [[ '${{ matrix.name }}' == 'git_desktop_tests' ]]; then
+          if [[ '${{ matrix.name }}' != 'git_backend' ]]; then
             # The stock provider checks this direct system location first, never PATH.
             sudo install -m 0755 rg-test/usr/bin/rg /usr/bin/rg
             cmp rg-test/usr/bin/rg /usr/bin/rg

@@ -93,8 +93,9 @@ and provider generation. It grants no execution and selects no executable. Only
 Pass the observed ID to either search. For remote tools the host checks it
 against the exact profile retained at materialization before calling the native
 facet. The provider still checks its live selection; `search_profile_changed`
-is a failure, not a request to rediscover and retry. The stock Search Tools
-contribution still uses file reads.
+is a failure, not a request to rediscover and retry. The stock
+[Search Tools](../../plugins/search_tools/README.md) contribution uses only this
+search authority and omits both tools when support is absent.
 
 `discoverFiles` takes a case-sensitive POSIX glob
 over the root and returns regular-file paths. `searchContent` takes a single-line

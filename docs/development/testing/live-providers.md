@@ -67,7 +67,10 @@ or a restriction to the `git` executable.
 On Linux x64, install Git and the [native TOML](../toolchain/native-dependencies.md#native-toml-documents)
 and [credential build prerequisites](../toolchain/native-dependencies.md#native-credential-storage),
 including Rust 1.93.0. The files compile their own AOT artifacts; none needs a
-native CodeForge library, loader override, desktop bundle or Git PTY helper.
+native CodeForge library, loader override or desktop bundle. The search case
+also builds the [Git helper](../toolchain/native-dependencies.md#git-pty-preparation)
+and requires [compatible stock search](../../../plugins/git/processes.md#search-discovery)
+before the first paid request.
 Validation also needs executable `/usr/bin/setsid` or `/bin/setsid` (util-linux)
 for foreground pipes. Its gate does not skip unsupported platforms.
 

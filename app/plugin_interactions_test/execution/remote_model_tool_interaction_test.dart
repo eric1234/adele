@@ -22,6 +22,7 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../test/support/fixed_tool_policy.dart';
 import '../../test/support/git_worktree_fixture.dart';
+import '../../test/support/prepared_git_search.dart';
 import '../../test/support/remote_command_fixture.dart';
 import '../../test/support/remote_search_fixture.dart';
 import '../../test/support/remote_tool_fixture.dart';
@@ -993,8 +994,9 @@ void main() {
     }
     final survivingTools = (await ModelToolComposer(
       remote.extensions,
-    ).materialize(SearchContext(SearchFiles()))).materialize();
+    ).materialize(await SearchContext.create())).materialize();
     expect(survivingTools.byAlias('search'), isNotNull);
+    expect(survivingTools.byAlias('glob'), isNotNull);
     expect(sibling.connection.isClosed, isFalse);
     expect(remote.host.isClosed, isFalse);
   });
@@ -1003,6 +1005,7 @@ void main() {
     'real Git lifecycle confines remote Search to the authorized Task worktree; '
     'Search and Environment generations retire independently',
     () async {
+      final gitArguments = await prepareGitSearchArguments(remote.repository);
       final container = await Directory.systemTemp.createTemp(
         'adele-search-git-',
       );
@@ -1042,6 +1045,7 @@ void main() {
         remote,
         RemoteToolBackend.git,
         lifecycle,
+        arguments: gitArguments,
       );
       final project = lifecycle.createProject(source.uri);
       final created = await lifecycle.createTask(
@@ -1072,9 +1076,27 @@ void main() {
             environmentRuntime: lifecycle.environmentRuntime,
             extensions: remote.extensions,
           )).materialize();
+      void expectRetired(MaterializedToolSet tools) {
+        for (final alias in ['search', 'glob']) {
+          expect(
+            tools.byAlias(alias)!.executable.validateBinding,
+            throwsA(isA<StaleToolBindingException>()),
+          );
+        }
+      }
+
       final toolsA = await sessionTools();
+      expect(toolsA.tools.map((tool) => tool.definition.id.value), [
+        'dev.adele.plugin.search-tools.search',
+        'dev.adele.plugin.search-tools.glob',
+      ]);
       final result = await executeSearch(toolsA, session.id);
       expect(result.disposition, ToolOutcomeDisposition.success);
+      expect(result.hostData['engine'], 'ripgrep');
+      expect(result.hostData['version'], isNotEmpty);
+      if (Platform.environment['GITHUB_ACTIONS'] == 'true') {
+        expect(result.hostData['version'], '14.1.1');
+      }
       expect(result.hostData['environmentId'], created.environment.id.value);
       expect(result.hostData['matches'], [
         {
@@ -1088,10 +1110,7 @@ void main() {
       await remote.host.stopPlugin(RemoteToolBackend.search.pluginId);
       await searchA.connection.terminated.timeout(remoteToolBound);
       expect(remote.extensions.discover(modelToolContributions), isEmpty);
-      expect(
-        toolsA.byAlias('search')!.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
+      expectRetired(toolsA);
       expect((await sessionTools()).tools, isEmpty);
       expect(gitA.connection.isClosed, isFalse);
       expect(materializationA.validateBinding, returnsNormally);
@@ -1110,21 +1129,16 @@ void main() {
         (await executeSearch(toolsB, session.id)).hostData['matches'],
         result.hostData['matches'],
       );
-      expect(
-        toolsA.byAlias('search')!.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
+      expectRetired(toolsA);
 
       await gitA.close();
-      expect(
-        toolsB.byAlias('search')!.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
+      expectRetired(toolsB);
       expect(searchB.connection.isClosed, isFalse);
       final gitB = await startWithProjectStorage(
         remote,
         RemoteToolBackend.git,
         lifecycle,
+        arguments: gitArguments,
       );
       final toolsC = await sessionTools();
       final materializationB = lifecycle.environmentRuntime
@@ -1135,14 +1149,14 @@ void main() {
         (await executeSearch(toolsC, session.id)).hostData['matches'],
         result.hostData['matches'],
       );
-      expect(
-        toolsB.byAlias('search')!.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
-      expect(
-        toolsA.byAlias('search')!.executable.validateBinding,
-        throwsA(isA<StaleToolBindingException>()),
-      );
+      final glob = await resolveSearch(toolsC, session.id, {
+        'pattern': 'src/**',
+      }, alias: 'glob');
+      expect((await executeResolvedSearch(glob)).hostData['matches'], [
+        {'relativePath': 'src/fixture.txt', 'kind': 'file'},
+      ]);
+      expectRetired(toolsB);
+      expectRetired(toolsA);
       expect(
         await sourceFile.readAsString(),
         'needle.* unauthorized Project source\n',
@@ -1154,6 +1168,7 @@ void main() {
       expect(gitB.connection.isClosed, isFalse);
       expect(remote.host.isClosed, isFalse);
     },
+    skip: stockSearchSkipReason,
   );
 }
 

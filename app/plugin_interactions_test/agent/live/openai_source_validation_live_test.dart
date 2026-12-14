@@ -76,8 +76,6 @@ Future<void> _runSourceValidation(SourceCodingLiveArtifacts artifacts) async {
     <String>[
       'run_command',
       'search_command_output',
-      'search',
-      'glob',
       'read_file',
       'apply_patch',
       'create_file',

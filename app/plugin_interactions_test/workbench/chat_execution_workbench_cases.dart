@@ -12,6 +12,8 @@ import 'package:adele_desktop/ui/inspection/tool_activity_inspection_host.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_provider/adele_model_provider.dart';
+import 'package:adele_model_tool/adele_model_tool.dart'
+    show modelToolContributions;
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
@@ -24,7 +26,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_eval/widgets.dart' show $StatefulWidget$bridge;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
-import 'package:search_tools_plugin/search_tools_plugin.dart';
 
 import '../../test/support/git_worktree_fixture.dart';
 import '../../test/support/normal_product_chat.dart';
@@ -160,8 +161,6 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             expect(
               tools.map((tool) => tool['name']),
               unorderedEquals([
-                'search',
-                'glob',
                 'read_file',
                 'apply_patch',
                 'create_file',
@@ -399,6 +398,14 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           );
           expect(backend.failure, isNull);
         }
+        // Helperless Git still supports a complete Chat workflow. The Search
+        // backend activates, but neither alias belongs in this Session's Run.
+        expect(
+          runtime.extensions
+              .discover(modelToolContributions)
+              .map((binding) => binding.id.value),
+          contains('$searchPluginId.model-tools'),
+        );
         final chatBackend = runtime.plugins.backends.singleWhere(
           (entry) => entry.installation.metadata.id.value == chatPluginId,
         );
@@ -520,8 +527,6 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         final shellDescription = await toolContext
             .requireHostService<AuthorizedEnvironmentShellDescriptionFacet>();
         final sourceTools = [
-          const SearchExecutable.unbound().registration,
-          const GlobExecutable.unbound().registration,
           ...filesystemToolRegistrations(
             await toolContext
                 .requireHostService<AuthorizedEnvironmentFileReadFacet>(),

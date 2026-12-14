@@ -4,11 +4,13 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/remote_model_tool.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:test/test.dart';
 
+import '../../../../../app/test/support/fixed_tool_policy.dart';
 import '../../../../../app/test/support/remote_search_fixture.dart';
 import '../../../../../app/test/support/remote_tool_fixture.dart';
 
@@ -17,310 +19,459 @@ void main() {
     RemoteToolBackend.search,
   ], repository: Directory.current.parent.parent.parent.parent);
   setUpAll(remote.prepare);
-  late SearchFiles files;
   late SearchContext context;
   setUp(() async {
     await remote.startHost();
-    files = SearchFiles();
-    context = SearchContext(files);
+    context = await SearchContext.create();
   });
 
-  Future<MaterializedToolSet> compose() async => (await ModelToolComposer(
-    remote.extensions,
-  ).materialize(context)).materialize();
-
-  test('real Search readiness advertises and composes without file access; '
-      'describes canonical arguments without reading source', () async {
-    expect((await compose()).tools, isEmpty);
-    final activation = await remote.start(RemoteToolBackend.search);
-    expect(activation.connection.pluginId, RemoteToolBackend.search.pluginId);
-    expect(activation.connection.capabilityExposures, isEmpty);
-    final exposure = activation.connection.extensionExposures.single;
-    expect(exposure.extensionPointId, modelToolContributions.value);
-    expect(
-      exposure.extensionId,
-      '${RemoteToolBackend.search.pluginId}.model-tools',
-    );
-    expect(exposure.serviceId, remoteModelToolServiceId);
-    expect(exposure.metadata, {
-      'hostServices': [authorizedEnvironmentReadServiceId],
-    });
-    expect(context.requested, isEmpty);
-    expect(files.calls, isEmpty);
-
-    final tools = await compose();
-    expect(tools.tools.map((tool) => tool.modelDefinition.alias), [
-      'search',
-      'glob',
-    ]);
-    final search = tools.byAlias('search')!;
-    expect(
-      search.definition.id.value,
-      '${RemoteToolBackend.search.pluginId}.search',
-    );
-    expect(search.modelDefinition.argumentsSchema, {
-      'type': 'object',
-      'required': ['pattern'],
-      'properties': {
-        'pattern': {'type': 'string', 'minLength': 1, 'maxLength': 256},
-        'path': {'type': 'string'},
-      },
-      'additionalProperties': false,
-    });
-    expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-    expect(files.calls, isEmpty);
-
-    final proposed = <String, Object?>{
-      'pattern': 'needle.*',
-      'path': './src//nested/./',
-    };
-    final invocation = await resolveSearch(tools, context.sessionId, proposed);
-    expect(invocation.canonicalArguments, {
-      'pattern': 'needle.*',
-      'path': 'src/nested',
-    });
-    expect(invocation.proposal.arguments, proposed);
-    expect(() => invocation.canonicalArguments.clear(), throwsUnsupportedError);
-    final effects = await search.executable.describe(
-      invocation.arguments,
-      invocation.context,
-    );
-    expect(effects.effects, {ToolEffect.sourceRead});
-    expect(effects.uncertainty, EffectUncertainty.none);
-    expect(
-      effects.targets.single.uri.toString(),
-      'adele-environment:/${files.environmentId.value}/src/nested',
-    );
-    expect(
-      effects.summary,
-      'Search the authorized Environment scope "src/nested".',
-    );
-    final root = await resolveSearch(tools, context.sessionId, {
-      'pattern': ' spaced ',
-    });
-    expect(root.canonicalArguments, {'pattern': ' spaced ', 'path': ''});
-    expect(
-      files.calls,
-      isEmpty,
-      reason: 'Validation and description do not read source.',
-    );
-    expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-  });
-
-  test('plugin pattern/path validation becomes resolver invalidArguments; '
-      'model-supplied authority identifiers are rejected', () async {
-    await remote.start(RemoteToolBackend.search);
-    final tools = await compose();
-    for (final invalid in <Map<String, Object?>>[
-      {},
-      {'pattern': ''},
-      {'pattern': '['},
-      {'query': 'needle'},
-      {'pattern': 'needle', 'query': 'needle'},
-      {'pattern': 'a\nb'},
-      {'pattern': 'a\u0000b'},
-      {'pattern': 'a\u2028b'},
-      {'pattern': 'x' * 257},
-      {'pattern': 'needle', 'path': '/outside'},
-      {'pattern': 'needle', 'path': 'src/../outside'},
-      {'pattern': 'needle', 'path': 'bad\u0000path'},
-      {'pattern': 'needle', 'path': 'bad\ud800'},
-      {'pattern': 'needle', 'path': null},
-      for (final key in ['sessionId', 'runId', 'environmentId'])
-        {'pattern': 'needle', key: 'forged-authority'},
-    ]) {
-      final result = await searchResolution(tools, context.sessionId, invalid);
-      expect(result, isA<RejectedToolProposal>(), reason: '$invalid');
-      final failure = (result as RejectedToolProposal).failure;
-      expect(failure.kind, ToolProposalFailureKind.invalidArguments);
-      expect(failure.cause, isA<ToolArgumentValidationException>());
-      expect(failure.message, isNotEmpty);
-    }
-    expect(files.calls, isEmpty);
-    expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-    expect(
-      (await executeSearch(tools, context.sessionId)).disposition,
-      ToolOutcomeDisposition.success,
-    );
-  });
-
-  test('server stream composes nested reads in sorted order with exact '
-      'regex matches, exclusions, line numbers and bounded snippets', () async {
-    await remote.start(RemoteToolBackend.search);
-    files.text['src/z.txt'] = '${'x' * 600}needle regex${'😀' * 600}\n';
-    files.directories['src'] = [
-      searchEntry('src/z.txt'),
-      searchEntry('src/nested', directory: true),
-      searchEntry('src/NODE_MODULES', directory: true),
-      searchEntry('src/a.txt'),
-      searchEntry('src/.GiT', directory: true),
-      searchEntry('src/.DART_TOOL', directory: true),
-      searchEntry('src/BuIlD', directory: true),
-      const EnvironmentDirectoryEntry(
-        name: 'link',
-        relativePath: 'src/link',
-        kind: EnvironmentDirectoryEntryKind.other,
-      ),
-    ];
-    final tools = await compose();
-    final invocation = await resolveSearch(tools, context.sessionId, {
-      'pattern': 'needle.*',
-      'path': './src//',
-    });
-    final events = await invocation.tool.executable
-        .execute(invocation.arguments, invocation.context)
-        .toList()
-        .timeout(remoteToolBound);
-    expect(events, hasLength(1));
-    expect(events.single, isA<ToolExecutionTerminal>());
-    final outcome = (events.single as ToolExecutionTerminal).outcome;
-    final matches = [
-      {
-        'relativePath': 'src/a.txt',
-        'lineNumber': 2,
-        'snippet': 'needle.* first',
-      },
-      {
-        'relativePath': 'src/nested/b.txt',
-        'lineNumber': 1,
-        'snippet': 'prefix needle.* nested',
-      },
-      {
-        'relativePath': 'src/z.txt',
-        'lineNumber': 1,
-        'snippet': 'needle regex${'😀' * 244}',
-      },
-    ];
-    expect(outcome.disposition, ToolOutcomeDisposition.success);
-    expect(outcome.failureKind, isNull);
-    expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
-    expect(outcome.hostData, {
-      'pattern': 'needle.*',
-      'path': 'src',
-      'matches': matches,
-      'truncated': false,
-      'incomplete': false,
-      'stopReason': null,
-      'stopLimit': null,
-      'entriesVisited': 9,
-      'searchedBytes': files.text.values.fold<int>(
-        0,
-        (n, s) => n + utf8.encode(s).length,
-      ),
-      'failedFileReads': 0,
-      'failedDirectoryReads': 0,
-      'environmentId': files.environmentId.value,
-    });
-    expect(
-      outcome.modelContent,
-      'Search results:\nScope: "src"\n${matches.map(jsonEncode).join('\n')}',
-    );
-    expect(files.calls, [
-      'directory:src',
-      'file:src/a.txt',
-      'directory:src/nested',
-      'file:src/nested/b.txt',
-      'file:src/z.txt',
-    ]);
-    expect(context.requested, [AuthorizedEnvironmentFileReadFacet]);
-    expect(() => outcome.hostData.clear(), throwsUnsupportedError);
-  });
+  Future<MaterializedToolSet> compose([SearchContext? capture]) async =>
+      (await ModelToolComposer(
+        remote.extensions,
+      ).materialize(capture ?? context)).materialize();
 
   test(
-    'file scope fallback, missing scope and excluded scope retain Search semantics',
+    'readiness is independent of search availability; only declared absence omits both tools',
     () async {
-      await remote.start(RemoteToolBackend.search);
-      final tools = await compose();
-      final file = await executeSearch(
-        tools,
-        context.sessionId,
-        path: 'src/a.txt',
+      expect((await compose()).tools, isEmpty);
+      final activation = await remote.start(RemoteToolBackend.search);
+      expect(activation.connection.pluginId, RemoteToolBackend.search.pluginId);
+      expect(activation.connection.capabilityExposures, isEmpty);
+      final exposure = activation.connection.extensionExposures.single;
+      expect(exposure.extensionPointId, modelToolContributions.value);
+      expect(
+        exposure.extensionId,
+        '${RemoteToolBackend.search.pluginId}.model-tools',
       );
-      expect(file.disposition, ToolOutcomeDisposition.success);
-      expect(file.hostData['matches'], [
-        {
-          'relativePath': 'src/a.txt',
-          'lineNumber': 2,
-          'snippet': 'needle.* first',
-        },
+      expect(exposure.serviceId, remoteModelToolServiceId);
+      expect(exposure.metadata, {
+        'hostServices': [authorizedEnvironmentSearchServiceId],
+      });
+      expect(context.requested, isEmpty);
+      final provider = context.provider;
+      expect(provider.descriptions, isEmpty);
+      provider.description = Future.error(
+        const EnvironmentFailure(
+          code: environmentSearchUnavailableCode,
+          message: 'No compatible search.',
+          details: {},
+        ),
+      )..ignore();
+      expect((await compose()).tools, isEmpty);
+      expect(context.requested, [
+        AuthorizedEnvironmentSearchDescriptionFacet,
+        AuthorizedEnvironmentSearchFacet,
       ]);
-      expect(file.hostData['entriesVisited'], 0);
+      expect(activation.connection.isClosed, isFalse);
+      final error = StateError('discovery lost');
+      provider.description = Future.error(error)..ignore();
+      await expectLater(compose(), throwsA(same(error)));
+      provider.description = null;
+      final tools = await compose();
+      expect(tools.tools.map((tool) => tool.modelDefinition.alias), [
+        'search',
+        'glob',
+      ]);
+      for (final alias in ['search', 'glob']) {
+        final tool = tools.byAlias(alias)!;
+        expect(
+          tool.definition.id.value,
+          '${RemoteToolBackend.search.pluginId}.$alias',
+        );
+        expect(tool.modelDefinition.argumentsSchema, {
+          'type': 'object',
+          'required': ['pattern'],
+          'properties': {
+            'pattern': {'type': 'string', 'minLength': 1, 'maxLength': 512},
+            if (alias == 'search')
+              'path': {
+                'type': 'string',
+                'maxLength': environmentDiscoveryPathByteLimit,
+              },
+            'includeIgnored': {'type': 'boolean', 'default': false},
+          },
+          'additionalProperties': false,
+        });
+      }
       expect(
-        file.hostData['searchedBytes'],
-        utf8.encode(files.text['src/a.txt']!).length,
+        provider.descriptions,
+        List.filled(3, context.fixture.environmentId),
       );
-      expect(files.calls, ['directory:src/a.txt', 'file:src/a.txt']);
-      files.calls.clear();
-      final missing = await executeSearch(
-        tools,
-        context.sessionId,
-        path: 'missing',
-      );
-      expect(missing.disposition, ToolOutcomeDisposition.failure);
-      expect(missing.failureKind, ToolFailureKind.domain);
-      expect(missing.hostData['code'], 'not_found');
-      expect(missing.hostData['environmentId'], files.environmentId.value);
-      expect(missing.hostData['matches'], isEmpty);
-      expect(files.calls, ['directory:missing']);
-      files.calls.clear();
-      final excluded = await executeSearch(
-        tools,
-        context.sessionId,
-        path: 'src/BuIlD',
-      );
-      expect(excluded.disposition, ToolOutcomeDisposition.failure);
-      expect(excluded.failureKind, ToolFailureKind.domain);
-      expect(excluded.effectCertainty, EffectCertainty.knownNotOccurred);
-      expect(
-        excluded.modelContent,
-        contains('excluded by stock Search defaults'),
-      );
-      expect(files.calls, isEmpty);
+      expect(provider.requests, isEmpty);
     },
   );
 
   test(
-    'remote outcomes distinguish match bounds from skipped failed reads',
+    'a route and profile are not execution authority on the prepared backend',
+    () async {
+      final activation = await remote.start(RemoteToolBackend.search);
+      final client = RemoteModelToolServiceClient(
+        activation.connection.channelFor(
+          activation.connection.defaultConfigurationContext,
+          remoteModelToolServiceId,
+        ),
+      );
+      final descriptors = await client.materialize(
+        RemoteModelToolMaterialization(
+          sessionId: context.sessionId.value,
+          environmentId: context.fixture.environmentId.value,
+          shellProfile: null,
+          searchProfile: RemoteEnvironmentSearchProfile.fromLocal(
+            context.provider.profile,
+          ),
+        ),
+      );
+      expect(descriptors, hasLength(2));
+      for (final descriptor in descriptors) {
+        final route = descriptor.routeId;
+        expect(descriptor.executionHostServices, [
+          authorizedEnvironmentSearchServiceId,
+        ]);
+        final args = await client.validateAndNormalize(route, {
+          'pattern': 'needle',
+        });
+        await expectLater(
+          client.validateAndNormalize('$route!', {'pattern': 'needle'}),
+          throwsA(
+            isA<AdeleRemoteFailure>().having(
+              (e) => e.declaredFailureType,
+              'type',
+              isNull,
+            ),
+          ),
+        );
+        final expired = await client
+            .execute(
+              route,
+              args,
+              context.sessionId.value,
+              'forged-run',
+              'forged-invocation',
+              context.fixture.environmentId.value,
+              'invented-token',
+            )
+            .single
+            .timeout(remoteToolBound);
+        expect(
+          expired.outcome!.failureKind,
+          RemoteToolFailureKind.infrastructure,
+        );
+        expect(
+          expired.outcome!.effectCertainty,
+          RemoteEffectCertainty.uncertain,
+        );
+        expect(expired.outcome!.hostData, isNot(contains('coverage')));
+      }
+      expect(context.requested, isEmpty);
+      expect(context.provider.requests, isEmpty);
+    },
+  );
+
+  for (final alias in ['search', 'glob']) {
+    final content = alias == 'search';
+    test(
+      '$alias rejects structural errors and authority fields but leaves syntax to the provider',
+      () async {
+        await remote.start(RemoteToolBackend.search);
+        final tools = await compose();
+        for (final invalid in <Map<String, Object?>>[
+          {},
+          {'pattern': ''},
+          {'pattern': 'x' * 513},
+          {'pattern': 'bad\ud800'},
+          {'pattern': 'a\u0000b'},
+          {'pattern': 'needle', 'includeIgnored': 'true'},
+          {'pattern': 'needle', 'query': 'needle'},
+          if (content) ...[
+            {'pattern': 'a\nb'},
+            {'pattern': 'needle', 'path': '/outside'},
+            {'pattern': 'needle', 'path': 'src/../outside'},
+            {'pattern': 'needle', 'path': 'bad\ud800'},
+            {'pattern': 'needle', 'path': null},
+          ] else ...[
+            {'pattern': '../outside'},
+            {'pattern': '*', 'path': ''},
+          ],
+          for (final key in [
+            'sessionId',
+            'runId',
+            'environmentId',
+            'profileId',
+            'expectedProfileId',
+            'hostInvocationContext',
+          ])
+            {'pattern': 'needle', key: 'forged-authority'},
+        ]) {
+          final result = await searchResolution(
+            tools,
+            context.sessionId,
+            invalid,
+            alias: alias,
+          );
+          expect(result, isA<RejectedToolProposal>(), reason: '$invalid');
+          final failure = (result as RejectedToolProposal).failure;
+          expect(failure.kind, ToolProposalFailureKind.invalidArguments);
+          expect(failure.cause, isA<ToolArgumentValidationException>());
+          expect(failure.message, isNotEmpty);
+        }
+        final invocation = await resolveSearch(tools, context.sessionId, {
+          'pattern': '[',
+        }, alias: alias);
+        expect(invocation.canonicalArguments, {
+          'pattern': '[',
+          if (content) 'path': '',
+          'includeIgnored': false,
+        });
+        expect(context.provider.requests, isEmpty);
+        const invalid = EnvironmentFailure(
+          code: 'search_invalid_pattern',
+          message: 'Invalid pattern.',
+          details: {'reason': 'syntax'},
+        );
+        if (content) {
+          context.provider.content = Stream.error(invalid);
+        } else {
+          context.provider.files = Stream.error(invalid);
+        }
+        final failure = await executeResolvedSearch(invocation);
+        expect(failure.failureKind, ToolFailureKind.domain);
+        expect(failure.effectCertainty, EffectCertainty.uncertain);
+        expect(failure.hostData['code'], invalid.code);
+        expect(failure.hostData['details'], invalid.details);
+        expect(failure.cause, isNull);
+        expect(failure.hostData, isNot(contains('coverage')));
+        expect(context.provider.requests, hasLength(1));
+      },
+    );
+
+    test(
+      '$alias needs only a certain source read; denial and pending approval start nothing',
+      () async {
+        await remote.start(RemoteToolBackend.search);
+        final tools = await compose();
+        const scope = 'build/ [literal] ';
+        final pattern = content ? r' \bneedle\b ' : 'build/**/*.txt';
+        final proposed = <String, Object?>{
+          'pattern': pattern,
+          if (content) 'path': './$scope//./',
+          'includeIgnored': true,
+        };
+        final invocation = await resolveSearch(
+          tools,
+          context.sessionId,
+          proposed,
+          alias: alias,
+        );
+        final canonical = {...proposed, if (content) 'path': scope};
+        expect(invocation.canonicalArguments, canonical);
+        expect(invocation.proposal.arguments, proposed);
+        expect(
+          () => invocation.canonicalArguments.clear(),
+          throwsUnsupportedError,
+        );
+        const gate = ToolPolicyGate();
+        final deny =
+            await gate.evaluate(
+                  invocation: invocation,
+                  policy: const FixedToolPolicy(ToolPolicyDecision.deny),
+                  interruptionId: RunInterruptionId('deny'),
+                )
+                as ToolExecutionDenied;
+        expect(deny.outcome.disposition, ToolOutcomeDisposition.policyDenied);
+        final ask =
+            await gate.evaluate(
+                  invocation: invocation,
+                  policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+                  interruptionId: RunInterruptionId('ask'),
+                )
+                as ToolApprovalRequired;
+        expect(ask.effects.effects, {ToolEffect.sourceRead});
+        expect(ask.effects.uncertainty, EffectUncertainty.none);
+        expect(ask.effects.targets.single.uri.pathSegments, [
+          context.fixture.environmentId.value,
+          if (content) ...scope.split('/'),
+        ]);
+        expect(ask.effects.summary, contains('project ignores disabled'));
+        final run =
+            AgentRun(id: invocation.context.runId, sessionId: context.sessionId)
+              ..start()
+              ..interrupt(ask.interruption);
+        expect(run.state, RunState.waiting);
+        final provider = context.provider;
+        expect(provider.requests, isEmpty);
+        final approved = gate.approve(
+          run.resolveInterruption(
+            ToolApprovalResolution(
+              interruptionId: ask.interruption.id,
+              toolInvocationId: invocation.id,
+              approved: true,
+            ),
+          ),
+        );
+        final events = run.startToolExecution(approved).events();
+        expect(provider.requests, isEmpty);
+        const name = 'a"\n.txt';
+        final path = content ? '$scope/$name' : 'build/src/$name';
+        const snippet = 'prefix \t"needle"';
+        if (content) {
+          provider.content = Stream.value(
+            EnvironmentContentSearchResult(
+              matches: [
+                EnvironmentContentMatch(
+                  path: path,
+                  lineNumber: 7,
+                  snippet: snippet,
+                ),
+              ],
+              coverage: EnvironmentContentSearchCoverage.complete,
+            ),
+          );
+        } else {
+          provider.files = Stream.value(
+            EnvironmentFileDiscoveryResult(
+              paths: [path],
+              coverage: EnvironmentFileDiscoveryCoverage.complete,
+            ),
+          );
+        }
+        final terminal =
+            await events.single.timeout(remoteToolBound)
+                as ToolExecutionTerminal;
+        final outcome = terminal.outcome;
+        expect(outcome.disposition, ToolOutcomeDisposition.success);
+        expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
+        final match = {
+          'relativePath': path,
+          if (content) ...{
+            'lineNumber': 7,
+            'snippet': snippet,
+          } else
+            'kind': 'file',
+        };
+        expect(outcome.hostData, {
+          ...canonical,
+          'environmentId': context.fixture.environmentId.value,
+          'engine': provider.profile.engine,
+          'version': provider.profile.version,
+          'matches': [match],
+          'coverage': 'complete',
+          'truncated': false,
+          'retainedCount': 1,
+        });
+        expect(() => outcome.hostData.clear(), throwsUnsupportedError);
+        expect(outcome.modelContent, contains('Project ignores: disabled.'));
+        expect(outcome.modelContent, contains(jsonEncode(match)));
+        expect(provider.descriptions, [context.fixture.environmentId]);
+        expect(provider.environments, [context.fixture.environmentId]);
+        if (content) {
+          final request =
+              provider.requests.single as EnvironmentContentSearchRequest;
+          expect(request.expectedProfileId, provider.profile.profileId);
+          expect(request.pattern, pattern);
+          expect(request.relativePath, scope);
+          expect(request.includeIgnored, isTrue);
+        } else {
+          final request =
+              provider.requests.single as EnvironmentFileDiscoveryRequest;
+          expect(request.expectedProfileId, provider.profile.profileId);
+          expect(request.pattern, pattern);
+          expect(request.includeIgnored, isTrue);
+        }
+        expect(context.requested, [
+          AuthorizedEnvironmentSearchDescriptionFacet,
+          AuthorizedEnvironmentSearchFacet,
+        ]);
+        expect(provider.fileEnvironmentIds, isEmpty);
+        expect(provider.directoryEnvironmentIds, isEmpty);
+        expect(provider.processEnvironmentIds, isEmpty);
+      },
+    );
+  }
+
+  test(
+    'one backend retains independent Sessions and catalogs without retrying obsolete profiles',
     () async {
       await remote.start(RemoteToolBackend.search);
-      files.text['many.txt'] = List.filled(101, 'needle.*').join('\n');
-      final tools = await compose();
-      final bounded = await executeSearch(
-        tools,
-        context.sessionId,
-        path: 'many.txt',
+      final other = await SearchContext.create(identity: 2);
+      other.provider.profile = EnvironmentSearchProfile(
+        profileId: 'second',
+        engine: 'other',
+        version: '2',
       );
-      expect(bounded.disposition, ToolOutcomeDisposition.success);
+      final old = await compose();
+      final sibling = await compose(other);
+      final provider = context.provider;
+      provider.profile = EnvironmentSearchProfile(
+        profileId: 'replacement',
+        engine: 'next',
+        version: '3',
+      );
+      final fresh = await compose();
+
+      final changed = await executeSearch(old, context.sessionId);
+      expect(changed.failureKind, ToolFailureKind.domain);
+      expect(changed.hostData['code'], environmentSearchProfileChangedCode);
+      expect(changed.hostData['engine'], 'fixture');
+      expect(changed.hostData['version'], '1');
+      expect(changed.hostData, isNot(contains('coverage')));
+      expect(
+        (provider.requests.single as EnvironmentContentSearchRequest)
+            .expectedProfileId,
+        'first',
+      );
+
+      other.provider.files = Stream.value(
+        EnvironmentFileDiscoveryResult(
+          paths: List.generate(
+            100,
+            (i) => 'lib/${i.toString().padLeft(2, '0')}.dart',
+          ),
+          coverage: EnvironmentFileDiscoveryCoverage.matchLimit,
+        ),
+      );
+      final bounded = await executeResolvedSearch(
+        await resolveSearch(sibling, other.sessionId, {
+          'pattern': '**/*.dart',
+        }, alias: 'glob'),
+      );
+      expect(bounded.hostData['coverage'], 'matchLimit');
       expect(bounded.hostData['truncated'], isTrue);
-      expect(bounded.hostData['incomplete'], isFalse);
-      expect(bounded.hostData['stopReason'], 'max_matches');
-      expect(bounded.hostData['stopLimit'], 100);
-      expect(bounded.hostData['matches'], [
-        for (var line = 1; line <= 100; line++)
-          {
-            'relativePath': 'many.txt',
-            'lineNumber': line,
-            'snippet': 'needle.*',
-          },
-      ]);
+      expect(bounded.hostData['retainedCount'], 100);
+      expect(bounded.hostData['engine'], 'other');
+      expect(bounded.hostData['version'], '2');
+      expect(bounded.modelContent, contains('Results truncated:'));
       expect(
-        bounded.modelContent,
-        contains('Search truncated: max_matches limit (100) reached.'),
+        (other.provider.requests.single as EnvironmentFileDiscoveryRequest)
+            .expectedProfileId,
+        'second',
       );
-      files.calls.clear();
-      files.directories['src']!.add(searchEntry('src/unreadable.txt'));
-      final partial = await executeSearch(tools, context.sessionId);
-      expect(partial.disposition, ToolOutcomeDisposition.success);
-      expect(partial.hostData['truncated'], isFalse);
-      expect(partial.hostData['incomplete'], isTrue);
-      expect(partial.hostData['stopReason'], isNull);
-      expect(partial.hostData['failedFileReads'], 1);
-      expect(partial.hostData['matches'], hasLength(2));
-      expect(partial.modelContent, contains('Search incomplete:'));
+
+      provider.content = Stream.value(
+        EnvironmentContentSearchResult(
+          matches: [],
+          coverage: EnvironmentContentSearchCoverage.complete,
+        ),
+      );
+      final empty = await executeSearch(fresh, context.sessionId);
+      expect(empty.hostData['coverage'], 'complete');
+      expect(empty.hostData['matches'], isEmpty);
+      expect(empty.hostData['engine'], 'next');
+      expect(empty.hostData['version'], '3');
       expect(
-        partial.modelContent,
-        contains('no search resource limit stopped it.'),
+        empty.modelContent,
+        contains('Project ignores: applied.\nNo matches.\nComplete.'),
       );
+      expect(
+        provider.requests.cast<EnvironmentContentSearchRequest>().map(
+          (r) => r.expectedProfileId,
+        ),
+        ['first', 'replacement'],
+      );
+      expect(
+        provider.descriptions,
+        List.filled(2, context.fixture.environmentId),
+      );
+      expect(other.provider.descriptions, [other.fixture.environmentId]);
     },
   );
 }

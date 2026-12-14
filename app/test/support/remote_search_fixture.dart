@@ -1,24 +1,23 @@
-import 'dart:async';
-import 'dart:convert';
-
+import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_environment/adele_environment.dart';
-import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:test/test.dart';
 
+import 'model_tool_host_fixture.dart';
 import 'remote_tool_fixture.dart';
 
 Future<ToolProposalResolution> searchResolution(
   MaterializedToolSet tools,
   SessionId sessionId,
   Map<String, Object?> arguments, {
+  String alias = 'search',
   RunId? runId,
 }) => const ToolInvocationResolver()
     .resolve(
-      invocationId: ToolInvocationId('search-invocation'),
+      invocationId: ToolInvocationId('$alias-invocation'),
       proposal: ProviderToolProposal(
-        providerCallId: 'search-call',
-        alias: 'search',
+        providerCallId: '$alias-call',
+        alias: alias,
         arguments: arguments,
       ),
       tools: tools,
@@ -31,12 +30,14 @@ Future<ToolInvocation> resolveSearch(
   MaterializedToolSet tools,
   SessionId sessionId,
   Map<String, Object?> arguments, {
+  String alias = 'search',
   RunId? runId,
 }) async {
   final result = await searchResolution(
     tools,
     sessionId,
     arguments,
+    alias: alias,
     runId: runId,
   );
   expect(result, isA<ResolvedToolProposal>());
@@ -46,12 +47,19 @@ Future<ToolInvocation> resolveSearch(
 Future<ToolOutcome> executeSearch(
   MaterializedToolSet tools,
   SessionId sessionId, {
+  String pattern = 'needle.*',
   String path = 'src',
+  bool includeIgnored = false,
 }) async {
   final invocation = await resolveSearch(tools, sessionId, {
-    'pattern': 'needle.*',
+    'pattern': pattern,
     'path': path,
+    if (includeIgnored) 'includeIgnored': true,
   });
+  return executeResolvedSearch(invocation);
+}
+
+Future<ToolOutcome> executeResolvedSearch(ToolInvocation invocation) async {
   final observation = await collectToolExecution(
     invocation.tool.executable.execute(
       invocation.arguments,
@@ -62,110 +70,38 @@ Future<ToolOutcome> executeSearch(
   return observation.outcome;
 }
 
+/// Real Session facets over a scripted provider, without any wider grants.
 final class SearchContext implements ModelToolHostContext {
-  SearchContext(this.files);
-  SearchFiles files;
+  SearchContext._(this.fixture, this.provider)
+    : authority = SessionModelToolHostContext(
+        sessionId: fixture.sessionId,
+        environmentRuntime: fixture.runtime,
+      );
+
+  static Future<SearchContext> create({int identity = 1}) async {
+    final provider = ModelToolSearchProvider();
+    final fixture = await createModelToolHostFixture(
+      selectedProvider: provider,
+      identity: identity,
+    );
+    return SearchContext._(fixture, provider);
+  }
+
+  final ModelToolHostFixture fixture;
+  final ModelToolSearchProvider provider;
+  SessionModelToolHostContext authority;
   final requested = <Type>[];
-  @override
-  final sessionId = SessionId('authoritative-session');
 
   @override
-  Future<T> requireHostService<T extends Object>() async {
+  SessionId get sessionId => fixture.sessionId;
+
+  @override
+  Future<T> requireHostService<T extends Object>() {
     requested.add(T);
-    if (T == AuthorizedEnvironmentFileReadFacet) return files as T;
-    throw StateError('No authority granted for $T.');
+    if (T != AuthorizedEnvironmentSearchDescriptionFacet &&
+        T != AuthorizedEnvironmentSearchFacet) {
+      throw StateError('No authority granted for $T.');
+    }
+    return authority.requireHostService<T>();
   }
 }
-
-final class SearchFiles implements AuthorizedEnvironmentFileReadFacet {
-  SearchFiles({
-    String environment = 'authoritative-environment',
-    String session = 'authoritative-session',
-  }) : environmentId = EnvironmentId(environment),
-       sessionId = SessionId(session);
-
-  @override
-  final SessionId sessionId;
-  @override
-  final EnvironmentId environmentId;
-  bool stale = false;
-  final calls = <String>[];
-  final text = <String, String>{
-    'src/a.txt': 'Needle.* is different\nneedle.* first\n',
-    'src/nested/b.txt': 'prefix needle.* nested\n',
-  };
-  final directories = <String, List<EnvironmentDirectoryEntry>>{
-    '': [searchEntry('src', directory: true)],
-    'src': [
-      searchEntry('src/nested', directory: true),
-      searchEntry('src/a.txt'),
-    ],
-    'src/nested': [searchEntry('src/nested/b.txt')],
-  };
-  String? blockPath;
-  Completer<void>? release;
-  final entered = Completer<void>();
-  final settled = Completer<void>();
-
-  @override
-  void validateBinding() {
-    if (stale) {
-      throw const AuthorizedEnvironmentBindingStale('Provider retired.');
-    }
-  }
-
-  @override
-  Future<EnvironmentDirectoryListing> readDirectory(String relativePath) async {
-    calls.add('directory:$relativePath');
-    final entries = directories[relativePath];
-    if (entries == null) {
-      throw EnvironmentFailure(
-        code: text.containsKey(relativePath) ? 'not_directory' : 'not_found',
-        message: 'No directory at this authorized path.',
-        details: {'relativePath': relativePath},
-      );
-    }
-    return EnvironmentDirectoryListing(
-      relativePath: relativePath,
-      entries: entries,
-    );
-  }
-
-  @override
-  Future<EnvironmentTextFile> readFile(String relativePath) async {
-    calls.add('file:$relativePath');
-    if (relativePath == blockPath) {
-      if (!entered.isCompleted) entered.complete();
-      await release?.future;
-      if (!settled.isCompleted) settled.complete();
-    }
-    final content = text[relativePath];
-    if (content == null) {
-      throw EnvironmentFailure(
-        code: 'not_found',
-        message: 'No file at this authorized path.',
-        details: {'relativePath': relativePath},
-      );
-    }
-    return EnvironmentTextFile(
-      relativePath: relativePath,
-      text: content,
-      sizeBytes: utf8.encode(content).length,
-      revision: 'opaque-$relativePath',
-    );
-  }
-
-  void unblock() {
-    final barrier = release;
-    if (barrier != null && !barrier.isCompleted) barrier.complete();
-  }
-}
-
-EnvironmentDirectoryEntry searchEntry(String path, {bool directory = false}) =>
-    EnvironmentDirectoryEntry(
-      name: path.split('/').last,
-      relativePath: path,
-      kind: directory
-          ? EnvironmentDirectoryEntryKind.directory
-          : EnvironmentDirectoryEntryKind.file,
-    );
