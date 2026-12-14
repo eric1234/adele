@@ -1,5 +1,20 @@
 part of 'foreground_process.dart';
 
+const _searchFlags = [
+  '--no-config',
+  '--hidden',
+  '--no-ignore-parent',
+  '--no-ignore-global',
+  '--no-ignore-exclude',
+  '--no-require-git',
+  '--sort',
+  'path',
+  '--iglob',
+  '!.git',
+];
+const _fileFlags = ['--files', '--null'];
+const _contentFlags = ['--json', '--line-number', '--case-sensitive'];
+
 const _searchUnavailable = EnvironmentFailure(
   code: environmentSearchUnavailableCode,
   message: 'This Environment has no supported search installation.',
@@ -13,7 +28,14 @@ final class _SearchProbe {
   static const pipeLimit = 8192;
   static final request = EnvironmentBufferedProcessRequest(
     program: 'rg',
-    arguments: const [],
+    arguments: const [
+      ..._searchFlags,
+      '--no-ignore',
+      ..._fileFlags,
+      ..._contentFlags,
+      '--glob=!/{probe}',
+      '--version',
+    ],
     relativeWorkingDirectory: '',
     timeoutSeconds: 2,
     stdinBase64: '',
@@ -27,8 +49,6 @@ final class _SearchProbe {
   final int Function() requireBinding;
   late final String _executable;
   late final FileStat _stat;
-  late final FileStat _helperStat;
-  String get helper => owner.searchHelper!;
 
   bool _projectPath(String path) {
     for (final root in [
@@ -46,31 +66,6 @@ final class _SearchProbe {
   }
 
   Future<String> resolve() async {
-    if (!Platform.isLinux ||
-        Abi.current() != Abi.linuxX64 ||
-        owner.searchHelper == null ||
-        !helper.startsWith('/') ||
-        _projectPath(helper)) {
-      throw _searchUnavailable;
-    }
-    try {
-      if (!await _isExecutableFile(helper) ||
-          await File(helper).resolveSymbolicLinks() != helper) {
-        throw _searchUnavailable;
-      }
-      await _requireNativeExecutableFormat(helper);
-      _helperStat = await FileStat.stat(helper);
-      final digest = owner.searchHelperSha256;
-      if (digest != null &&
-          (await sha256.bind(File(helper).openRead()).single).toString() !=
-              digest) {
-        throw _searchUnavailable;
-      }
-    } on FormatException {
-      throw _searchUnavailable;
-    } on FileSystemException {
-      throw _searchUnavailable;
-    }
     // Even an absolute PATH entry can be Project-controlled. Use only direct
     // installations in provider-owned locations, never PATH or a Task alias.
     for (final directory in owner._searchDirectories) {
@@ -110,23 +105,18 @@ final class _SearchProbe {
         details: {},
       );
     }
-    for (final (path, observed) in [
-      (_executable, _stat),
-      (helper, _helperStat),
-    ]) {
-      final stat = await FileStat.stat(path);
-      if (stat.type != FileSystemEntityType.file ||
-          stat.mode != observed.mode ||
-          stat.size != observed.size ||
-          stat.modified != observed.modified ||
-          stat.changed != observed.changed ||
-          await File(path).resolveSymbolicLinks() != path) {
-        throw const EnvironmentFailure(
-          code: 'search_installation_changed',
-          message: 'The search installation changed during discovery.',
-          details: {},
-        );
-      }
+    final stat = await FileStat.stat(_executable);
+    if (stat.type != FileSystemEntityType.file ||
+        stat.mode != _stat.mode ||
+        stat.size != _stat.size ||
+        stat.modified != _stat.modified ||
+        stat.changed != _stat.changed ||
+        await File(_executable).resolveSymbolicLinks() != _executable) {
+      throw const EnvironmentFailure(
+        code: 'search_installation_changed',
+        message: 'The search installation changed during discovery.',
+        details: {},
+      );
     }
   }
 
@@ -141,11 +131,8 @@ final class _SearchProbe {
         base64.decode(result.stderrBase64),
         allowMalformed: true,
       );
-      // A helper without the scoped search probe rejects the mode (64).
-      if (result.exitCode == 64 ||
-          result.exitCode == 120 ||
-          (result.exitCode == 2 &&
-              diagnostic.startsWith('rg: unrecognized flag '))) {
+      if (result.exitCode == 2 &&
+          diagnostic.startsWith('rg: unrecognized flag ')) {
         throw _searchUnavailable;
       }
       throw EnvironmentFailure(
@@ -167,16 +154,11 @@ final class _SearchProbe {
     final identity = sha256.convert(
       utf8.encode(
         jsonEncode([
-          'git-search-v4',
+          'git-search-v5',
           owner._searchGeneration,
           requireBinding(),
           environmentId.value,
           environment.root.path,
-          helper,
-          _helperStat.mode,
-          _helperStat.size,
-          _helperStat.modified.microsecondsSinceEpoch,
-          _helperStat.changed.microsecondsSinceEpoch,
           _executable,
           result.stdoutBase64,
           _stat.mode,
@@ -187,7 +169,7 @@ final class _SearchProbe {
       ),
     );
     return EnvironmentSearchProfile(
-      profileId: 'git-search-v4:$identity',
+      profileId: 'git-search-v5:$identity',
       engine: 'ripgrep',
       version: version,
     );

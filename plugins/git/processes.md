@@ -61,15 +61,13 @@ instead inherits the host environment minus selected Git routing variables.
 `describeSearch` is a provider observation, not a user command. On Linux x64 it
 checks for a direct native `rg` installation in `/usr/bin` then `/usr/local/bin`,
 never the inherited `PATH`. [Discovery](packages/backend/lib/src/search_discovery.dart)
-excludes Project paths, symlinks and script wrappers. The stock launcher supplies
-the [prepared helper](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation)
-path and SHA-256 through host startup arguments. Search probes and terminal
-creation check those bytes on use. Neither operation selects a Project copy.
-The [bounded probe](packages/backend/test/search_discovery_test.dart)
-checks enumeration, exclusion and JSON search flags with `--version` from `/` in a
-clean environment. `discoverFiles` and `searchContent` repeat it against the exact
-live binding and reject a stale profile. The 30-second deadline covers
-revalidation through result settlement.
+excludes Project paths, symlinks and script wrappers. The [buffered supervisor](packages/backend/lib/src/buffered_process.dart)
+launches ripgrep directly through `setsid` with provider-built arguments and only
+`LC_ALL=C` in the environment. The [bounded probe](packages/backend/test/search_discovery_test.dart)
+checks enumeration, exclusion and JSON flags with `--version` from `/`.
+`discoverFiles` and `searchContent` repeat it against the exact live binding and
+reject a stale profile. The 30-second deadline covers revalidation through
+result settlement. Neither operation needs the PTY helper.
 
 Ripgrep walks from the Environment root, including hidden files but excluding
 `.git`. It owns `.gitignore`, `.ignore` and `.rgignore` precedence. The
@@ -80,26 +78,16 @@ keeps one snippet per matching line. Invalid UTF-8 in display text is replaced;
 unrepresentable paths, diagnostics and events over 2 MiB fail the call. This is
 not a file-size limit. Both operations stop on hit 101 and sort the retained hits.
 
-For an explicit content scope the helper excludes immediate siblings along the
-path with anchored, escaped negative globs. It never passes a file argument or
-positive glob that could override ignores or change binary handling. Unrepresentable
-filters or more than 2,048 exclusions or 64 KiB of generated arguments fail rather
-than widening the search. These bounds do not limit the selected subtree.
+For a literal content scope Git excludes immediate siblings along the path with
+anchored, escaped negative globs. Explicit paths and positive globs could override
+ignores or change binary handling. Unrepresentable filters or more than 2,048
+exclusions or 64 KiB of generated arguments fail rather than widening the search.
+Git rejects symlink components, `.git` scopes and out-of-scope results.
 
-`--no-ignore-parent` alone can still **open** ancestor rules. A separate mode of
-the [prepared Git helper](packages/backend/native/search_launch.h) requires Linux
-Landlock file-read restrictions (headers at build time and kernel support at
-runtime). Normal discovery first checks ignore sources without following links,
-including a directory pass even through ignored subtrees. Unsafe entries such as
-links, FIFOs or local rules over 1 MiB fail closed. `includeIgnored` disables
-ignore processing and skips that pass. Even a scoped search can therefore inspect
-directories and ignore metadata outside its scope. Before matching, a second
-Landlock layer limits scoped file reads to the selected file or subtree and
-applicable ancestor rules. Both layers allow the trusted executable and system
-loader trees (`/lib`, `/usr/lib`). The provider rejects symlink components and
-`.git` scopes and rechecks the scope at settlement, even without matches. This
-is not a general sandbox or an atomic snapshot against concurrent replacement.
-Neither ripgrep nor Landlock is needed for opening a Project or other operations.
+Scope limits matching, [not OS access](../../docs/architecture/product-model.md#environment).
+Ripgrep may open ignore metadata outside the scope even with `--no-ignore-parent`.
+Native diagnostics or timeouts fail the operation. `includeIgnored` disables
+ignore processing, not Git metadata exclusion.
 
 ## Noninteractive shell commands
 
@@ -154,7 +142,7 @@ death can interrupt cleanup. A lost result is not permission to replay a write.
 **If terminal creation alone fails, check preparation first.** Git needs the
 [prepared PTY helper](../../docs/development/toolchain/native-dependencies.md#git-pty-preparation)
 on Linux x64 with pidfd support, readable `/proc` and working `devpts`. An
-omitted or unavailable helper also disables search, not other Worktree operations. The
+omitted or unavailable helper disables terminal creation only. The
 [native helper](packages/backend/native/git_pty_helper.c), not the shared Dart
 host, establishes the controlling terminal and reaps the child.
 

@@ -158,16 +158,21 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
             expect(body['instructions'], isNot(contains(_projectAgentsText)));
             final tools = (body['tools']! as List<Object?>)
                 .cast<Map<String, Object?>>();
+            const requiredTools = [
+              'read_file',
+              'apply_patch',
+              'create_file',
+              'delete_file',
+              'run_command',
+              'search_command_output',
+            ];
+            // Stock search is optional and independent of terminal preparation.
             expect(
               tools.map((tool) => tool['name']),
-              unorderedEquals([
-                'read_file',
-                'apply_patch',
-                'create_file',
-                'delete_file',
-                'run_command',
-                'search_command_output',
-              ]),
+              anyOf(
+                unorderedEquals(requiredTools),
+                unorderedEquals([...requiredTools, 'search', 'glob']),
+              ),
             );
             for (final forbidden in [
               'environmentId',
@@ -398,8 +403,6 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           );
           expect(backend.failure, isNull);
         }
-        // Helperless Git still supports a complete Chat workflow. The Search
-        // backend activates, but neither alias belongs in this Session's Run.
         expect(
           runtime.extensions
               .discover(modelToolContributions)
@@ -548,6 +551,12 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         )).materialize().tools;
         final sentTools = (outbound.first['tools']! as List<Object?>)
             .cast<Map<String, Object?>>();
+        expect(
+          sentTools.map((tool) => tool['name']),
+          unorderedEquals(
+            remoteTools.map((tool) => tool.modelDefinition.alias),
+          ),
+        );
         for (final sourceTool in sourceTools) {
           final definition = sourceTool.modelDefinition;
           final remote = remoteTools.singleWhere(

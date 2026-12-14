@@ -439,7 +439,7 @@ void main() {
           for (final code in [
             'search_invalid_pattern',
             'search_invalid_scope',
-            'search_unsafe_ignore',
+            'search_scope_overflow',
             'search_path_overflow',
             'search_traversal_failed',
             environmentSearchProfileChangedCode,

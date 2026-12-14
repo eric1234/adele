@@ -41,13 +41,9 @@ void main() {
   late File filesystemToolsArtifact;
   late File commandToolsArtifact;
   late File chatStrategyArtifact;
-  late List<String> gitArguments;
 
   setUpAll(() async {
     repository = Directory.current.parent.path;
-    if (stockSearchSkipReason == null) {
-      gitArguments = await prepareGitSearchArguments(Directory(repository));
-    }
     final Directory artifacts = Directory(
       '$repository/.dart_tool/adele/integration/phase-v-a4-search-read',
     )..createSync(recursive: true);
@@ -116,7 +112,6 @@ void main() {
           repository: repository,
           dartAotRuntime: dartaotruntime,
           hostArtifact: hostArtifact,
-          gitArguments: gitArguments,
           backends: {
             chatStrategyPluginId.value: chatStrategyArtifact,
             _gitPluginId: gitArtifact,
@@ -452,7 +447,6 @@ void main() {
         registry: registry,
         lifecycle: lifecycle,
         artifact: gitArtifact,
-        arguments: gitArguments,
         providerId: providerId,
       );
       addTearDown(environmentGenerationA.close);
@@ -606,7 +600,6 @@ void main() {
             registry: registry,
             lifecycle: lifecycle,
             artifact: gitArtifact,
-            arguments: gitArguments,
             providerId: providerId,
           );
       addTearDown(environmentGenerationB.close);
@@ -1979,12 +1972,10 @@ Future<PluginCapabilityActivation> _startGeneration({
   required ProductLifecycleCoordinator lifecycle,
   required File artifact,
   required ProviderId providerId,
-  List<String> arguments = const [],
 }) async {
   final PluginBackendConnection connection = await host.startPlugin(
     pluginId: _gitPluginId,
     artifactUri: artifact.uri,
-    arguments: arguments,
     createInfrastructureServices: (connection) =>
         projectStorageServices(lifecycle, connection),
   );

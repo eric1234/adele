@@ -30,8 +30,6 @@ final class GitBufferedProcessSupervisor {
   GitBufferedProcessSupervisor({
     GitBufferedProcessStarter? startProcess,
     List<String>? searchInstallationDirectories,
-    this.searchHelper,
-    this.searchHelperSha256,
     this.searchDeadline = const Duration(seconds: 30),
   }) : _startProcess = startProcess ?? _startBufferedProcess,
        _searchDirectories = List.unmodifiable(
@@ -40,8 +38,6 @@ final class GitBufferedProcessSupervisor {
 
   final GitBufferedProcessStarter _startProcess;
   final List<String> _searchDirectories;
-  final String? searchHelper;
-  final String? searchHelperSha256;
   final Duration searchDeadline;
   late final String _searchGeneration = _newProfileGeneration();
   final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};
@@ -247,6 +243,7 @@ final class _BufferedProcessExecution {
       _requireSupportedPlatform();
       _requireLive();
       final discovery = output;
+      var arguments = request.arguments;
       if (discovery != null) {
         await environment.validateGitCheckout();
         probe!.requireBinding();
@@ -272,10 +269,14 @@ final class _BufferedProcessExecution {
           );
         }
         _requireLive();
-        if (discovery.records case final _ContentRecords content) {
-          await content.validateScope(environment, _requireLive);
-          _requireLive();
-        }
+        arguments = switch (discovery.records) {
+          final _PathRecords files => files.arguments,
+          final _ContentRecords content => await content.arguments(
+            environment,
+            _requireLive,
+          ),
+        };
+        _requireLive();
         await discovery.prepare();
         _requireLive();
       }
@@ -329,17 +330,7 @@ final class _BufferedProcessExecution {
       try {
         process = await owner._startProcess(
           launcher,
-          [
-            '--',
-            if (search != null) ...[search.helper, '--search'],
-            executable,
-            if (search == null)
-              ...request.arguments
-            else if (discovery == null)
-              'probe-scoped-search'
-            else
-              ...discovery.records.arguments,
-          ],
+          ['--', executable, ...arguments],
           workingDirectory: search != null && discovery == null
               ? '/'
               : revalidated.path,

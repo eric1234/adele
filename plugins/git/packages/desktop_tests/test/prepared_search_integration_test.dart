@@ -36,7 +36,6 @@ void main() {
       'tools/git_pty_artifact.dart',
       'tools/desktop_artifact_cache.dart',
       'plugins/git/packages/backend/native/git_pty_helper.c',
-      'plugins/git/packages/backend/native/search_launch.h',
     ]) {
       final destination = File.fromUri(checkout.uri.resolve(input));
       await destination.parent.create(recursive: true);
@@ -77,7 +76,7 @@ void main() {
         ),
       );
 
-  test('prepared stock Git can search its own preparation checkout', () async {
+  test('stock Git searches its own checkout without a PTY helper', () async {
     if (!required &&
         ![
           '/usr/bin/rg',
@@ -88,6 +87,8 @@ void main() {
       );
       return;
     }
+    final saved = await helper.rename('${helper.path}.saved');
+    addTearDown(() => saved.rename(helper.path));
     final runtime = await suite.start(MonotonicProductIdSource(seed: 'search'));
     final project = await open(runtime, checkout);
     final created = await runtime.lifecycle.createTask(
@@ -178,7 +179,7 @@ void main() {
   });
 
   test(
-    'peer shutdown retains the helper; missing or replaced bytes disable only helper operations',
+    'peer shutdown retains the helper; missing or replaced bytes disable terminals',
     () async {
       final terminal = EnvironmentTerminalRequest(
         launchKind: EnvironmentTerminalLaunchKind.explicitProgram,
@@ -213,10 +214,6 @@ void main() {
           // Still a working native executable, but no longer the prepared bytes.
           await helper.writeAsBytes([0], mode: FileMode.append);
         }
-        await expectLater(
-          provider.describeSearch(id),
-          throwsA(_failure(environmentSearchUnavailableCode)),
-        );
         await expectLater(
           provider.openTerminal(id, terminal).first,
           throwsA(_failure(environmentTerminalUnavailableCode)),

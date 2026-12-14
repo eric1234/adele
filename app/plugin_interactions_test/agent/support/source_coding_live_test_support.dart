@@ -24,7 +24,6 @@ import '../../../test/support/backend_test_sdk.dart';
 import '../../../test/support/fixed_tool_policy.dart';
 import '../../../test/support/git_worktree_fixture.dart';
 import '../../../test/support/openai_provider_fixture.dart';
-import '../../../test/support/prepared_git_search.dart';
 
 const String sourceCodingSettingsPath =
     'plugins/source_editor/settings.schema.json';
@@ -49,14 +48,12 @@ final class SourceCodingLiveArtifacts {
     required this.dartAotRuntime,
     required this.hostArtifact,
     required this.backends,
-    this.gitArguments = const [],
   });
 
   final String repository;
   final String dartAotRuntime;
   final File hostArtifact;
   final Map<String, File> backends;
-  final List<String> gitArguments;
 
   static Future<SourceCodingLiveArtifacts> compile(
     String scope, {
@@ -67,7 +64,7 @@ final class SourceCodingLiveArtifacts {
       '${repository.path}/.dart_tool/adele/integration/$scope',
     );
     final sdk = backendTestSdk();
-    const entrypoints = {
+    final entrypoints = {
       'host': 'packages/plugin_backend_host/bin/adele_backend_host.dart',
       openaiId:
           'plugins/openai/packages/backend/bin/openai_model_provider_backend.dart',
@@ -79,8 +76,9 @@ final class SourceCodingLiveArtifacts {
           'plugins/agents_md/packages/backend/bin/agents_md_backend.dart',
       'dev.adele.plugin.command-tools':
           'plugins/command_tools/packages/backend/bin/command_tools_backend.dart',
-      'dev.adele.plugin.search-tools':
-          'plugins/search_tools/packages/backend/bin/search_tools_backend.dart',
+      if (enableSearch)
+        'dev.adele.plugin.search-tools':
+            'plugins/search_tools/packages/backend/bin/search_tools_backend.dart',
       'dev.adele.plugin.filesystem-tools':
           'plugins/filesystem_tools/packages/backend/bin/filesystem_tools_backend.dart',
     };
@@ -101,9 +99,6 @@ final class SourceCodingLiveArtifacts {
       dartAotRuntime: sdk.aotRuntime,
       hostArtifact: artifacts.remove('host')!,
       backends: artifacts,
-      gitArguments: enableSearch
-          ? await prepareGitSearchArguments(repository)
-          : const [],
     );
   }
 
@@ -151,9 +146,6 @@ final class SourceCodingLiveArtifacts {
       installationRoot: installations.path,
       dartaotruntimeExecutable: dartAotRuntime,
       hostArtifactPath: hostArtifact.path,
-      startupArguments: {
-        if (gitArguments.isNotEmpty) gitPluginId: gitArguments,
-      },
     );
     expect(runtime.plugins.state, ApplicationPluginState.ready);
     expect(runtime.plugins.catalog!.issues, isEmpty);
