@@ -18,9 +18,9 @@ import 'package:plugin_builder/plugin_builder.dart';
 
 import '../../../tools/backend_artifacts.dart';
 import '../../../tools/desktop_artifact_cache.dart';
-import '../../../tools/git_pty_artifact.dart';
 import 'backend_test_sdk.dart';
 import 'git_worktree_fixture.dart';
+import 'prepared_git_search.dart';
 
 export 'git_worktree_fixture.dart' show git, gitPluginId, gitProviderId;
 
@@ -80,18 +80,9 @@ final class PreparedDurableGit {
           backend: true,
         );
       }
-      DesktopGitHelper? helper;
-      if (checkout != null) {
-        final data = await Directory.systemTemp.createTemp('adele-git-data-');
-        addTearDown(() => data.delete(recursive: true));
-        expect((await Process.run('chmod', ['700', data.path])).exitCode, 0);
-        helper = await DesktopGitHelper.prepare(
-          repositoryRoot: checkout,
-          checkout: cache,
-          nativeIdentity: await gitPtyBuildIdentity(checkout),
-          environment: {'XDG_DATA_HOME': data.path},
-        );
-      }
+      final helper = checkout == null
+          ? null
+          : await prepareTestGitHelper(checkout, cache);
       return publishDesktopInstallation(cache, artifacts, gitHelper: helper);
     });
   }

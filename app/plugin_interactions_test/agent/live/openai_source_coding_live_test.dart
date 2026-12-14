@@ -13,6 +13,7 @@ void main() {
     if (!enabled) return;
     artifacts = await SourceCodingLiveArtifacts.compile(
       'phase-v-a5-openai-source-live',
+      enableSearch: true,
     );
   });
 
@@ -27,6 +28,13 @@ void main() {
             taskTitle: 'Inspect ADELE source with OpenAI API key',
           );
       addTearDown(harness.close);
+      expect(
+        harness.catalog.materialize().tools.map(
+          (tool) => tool.modelDefinition.alias,
+        ),
+        containsAll(['search', 'glob', 'read_file']),
+        reason: 'Verify stock search availability before paid inference.',
+      );
       final checkout = File(
         '${artifacts.repository}/$sourceCodingSettingsPath',
       );

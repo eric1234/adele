@@ -4,17 +4,20 @@ import 'dart:isolate';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/remote_model_tool.dart';
-import 'package:search_tools_plugin/search_tools_plugin.dart';
 import 'package:test/test.dart';
 
 import '../bin/search_tools_backend.dart' as entrypoint;
 
 void main() {
+  late _RunningBackend backend;
+  setUp(() async {
+    backend = await _RunningBackend.start();
+    addTearDown(backend.close);
+  });
+
   test(
-    'ready advertises one model-tools extension and no capabilities',
+    'ready advertises one search-only model-tools extension and no capabilities',
     () async {
-      final backend = await _RunningBackend.start();
-      addTearDown(backend.close);
       expect(
         backend.ready['pluginBackendProtocolVersion'],
         adelePluginBackendProtocolVersion,
@@ -27,256 +30,206 @@ void main() {
           'serviceId': remoteModelToolServiceId,
           'configurationContext': 'configured-default',
           'metadata': {
-            'hostServices': ['authorizedEnvironmentRead'],
+            'hostServices': [authorizedEnvironmentSearchServiceId],
           },
         },
       ]);
-      backend.request(remoteModelToolServiceMaterializeId, {
-        'materialization': {
-          'sessionId': 'session',
-          'environmentId': null,
-          'shellProfile': null,
-          'searchProfile': null,
-        },
-      });
-      final materialized = await backend.next();
-      expect(materialized['ok'], isTrue);
-      final descriptors = materialized['payload']! as List;
-      expect(descriptors.map((d) => (d as Map)['modelAlias']), [
-        'search',
-        'glob',
-      ]);
-      expect(
-        (descriptors.last! as Map)['modelDescription'],
-        const GlobExecutable.unbound().registration.modelDefinition.description,
-      );
-      final descriptor = descriptors.first! as Map;
-      expect(descriptor['toolId'], searchToolId.value);
-      expect(descriptor['modelAlias'], 'search');
-      expect(descriptor['routeId'], searchToolId.value);
-      expect(descriptor['executionHostServices'], [
-        authorizedEnvironmentReadServiceId,
-      ]);
-      expect(descriptor.keys.toSet(), {
-        'toolId',
-        'toolDescription',
-        'modelAlias',
-        'modelDescription',
-        'argumentsSchema',
-        'routeId',
-        'executionHostServices',
-      });
-      backend.request(remoteModelToolServiceValidateAndNormalizeId, {
-        'routeId': searchToolId.value,
-        'proposedArguments': {'pattern': 'needle', 'path': './src//./'},
-      });
-      expect((await backend.next())['payload'], {
-        'snapshot': {'pattern': 'needle', 'path': 'src'},
-      });
-      await backend.shutdown();
-    },
-  );
-
-  test(
-    'describe returns effects from captured identity without any host request',
-    () async {
-      final backend = await _RunningBackend.start();
-      addTearDown(backend.close);
-      backend.request(remoteModelToolServiceDescribeId, _operationPayload());
-      final response = await backend.next();
-      expect(response['kind'], 'response');
-      expect(response['ok'], isTrue);
-      expect(response['payload'], {
-        'effects': ['sourceRead'],
-        'targetUris': ['adele-environment:/captured-environment/'],
-        'summary': 'Search the authorized Environment root.',
-        'uncertainty': 'none',
-      });
-      await backend.shutdown();
-    },
-  );
-
-  for (final pattern in ['build/**', '*']) {
-    test('Glob streams read certainty for "$pattern"', () async {
-      final backend = await _RunningBackend.start();
-      addTearDown(backend.close);
-      backend.execute(
-        payload: {
-          ..._operationPayload(execute: true),
-          'routeId': globToolId.value,
-          'arguments': {
-            'snapshot': {'pattern': pattern},
-          },
-        },
-      );
-      if (pattern == '*') {
-        final directory = await backend.next();
-        _expectHostRequest(
-          directory,
-          authorizedEnvironmentReadServiceReadDirectoryId,
-          {'relativePath': ''},
-        );
-        backend.respond(directory, {
-          'relativePath': '',
-          'entries': <Object?>[],
+      expect(await backend.materialize(available: false), isEmpty);
+      final descriptors = await backend.materialize();
+      expect(descriptors.map((d) => d['modelAlias']), ['search', 'glob']);
+      for (final descriptor in descriptors) {
+        expect(descriptor['executionHostServices'], [
+          authorizedEnvironmentSearchServiceId,
+        ]);
+        expect(descriptor.keys.toSet(), {
+          'toolId',
+          'toolDescription',
+          'modelAlias',
+          'modelDescription',
+          'argumentsSchema',
+          'routeId',
+          'executionHostServices',
         });
       }
-      // The excluded prefix emits a terminal without any host read request.
-      final event = await backend.next();
-      expect(event['kind'], 'streamItem');
-      final payload = event['payload']! as Map;
-      expect(payload['kind'], 'terminal');
-      final outcome = payload['outcome']! as Map;
-      expect(outcome['disposition'], 'success');
-      expect((outcome['hostData']! as Map)['matches'], isEmpty);
-      expect(
-        outcome['effectCertainty'],
-        pattern == '*' ? 'knownOccurred' : 'knownNotOccurred',
-      );
-      expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
       await backend.shutdown();
-    });
-  }
+    },
+  );
 
-  for (final cancel in [false, true]) {
+  for (final alias in ['search', 'glob']) {
+    final content = alias == 'search';
+    final pattern = content ? 'needle' : 'build/**';
+    final result = {
+      if (content)
+        'matches': [
+          {'path': 'build/file.txt', 'lineNumber': 2, 'snippet': 'needle'},
+        ]
+      else
+        'paths': ['build/file.txt'],
+      'coverage': 'complete',
+    };
+
+    Future<int> open({int credit = 2}) async {
+      final operation = await backend.operation(alias, pattern);
+      backend.execute(operation, credit: credit);
+      final request = await backend.next();
+      expect(request, {
+        'kind': 'hostStreamOpen',
+        'requestId': isA<int>(),
+        'hostContextKind': 'invocation',
+        'hostContext': 'opaque-operation-token',
+        'serviceId': authorizedEnvironmentSearchServiceId,
+        'method': content
+            ? authorizedEnvironmentSearchServiceSearchContentId
+            : authorizedEnvironmentSearchServiceDiscoverFilesId,
+        'payload': {
+          'expectedProfileId': 'opaque:installation',
+          'pattern': pattern,
+          if (content) 'relativePath': 'build',
+          'includeIgnored': false,
+        },
+      });
+      final id = request['requestId']! as int;
+      await backend.expectCredit(id);
+      return id;
+    }
+
     test(
-      'execute streams a semantic terminal and supports ${cancel ? 'cancel' : 'completion'}',
+      '$alias requires a single reverse result and clean EOF before terminal delivery',
       () async {
-        final backend = await _RunningBackend.start();
-        addTearDown(backend.close);
-        backend.execute(credit: cancel ? 1 : 2);
-        final directory = await backend.next();
-        _expectHostRequest(
-          directory,
-          authorizedEnvironmentReadServiceReadDirectoryId,
-          {'relativePath': ''},
-        );
-        backend.respond(directory, {
-          'relativePath': '',
-          'entries': [
-            {'name': 'file.txt', 'relativePath': 'file.txt', 'kind': 'file'},
-          ],
+        final id = await open(credit: content ? 2 : 1);
+        backend.commands.send({
+          'kind': 'hostStreamItem',
+          'requestId': id,
+          'payload': result,
         });
-        final file = await backend.next();
-        _expectHostRequest(file, authorizedEnvironmentReadServiceReadFileId, {
-          'relativePath': 'file.txt',
+        await backend.expectCredit(id);
+        backend.commands.send({'kind': 'hostStreamDone', 'requestId': id});
+        expect(await backend.next(), {
+          'kind': 'hostStreamAck',
+          'requestId': id,
         });
-        backend.respond(file, {
-          'relativePath': 'file.txt',
-          'text': 'Needle\nneedle',
-          'sizeBytes': 13,
-          'revision': 'opaque-revision',
-        });
-        final event = await backend.next();
-        expect(event['kind'], 'streamItem');
-        expect(event['requestId'], 7);
-        final payload = event['payload']! as Map;
-        expect(payload['kind'], 'terminal');
-        expect(payload['progress'], isNull);
-        final outcome = payload['outcome']! as Map;
+        final outcome = await backend.terminal();
         expect(outcome['disposition'], 'success');
         expect(outcome['failureKind'], isNull);
         expect(outcome['effectCertainty'], 'knownOccurred');
-        expect(outcome.containsKey('cause'), isFalse);
-        expect(
-          (outcome['hostData']! as Map)['environmentId'],
-          'captured-environment',
-        );
-        expect((outcome['hostData']! as Map)['matches'], [
-          {'relativePath': 'file.txt', 'lineNumber': 2, 'snippet': 'needle'},
+        final data = outcome['hostData']! as Map;
+        expect(data['environmentId'], 'captured-environment');
+        expect(data['matches'], [
+          {
+            'relativePath': 'build/file.txt',
+            if (content) ...{
+              'lineNumber': 2,
+              'snippet': 'needle',
+            } else
+              'kind': 'file',
+          },
         ]);
-        if (cancel) {
+        if (!content) {
           backend.commands.send({'kind': 'streamCancel', 'requestId': 7});
         }
         expect(await backend.next(), {
-          'kind': cancel ? 'streamCancelled' : 'streamDone',
+          'kind': content ? 'streamDone' : 'streamCancelled',
           'requestId': 7,
         });
         await backend.shutdown();
       },
     );
+
+    test(
+      '$alias cannot publish a provisional item when the reverse stream fails',
+      () async {
+        final id = await open();
+        backend.commands.send({
+          'kind': 'hostStreamItem',
+          'requestId': id,
+          'payload': result,
+        });
+        await backend.expectCredit(id);
+        backend.commands.send({
+          'kind': 'hostStreamFailure',
+          'requestId': id,
+          'error': {
+            'code': 'search_traversal_failed',
+            'message': 'Traversal failed.',
+            'declaredFailureType': environmentFailureTypeId,
+            'details': {'scope': 'build'},
+          },
+        });
+        expect(await backend.next(), {
+          'kind': 'hostStreamAck',
+          'requestId': id,
+        });
+        final outcome = await backend.terminal();
+        expect(outcome['disposition'], 'failure');
+        expect(outcome['failureKind'], 'domain');
+        expect(outcome['effectCertainty'], 'uncertain');
+        final data = outcome['hostData']! as Map;
+        expect(data['code'], 'search_traversal_failed');
+        expect(data['details'], {'scope': 'build'});
+        expect(data, isNot(contains('matches')));
+        expect(data, isNot(contains('coverage')));
+        expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
+        await backend.shutdown();
+      },
+    );
+
+    test(
+      'cancelling $alias directly cancels the idle reverse stream',
+      () async {
+        final id = await open();
+        // No host-side grant revocation, provider item or EOF to unblock it.
+        backend.commands.send({'kind': 'streamCancel', 'requestId': 7});
+        expect(await backend.next(), {
+          'kind': 'hostStreamCancel',
+          'requestId': id,
+        });
+        backend.commands.send({'kind': 'hostStreamCancelled', 'requestId': id});
+        expect(await backend.next(), {
+          'kind': 'hostStreamAck',
+          'requestId': id,
+        });
+        expect(await backend.next(), {
+          'kind': 'streamCancelled',
+          'requestId': 7,
+        });
+        await backend.shutdown();
+      },
+    );
+
+    if (content) {
+      test(
+        'shutdown cancels blocked search before draining execution',
+        () async {
+          final id = await open();
+          await backend.shutdown(pendingSearch: id);
+        },
+      );
+    }
   }
 
   test(
     'execute protocol and authority errors remain stream failures',
     () async {
-      final backend = await _RunningBackend.start();
-      addTearDown(backend.close);
+      final operation = await backend.operation('search', 'needle');
       for (final token in <String?>[null, '']) {
-        backend.execute(
-          payload: {..._operationPayload(), 'hostInvocationContext': token},
-        );
+        backend.execute({...operation, 'hostInvocationContext': token});
         final response = await backend.next();
         expect(response['kind'], 'streamFailure');
         final error = response['error']! as Map;
         expect(error['code'], 'internal_error');
         expect(error.containsKey('declaredFailureType'), isFalse);
       }
-      backend.execute(
-        payload: {
-          ..._operationPayload(execute: true),
-          'arguments': {'snapshot': 'bad'},
-        },
-      );
+      backend.execute({
+        ...operation,
+        'arguments': {'snapshot': 'bad'},
+      });
       final response = await backend.next();
       expect(response['kind'], 'streamFailure');
       expect((response['error']! as Map)['code'], 'invalid_request');
       await backend.shutdown();
     },
   );
-
-  test(
-    'shutdown settles a blocked execution read before draining the stream',
-    () async {
-      final backend = await _RunningBackend.start();
-      addTearDown(backend.close);
-      backend.execute();
-      _expectHostRequest(
-        await backend.next(),
-        authorizedEnvironmentReadServiceReadDirectoryId,
-        {'relativePath': ''},
-      );
-      backend.commands.send({
-        'kind': 'request',
-        'requestId': 99,
-        'method': 'shutdown',
-        'payload': <String, Object?>{},
-      });
-      expect(await backend.next(), {
-        'kind': 'response',
-        'requestId': 99,
-        'ok': true,
-        'payload': {'stopping': true},
-      });
-    },
-  );
 }
-
-Map<String, Object?> _operationPayload({bool execute = false}) => {
-  'routeId': searchToolId.value,
-  'arguments': {
-    'snapshot': {'pattern': 'needle', 'path': ''},
-  },
-  'sessionId': 'session',
-  'runId': 'semantic-run-only',
-  'toolInvocationId': 'semantic-tool-invocation-only',
-  'environmentId': 'captured-environment',
-  if (execute) 'hostInvocationContext': 'opaque-operation-token',
-};
-
-void _expectHostRequest(
-  Map<String, Object?> request,
-  String method,
-  Map<String, Object?> payload,
-) => expect(request, {
-  'kind': 'hostRequest',
-  'requestId': isA<int>(),
-  'hostContextKind': 'invocation',
-  'hostContext': 'opaque-operation-token',
-  'serviceId': authorizedEnvironmentReadServiceId,
-  'method': method,
-  'payload': payload,
-});
 
 final class _RunningBackend {
   _RunningBackend(this.isolate, this.responses, this.messages, this.ready)
@@ -314,33 +267,113 @@ final class _RunningBackend {
     }
   }
 
-  void request(String method, Map<String, Object?> payload) => commands.send({
-    'kind': 'request',
-    'requestId': 1,
-    'configurationContext': 'configured-default',
-    'serviceId': remoteModelToolServiceId,
-    'method': method,
-    'payload': payload,
-  });
+  Future<Object?> request(String method, Map<String, Object?> payload) async {
+    commands.send({
+      'kind': 'request',
+      'requestId': 1,
+      'configurationContext': 'configured-default',
+      'serviceId': remoteModelToolServiceId,
+      'method': method,
+      'payload': payload,
+    });
+    final response = await next();
+    expect(response['kind'], 'response');
+    expect(response['ok'], isTrue);
+    return response['payload'];
+  }
 
-  void execute({Map<String, Object?>? payload, int credit = 2}) {
+  Future<List<Map<Object?, Object?>>> materialize({
+    bool available = true,
+  }) async {
+    final result = await request(remoteModelToolServiceMaterializeId, {
+      'materialization': {
+        'sessionId': 'session',
+        'environmentId': 'captured-environment',
+        'shellProfile': null,
+        'searchProfile': available
+            ? {
+                'profileId': 'opaque:installation',
+                'engine': 'fixture',
+                'version': '1',
+              }
+            : null,
+      },
+    });
+    return (result! as List).cast<Map<Object?, Object?>>();
+  }
+
+  Future<Map<String, Object?>> operation(String alias, String pattern) async {
+    final content = alias == 'search';
+    final descriptor = (await materialize()).singleWhere(
+      (d) => d['modelAlias'] == alias,
+    );
+    final route = descriptor['routeId'];
+    final arguments = await request(
+      remoteModelToolServiceValidateAndNormalizeId,
+      {
+        'routeId': route,
+        'proposedArguments': {
+          'pattern': pattern,
+          if (content) 'path': './build//.',
+        },
+      },
+    );
+    expect(arguments, {
+      'snapshot': {
+        'pattern': pattern,
+        if (content) 'path': 'build',
+        'includeIgnored': false,
+      },
+    });
+    final operation = {
+      'routeId': route,
+      'arguments': arguments,
+      'sessionId': 'session',
+      'runId': 'semantic-run-only',
+      'toolInvocationId': 'semantic-tool-invocation-only',
+      'environmentId': 'captured-environment',
+    };
+    final effects =
+        await request(remoteModelToolServiceDescribeId, operation) as Map;
+    expect(effects['effects'], ['sourceRead']);
+    expect(effects['uncertainty'], 'none');
+    expect(effects['targetUris'], [
+      'adele-environment:/captured-environment${content ? '/build' : ''}',
+    ]);
+    return {...operation, 'hostInvocationContext': 'opaque-operation-token'};
+  }
+
+  void execute(Map<String, Object?> payload, {int credit = 2}) {
     commands.send({
       'kind': 'streamOpen',
       'requestId': 7,
       'configurationContext': 'configured-default',
       'serviceId': remoteModelToolServiceId,
       'method': remoteModelToolServiceExecuteId,
-      'payload': payload ?? _operationPayload(execute: true),
+      'payload': payload,
     });
     commands.send({'kind': 'streamCredit', 'requestId': 7, 'credit': credit});
   }
 
-  void respond(Map<String, Object?> request, Object? payload) => commands.send({
-    'kind': 'hostResponse',
-    'requestId': request['requestId'],
-    'ok': true,
-    'payload': payload,
-  });
+  Future<void> expectCredit(int id) async {
+    expect(await next(), {
+      'kind': 'hostStreamCredit',
+      'requestId': id,
+      'credit': 1,
+    });
+  }
+
+  Future<Map<Object?, Object?>> terminal() async {
+    final event = await next();
+    expect(event['kind'], 'streamItem');
+    expect(event['requestId'], 7);
+    final payload = event['payload']! as Map;
+    expect(payload['kind'], 'terminal');
+    expect(payload['progress'], isNull);
+    final outcome = payload['outcome']! as Map;
+    expect(outcome.containsKey('cause'), isFalse);
+    return outcome;
+  }
 
   Future<Map<String, Object?>> next() async {
     expect(
@@ -350,13 +383,19 @@ final class _RunningBackend {
     return Map<String, Object?>.from(messages.current! as Map);
   }
 
-  Future<void> shutdown() async {
+  Future<void> shutdown({int? pendingSearch}) async {
     commands.send({
       'kind': 'request',
       'requestId': 99,
       'method': 'shutdown',
       'payload': <String, Object?>{},
     });
+    if (pendingSearch != null) {
+      expect(await next(), {
+        'kind': 'hostStreamCancel',
+        'requestId': pendingSearch,
+      });
+    }
     expect(await next(), {
       'kind': 'response',
       'requestId': 99,

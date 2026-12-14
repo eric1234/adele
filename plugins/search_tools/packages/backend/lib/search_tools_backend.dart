@@ -1,5 +1,7 @@
-/// Remote Search Tools over operation-scoped, host-authorized reads.
+/// Remote Search Tools over operation-scoped, host-authorized search.
 library;
+
+import 'dart:convert';
 
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
@@ -17,15 +19,17 @@ final class SearchToolsBackend implements RemoteModelToolService {
   Future<List<RemoteToolDescriptor>> materialize(
     RemoteModelToolMaterialization materialization,
   ) async {
+    final profile = materialization.searchProfile?.toLocal();
+    if (profile == null) return const [];
     return [
       for (final registration in [
-        const SearchExecutable.unbound().registration,
-        const GlobExecutable.unbound().registration,
+        SearchExecutable.unbound(profile).registration,
+        GlobExecutable.unbound(profile).registration,
       ])
         RemoteToolDescriptor.fromLocal(
           registration,
-          routeId: registration.definition.id.value,
-          executionHostServices: const [authorizedEnvironmentReadServiceId],
+          routeId: _route(registration.definition.id, profile),
+          executionHostServices: const [authorizedEnvironmentSearchServiceId],
         ),
     ];
   }
@@ -35,18 +39,18 @@ final class SearchToolsBackend implements RemoteModelToolService {
     String routeId,
     Map<String, Object?> proposedArguments,
   ) async {
-    _requireRoute(routeId);
-    final CanonicalToolArguments arguments;
+    final tool = _SearchRoute.parse(routeId).tool();
     try {
-      arguments = await _tool(routeId).validateAndNormalize(proposedArguments);
-    } on FormatException catch (error) {
+      return RemoteCanonicalToolArguments.fromLocal(
+        await tool.validateAndNormalize(proposedArguments),
+      );
+    } on ToolArgumentValidationException catch (error) {
       throw RemoteToolArgumentValidationFailure(
         code: 'invalid_arguments',
         message: error.message,
-        details: const <String, Object?>{},
+        details: const {},
       );
     }
-    return RemoteCanonicalToolArguments.fromLocal(arguments);
   }
 
   @override
@@ -58,17 +62,19 @@ final class SearchToolsBackend implements RemoteModelToolService {
     String toolInvocationId,
     String? environmentId,
   ) async {
-    _requireRoute(routeId);
-    final tool = _tool(routeId, _OperationReadFacet(sessionId, environmentId));
+    final route = _SearchRoute.parse(routeId);
+    final facet = _OperationSearchFacet(sessionId, environmentId);
     return RemoteEffectDescription.fromLocal(
-      await tool.describe(
-        arguments.toLocal(),
-        ToolExecutionContext(
-          sessionId: SessionId(sessionId),
-          runId: RunId(runId),
-          toolInvocationId: toolInvocationId,
-        ),
-      ),
+      await route
+          .tool(facet)
+          .describe(
+            arguments.toLocal(),
+            ToolExecutionContext(
+              sessionId: facet.sessionId,
+              runId: RunId(runId),
+              toolInvocationId: toolInvocationId,
+            ),
+          ),
     );
   }
 
@@ -82,79 +88,98 @@ final class SearchToolsBackend implements RemoteModelToolService {
     String? environmentId,
     String? hostInvocationContext,
   ) async* {
-    _requireRoute(routeId);
-    final tool = _operationTool(
-      routeId,
+    final route = _SearchRoute.parse(routeId);
+    if (hostInvocationContext == null) {
+      throw StateError(
+        'Search requires an authorized host invocation context.',
+      );
+    }
+    final facet = _OperationSearchFacet(
       sessionId,
       environmentId,
-      hostInvocationContext,
+      client: AuthorizedEnvironmentSearchServiceClient(
+        _hostRequests.bind(
+          hostInvocationContext: hostInvocationContext,
+          serviceId: authorizedEnvironmentSearchServiceId,
+        ),
+      ),
     );
-    yield* tool
+    yield* route
+        .tool(facet)
         .execute(
           arguments.toLocal(),
           ToolExecutionContext(
-            sessionId: SessionId(sessionId),
+            sessionId: facet.sessionId,
             runId: RunId(runId),
             toolInvocationId: toolInvocationId,
           ),
         )
         .map(RemoteToolExecutionEvent.fromLocal);
   }
+}
 
-  void _requireRoute(String routeId) {
-    if (routeId != searchToolId.value && routeId != globToolId.value) {
-      throw ArgumentError.value(
-        routeId,
-        'routeId',
-        'Unknown Search tool route.',
-      );
+// One immutable observation per descriptor. No Environment selector or grant:
+// the host checks this precondition against the exact invocation's capture.
+String _route(ToolId tool, EnvironmentSearchProfile profile) {
+  final payload = jsonEncode([
+    profile.profileId,
+    profile.engine,
+    profile.version,
+  ]);
+  return '${tool.value}/search-v1:${base64Url.encode(utf8.encode(payload))}';
+}
+
+final class _SearchRoute {
+  _SearchRoute(this.id, this.profile);
+
+  factory _SearchRoute.parse(String route) {
+    // Profile fields are bounded ASCII tokens (256 + 64 + 64 characters).
+    if (route.length > 1024) {
+      throw const FormatException('Oversized Search route.');
     }
+    final parts = route.split('/search-v1:');
+    if (parts.length != 2 ||
+        (parts.first != searchToolId.value &&
+            parts.first != globToolId.value)) {
+      throw const FormatException('Unknown Search route.');
+    }
+    final id = parts.first == searchToolId.value ? searchToolId : globToolId;
+    final value = jsonDecode(utf8.decode(base64Url.decode(parts.last)));
+    if (value case [
+      final String profileId,
+      final String engine,
+      final String version,
+    ]) {
+      final profile = EnvironmentSearchProfile(
+        profileId: profileId,
+        engine: engine,
+        version: version,
+      );
+      if (_route(id, profile) == route) return _SearchRoute(id, profile);
+    }
+    throw const FormatException('Invalid or noncanonical Search route.');
   }
 
-  ToolExecutable _tool(
-    String routeId, [
-    AuthorizedEnvironmentFileReadFacet? facet,
-  ]) {
-    _requireRoute(routeId);
-    if (routeId == globToolId.value) {
+  final ToolId id;
+  final EnvironmentSearchProfile profile;
+
+  ToolExecutable tool([AuthorizedEnvironmentSearchFacet? facet]) {
+    if (id == globToolId) {
       return facet == null
-          ? const GlobExecutable.unbound()
-          : GlobExecutable(facet);
+          ? GlobExecutable.unbound(profile)
+          : GlobExecutable(facet, profile);
     }
     return facet == null
-        ? const SearchExecutable.unbound()
-        : SearchExecutable(facet);
-  }
-
-  ToolExecutable _operationTool(
-    String routeId,
-    String sessionId,
-    String? environmentId,
-    String? hostInvocationContext,
-  ) {
-    if (hostInvocationContext == null) {
-      throw StateError(
-        'Search requires an authorized host invocation context.',
-      );
-    }
-    final client = AuthorizedEnvironmentReadServiceClient(
-      _hostRequests.bind(
-        hostInvocationContext: hostInvocationContext,
-        serviceId: authorizedEnvironmentReadServiceId,
-      ),
-    );
-    return _tool(
-      routeId,
-      _OperationReadFacet(sessionId, environmentId, client: client),
-    );
+        ? SearchExecutable.unbound(profile)
+        : SearchExecutable(facet, profile);
   }
 }
 
-final class _OperationReadFacet implements AuthorizedEnvironmentFileReadFacet {
-  _OperationReadFacet(
+final class _OperationSearchFacet implements AuthorizedEnvironmentSearchFacet {
+  _OperationSearchFacet(
     String sessionId,
     String? environmentId, {
-    AuthorizedEnvironmentReadServiceClient? client,
+    AuthorizedEnvironmentSearchServiceClient? client,
   }) : sessionId = SessionId(sessionId),
        environmentId = EnvironmentId(
          environmentId ??
@@ -162,12 +187,9 @@ final class _OperationReadFacet implements AuthorizedEnvironmentFileReadFacet {
        ),
        _client = client;
 
-  final AuthorizedEnvironmentReadServiceClient? _client;
-
-  // Description carries identity only and must never issue host reads.
-  AuthorizedEnvironmentReadServiceClient get _readClient =>
-      _client ??
-      (throw StateError('Description has no Environment read authority.'));
+  final AuthorizedEnvironmentSearchServiceClient? _client;
+  AuthorizedEnvironmentSearchServiceClient get _search =>
+      _client ?? (throw StateError('Description has no search authority.'));
 
   @override
   final SessionId sessionId;
@@ -176,16 +198,28 @@ final class _OperationReadFacet implements AuthorizedEnvironmentFileReadFacet {
   final EnvironmentId environmentId;
 
   @override
-  Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
-      _readClient.readDirectory(relativePath);
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentFileDiscoveryRequest request,
+  ) => _search.discoverFiles(
+    request.expectedProfileId,
+    request.pattern,
+    request.includeIgnored,
+  );
 
   @override
-  Future<EnvironmentTextFile> readFile(String relativePath) =>
-      _readClient.readFile(relativePath);
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentContentSearchRequest request,
+  ) => _search.searchContent(
+    request.expectedProfileId,
+    request.pattern,
+    request.relativePath,
+    request.includeIgnored,
+  );
+
+  // The host owns exact binding validation and operation retirement.
+  @override
+  void validateBinding() {}
 
   @override
-  void validateBinding() {
-    // The host validates exact operation authority around every generated call
-    // and the outer operation's settlement; there is no local binding to renew.
-  }
+  void Function() onRetire(void Function() observer) => () {};
 }

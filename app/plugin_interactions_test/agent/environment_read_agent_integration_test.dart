@@ -19,6 +19,7 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../test/support/fixed_tool_policy.dart';
 import '../../test/support/git_worktree_fixture.dart';
+import '../../test/support/prepared_git_search.dart';
 import 'support/source_coding_live_test_support.dart';
 import 'support/source_read_evidence_test_support.dart';
 
@@ -40,9 +41,13 @@ void main() {
   late File filesystemToolsArtifact;
   late File commandToolsArtifact;
   late File chatStrategyArtifact;
+  late List<String> gitArguments;
 
   setUpAll(() async {
     repository = Directory.current.parent.path;
+    if (stockSearchSkipReason == null) {
+      gitArguments = await prepareGitSearchArguments(Directory(repository));
+    }
     final Directory artifacts = Directory(
       '$repository/.dart_tool/adele/integration/phase-v-a4-search-read',
     )..createSync(recursive: true);
@@ -111,6 +116,7 @@ void main() {
           repository: repository,
           dartAotRuntime: dartaotruntime,
           hostArtifact: hostArtifact,
+          gitArguments: gitArguments,
           backends: {
             chatStrategyPluginId.value: chatStrategyArtifact,
             _gitPluginId: gitArtifact,
@@ -177,16 +183,34 @@ void main() {
         ],
       );
 
-      final discoveryRoot = '${topology.taskWorktreePath}/glob-fixture';
+      // Both trees sort before plugins/. A root search must still reach the
+      // declaration, not stop on binary reads or fill with ignored matches.
+      final taskRoot = topology.taskWorktreePath;
+      final discoveryRoot = '$taskRoot/glob-fixture';
+      await Directory('$taskRoot/assets').create();
+      await Directory('$discoveryRoot/dependencies').create(recursive: true);
+      await File('$taskRoot/.gitignore').writeAsString('dependencies/\n');
+      for (var i = 0; i <= environmentContentSearchLimit; i++) {
+        await File('$taskRoot/assets/$i.bin').writeAsBytes([0, 255, i]);
+        await File(
+          '$discoveryRoot/dependencies/$i.txt',
+        ).writeAsString('$sourceCodingSettingId dependency\n');
+      }
       await Directory('$discoveryRoot/nested').create(recursive: true);
       await File('$discoveryRoot/source.dart').writeAsString('source');
       await File('$discoveryRoot/nested/child.dart').writeAsString('child');
       await Link('$discoveryRoot/link').create('nested');
+      await Link('$discoveryRoot/alias.dart').create('source.dart');
       final glob = tools.byAlias('glob')!;
+      expect(glob.definition.id.value, 'dev.adele.plugin.search-tools.glob');
       var discoveryInvocation = 0;
-      Future<ToolOutcome> discover(String pattern) async {
+      Future<ToolOutcome> discover(
+        String pattern, {
+        bool includeIgnored = false,
+      }) async {
         final arguments = await glob.executable.validateAndNormalize({
           'pattern': pattern,
+          if (includeIgnored) 'includeIgnored': true,
         });
         return (await glob.executable
                     .execute(
@@ -206,11 +230,13 @@ void main() {
       final globOutcome = await discover('glob-fixture/*');
       expect(globOutcome.disposition, ToolOutcomeDisposition.success);
       expect(globOutcome.hostData['matches'], [
-        {'relativePath': 'glob-fixture/link', 'kind': 'other'},
-        {'relativePath': 'glob-fixture/nested', 'kind': 'directory'},
         {'relativePath': 'glob-fixture/source.dart', 'kind': 'file'},
       ]);
-      expect(globOutcome.hostData['incomplete'], false);
+      expect(globOutcome.hostData['coverage'], 'complete');
+      expect(
+        globOutcome.hostData['environmentId'],
+        topology.environment.id.value,
+      );
       expect(globOutcome.hostData['truncated'], false);
       final aliasListing = await topology.environmentMaterialization.provider
           .readDirectory(topology.environment.id, 'glob-fixture/link');
@@ -222,16 +248,36 @@ void main() {
         final blocked = await discover(pattern);
         expect(blocked.disposition, ToolOutcomeDisposition.success);
         expect(blocked.hostData['matches'], isEmpty);
-        expect(blocked.hostData['incomplete'], false);
+        expect(blocked.hostData['coverage'], 'complete');
         expect(blocked.hostData['truncated'], false);
       }
       final recursive = await discover('glob-fixture/**');
       expect(recursive.hostData['matches'], [
-        {'relativePath': 'glob-fixture/link', 'kind': 'other'},
-        {'relativePath': 'glob-fixture/nested', 'kind': 'directory'},
         {'relativePath': 'glob-fixture/nested/child.dart', 'kind': 'file'},
         {'relativePath': 'glob-fixture/source.dart', 'kind': 'file'},
       ]);
+      const ignored = 'glob-fixture/dependencies/0.txt';
+      final override = await discover(ignored, includeIgnored: true);
+      expect(override.hostData['matches'], [
+        {'relativePath': ignored, 'kind': 'file'},
+      ]);
+      final ignoredContent = await _executeSearch(
+        tools.byAlias('search')!,
+        topology.sessionId,
+        path: ignored,
+        includeIgnored: true,
+      );
+      expect(ignoredContent.hostData['matches'], [
+        {
+          'relativePath': ignored,
+          'lineNumber': 1,
+          'snippet': '$sourceCodingSettingId dependency',
+        },
+      ]);
+      expect(
+        ignoredContent.modelContent,
+        contains('Project ignores: disabled.'),
+      );
 
       const String taskGuidance = 'Use the Session-authorized Task source.\n';
       await File(
@@ -262,6 +308,18 @@ void main() {
         reason: result.run.failure?.toString(),
       );
       expect(result.session.entries, hasLength(2));
+      final search = sourceCodingToolAttempts(
+        result.run.journal.records,
+        'search',
+      ).single;
+      expect(search.prepared.invocation.canonicalArguments, {
+        'pattern': sourceCodingSettingId,
+        'path': '',
+        'includeIgnored': false,
+      });
+      expect(search.outcome.hostData['coverage'], 'complete');
+      expect(search.outcome.hostData['retainedCount'], 1);
+      expect(model.discoveredPath, _sourceRelativePath);
       expect(model.receivedRealSource, isTrue);
       expect(model.requests, hasLength(3));
       for (final SemanticModelRequest request in model.requests) {
@@ -344,6 +402,7 @@ void main() {
       );
       expect(topology.session.strategyId, chatStrategyId);
     },
+    skip: stockSearchSkipReason,
     timeout: const Timeout(Duration(minutes: 4)),
   );
 
@@ -393,6 +452,7 @@ void main() {
         registry: registry,
         lifecycle: lifecycle,
         artifact: gitArtifact,
+        arguments: gitArguments,
         providerId: providerId,
       );
       addTearDown(environmentGenerationA.close);
@@ -449,7 +509,7 @@ void main() {
         ..instructions =
             'Search for and read the requested source before answering.'
         ..appendUserMessage('Inspect the maintained code folding declaration.');
-      final _SearchReadModel model = _SearchReadModel();
+      final model = _SearchReadModel(scope: './plugins//source_editor/');
       final SessionOrchestrationRun strategy =
           await createSessionOrchestrationRun(
             maxModelInvocations: 8,
@@ -546,6 +606,7 @@ void main() {
             registry: registry,
             lifecycle: lifecycle,
             artifact: gitArtifact,
+            arguments: gitArguments,
             providerId: providerId,
           );
       addTearDown(environmentGenerationB.close);
@@ -598,7 +659,8 @@ void main() {
         missingScope.hostData['environmentId'],
         authority.environmentId.value,
       );
-      expect(missingScope.hostData['matches'], isEmpty);
+      expect(missingScope.hostData, isNot(contains('matches')));
+      expect(missingScope.hostData, isNot(contains('coverage')));
 
       final ToolOutcome fileScope = await _executeSearch(
         searchC,
@@ -627,17 +689,13 @@ void main() {
       );
       expect(fileScope.hostData['matches'], <Object?>[expectedMatch]);
       expect(fileScope.hostData['truncated'], false);
-      expect(fileScope.hostData['incomplete'], false);
-      expect(fileScope.hostData['stopReason'], isNull);
-      expect(fileScope.hostData['entriesVisited'], 0);
-      expect(
-        fileScope.hostData['searchedBytes'],
-        utf8.encode(expectedSource).length,
-      );
+      expect(fileScope.hostData['coverage'], 'complete');
+      expect(fileScope.hostData['retainedCount'], 1);
+      expect(fileScope.hostData['includeIgnored'], false);
       expect(
         fileScope.modelContent,
         'Search results:\nScope: ${jsonEncode(_sourceRelativePath)}\n'
-        '${jsonEncode(expectedMatch)}',
+        'Project ignores: applied.\n${jsonEncode(expectedMatch)}\nComplete.',
       );
       expect(
         restoredSearch.hostData['matches'],
@@ -681,6 +739,7 @@ void main() {
       await environmentGenerationB.close();
       await host.close();
     },
+    skip: stockSearchSkipReason,
     timeout: const Timeout(Duration(minutes: 4)),
   );
 
@@ -1332,6 +1391,9 @@ void main() {
 }
 
 final class _SearchReadModel implements ModelPort {
+  _SearchReadModel({this.scope});
+
+  final String? scope;
   int invocations = 0;
   bool receivedRealSource = false;
   String? discoveredPath;
@@ -1355,8 +1417,9 @@ final class _SearchReadModel implements ModelPort {
           searchProperties.keys.toSet().difference(<String>{
             'pattern',
             'path',
+            'includeIgnored',
           }).isNotEmpty ||
-          searchProperties.length != 2 ||
+          searchProperties.length != 3 ||
           readProperties is! Map<String, Object?> ||
           readProperties.keys.toSet().difference(<String>{
             'relativePath',
@@ -1374,9 +1437,9 @@ final class _SearchReadModel implements ModelPort {
           ProviderToolProposal(
             providerCallId: 'search-call-1',
             alias: 'search',
-            arguments: const <String, Object?>{
+            arguments: <String, Object?>{
               'pattern': sourceCodingSettingId,
-              'path': './plugins//source_editor/',
+              'path': ?scope,
             },
           ),
         ),
@@ -1888,11 +1951,13 @@ Future<ToolOutcome> _executeSearch(
   MaterializedTool tool,
   SessionId sessionId, {
   String path = 'plugins/source_editor',
+  bool includeIgnored = false,
 }) async {
   final CanonicalToolArguments arguments = await tool.executable
       .validateAndNormalize(<String, Object?>{
         'pattern': sourceCodingSettingId,
         'path': path,
+        if (includeIgnored) 'includeIgnored': true,
       });
   return (await tool.executable
               .execute(
@@ -1914,10 +1979,12 @@ Future<PluginCapabilityActivation> _startGeneration({
   required ProductLifecycleCoordinator lifecycle,
   required File artifact,
   required ProviderId providerId,
+  List<String> arguments = const [],
 }) async {
   final PluginBackendConnection connection = await host.startPlugin(
     pluginId: _gitPluginId,
     artifactUri: artifact.uri,
+    arguments: arguments,
     createInfrastructureServices: (connection) =>
         projectStorageServices(lifecycle, connection),
   );

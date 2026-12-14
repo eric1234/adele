@@ -156,7 +156,7 @@ but does not recheck the binding after `await`. The original provider can return
 late result; no retargeting is involved. The native direct-process facet likewise
 checks on listen, not on every item or normal close. Shell discovery does recheck
 in `finally`, and shell streams observe provider retirement ([facet tests](../../../app/test/core/model_tool_host_test.dart)).
-Remote tool and contextual unary adapters add settlement checks: the [remote Search test](../../../app/test/core/remote_model_tool_integration_test.dart)
+Remote tool and contextual unary adapters add settlement checks: the [remote `read_file` test](../../../app/test/core/remote_model_tool_integration_test.dart)
 rejects a held read after Environment retirement.
 
 ## Remote inference sources

@@ -170,7 +170,8 @@ inference it measures.
 [Filesystem Tools](../../plugins/filesystem_tools/README.md) should own the
 model's file operations, effect descriptions and read-only detail views; the
 Environment supplies authorized file access. [Search Tools](../../plugins/search_tools/README.md)
-owns scope, matching, limits and result meaning. Failure to read the requested
+owns the model-facing scope and result presentation. The selected Environment
+performs matching and enforces search limits. Failure to read the requested
 scope is not a successful empty search or permission to search the root.
 A future navigation view could ask to display a hit in Source; neither the
 search nor the editor needs the other's implementation. Neither tool family

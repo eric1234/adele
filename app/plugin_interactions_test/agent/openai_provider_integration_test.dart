@@ -19,10 +19,12 @@ import 'package:chat_strategy_backend/chat_strategy_backend.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:resource_inspector_contract/resource_inspector_contract.dart';
+import 'package:search_tools_plugin/search_tools_plugin.dart';
 
 import '../../test/support/agent_capability_adapters.dart';
 import '../../test/support/fixed_tool_policy.dart';
 import '../../test/support/openai_provider_fixture.dart';
+import '../../test/support/prepared_git_search.dart';
 import 'support/chat_test_topology.dart';
 import 'support/source_coding_live_test_support.dart';
 
@@ -70,6 +72,7 @@ void main() {
     HttpServer responses, {
     required String apiKey,
     Map<String, File> peers = const {},
+    List<String> gitArguments = const [],
   }) async {
     final container = await Directory.systemTemp.createTemp(
       'adele-openai-agent-',
@@ -84,6 +87,7 @@ void main() {
       dartAotRuntime: suite.runtime,
       hostArtifact: suite.host,
       backends: {openaiId: suite.openai, ...peers},
+      gitArguments: gitArguments,
     );
     final storage = await artifacts.start(
       runtime: runtime,
@@ -550,6 +554,7 @@ void main() {
       final agent = await startAgent(
         responses,
         apiKey: 'fake-source-coding-key',
+        gitArguments: await prepareGitSearchArguments(suite.repository),
         peers: {
           _gitPluginId: gitArtifact,
           'dev.adele.plugin.search-tools': searchToolsArtifact,
@@ -608,6 +613,9 @@ void main() {
         environmentRuntime: lifecycle.environmentRuntime,
         extensions: extensions,
       );
+      final tools = catalog.materialize();
+      expect(tools.byAlias('search'), isNotNull);
+      expect(tools.byAlias('glob'), isNotNull);
       final ModelProviderCapabilityAdapter modelAdapter =
           ModelProviderCapabilityAdapter(
             modelBinding,
@@ -641,6 +649,36 @@ void main() {
       expect(agent.storage.readReferences, hasLength(3));
       expect(runtime.plugins.host!.processId, sharedBackendHostProcess);
       expect(outbound, hasLength(3));
+      // Compare the native definitions with the real AOT catalog and HTTP
+      // request. The helperless workbench intentionally omits both aliases.
+      final native = ExtensionRegistry();
+      addTearDown(const SearchToolsPlugin().activate(native).close);
+      final sourceTools = (await buildModelToolCatalogForSession(
+        sessionId: sessionId,
+        environmentRuntime: lifecycle.environmentRuntime,
+        extensions: native,
+      )).materialize();
+      final sentTools = (outbound.first['tools'] as List<Object?>)
+          .cast<Map<String, Object?>>();
+      for (final alias in ['search', 'glob']) {
+        final source = sourceTools.byAlias(alias)!;
+        final remote = tools.byAlias(alias)!;
+        final definition = source.modelDefinition;
+        expect(remote.definition.description, source.definition.description);
+        expect(remote.modelDefinition.description, definition.description);
+        expect(definition.description, isNot(source.definition.description));
+        expect(
+          remote.modelDefinition.argumentsSchema,
+          definition.argumentsSchema,
+        );
+        expect(sentTools.singleWhere((tool) => tool['name'] == alias), {
+          'type': 'function',
+          'name': alias,
+          'description': definition.description,
+          'parameters': definition.argumentsSchema,
+          'strict': false,
+        });
+      }
       expect(
         session.snapshot().entries.last.content,
         '$sourceCodingSettingsPath declares code folding with default false.',
@@ -650,6 +688,10 @@ void main() {
           .whereType<ToolInvocationPrepared>()
           .toList(growable: false);
       expect(prepared, hasLength(2));
+      expect(prepared.map((p) => p.invocation.proposal.providerCallId), [
+        'call_search',
+        'call_read',
+      ]);
       expect(
         prepared[0].invocation.tool.definition.id.value,
         'dev.adele.plugin.search-tools.search',
@@ -666,6 +708,14 @@ void main() {
           .toList(growable: false);
       expect(completed, hasLength(2));
       expect(
+        completed.map((event) => event.invocationId),
+        prepared.map((event) => event.invocation.id),
+      );
+      expect(
+        completed.map((event) => event.outcome.disposition),
+        everyElement(ToolOutcomeDisposition.success),
+      );
+      expect(
         completed[0].outcome.hostData['environmentId'],
         authority.environmentId.value,
       );
@@ -678,6 +728,7 @@ void main() {
         sourceCodingSettingsPath,
       );
     },
+    skip: stockSearchSkipReason,
     timeout: const Timeout(Duration(minutes: 4)),
   );
 }
