@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
@@ -1129,12 +1130,14 @@ void main() {
         providerState: null,
       );
 
-      final helper = '${pluginArtifact.parent.path}/git-helper';
-      if (Platform.isLinux) {
+      final helper = Abi.current() == Abi.linuxX64
+          ? File('${fixture.container.path}/pty-helper')
+          : null;
+      if (helper != null) {
         final compiled = await Process.run('cc', [
           'native/git_pty_helper.c',
           '-o',
-          helper,
+          helper.path,
           '-lutil',
         ]);
         expect(compiled.exitCode, 0, reason: '${compiled.stderr}');
@@ -1142,7 +1145,7 @@ void main() {
       final PluginBackendConnection generationA = await host.startPlugin(
         pluginId: gitPluginId,
         artifactUri: pluginArtifact.uri,
-        arguments: [if (Platform.isLinux) '--pty-helper=$helper'],
+        arguments: [if (helper != null) '--pty-helper=${helper.path}'],
       );
       final PluginCapabilityActivation activationA = await _register(
         generationA,
@@ -1222,6 +1225,22 @@ void main() {
         established.initialState!.inserts.single.parameters[':baseline'],
         isNot(await _git(fixture.sourceB, <String>['rev-parse', 'HEAD'])),
       );
+      if (helper != null) {
+        final terminal = EnvironmentTerminalRequest(
+          launchKind: EnvironmentTerminalLaunchKind.explicitProgram,
+          program: '/usr/bin/true',
+          arguments: const [],
+          relativeWorkingDirectory: '',
+          dimensions: EnvironmentTerminalDimensions(columns: 80, rows: 24),
+        );
+        final exit = await providerA.openTerminal(durable.id, terminal).last;
+        expect(exit.completed!.exitCode, 0);
+        await helper.delete();
+        await expectLater(
+          providerA.openTerminal(durable.id, terminal).first,
+          throwsA(_failureWithCode(environmentTerminalUnavailableCode)),
+        );
+      }
       final EnvironmentTextFile firstRead = await providerA.readFile(
         durable.id,
         'README.md',

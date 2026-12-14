@@ -10,24 +10,17 @@ import 'package:diff_viewer_contract/diff_viewer_contract.dart';
 import 'package:git_backend/git_backend.dart';
 
 Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
-  const helperFlag = '--pty-helper=';
-  const digestFlag = '--pty-helper-sha256=';
-  final helperPath =
-      arguments.isNotEmpty && arguments.first.startsWith(helperFlag)
-      ? arguments.first.substring(helperFlag.length)
-      : null;
-  final digest = arguments.length == 2 && arguments.last.startsWith(digestFlag)
-      ? arguments.last.substring(digestFlag.length)
+  final String? helperPath =
+      arguments.length == 1 && arguments.single.startsWith('--pty-helper=')
+      ? arguments.single.substring('--pty-helper='.length)
       : null;
   if (bootstrapMessage is! Map ||
-      (arguments.length > 1 &&
-          (digest == null || !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest))) ||
       (arguments.isNotEmpty &&
           (helperPath == null ||
               !helperPath.startsWith('/') ||
               helperPath.contains('\u0000')))) {
     stderr.writeln(
-      'Expected bootstrap metadata and optional --pty-helper=/absolute/prepared-executable [--pty-helper-sha256=digest].',
+      'Expected bootstrap metadata and optional --pty-helper=/absolute/prepared-executable.',
     );
     exitCode = 64;
     return;
@@ -46,10 +39,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   }
 
   final GitWorktreeEnvironmentProvider provider =
-      GitWorktreeEnvironmentProvider(
-        ptyHelperPath: helperPath,
-        ptyHelperSha256: digest,
-      );
+      GitWorktreeEnvironmentProvider(ptyHelperPath: helperPath);
   final EnvironmentProviderServiceDispatcher dispatcher =
       EnvironmentProviderServiceDispatcher(
         EnvironmentProviderServiceAdapter(provider),

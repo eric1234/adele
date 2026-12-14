@@ -184,8 +184,8 @@ boundary that failed:
 
 | Symptom | Start here |
 | --- | --- |
-| Wrong cwd, shell profile, missing text or incomplete drain | [Worktree provider tests](packages/backend/test/git_worktree_environment_provider_test.dart); [AOT shared-host tests](packages/backend/test/backend_host_integration_test.dart) for generated transport. Neither requires a PTY helper. |
-| Stock search availability, restart or helper lifetime | [Prepared self-development integration](packages/desktop_tests/test/prepared_search_integration_test.dart) in `git_desktop_tests`. Set `ADELE_REQUIRE_RIPGREP=1` to require the real system search case locally. |
+| Wrong cwd, shell profile, missing text or incomplete drain | [Worktree provider tests](packages/backend/test/git_worktree_environment_provider_test.dart); [AOT shared-host tests](packages/backend/test/backend_host_integration_test.dart) for generated transport. Only the terminal checks use the PTY helper. |
+| Stock search without a PTY helper, including after restart | [Prepared self-development integration](packages/desktop_tests/test/prepared_search_integration_test.dart) in `git_desktop_tests`. Set `ADELE_REQUIRE_RIPGREP=1` to require the real system search case locally. |
 | Partial binary input/output or late process start | [Buffered supervisor tests](packages/backend/test/buffered_process_test.dart); [prepared Git integration](packages/desktop_tests/test/prepared_git_buffered_process_integration_test.dart) for exact bytes through a separate caller. |
 | Wrong terminal resource, blocked close or failed cleanup | [Terminal supervisor tests](packages/backend/test/terminal_resources_test.dart) for handles and admission; [native PTY host tests](packages/backend/test/pty_host_test.dart) for real job control, overflow and helper loss. |
 | Authority or host retention rather than provider execution | Host [buffered grant and retirement](../../app/test/prepared_environment_buffered_process_integration_test.dart) or [terminal integration](../../app/test/environment_terminal_integration_test.dart) tests. |

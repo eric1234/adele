@@ -45,10 +45,9 @@ final class GitTerminalSupervisor {
   GitTerminalSupervisor({
     GitTerminalDriver? driver,
     String? helperPath,
-    String? helperSha256,
     Map<String, String>? parentEnvironment,
     this.operationDeadline = const Duration(seconds: 8),
-  }) : _driver = driver ?? _NativeTerminalDriver(helperPath, helperSha256),
+  }) : _driver = driver ?? _NativeTerminalDriver(helperPath),
        _parentEnvironment = Map<String, String>.unmodifiable(
          parentEnvironment ?? Platform.environment,
        );
@@ -586,9 +585,8 @@ Future<String> _resolveExecutable(
 }
 
 final class _NativeTerminalDriver implements GitTerminalDriver {
-  const _NativeTerminalDriver(this.helperPath, this.helperSha256);
+  const _NativeTerminalDriver(this.helperPath);
   final String? helperPath;
-  final String? helperSha256;
 
   @override
   Future<void> prepare() async {
@@ -603,18 +601,6 @@ final class _NativeTerminalDriver implements GitTerminalDriver {
     final stat = await FileStat.stat(path);
     if (stat.type != FileSystemEntityType.file || stat.mode & 0x49 == 0) {
       throw _unavailable();
-    }
-    if (helperSha256 != null) {
-      final file = File(path);
-      try {
-        if (await file.resolveSymbolicLinks() != path ||
-            (await sha256.bind(file.openRead()).single).toString() !=
-                helperSha256) {
-          throw _unavailable();
-        }
-      } on FileSystemException {
-        throw _unavailable();
-      }
     }
   }
 

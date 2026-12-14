@@ -441,8 +441,8 @@ Future<List<String>> _prepareDesktopPlugins({
   }
   Map<String, Object>? nativeIdentity;
   Map<String, Object>? nativeStats;
-  DesktopGitHelper? gitHelper;
   if (Platform.isLinux && Abi.current() == Abi.linuxX64) {
+    final ptyHelper = File.fromUri(git.parent.uri.resolve('pty-helper'));
     nativeIdentity = await timeBuildStage(
       'git-pty-toolchain-inspection',
       () => gitPtyBuildIdentity(repositoryRoot),
@@ -452,11 +452,14 @@ Future<List<String>> _prepareDesktopPlugins({
       ...nativeFiles,
       for (final path in nativeFiles) File(path).parent.path,
     ]);
-    gitHelper = await DesktopGitHelper.prepare(
-      repositoryRoot: repositoryRoot,
-      checkout: cache,
-      nativeIdentity: nativeIdentity,
+    final prepared = await cache.component(
+      name: 'git-pty-helper-compilation',
+      identity: await digestJson(nativeIdentity),
+      filename: 'pty-helper',
+      build: (artifact) =>
+          prepareGitPtyHelper(repositoryRoot: repositoryRoot, output: artifact),
     );
+    await prepared.copy(ptyHelper.path);
   }
   final frontends = await prepareDesktopFrontendArtifacts(
     repositoryRoot: repositoryRoot,
@@ -593,39 +596,25 @@ Future<List<String>> _prepareDesktopPlugins({
   });
   assemblyTimer.start();
   await tools.cache.publishComponents();
-  final deployment = await publishDesktopInstallation(
-    cache,
-    output,
-    gitHelper: gitHelper,
-  );
-  reportBuildTiming('installation-assembly', assemblyTimer);
-  return <String>[
-    '--dart-define=ADELE_DARTAOTRUNTIME_EXECUTABLE=${runtime.path}',
-    '--dart-define=ADELE_BACKEND_HOST_ARTIFACT=${deployment.host.path}',
-    '--dart-define=ADELE_PLUGIN_INSTALLATION_ROOT=${deployment.installations.path}',
-    '--dart-define=ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE=${deployment.arguments.path}',
-  ];
-}
-
-Future<({File host, Directory installations, File arguments})>
-publishDesktopInstallation(
-  DesktopArtifactCache cache,
-  Directory output, {
-  required DesktopGitHelper? gitHelper,
-}) async {
   await cache.publishComponents();
   final published = await cache.publishSnapshot(output);
   final publishedHost = File.fromUri(published.uri.resolve('host.aot'));
   final publishedInstallations = Directory.fromUri(
     published.uri.resolve('installations/'),
   );
-  final argumentsFile =
-      await (gitHelper?.publish() ?? cache.startupArguments({}));
-  return (
-    host: publishedHost,
-    installations: publishedInstallations,
-    arguments: argumentsFile,
-  );
+  final argumentsFile = await cache.startupArguments({
+    if (nativeIdentity != null)
+      'dev.adele.plugin.git': [
+        '--pty-helper=${File.fromUri(publishedInstallations.uri.resolve('git/pty-helper')).path}',
+      ],
+  });
+  reportBuildTiming('installation-assembly', assemblyTimer);
+  return <String>[
+    '--dart-define=ADELE_DARTAOTRUNTIME_EXECUTABLE=${runtime.path}',
+    '--dart-define=ADELE_BACKEND_HOST_ARTIFACT=${publishedHost.path}',
+    '--dart-define=ADELE_PLUGIN_INSTALLATION_ROOT=${publishedInstallations.path}',
+    '--dart-define=ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE=${argumentsFile.path}',
+  ];
 }
 
 /// Publishes stock metadata and authored assets after component preparation.

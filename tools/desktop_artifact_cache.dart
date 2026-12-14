@@ -6,7 +6,7 @@ import 'dart:io';
 import '../packages/plugin_builder/lib/plugin_builder.dart';
 import 'build_timing.dart';
 
-/// Immutable outputs. Callers hold [withDesktopArtifactCache]
+/// Checkout-local, immutable outputs. Callers hold [withDesktopArtifactCache]
 /// through generation, input discovery, compilation, validation and publication.
 final class DesktopArtifactCache {
   DesktopArtifactCache(this.root);
@@ -62,18 +62,11 @@ final class DesktopArtifactCache {
     }
   }
 
-  /// Return the final directories for staged artifacts needed at runtime.
-  Future<Map<String, Directory>> publishComponents() async {
-    final published = <String, Directory>{};
+  Future<void> publishComponents() async {
     for (final entry in _pending) {
-      published[entry.stage.path] = await _publish(
-        entry.stage,
-        entry.bucket,
-        entry.identity,
-      );
+      await _publish(entry.stage, entry.bucket, entry.identity);
     }
     _pending.clear();
-    return published;
   }
 
   /// Assemble in private even on a hit, then compare the exact desired contents.

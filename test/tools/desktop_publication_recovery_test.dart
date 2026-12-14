@@ -166,68 +166,6 @@ void main() {
   }
 
   test(
-    'native deployment ignores checkout artifacts and retains live generations',
-    () async {
-      final before = await fixture.prepare();
-      final helper = fixture.componentArtifact('git-pty-helper-compilation');
-      final startup = File(before['ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE']!);
-      expect(startup.path, startsWith('${fixture.dataHome.path}/'));
-      expect(jsonDecode(startup.readAsStringSync()), {
-        'dev.adele.plugin.git': fixture.gitStartupArguments(),
-      });
-      final decoy = File(
-        '${before['ADELE_PLUGIN_INSTALLATION_ROOT']}/git/pty-helper',
-      );
-      decoy.writeAsStringSync('not a compiler output');
-      final after = await fixture.prepare();
-      expect(fixture.compilations(), isEmpty);
-      expect(after['ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE'], startup.path);
-      final retained = fixture.retainedFiles();
-      fixture.changeSource(nativeSource);
-      final replacement = await fixture.prepare();
-      expect(fixture.compilations(), ['git-pty-helper']);
-      expect(
-        replacement['ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE'],
-        isNot(startup.path),
-      );
-      expect(helper.readAsStringSync(), 'prepared native helper\n');
-      fixture.expectRetained(retained);
-    },
-  );
-
-  for (final storage in ['checkout', 'alias', 'shared', 'linked stage']) {
-    test('refuses $storage helper storage before native compilation', () async {
-      final parent = '${fixture.dataHome.path}/adele/data';
-      final target = '$parent/desktop-git';
-      Directory(parent).createSync(recursive: true);
-      expect(
-        Process.runSync('chmod', ['-R', '700', fixture.dataHome.path]).exitCode,
-        0,
-      );
-      switch (storage) {
-        case 'checkout':
-          fixture.environment['XDG_DATA_HOME'] = fixture.root.path;
-        case 'alias':
-          Link(target).createSync(fixture.root.path);
-        case 'shared':
-          Directory(target).createSync();
-          expect(Process.runSync('chmod', ['777', target]).exitCode, 0);
-        case 'linked stage':
-          expect(Process.runSync('mkdir', ['-m', '700', target]).exitCode, 0);
-          Link('$target/.staging').createSync(fixture.root.path);
-      }
-      final result = await fixture.invoke(['run', 'linux']);
-      expect(result.exitCode, isNot(0));
-      expect(result.stderr, contains('Git helper storage'));
-      if (storage == 'linked stage') {
-        expect(result.stderr, contains('cannot redirect staging'));
-      }
-      expect(fixture.compilations(), isNot(contains('git-pty-helper')));
-      expect(fixture.publishedFiles(), isEmpty);
-    });
-  }
-
-  test(
     'native executable mode damage rebuilds without overwriting old entry',
     () async {
       await fixture.prepare();
