@@ -11,6 +11,7 @@ import 'src/openai_api_key.dart';
 import 'src/openai_endpoint.dart';
 import 'src/openai_native_presentation.dart';
 import 'src/openai_replay.dart';
+import 'src/openai_request_continuity.dart';
 import 'src/openai_sse.dart';
 import 'src/siwc_auth.dart';
 import 'src/siwc_http.dart';
@@ -45,13 +46,16 @@ final class OpenAiModelProvider implements ModelProviderService {
   OpenAiModelProvider({
     required String apiKey,
     OpenAiApiKeyReplay? apiKeyReplay,
+    OpenAiContinuity? continuity,
     Uri? endpoint,
     HttpClient? httpClient,
     this.responseOpenTimeout = const Duration(seconds: 30),
     this.inactivityTimeout = const Duration(minutes: 5),
     this.transportRetryDelay = const Duration(milliseconds: 200),
     this.cleanupTimeout = const Duration(seconds: 1),
-  }) : _apiKey = validateOpenAiApiKey(apiKey),
+  }) : _continuity = continuity ?? OpenAiContinuity(),
+       _ownsContinuity = continuity == null,
+       _apiKey = validateOpenAiApiKey(apiKey),
        _siwcAuth = null,
        _endpoint = validateOpenAiEndpoint(
          endpoint ?? Uri.parse(openAiDefaultResponsesEndpoint),
@@ -73,7 +77,9 @@ final class OpenAiModelProvider implements ModelProviderService {
     this.inactivityTimeout = const Duration(minutes: 5),
     this.transportRetryDelay = const Duration(milliseconds: 200),
     this.cleanupTimeout = const Duration(seconds: 1),
-  }) : _apiKey = null,
+  }) : _continuity = OpenAiContinuity(),
+       _ownsContinuity = true,
+       _apiKey = null,
        _apiKeyOwner = null,
        _siwcAuth = authorization,
        _endpoint = Uri.parse('$siwcResource/responses'),
@@ -81,6 +87,8 @@ final class OpenAiModelProvider implements ModelProviderService {
        _ownsHttpClient = httpClient == null;
 
   final String? _apiKey;
+  final OpenAiContinuity _continuity;
+  final bool _ownsContinuity;
   late final OpenAiReplayOwner? _apiKeyOwner;
   final SiwcBindingSource? _siwcAuth;
   // Each selected binding follows ordinary token rotations but never another
@@ -99,6 +107,7 @@ final class OpenAiModelProvider implements ModelProviderService {
   void close() {
     if (_closed) return;
     _closed = true;
+    if (_ownsContinuity) _continuity.clear();
     for (final cancel in _invocations.toList()) {
       unawaited(cancel());
     }
@@ -114,6 +123,8 @@ final class OpenAiModelProvider implements ModelProviderService {
     bool published = false;
     int httpAttempts = 0;
     int transportRetries = 0;
+    late final OpenAiSubmission submission;
+    bool receivedTerminal = false;
     Timer? retryTimer;
     Completer<void>? retryWait;
     final List<String> sensitiveValues = <String>[
@@ -182,7 +193,7 @@ final class OpenAiModelProvider implements ModelProviderService {
                 : _redactProviderText(terminal.responseId, sensitiveValues),
             requestId: _redactProviderText(terminal.requestId, sensitiveValues),
             nativeState: null,
-            affinityState: null,
+            affinityState: submission.finish(receivedTerminal),
           ),
         ),
       );
@@ -380,6 +391,7 @@ final class OpenAiModelProvider implements ModelProviderService {
             'Bearer $bearer',
           );
           outgoing.write(body);
+          submission.submitted();
           current.stage = 'response_headers';
           final HttpClientResponse response = await outgoing.close();
           if (!current.active) {
@@ -458,9 +470,12 @@ final class OpenAiModelProvider implements ModelProviderService {
             replayOwner: replayOwner,
             request: request,
             requestId: requestId,
+            observe: (response) =>
+                submission.details(response, httpAttempts, transportRetries),
             emit: (ModelProviderEvent event) {
               if (!current.active || cancelled || settled) return;
               if (event.kind == ModelProviderEventKind.terminal) {
+                receivedTerminal = true;
                 current.finish(event.terminal!);
               } else {
                 guard?.validate(event);
@@ -619,6 +634,7 @@ final class OpenAiModelProvider implements ModelProviderService {
               invalidRequest(error);
               return;
             }
+            submission.capture(payload, body, replayOwner);
           }
           // A completed acquire may have queued this continuation just before
           // sign-out or another rotation. Do not open HTTP for a stale grant.
@@ -669,6 +685,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     controller = StreamController<ModelProviderEvent>(
       sync: true,
       onListen: () {
+        submission = _continuity.begin(request.affinity);
         if (_closed) {
           fail(
             ModelProviderFailureKind.unavailable,
@@ -1126,6 +1143,7 @@ final class _ResponsesNormalizer {
     required this.replayOwner,
     required ModelProviderRequest request,
     required this.requestId,
+    required this.observe,
     required this.emit,
   }) : selectedModel = request.model,
        callableNames =
@@ -1140,6 +1158,7 @@ final class _ResponsesNormalizer {
   bool _replayable = true;
   final Set<String> callableNames;
   final String? requestId;
+  final Map<String, Object?> Function(Map<String, Object?>) observe;
   final void Function(ModelProviderEvent) emit;
   bool settled = false;
   bool sawRefusal = false;
@@ -1718,6 +1737,7 @@ final class _ResponsesNormalizer {
                 if (_optionalInt(outputDetails?['reasoning_tokens'])
                     case final int value)
                   'reasoningTokens': value,
+                ...observe(response),
               },
             ),
       effectiveModel: _optionalNonBlankString(response['model']),

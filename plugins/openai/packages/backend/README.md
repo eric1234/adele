@@ -226,6 +226,43 @@ uses an exact-model policy, not a name prefix: e.g. SIWC requests a summary on
 guarantees displayable text. See [request fixtures](test/openai_model_provider_backend_test.dart)
 and [SIWC tool and continuation fixtures](test/siwc_tools_test.dart).
 
+### Request continuity
+
+For terminal Responses with `usage`, inspect the literal `providerDetails`
+key `openai.requestContinuity.v1` in the [evaluation handoff](../../../session_evaluator/evidence-format.md#request-continuity-and-cache-usage).
+It adds no HTTP fields. Missing usage means no observations, **not** zero reads
+or writes. The ordinary usage counters remain the source of token counts.
+
+- [`local`](lib/src/openai_request_continuity.dart) observes the final lowered
+  JSON frozen for submission, including selected historical replay. It counts
+  `inputItems`, UTF-8 `requestBytes`, HTTP attempts and transport retries and
+  records explicit `reasoningEffort`. The interval is monotonic milliseconds
+  between first body writes, not latency. A retry uses the same baseline.
+- `initial` starts a chain (null Run-local state). A later start after a lost
+  terminal is a coverage gap, not a new Run. `unavailable` includes missing
+  affinity, unrecognized, consumed, evicted or expired references, a changed
+  owner (`ownerCompatible: false`) or an unsupported endpoint. Neither status
+  compares requests. A response without usage can still seed the next comparison.
+- `match` requires an exact ordered `inputPrefix` **and** unchanged instructions,
+  tools (including schemas and order) and remaining settings. `mismatch` can
+  mean any of these changed. On a prefix, `appendedItems` and `appendedTypes`
+  describe the suffix (empty for identical input). Otherwise `matchingItems`
+  is the zero-based first difference; `previousType` and `currentType` classify
+  it, including `end` for truncation. Compact JSON spelling and member order
+  within each group matter. These are neither semantic nor token comparisons.
+- Optional [`reported`](lib/src/openai_response_observations.dart) summarizes
+  allowlisted response reasoning settings, service tier, cache-write TTL counts,
+  reasoning removals and prompt-cache diagnostics. Absent or unsupported fields
+  are unknown. Neither local stability nor these observations establish cache
+  eligibility, residency or reasoning reuse. No comparison request is sent.
+
+The provider consumes one private [Run affinity](../../../../docs/architecture/execution-model/inference.md#session-routing-affinity-and-run-local-state)
+reference per comparison. Only the same live registration, route and submission
+owner can match. Renewal retains ownership; a different sign-in or key does not.
+At most 16 baselines per registration hold packed HMAC-SHA256 tags and item types
+for up to 4,096 items each. Comparisons expire after 30 minutes. Neither tags,
+handles nor request contents enter these diagnostics. See [lifecycle tests](test/openai_request_continuity_test.dart).
+
 ## Streaming and retry
 
 The [Responses implementation](lib/openai_model_provider_backend.dart) owns HTTP

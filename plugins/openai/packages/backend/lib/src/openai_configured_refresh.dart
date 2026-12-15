@@ -388,6 +388,7 @@ final class OpenAiConfiguredProviders {
       catalog,
       stopCatalog: catalog.close,
       dispose: () async {
+        inference.clearComparisons();
         catalog.close();
         await capture?.release();
       },

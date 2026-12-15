@@ -270,7 +270,7 @@ void main() {
       }
 
       test(
-        'ignores provider-neutral affinity without changing headers or input',
+        'foreign provider-neutral affinity does not change headers or input',
         () async {
           final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
           final _FakeServer server = await _FakeServer.start((request) async {
@@ -301,7 +301,7 @@ void main() {
                     .single
                     .terminal!;
             expect(terminal.settlement, ModelProviderSettlement.completed);
-            expect(terminal.affinityState, isNull);
+            expect(terminal.affinityState == null, hint == null);
             expect(terminal.nativeState, isNull);
           }
           expect(bodies, everyElement(bodies.first));
@@ -382,6 +382,7 @@ void main() {
             expect(terminal.usage?.providerDetails, <String, Object?>{
               'totalTokens': 18,
               'reasoningTokens': 2,
+              'openai.requestContinuity.v1': isA<Map<String, Object?>>(),
             });
           },
         );
@@ -700,6 +701,7 @@ void main() {
                 expect(terminal.usage!.providerDetails, <String, Object?>{
                   'totalTokens': 18,
                   'reasoningTokens': 2,
+                  'openai.requestContinuity.v1': isA<Map<String, Object?>>(),
                 });
               }
               if (ending == 'completed') {

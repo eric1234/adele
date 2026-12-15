@@ -416,6 +416,27 @@ important about the harness.
   Only calculate cache ratios or uncached input when explicitly compatible paired
   usage semantics establish the denominator; the portable counters alone do not.
   summary.json therefore omits these ratios rather than guessing cache efficiency.
+
+  Check **OpenAI request continuity** in `evidence.json`. Decode each non-null
+  `usage_provider_details_json` string and look up the literal key
+  `openai.requestContinuity.v1`. Report usage and diagnostic coverage over all
+  exported model invocations, even when absent. Within each Run, sort all model
+  invocations by `start_sequence` before comparing consecutive pairs. Report
+  comparable pairs out of all adjacent pairs (`n - 1` for `n > 0`). Require
+  local evidence on both invocations and `local.status` of `match` or
+  `mismatch` on the later one. Never bridge gaps or cross Runs. Count `initial`
+  and `unavailable` separately from comparisons. `initial` starts a chain;
+  mid-Run it signals a coverage gap, not a second Run.
+
+  For comparable pairs, compute match and mismatch counts and rates. Break them
+  down by input prefix and configuration changes. Correlate these with changes in
+  `input_tokens`, `cache_read_tokens` and `cache_write_tokens` where both rows
+  report the counter. Cite notable divergences by Run ID, both invocation IDs and
+  start sequences, e.g. a local match with falling or zero reads, or a mismatch
+  with substantial reads. Local continuity proves neither remote cache reuse nor
+  reasoning reuse. It cannot show provider eligibility or residency. Distinguish
+  optional `reported` provider observations from
+  local measurements and hypotheses about causes. See Request Continuity below.
 - **Testing and validation:** Identify checks that actually ran and their recorded
   results. Distinguish tool-level success, command exit status, and test success.
   Assess omitted coverage, interpretation of failures, and whether external CI
@@ -599,7 +620,7 @@ format in `plugins/session_evaluator/README.md` when that source is available.
 | `identity` | Project, Task, Session, strategy, and canonical Environment identities. |
 | `conversation.entries` | `entry_id`, `role`, `content`, Session-local `sequence`, nullable `run_id`; assistant entries are unassociated. Check `conversation.status`; current configuration is not historical per-Run configuration. |
 | `runs[]` | Terminal records: `id`, `session_id`, `terminal_state`, and `evidence` (including `root` and `lifecycle`). Run list order is lexical ID order, not chronology. |
-| `runs[].evidence.model_invocations` | Model `invocation_id`, `start_sequence`/nullable `terminal_sequence`, settlement/failure, `metadata_present`/`usage_present`, and nullable `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`. |
+| `runs[].evidence.model_invocations` | Model `invocation_id`, `start_sequence`/nullable `terminal_sequence`, settlement/failure, `metadata_present`/`usage_present`, nullable `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` and `usage_provider_details_json` (JSON string). |
 | `runs[].evidence.tool_invocations` | Prepared tool `invocation_id`, `tool_id`, `model_invocation_id`, `proposal_sequence`, `prepared_sequence`, and `canonical_arguments_json`. Counts are prepared invocations, not execution counts. |
 | `runs[].evidence.tool_changes` | Lifecycle, policy/approval, progress and outcome observations; join `tool_invocation_id` to the tool's `invocation_id` within the same Run. |
 | `runs[].evidence.model_outputs` | Output occurrences by `model_invocation_id` and Run-local `sequence`, including text and `toolProposal` records. |
@@ -624,6 +645,28 @@ explicitly decode, for example, `canonical_arguments_json` or non-null
 `arguments_json`/`effects_json` for deeper inspection. Do not decode ordinary text
 as structured data. Empty arrays do not prove no work occurred: check coverage and
 `command_tools.status` (unavailable storage differs from available empty storage).
+
+### Request Continuity
+
+Each model invocation carries its own usage `providerDetails` in
+`usage_provider_details_json`, not in `summary.json` or a separate log.
+With `usage_present` of 0 there are no usage details. Otherwise use
+`jsonDecode(text)['openai.requestContinuity.v1']` on the retained JSON string.
+An absent key, unsupported detail or missing counter is unknown, not zero or a
+cache miss. In a Run with diagnostics on only the first and third of three
+invocations, neither adjacent pair is covered, even if the third reports a match.
+
+- `local.status` describes whole-request continuity. A true `inputPrefix` can
+  coexist with a mismatch. Check `instructionsChanged`, `toolsChanged`,
+  `settingsChanged` and `ownerCompatible` independently.
+- Summarize `matchingItems` against `previousInputItems`, `inputItems` and
+  `appendedItems`. Locate the first differing item or inspect appended types
+  where available. Items and `requestBytes` are not tokens. Check `intervalMs`,
+  `httpAttempts` and `transportRetries` for outliers, not extra invocations.
+- Check optional `reported` classifications for cache diagnostics and reasoning
+  transformations. Do not infer reasoning retention from a local prefix or cache
+  reads. For field semantics see `plugins/openai/packages/backend/README.md` in
+  the ADELE source when available.
 
 ### Read-Only Inspection Examples
 

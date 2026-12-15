@@ -57,6 +57,7 @@ final class ManagedSiwcPeer {
       requests = 0;
   final models = <int>[], responses = <int>[], revocations = <int>[];
   final requestBodyBytes = <int>[];
+  final requestHeaderNames = <String>{};
   final refreshed = <int>[];
   final requestedConsent = <bool>[];
   bool grantPlan = true;
@@ -213,6 +214,13 @@ final class ManagedSiwcPeer {
               });
             }
           } else {
+            _require(
+              request.method == 'POST' &&
+                  request.headers.contentType?.mimeType == 'application/json' &&
+                  request.headers.value(HttpHeaders.acceptHeader) ==
+                      'text/event-stream',
+            );
+            request.headers.forEach((name, _) => requestHeaderNames.add(name));
             responses.add(used);
             requestBodyBytes.add(utf8.encode(raw).length);
             final body = jsonDecode(raw) as Map<String, Object?>;
@@ -236,7 +244,7 @@ final class ManagedSiwcPeer {
                 ];
             reply.headers.set('content-type', 'text/event-stream');
             void event(Map<String, Object?> value) =>
-                reply.write('data: ${jsonEncode(value)}\n\n');
+                reply.add(utf8.encode('data: ${jsonEncode(value)}\n\n'));
             for (final item in items) {
               event({'type': 'response.output_item.done', 'item': item});
             }

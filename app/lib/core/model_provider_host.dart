@@ -144,13 +144,19 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
       sync: true,
       onListen: () {
         try {
+          // Even a rejected subscription consumes the hint and invalidates
+          // older terminals, but only a resolved binding counts as an invocation.
+          final affinityRevision = ++_affinityRevision;
+          final state = _affinityState;
+          _affinityState = null;
           final ModelProviderService client = ModelProviderServiceClient(
             _binding.streamChannel,
           );
           _invocationCount++;
-          final int affinityRevision = _affinityRevision;
           final StreamSubscription<ModelProviderEvent> created = client
-              .invoke(_toProviderRequest(request, this, session, exchanges))
+              .invoke(
+                _toProviderRequest(request, this, session, exchanges, state),
+              )
               .listen(
                 (ModelProviderEvent event) {
                   if (settled || semanticTerminal) return;
@@ -181,11 +187,8 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
                           _scopes[terminal.metadata] =
                               event.terminal!.replayScope;
                         }
-                        // Only the first terminal using this state revision may
-                        // replace it; a late concurrent response cannot undo it.
                         if (affinityRevision == _affinityRevision) {
                           _affinityState = event.terminal!.affinityState;
-                          _affinityRevision++;
                         }
                         semanticTerminal = true;
                         settled = true;
@@ -257,6 +260,7 @@ ModelProviderRequest _toProviderRequest(
   ModelProviderCapabilityAdapter adapter,
   Session? session,
   Map<HistoricalExchange, RunActivitySnapshot> exchanges,
+  ModelProviderNativeEnvelope? affinityState,
 ) => ModelProviderRequest(
   model: adapter.selectedModel,
   instructions: renderInferenceInstructions(request.context),
@@ -285,7 +289,7 @@ ModelProviderRequest _toProviderRequest(
   nativeState: null,
   affinity: ModelProviderAffinity(
     id: adapter._routingAffinity._id,
-    state: adapter._affinityState,
+    state: affinityState,
   ),
 );
 

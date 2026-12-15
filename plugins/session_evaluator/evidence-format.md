@@ -52,6 +52,30 @@ and [validator](packages/backend/lib/src/evidence_validation.dart); the host's
 [execution evidence](../../docs/architecture/execution-model/evidence.md) is
 distinct from Chat-owned history.
 
+### Request continuity and cache usage
+
+Use `runs[].evidence.model_invocations[]` in `evidence.json`, not the summary.
+Each row already associates `input_tokens`, `cache_read_tokens` and
+`cache_write_tokens` with that invocation's `usage_provider_details_json`.
+With `usage_present: 0` there are no usage details. Otherwise decode the JSON
+**string** as the provider's `providerDetails` map. An empty map is valid.
+For OpenAI look up the single key `openai.requestContinuity.v1`; the
+[OpenAI backend](../openai/packages/backend/README.md) owns the field semantics.
+
+Report diagnostic coverage separately from [retained evidence coverage](#coverage).
+Order all invocations in each Run by `start_sequence` **before** checking for
+details. Of the consecutive pairs, compare only those with local evidence on
+both rows and a comparison (`match` or `mismatch`) on the later row. For example,
+`initial, missing, match, mismatch` covers three of four invocations but only
+the final pair of three. Never compare across a gap or a Run boundary.
+
+For those pairs compare changes in reported reads and writes by `local.status`,
+input prefix and configuration changes. Cite the Run and both invocation IDs
+for divergences. A missing counter is unknown, not zero; a missing diagnostic
+is not a miss. Keep local observations, optional `reported` classifications
+and token counters separate. A matching prefix proves neither remote cache
+reuse nor reasoning reuse.
+
 ## Command captures
 
 `command_tools.status: unavailable` means the owner schema is absent:
