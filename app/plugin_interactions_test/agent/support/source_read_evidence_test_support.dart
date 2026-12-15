@@ -3,6 +3,20 @@ import 'dart:convert';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// The root and directory search fixtures must identify one file and one line.
+String singleSearchMatchPath(String modelContent) {
+  final lines = modelContent.split('\n');
+  expect(lines, [
+    'Search results:',
+    startsWith('Scope: '),
+    'Project ignores: applied.',
+    startsWith('File: '),
+    matches(r'^[1-9]\d*: ".*"$'),
+    'Complete.',
+  ]);
+  return jsonDecode(lines[3].substring('File: '.length)) as String;
+}
+
 /// Checks read evidence against the complete, pre-patch source, not patch text.
 void expectSourceReadEvidence({
   required Map<String, Object?> arguments,

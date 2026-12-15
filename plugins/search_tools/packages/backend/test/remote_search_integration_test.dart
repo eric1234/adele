@@ -359,8 +359,15 @@ void main() {
           'retainedCount': 1,
         });
         expect(() => outcome.hostData.clear(), throwsUnsupportedError);
-        expect(outcome.modelContent, contains('Project ignores: disabled.'));
-        expect(outcome.modelContent, contains(jsonEncode(match)));
+        expect(
+          outcome.modelContent,
+          content
+              ? 'Search results:\nScope: ${jsonEncode(scope)}\n'
+                    'Project ignores: disabled.\nFile: ${jsonEncode(path)}\n'
+                    '7: ${jsonEncode(snippet)}\nComplete.'
+              : 'Glob results:\nPattern: ${jsonEncode(pattern)}\n'
+                    'Project ignores: disabled.\nFiles:\n${jsonEncode(path)}\nComplete.',
+        );
         expect(provider.descriptions, [context.fixture.environmentId]);
         expect(provider.environments, [context.fixture.environmentId]);
         if (content) {
@@ -439,7 +446,12 @@ void main() {
       expect(bounded.hostData['retainedCount'], 100);
       expect(bounded.hostData['engine'], 'other');
       expect(bounded.hostData['version'], '2');
-      expect(bounded.modelContent, contains('Results truncated:'));
+      expect(
+        bounded.modelContent,
+        endsWith(
+          '"lib/99.dart"\nResults truncated: match limit (100). Narrow the pattern.',
+        ),
+      );
       expect(
         (other.provider.requests.single as EnvironmentFileDiscoveryRequest)
             .expectedProfileId,
