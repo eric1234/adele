@@ -681,7 +681,6 @@ exit "$CLIPPY_EXIT"
               .map((target) => target.name),
           unorderedEquals([
             'git_backend',
-            'git_desktop_tests',
             'adele_desktop',
             'adele_plugin_interactions',
           ]),

@@ -1,11 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
-
-import '../../../tools/desktop_artifact_cache.dart';
-import '../../../tools/git_pty_artifact.dart';
-
 /// Skip only for missing local prerequisites, never on provider failure or CI.
 String? get stockSearchSkipReason {
   if (Platform.environment['ADELE_REQUIRE_RIPGREP'] == '1') return null;
@@ -19,19 +14,4 @@ String? get stockSearchSkipReason {
     }
   }
   return 'Requires a compatible direct system ripgrep installation.';
-}
-
-Future<DesktopGitHelper> prepareTestGitHelper(
-  Directory repository,
-  DesktopArtifactCache checkout,
-) async {
-  final data = await Directory.systemTemp.createTemp('adele-git-data-');
-  addTearDown(() => data.delete(recursive: true));
-  expect((await Process.run('chmod', ['700', data.path])).exitCode, 0);
-  return DesktopGitHelper.prepare(
-    repositoryRoot: repository,
-    checkout: checkout,
-    nativeIdentity: await gitPtyBuildIdentity(repository),
-    environment: {'XDG_DATA_HOME': data.path},
-  );
 }

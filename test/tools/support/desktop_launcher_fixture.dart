@@ -13,7 +13,6 @@ final class DesktopLauncherFixture {
   DesktopLauncherFixture._(this.root);
 
   final Directory root;
-  late final Directory dataHome;
   late final Directory sdkBin;
   late final File commands;
   late final File generationArguments;
@@ -34,14 +33,6 @@ final class DesktopLauncherFixture {
     final root = Directory.systemTemp.createTempSync('adele launcher ');
     addTearDown(() => root.deleteSync(recursive: true));
     final fixture = DesktopLauncherFixture._(root);
-    fixture.dataHome = Directory.systemTemp.createTempSync(
-      'adele launcher data ',
-    );
-    addTearDown(() => fixture.dataHome.deleteSync(recursive: true));
-    expect(
-      Process.runSync('chmod', ['700', fixture.dataHome.path]).exitCode,
-      0,
-    );
     await fixture._populateRepository();
     return fixture;
   }
@@ -318,7 +309,6 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
             !entry.key.startsWith('OPENAI_'))
           entry.key: entry.value,
       'PATH': '${bin.path}:${Platform.environment['PATH']}',
-      'XDG_DATA_HOME': dataHome.path,
     }..remove('FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR');
     _writeExecutables(bin, logs, packageConfig);
   }
@@ -700,13 +690,16 @@ printf 'compiled|%s\n' "\$entrypoint" >> '${commands.path}'
   }
 
   List<String> gitStartupArguments() {
-    final helper = componentArtifact('git-pty-helper-compilation');
-    expect(helper.path, startsWith('${dataHome.path}/adele/data/desktop-git/'));
-    final digest =
-        (Process.runSync('sha256sum', [helper.path]).stdout as String)
-            .split(' ')
-            .first;
-    return ['--pty-helper=${helper.path}', '--pty-helper-sha256=$digest'];
+    const prefix = '--dart-define=ADELE_PLUGIN_INSTALLATION_ROOT=';
+    final argument = launchArguments.readAsLinesSync().singleWhere(
+      (value) => value.startsWith(prefix),
+    );
+    final helper = File.fromUri(
+      Directory(
+        argument.substring(prefix.length),
+      ).uri.resolve('git/pty-helper'),
+    );
+    return ['--pty-helper=${helper.path}'];
   }
 
   void expectNoPublishedInstallations() {
@@ -768,11 +761,8 @@ printf 'compiled|%s\n' "\$entrypoint" >> '${commands.path}'
 
   List<File> publishedFiles() {
     final cache = Directory('${root.path}/.dart_tool/adele/desktop-plugins');
-    return [cache, dataHome]
-        .expand(
-          (directory) =>
-              directory.listSync(recursive: true, followLinks: false),
-        )
+    return cache
+        .listSync(recursive: true)
         .whereType<File>()
         .where(
           (file) =>

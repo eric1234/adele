@@ -72,7 +72,7 @@ generation/check do not depend on this AOT preparation path.
 
 Look at **which component** reported a miss. The [checkout cache](../../../tools/desktop_artifact_cache.dart)
 under `.dart_tool/adele/desktop-plugins/` tracks the shared host, individual
-backends and frontends separately. Debug/profile/release app
+backends, frontends and the Git PTY helper separately. Debug/profile/release app
 builds can reuse the same plugin components. A hit skips that compilation, not
 SDK inspection, contract validation, discovery, output verification or assembly.
 
@@ -82,12 +82,9 @@ SDK inspection, contract validation, discovery, output verification or assembly.
   new content identity. For frontends that read source dynamically, keep explicit
   discovery inputs in step with the compiler harness; Dart imports alone cannot
   describe those reads.
-- The [Git helper](native-dependencies.md#git-pty-preparation) and its startup
-  arguments use the same generation scheme in application data, so opening the
-  checkout as a Project does not put the executable under the Project root.
-  The checkout snapshot still includes the native build identity. Compiler
-  inspection and preprocessing still run on a hit; a failed compiler probe is
-  not permission to reuse an old executable.
+- The [Git PTY helper](../../../tools/git_pty_artifact.dart) has its own native
+  identity. Compiler inspection and preprocessing still run on a hit; a failed
+  compiler probe is not permission to reuse an old executable.
 - A descriptor or copied schema can change the assembled installation without
   recompiling plugin code. Startup argv is published separately. User settings,
   provider credentials and Session model choices are not plugin compiler inputs.
@@ -110,9 +107,8 @@ collection or fallback to stale incompatible artifacts.
 Flutter receives absolute paths to the selected SDK runtime, host snapshot,
 installation root and startup-arguments file. They must remain available for
 the lifetime of the app **and any bundle to be launched later**. Moving the
-checkout, deleting old generations (including those in application data) or
-replacing the SDK can break an existing bundle. Build and launch a new one
-against the intended checkout and SDK; a
+checkout, deleting old generations or replacing the SDK can break an existing
+bundle. Build and launch a new one against the intended checkout and SDK; a
 successful repair does not redirect an older bundle.
 
 ## Diagnostics

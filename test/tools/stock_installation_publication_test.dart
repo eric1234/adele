@@ -1291,7 +1291,8 @@ void main() {
                   (hasFrontend ? 1 : 0) +
                   (plugin.directory == 'source-editor' ? 1 : 0) +
                   (plugin.directory == 'conservative-tool-policy' ? 1 : 0) +
-                  (hasRecordsSchema ? 1 : 0),
+                  (hasRecordsSchema ? 1 : 0) +
+                  (plugin.directory == 'git' ? 1 : 0),
             ),
           );
           if (hasFrontend) {
