@@ -688,7 +688,8 @@ void main() {
       expect(
         fileScope.modelContent,
         'Search results:\nScope: ${jsonEncode(_sourceRelativePath)}\n'
-        'Project ignores: applied.\n${jsonEncode(expectedMatch)}\nComplete.',
+        'Project ignores: applied.\n'
+        '${matchingLine + 1}: ${jsonEncode(sourceLines[matchingLine])}\nComplete.',
       );
       expect(
         restoredSearch.hostData['matches'],
@@ -1438,21 +1439,9 @@ final class _SearchReadModel implements ModelPort {
         ),
       );
     } else if (outcomes.length == 1) {
-      final List<String> encodedMatches = outcomes.single.outcome.modelContent
-          .split('\n')
-          .where((String line) => line.startsWith('{'))
-          .toList(growable: false);
-      if (encodedMatches.length != 1) {
-        throw StateError(
-          'Search did not identify exactly one maintained file.',
-        );
-      }
-      final Object? decodedMatch = jsonDecode(encodedMatches.single);
-      if (decodedMatch is! Map<String, Object?> ||
-          decodedMatch['relativePath'] is! String) {
-        throw StateError('Search returned an invalid model-visible match.');
-      }
-      discoveredPath = decodedMatch['relativePath']! as String;
+      discoveredPath = singleSearchMatchPath(
+        outcomes.single.outcome.modelContent,
+      );
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
         item: ModelToolProposalOutput(

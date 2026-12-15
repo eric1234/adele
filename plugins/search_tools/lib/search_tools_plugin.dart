@@ -117,23 +117,42 @@ final class SearchExecutable extends _SearchTool {
   }
 
   @override
-  Stream<ToolOutcome> _run(Map<String, Object?> args) => _search
-      .searchContent(_request(args))
-      .map(
-        (result) => _success(
-          args,
-          coverage: result.coverage.name,
-          truncated: result.truncated,
-          matches: [
-            for (final match in result.matches)
-              {
-                'relativePath': match.path,
-                'lineNumber': match.lineNumber,
-                'snippet': match.snippet,
-              },
-          ],
-        ),
-      );
+  Stream<ToolOutcome> _run(Map<String, Object?> args) {
+    final request = _request(args);
+    return _search
+        .searchContent(request)
+        .map(
+          (result) => _success(
+            args,
+            coverage: result.coverage.name,
+            truncated: result.truncated,
+            matchLines: _matchLines(request.relativePath, result.matches),
+            matches: [
+              for (final match in result.matches)
+                {
+                  'relativePath': match.path,
+                  'lineNumber': match.lineNumber,
+                  'snippet': match.snippet,
+                },
+            ],
+          ),
+        );
+  }
+
+  Iterable<String> _matchLines(
+    String scope,
+    List<EnvironmentContentMatch> matches,
+  ) sync* {
+    final fileScope = scope.isNotEmpty && matches.every((m) => m.path == scope);
+    String? previousPath;
+    for (final match in matches) {
+      if (!fileScope && match.path != previousPath) {
+        yield 'File: ${_resultString(match.path)}';
+      }
+      yield '${match.lineNumber}: ${_resultString(match.snippet)}';
+      previousPath = match.path;
+    }
+  }
 }
 
 final class GlobExecutable extends _SearchTool {
@@ -184,6 +203,10 @@ final class GlobExecutable extends _SearchTool {
           args,
           coverage: result.coverage.name,
           truncated: result.truncated,
+          matchLines: [
+            'Files:',
+            for (final path in result.paths) _resultString(path),
+          ],
           matches: [
             for (final path in result.paths)
               {'relativePath': path, 'kind': 'file'},
@@ -371,6 +394,7 @@ sealed class _SearchTool implements ToolExecutable {
     Map<String, Object?> args, {
     required String coverage,
     required bool truncated,
+    required Iterable<String> matchLines,
     required List<Map<String, Object?>> matches,
   }) {
     final path = _scope(args);
@@ -380,14 +404,13 @@ sealed class _SearchTool implements ToolExecutable {
       modelContent: [
         if (path == null) ...[
           'Glob results:',
-          'Pattern: ${_json(args['pattern'])}',
+          'Pattern: ${_resultString(args['pattern'])}',
         ] else ...[
           'Search results:',
-          'Scope: ${path.isEmpty ? 'root' : _json(path)}',
+          'Scope: ${path.isEmpty ? 'root' : _resultString(path)}',
         ],
         'Project ignores: ${args['includeIgnored'] == true ? 'disabled' : 'applied'}.',
-        if (matches.isEmpty) 'No matches.',
-        for (final match in matches) _json(match),
+        if (matches.isEmpty) 'No matches.' else ...matchLines,
         if (truncated)
           'Results truncated: match limit (${matches.length}). Narrow the ${path == null ? 'pattern' : 'scope or pattern'}.'
         else
@@ -446,3 +469,14 @@ sealed class _SearchTool implements ToolExecutable {
 String _json(Object? value) => jsonEncode(
   value,
 ).replaceAll('\u2028', r'\u2028').replaceAll('\u2029', r'\u2029');
+
+// JSON leaves DEL, C1 (including next line) and bidi controls literal. Keep
+// them inside their records without changing the decoded strings.
+final _resultControls = RegExp(
+  r'[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]',
+);
+
+String _resultString(Object? value) => _json(value).replaceAllMapped(
+  _resultControls,
+  (match) => '\\u${match[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
+);

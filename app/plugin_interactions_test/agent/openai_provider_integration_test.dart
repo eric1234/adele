@@ -27,6 +27,7 @@ import '../../test/support/openai_provider_fixture.dart';
 import '../../test/support/prepared_git_search.dart';
 import 'support/chat_test_topology.dart';
 import 'support/source_coding_live_test_support.dart';
+import 'support/source_read_evidence_test_support.dart';
 
 const String _gitPluginId = 'dev.adele.plugin.git';
 const String _gitEnvironmentProviderId = 'dev.adele.environment.git-worktree';
@@ -474,7 +475,7 @@ void main() {
               );
               final String searchOutput =
                   (input[3]! as Map<String, Object?>)['output']! as String;
-              discoveredPath = _relativePathFromSearchOutput(searchOutput);
+              discoveredPath = singleSearchMatchPath(searchOutput);
               expect(discoveredPath, sourceCodingSettingsPath);
               _sse(
                 request.response,
@@ -728,20 +729,6 @@ void main() {
     skip: stockSearchSkipReason,
     timeout: const Timeout(Duration(minutes: 4)),
   );
-}
-
-String _relativePathFromSearchOutput(String modelContent) {
-  final List<String> records = modelContent
-      .split('\n')
-      .where((String line) => line.startsWith('{'))
-      .toList(growable: false);
-  expect(records, hasLength(1));
-  final Object? decoded = jsonDecode(records.single);
-  expect(decoded, isA<Map<String, Object?>>());
-  final Object? relativePath =
-      (decoded! as Map<String, Object?>)['relativePath'];
-  expect(relativePath, isA<String>());
-  return relativePath! as String;
 }
 
 Future<_CountingChannel> _startInspector({

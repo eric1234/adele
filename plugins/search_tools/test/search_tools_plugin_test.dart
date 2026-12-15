@@ -171,6 +171,90 @@ void main() {
     },
   );
 
+  test(
+    '100 lines share one heading unless the canonical scope is the file',
+    () async {
+      const directory = 'plugins/chat_strategy/packages/frontend/test';
+      const path = '$directory/chat_frontend_eval_test.dart';
+      final matches = [
+        for (var i = 1; i <= 100; i++)
+          EnvironmentContentMatch(
+            path: path,
+            lineNumber: i * 3,
+            snippet: '    expect(value, $i);',
+          ),
+      ];
+      context.search.lines = () => Stream.value(
+        EnvironmentContentSearchResult(
+          matches: matches,
+          coverage: EnvironmentContentSearchCoverage.matchLimit,
+        ),
+      );
+      final tool = (await materialize()).first.executable;
+      for (final scope in ['', directory, path]) {
+        final outcome = await _run(tool, path: './$scope//.');
+        expect(outcome.hostData['path'], scope);
+        expect(outcome.modelContent.split('\n'), [
+          'Search results:',
+          'Scope: ${scope.isEmpty ? 'root' : jsonEncode(scope)}',
+          'Project ignores: applied.',
+          if (scope != path) 'File: "$path"',
+          for (var i = 1; i <= 100; i++) '${i * 3}: "    expect(value, $i);"',
+          'Results truncated: match limit (100). Narrow the scope or pattern.',
+        ]);
+      }
+    },
+  );
+
+  test(
+    'file changes reset line numbers and snippets stay inside their records',
+    () async {
+      const first = 'lib/$_path';
+      const second = 'lib/z.dart';
+      const controls =
+          '\u0001\u000b\u001b\u007f\u0085\u009b\u061c\u200e\u200f\u202e\u2066\u2069';
+      const matches = [
+        (first, 7, '  \t"\u96ea" \\  '),
+        (first, 84, ''),
+        (second, 1, 'File: "decoy"\u202812: "wrong"\u2029Complete.'),
+        (second, 9, '${controls}Results truncated: match limit (100).'),
+      ];
+      context.search.lines = () => Stream.value(
+        EnvironmentContentSearchResult(
+          matches: [
+            for (final (path, line, snippet) in matches)
+              EnvironmentContentMatch(
+                path: path,
+                lineNumber: line,
+                snippet: snippet,
+              ),
+          ],
+          coverage: EnvironmentContentSearchCoverage.complete,
+        ),
+      );
+      final outcome = await _run(
+        (await materialize()).first.executable,
+        path: 'lib',
+      );
+      expect(outcome.hostData['matches'], [
+        for (final (path, line, snippet) in matches)
+          {'relativePath': path, 'lineNumber': line, 'snippet': snippet},
+      ]);
+      expect(outcome.modelContent.split('\n'), [
+        'Search results:',
+        'Scope: "lib"',
+        'Project ignores: applied.',
+        'File: "lib/$_escapedPath"',
+        '7: "  \\t\\"\u96ea\\" \\\\  "',
+        '84: ""',
+        'File: "lib/z.dart"',
+        r'1: "File: \"decoy\"\u202812: \"wrong\"\u2029Complete."',
+        r'9: "\u0001\u000b\u001b\u007f\u0085\u009b\u061c\u200e\u200f\u202e\u2066\u2069Results truncated: match limit (100)."',
+        'Complete.',
+      ]);
+    },
+  );
+
   for (final content in [true, false]) {
     group(content ? 'search' : 'glob', () {
       late ToolExecutable tool;
@@ -325,19 +409,23 @@ void main() {
           });
           expect(
             outcome.modelContent,
-            contains('Project ignores: disabled.\nNo matches.\nComplete.'),
+            content
+                ? 'Search results:\nScope: "build/ $_escapedPath"\n'
+                      'Project ignores: disabled.\nNo matches.\nComplete.'
+                : 'Glob results:\nPattern: " needle "\n'
+                      'Project ignores: disabled.\nNo matches.\nComplete.',
           );
         },
       );
 
       test(
-        'ordered JSON records and coverage come from the provider, not the count',
+        '100 ordered matches can be complete or truncated by the provider',
         () async {
           for (final truncated in [false, true]) {
-            final paths = [
-              for (var i = 0; i < 100; i++)
-                '${i.toString().padLeft(2, '0')}/$_path',
+            final prefixes = [
+              for (var i = 0; i < 100; i++) i.toString().padLeft(2, '0'),
             ];
+            final paths = [for (final prefix in prefixes) '$prefix/$_path'];
             facet.files = () => Stream.value(
               EnvironmentFileDiscoveryResult(
                 paths: paths,
@@ -361,7 +449,10 @@ void main() {
                     : EnvironmentContentSearchCoverage.complete,
               ),
             );
-            final outcome = await _run(tool);
+            final outcome = await _run(
+              tool,
+              pattern: content ? 'needle' : '*/$_path',
+            );
             final matches = [
               for (final path in paths)
                 {
@@ -375,29 +466,41 @@ void main() {
             ];
             expect(outcome.disposition, ToolOutcomeDisposition.success);
             expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
-            expect(outcome.hostData['matches'], matches);
-            expect(
-              outcome.hostData['coverage'],
-              truncated ? 'matchLimit' : 'complete',
-            );
-            expect(outcome.hostData['truncated'], truncated);
-            expect(outcome.hostData['retainedCount'], 100);
-            expect(outcome.modelContent, contains('Project ignores: applied.'));
-            expect(outcome.modelContent, isNot(contains('\u2028')));
-            expect(outcome.modelContent, isNot(contains('\u2029')));
-            expect(
-              outcome.modelContent
-                  .split('\n')
-                  .where((line) => line.startsWith('{'))
-                  .map(jsonDecode),
-              matches,
-            );
-            expect(
-              outcome.modelContent,
-              truncated
-                  ? contains('truncated: match limit (100). Narrow')
-                  : endsWith('Complete.'),
-            );
+            expect(outcome.hostData, {
+              'pattern': content ? 'needle' : '*/$_path',
+              if (content) 'path': '',
+              'includeIgnored': false,
+              'environmentId': 'environment',
+              'engine': 'example',
+              'version': '1.2',
+              'matches': matches,
+              'coverage': truncated ? 'matchLimit' : 'complete',
+              'truncated': truncated,
+              'retainedCount': 100,
+            });
+            expect(outcome.modelContent.split('\n'), [
+              if (content) ...[
+                'Search results:',
+                'Scope: root',
+              ] else ...[
+                'Glob results:',
+                'Pattern: "*/$_escapedPath"',
+              ],
+              'Project ignores: applied.',
+              if (!content) 'Files:',
+              for (final prefix in prefixes)
+                if (content) ...[
+                  'File: "$prefix/$_escapedPath"',
+                  r'7: "\"\\\u2028\u2029"',
+                ] else
+                  '"$prefix/$_escapedPath"',
+              if (truncated)
+                content
+                    ? 'Results truncated: match limit (100). Narrow the scope or pattern.'
+                    : 'Results truncated: match limit (100). Narrow the pattern.'
+              else
+                'Complete.',
+            ]);
           }
         },
       );
@@ -527,7 +630,8 @@ void main() {
   }
 }
 
-const _path = 'odd?[]#%\\\n"\u2028\u2029 ';
+const _path = 'odd?[]#%\\\n"\u2028\u2029\u0085\u202e ';
+const _escapedPath = r'odd?[]#%\\\n\"\u2028\u2029\u0085\u202e ';
 const _stale = AuthorizedEnvironmentBindingStale('retired');
 const _unavailable = AuthorizedEnvironmentBindingUnavailable('endpoint lost');
 final _emptyFiles = EnvironmentFileDiscoveryResult(
@@ -556,8 +660,12 @@ Future<ToolOutcome> _run(
   ToolExecutable tool, {
   String session = 'session',
   String pattern = 'needle',
+  String? path,
 }) async {
-  final args = await tool.validateAndNormalize({'pattern': pattern});
+  final args = await tool.validateAndNormalize({
+    'pattern': pattern,
+    'path': ?path,
+  });
   return (await tool.execute(args, _execution(session)).single
           as ToolExecutionTerminal)
       .outcome;
