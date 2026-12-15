@@ -14,6 +14,11 @@ void main() {
     expect(read, throwsUnsupportedError);
   });
 
+  test('native imports grant no pane selection or copy controls', () {
+    expect(() => buildPaneSelectableText('text'), throwsUnsupportedError);
+    expect(() => buildPaneCopyButton('text', 'Copy'), throwsUnsupportedError);
+  });
+
   test('native imports grant no strategy accessory placement', () {
     expect(
       () => buildSessionAccessoryLocation('execution-configuration'),

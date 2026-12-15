@@ -20,6 +20,17 @@ Map<String, dynamic> readMainContentContext() =>
 String readMainContentPaneId() =>
     throw UnsupportedError('Main Content requires a prepared contribution.');
 
+/// Plain text with its own native selection, keyboard and context menu.
+/// Copy is available only while this presentation is live.
+Widget buildPaneSelectableText(String text) =>
+    throw UnsupportedError('Main Content requires a prepared contribution.');
+
+/// A native button that copies the supplied text verbatim on user activation.
+/// This grants no programmatic clipboard access. Retirement bars new writes;
+/// a write already submitted to the platform cannot be recalled.
+Widget buildPaneCopyButton(String text, String tooltip) =>
+    throw UnsupportedError('Main Content requires a prepared contribution.');
+
 /// Places a semantic accessory location inside this mounted strategy pane. The
 /// host supplies the captured Session; the only selector is the location ID
 /// (`execution-configuration`). Unknown, unavailable or ungranted locations

@@ -640,6 +640,7 @@ class _ChatFrontendState extends State<ChatFrontend> {
         } else {
           children.add(
             Padding(
+              key: Key('message-${entry.id}'),
               padding: EdgeInsets.only(bottom: 16),
               child: Align(
                 alignment: entry.role == 'user'
@@ -651,12 +652,17 @@ class _ChatFrontendState extends State<ChatFrontend> {
                       ? CrossAxisAlignment.end
                       : CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      entry.role == 'user' ? 'You' : 'ADELE',
-                      style: TextStyle(fontWeight: FontWeight.bold),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          entry.role == 'user' ? 'You' : 'ADELE',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        buildPaneCopyButton(entry.content, 'Copy message'),
+                      ],
                     ),
-                    SizedBox(height: 4),
-                    Text(entry.content),
+                    buildPaneSelectableText(entry.content),
                   ],
                 ),
               ),

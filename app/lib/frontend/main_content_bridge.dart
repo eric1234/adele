@@ -7,6 +7,7 @@ import 'package:dart_eval/stdlib/core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_eval/widgets.dart';
 
+import '../ui/main_content/pane_text.dart';
 import 'prepared_frontend.dart';
 import 'structured_bridge_data.dart';
 
@@ -46,6 +47,19 @@ class MainContentDeclarations implements EvalPlugin {
         const <BridgeParameter>[],
       ),
       ('readMainContentPaneId', string, const <BridgeParameter>[]),
+      (
+        'buildPaneSelectableText',
+        const BridgeTypeAnnotation($Widget.$type),
+        const [BridgeParameter('text', string, false)],
+      ),
+      (
+        'buildPaneCopyButton',
+        const BridgeTypeAnnotation($Widget.$type),
+        const [
+          BridgeParameter('text', string, false),
+          BridgeParameter('tooltip', string, false),
+        ],
+      ),
       (
         'buildSessionAccessoryLocation',
         const BridgeTypeAnnotation($Widget.$type),
@@ -289,6 +303,27 @@ final class MainContentBridge extends MainContentDeclarations
         _library,
         'readMainContentPaneId',
         (_, _, _) => $String(readPaneId()),
+      )
+      ..registerBridgeFunc(
+        _library,
+        'buildPaneSelectableText',
+        (_, _, args) => $Widget.wrap(
+          PaneSelectableText(
+            text: args.single!.$value as String,
+            isActive: () => isActive,
+          ),
+        ),
+      )
+      ..registerBridgeFunc(
+        _library,
+        'buildPaneCopyButton',
+        (_, _, args) => $Widget.wrap(
+          PaneCopyButton(
+            text: args[0]!.$value as String,
+            tooltip: args[1]!.$value as String,
+            isActive: () => isActive,
+          ),
+        ),
       )
       ..registerBridgeFunc(_library, 'buildSessionAccessoryLocation', (
         _,
