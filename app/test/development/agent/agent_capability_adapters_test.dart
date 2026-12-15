@@ -539,6 +539,39 @@ void main() {
     },
   );
 
+  test(
+    'a missing terminal or cancelled turn consumes the previous hint',
+    () async {
+      final pending = <MultiStreamController<ModelProviderEvent>>[];
+      final channel = _ProviderChannel(
+        events: Stream<ModelProviderEvent>.multi(pending.add),
+      );
+      final adapter = ModelProviderCapabilityAdapter(
+        _binding(channel),
+        selectedModel: 'scripted-v1',
+      );
+      for (final cancel in [false, true]) {
+        final first = adapter.invoke(_request()).toList();
+        pending.last.add(_terminal(affinityState: _affinityState('previous')));
+        await first;
+        final missing = adapter.invoke(_request());
+        if (cancel) {
+          await missing.listen(null).cancel();
+        } else {
+          final failed = missing.toList();
+          pending.last.close();
+          expect(await failed, [isA<ModelInvocationFailedEvent>()]);
+        }
+        final next = adapter.invoke(_request()).toList();
+        final affinity =
+            channel.requests.last['affinity']! as Map<Object?, Object?>;
+        expect(affinity['state'], isNull);
+        pending.last.add(_terminal());
+        await next;
+      }
+    },
+  );
+
   for (final lateState in [null, _affinityState('late')]) {
     test(
       'late concurrent terminal cannot overwrite affinity (null=${lateState == null})',

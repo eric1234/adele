@@ -8,6 +8,7 @@ import '../openai_model_provider_backend.dart';
 import 'openai_endpoint.dart';
 import 'openai_record_fields.dart';
 import 'openai_replay.dart';
+import 'openai_request_continuity.dart';
 
 /// Nonsecret immutable configuration, separate from any executable route identity.
 final class OpenAiApiKeyConfiguration implements OpenAiRecordConfiguration {
@@ -112,6 +113,9 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
   final OpenAiApiKeyConfiguration configuration;
   final Future<String> Function() _readCredential;
   final _replay = OpenAiApiKeyReplay();
+  final _continuity = OpenAiContinuity();
+
+  void clearComparisons() => _continuity.clear();
 
   @override
   Stream<ModelProviderEvent> invoke(ModelProviderRequest request) {
@@ -182,6 +186,7 @@ final class OpenAiConfiguredModelProvider implements ModelProviderService {
           apiKey: key,
           endpoint: configuration.endpoint,
           apiKeyReplay: _replay,
+          continuity: _continuity,
         );
       } on FormatException {
         _replay.invalidate();

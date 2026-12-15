@@ -919,6 +919,35 @@ void main() {
     }
   });
 
+  test('README assigns request continuity analysis even without source', () async {
+    final fixture = _Fixture(source, providerId: 'test.environment');
+    final readme = (await fixture.capture()).readme(createdAt);
+    expect(readme, contains('Worktree metadata unavailable'));
+    final caching = readme
+        .split('**Model context and caching:**')[1]
+        .split('**Testing and validation:**')
+        .first
+        .replaceAll(RegExp(r'\s+'), ' ');
+    for (final value in [
+      'Decode each non-null `usage_provider_details_json` string',
+      'literal key `openai.requestContinuity.v1`',
+      'usage and diagnostic coverage over all exported model invocations',
+      'Within each Run, sort all model invocations by `start_sequence`',
+      'comparable pairs out of all adjacent pairs',
+      'local evidence on both invocations and `local.status` of `match` or `mismatch` on the later one',
+      'Never bridge gaps or cross Runs',
+      'Count `initial` and `unavailable` separately',
+      'match and mismatch counts and rates',
+      'input prefix and configuration changes',
+      '`input_tokens`, `cache_read_tokens` and `cache_write_tokens` where both rows report the counter',
+      'notable divergences by Run ID, both invocation IDs and start sequences',
+      'neither remote cache reuse nor reasoning reuse',
+      'optional `reported` provider observations',
+    ]) {
+      expect(caching, contains(value), reason: value);
+    }
+  });
+
   test('README maps v2 records and exact Run-local relationships', () async {
     final readme = (await _Fixture(source).capture()).readme(createdAt);
     final html = markdown.markdownToHtml(
@@ -967,6 +996,15 @@ void main() {
       '`header.high_water`',
       'JSON-encoded strings',
       '`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`',
+      '`usage_provider_details_json` (JSON string)',
+      '`usage_present` of 0 there are no usage details',
+      "jsonDecode(text)['openai.requestContinuity.v1']",
+      'unknown, not zero or a cache miss',
+      'neither adjacent pair is covered',
+      '`local.status` describes whole-request continuity',
+      'A true `inputPrefix` can coexist with a mismatch',
+      '`instructionsChanged`, `toolsChanged`, `settingsChanged` and `ownerCompatible`',
+      '`plugins/openai/packages/backend/README.md`',
       'unavailable storage differs from available empty storage',
     ]) {
       expect(navigation, contains(value));

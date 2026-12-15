@@ -180,20 +180,46 @@ void main() {
         final http = SiwcProviderHttp([
           _priorResponse(),
           reset,
-          _success(),
+          _measuredResponse(),
           pending,
-          _success(),
+          _measuredResponse(),
         ]);
         final provider = _boundProvider(http, source);
-        final first = await provider.invoke(_request()).toList();
+        ModelProviderAffinity route([ModelProviderTerminal? previous]) =>
+            ModelProviderAffinity(
+              id: 'private-route',
+              state: previous?.affinityState,
+            );
+        final first = await provider
+            .invoke(_request(affinity: route()))
+            .toList();
         final prior = _priorReplay(first);
+        expect(first.last.terminal!.usage, isNull);
         _safeTerminal(first.last.terminal!, _private(session));
-        final request = _request(prior: prior);
+        final request = _request(
+          prior: prior,
+          affinity: route(first.last.terminal),
+        );
         final retried = provider.invoke(request).last;
         await reset.listening.future;
         now = auth.renewalAt!;
         reset.bytes.addError(const SocketException('reset'));
-        expect((await retried).terminal!.replayScope, prior.scope);
+        final second = (await retried).terminal!;
+        expect(second.replayScope, prior.scope);
+        final local = _continuity(second);
+        expect(local['httpAttempts'], 2);
+        expect(local['transportRetries'], 1);
+        expect(local['ownerCompatible'], true);
+        expect(local['previousInputItems'], 2);
+        expect(local['inputItems'], 4); // Includes historical native replay.
+        expect(local['matchingItems'], 1);
+        expect(local['previousType'], 'user');
+        expect(local['currentType'], 'reasoning');
+        expect(local['status'], 'mismatch');
+        expect(
+          local['requestBytes'],
+          utf8.encode(http.requests[2].body.toString()).length,
+        );
         expect(oauth.refreshes, 1);
         expect(
           http.requests[2].headers.value('authorization') ==
@@ -212,7 +238,13 @@ void main() {
         // Identical account and even identical tokens are not a renewed grant.
         await auth.reauthorize((_, previous) async => previous!);
         source.binding = auth.bind();
-        final fresh = (await provider.invoke(request).last).terminal!;
+        final fresh =
+            (await provider
+                    .invoke(_request(prior: prior, affinity: route(second)))
+                    .last)
+                .terminal!;
+        expect(_continuity(fresh)['status'], 'unavailable');
+        expect(_continuity(fresh)['ownerCompatible'], false);
         expect(fresh.replayScope, isNotNull);
         expect(fresh.replayScope, isNot(prior.scope));
         expect(
@@ -303,7 +335,7 @@ void main() {
             selected,
           ).invoke(request).toList();
           final terminal = _terminal(events, ModelProviderSettlement.completed);
-          expect(terminal.affinityState, isNull);
+          expect(terminal.affinityState?.kind, 'openai.continuity.v1');
           expect(terminal.nativeState, isNull);
           final outgoing = http.requests.last;
           expect(outgoing.followRedirects, isFalse);
@@ -702,6 +734,17 @@ void main() {
           expect(terminal.usage!.providerDetails, {
             'totalTokens': 16,
             'reasoningTokens': 1,
+            'openai.requestContinuity.v1': {
+              'local': {
+                'status': 'unavailable',
+                'inputItems': 2,
+                'requestBytes': utf8
+                    .encode(http.requests.single.body.toString())
+                    .length,
+                'httpAttempts': 1,
+                'transportRetries': 0,
+              },
+            },
           });
           await response.disposed.future;
           expect(http.urls.length, 1);
@@ -991,6 +1034,22 @@ Map<String, Object?> _message(
 SiwcProviderResponse _success() => SiwcProviderResponse()
   ..send(_message('Final.'))
   ..complete();
+
+SiwcProviderResponse _measuredResponse() => SiwcProviderResponse()
+  ..send(_message('Final.'))
+  ..send({
+    'type': 'response.completed',
+    'response': {
+      'status': 'completed',
+      'usage': {'input_tokens': 42},
+    },
+  });
+
+Map<String, Object?> _continuity(ModelProviderTerminal terminal) {
+  final details =
+      terminal.usage!.providerDetails['openai.requestContinuity.v1'] as Map;
+  return details['local'] as Map<String, Object?>;
+}
 
 List<String> _private(SiwcSession session) => [
   ?session.accessToken,

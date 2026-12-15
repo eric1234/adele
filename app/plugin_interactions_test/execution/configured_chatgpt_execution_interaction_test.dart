@@ -8,7 +8,6 @@ import 'dart:isolate';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_configuration_store/adele_configuration_store.dart';
 import 'package:adele_contract/adele_contract.dart';
-import 'package:adele_desktop/core/project_storage_host.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
 import 'package:adele_desktop/ui/execution/session_execution_owners.dart';
@@ -18,11 +17,12 @@ import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:agent_configuration_contract/agent_configuration_contract.dart';
+import 'package:chat_strategy_backend/chat_strategy_backend.dart'
+    show chatToolNarrationGuidance;
 import 'package:chat_strategy_contract/chat_strategy_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:model_configuration_contract/model_configuration_contract.dart';
 import 'package:openai_contract/chatgpt_authentication.dart';
-import 'package:session_evaluator_backend/session_evaluator_backend.dart';
 import 'package:session_evaluator_contract/session_evaluator_contract.dart';
 
 import '../../../plugins/openai/packages/backend/test/support/managed_siwc_peer.dart';
@@ -40,6 +40,8 @@ import '../../tool/model_configuration_frontend_compiler.dart';
 import '../configuration/configured_chatgpt_browser.dart';
 
 const _model = 'gpt-6.2-sol';
+const _astra = 'gpt-6.3-astra';
+const _continuity = 'openai.requestContinuity.v1';
 const _work = '$openaiRecordType.work-openai';
 const _siwc = '$openaiSiwcType.stock-chat';
 const _instructions = 'Inspect the evidence before answering.';
@@ -67,6 +69,7 @@ void main() {
       (modelConfigurationPluginId, 'model_configuration'),
       (agentConfigurationPluginId, 'agent_configuration'),
       (chatStrategyPluginId.value, 'chat_strategy'),
+      (sessionEvaluatorPluginId.value, 'session_evaluator'),
     ]) {
       artifacts[id] = await prepared.compileBackend(
         'plugins/$package/packages/backend/bin/${package}_backend.dart',
@@ -109,7 +112,7 @@ void main() {
     nextItems = null;
     peer = await ManagedSiwcPeer.start(
       now: DateTime.now,
-      catalogModelIds: const [_model, 'fixture-unknown'],
+      catalogModelIds: const [_model, 'fixture-unknown', _astra],
       responseItems: (body) {
         bodies.add(body);
         final items = nextItems;
@@ -134,6 +137,7 @@ void main() {
   late ModelPresetSelectionServiceClient presets;
   late AgentSelectionServiceClient agents;
   late ChatSessionServiceClient chat;
+  late SessionEvaluationHandoffServiceClient handoffs;
   late SessionExecutionController owner;
   late ReviewExecutionFixture tool;
   late ExtensionRegistration tools;
@@ -170,6 +174,12 @@ void main() {
       );
       chat = ChatSessionServiceClient(
         channel(chatStrategyPluginId.value, chatSessionServiceId),
+      );
+      handoffs = SessionEvaluationHandoffServiceClient(
+        channel(
+          sessionEvaluatorPluginId.value,
+          sessionEvaluationHandoffServiceId,
+        ),
       );
       final project = await app.lifecycle.openProject(
         sourceLocation: source.uri,
@@ -221,13 +231,17 @@ void main() {
     previous.expectReplacement(pair());
   }
 
-  Future<void> createPreset(String provider, {String? effort}) async {
+  Future<void> createPreset(
+    String provider, {
+    String model = _model,
+    String? effort,
+  }) async {
     await host.settings.createRecord(
       presetRecordType,
       ConfigurationRecordId('review'),
       {
         'name': 'Code review',
-        'model': {'provider-id': provider, 'model-id': _model},
+        'model': {'provider-id': provider, 'model-id': model},
         'reasoning-effort': ?effort,
       },
     );
@@ -286,8 +300,161 @@ void main() {
     if (role == 'assistant') 'status': 'completed',
   };
 
-  List<Map<String, Object?>> input() =>
-      (bodies.last['input']! as List).cast<Map<String, Object?>>();
+  Map<String, Object?> reasoning(String id) => {
+    'type': 'reasoning',
+    'id': 'rs-$id',
+    'summary': <Object?>[],
+    'encrypted_content': 'opaque-$id',
+  };
+
+  List<Map<String, Object?>> input([int? index]) =>
+      (bodies[index ?? bodies.length - 1]['input']! as List)
+          .cast<Map<String, Object?>>();
+
+  // Independent of the provider's comparison state. Check exact serialized
+  // prefixes (including key order), and every item appended by the script.
+  void checkGrowth(int n, List<Map<String, Object?>> suffix) {
+    expect(bodies, hasLength(n));
+    final current = input();
+    if (n == 1) {
+      expect(current.first['role'], 'developer');
+      expect(current.first['content'], contains(_instructions));
+      expect(current.skip(1), suffix);
+      return;
+    }
+    final previous = input(n - 2);
+    expect(
+      jsonEncode(current.take(previous.length).toList()) ==
+          jsonEncode(previous),
+      isTrue,
+      reason: 'input prefix at request $n',
+    );
+    String settings(Map<String, Object?> body) =>
+        jsonEncode(Map.of(body)..remove('input'));
+    expect(settings(bodies.last), settings(bodies.first), reason: 'request $n');
+    expect(current.skip(previous.length), suffix, reason: 'request $n');
+    final bytes = peer.requestBodyBytes;
+    expect(
+      bytes.last - bytes[n - 2],
+      suffix.fold<int>(
+        0,
+        (size, item) => size + 1 + utf8.encode(jsonEncode(item)).length,
+      ),
+      reason: 'request $n',
+    );
+  }
+
+  // Use the installed Prepare Evaluation Handoff service after a complete
+  // application restart, not a collector over the still-open Project.
+  Future<({List<Map<String, Object?>> models, Map<String, Object?> summary})>
+  reopenedHandoff(
+    WidgetTester tester,
+    List<(String, String, String?)> entries,
+    List<RunActivitySnapshot> activities,
+  ) async {
+    late Map<String, Object?> evidence, summary;
+    await withSession(tester, restore: session.id, (ui) async {
+      await ui.dismiss();
+      final path = await handoffs.prepareSession(session.id.value).single;
+      final directory = File(path).parent;
+      final raw = await File('${directory.path}/evidence.json').readAsString();
+      final overview = await File(
+        '${directory.path}/summary.json',
+      ).readAsString();
+      expect(raw.contains('openai.continuity.v1'), isFalse);
+      expect(raw.contains('fingerprint'), isFalse);
+      expect(raw.contains('opaque-'), isFalse);
+      expect(overview.contains('openai'), isFalse);
+      evidence = jsonDecode(raw) as Map<String, Object?>;
+      summary = jsonDecode(overview) as Map<String, Object?>;
+      expect(
+        (summary['context'] as Map)['cache_ratios'],
+        startsWith('omitted_'),
+      );
+    });
+    final conversation = ((evidence['conversation'] as Map)['entries'] as List)
+        .cast<Map<String, Object?>>();
+    expect(
+      conversation.map((e) => (e['role'], e['content'], e['run_id'])),
+      entries,
+    );
+    final runs = {
+      for (final run in (evidence['runs'] as List).cast<Map<String, Object?>>())
+        run['id']: run['evidence'] as Map,
+    };
+    expect(runs, hasLength(activities.length));
+    final models = <Map<String, Object?>>[];
+    for (final activity in activities) {
+      final id = activity.runId.value;
+      final rows = (runs[id]!['model_invocations'] as List)
+          .cast<Map<String, Object?>>();
+      expect(rows, hasLength(activity.models.length));
+      for (final (turn, row) in rows.indexed) {
+        final i = models.length;
+        models.add(row);
+        final live = activity.models[turn];
+        expect((row['run_id'], row['invocation_id']), (id, live.id.value));
+        expect(row['native_state_kind'], isNull);
+        final encoded = row['usage_provider_details_json'] as String?;
+        expect(row['usage_present'], encoded == null ? 0 : 1);
+        final details = encoded == null ? null : jsonDecode(encoded);
+        expect(details, live.metadata!.usage?.providerDetails);
+        if (encoded == null) continue;
+        // A whole-map allowlist also excludes opaque handles, fingerprints,
+        // replay contents and any growing list of historical observations.
+        final items = input(i);
+        final previous = turn == 0 ? 0 : input(i - 1).length;
+        final types = <String, int>{};
+        for (final item in items.skip(previous)) {
+          final type = (item['role'] ?? item['type'])! as String;
+          types[type] = (types[type] ?? 0) + 1;
+        }
+        expect(details, {
+          _continuity: {
+            'local': {
+              'status': turn == 0 ? 'initial' : 'match',
+              'inputItems': items.length,
+              'requestBytes': peer.requestBodyBytes[i],
+              'httpAttempts': 1,
+              'transportRetries': 0,
+              'reasoningEffort': (bodies[i]['reasoning'] as Map)['effort'],
+              if (turn > 0) ...{
+                'previousInputItems': previous,
+                'matchingItems': previous,
+                'inputPrefix': true,
+                'instructionsChanged': false,
+                'toolsChanged': false,
+                'settingsChanged': false,
+                'ownerCompatible': true,
+                'appendedItems': items.length - previous,
+                'appendedTypes': types,
+                'intervalMs': greaterThanOrEqualTo(0),
+              },
+            },
+          },
+        }, reason: 'request ${i + 1}');
+      }
+    }
+    expect(peer.responses, List.filled(models.length, 1));
+    expect(peer.badRequests, 0);
+    expect(
+      peer.requestHeaderNames,
+      everyElement(
+        isIn({
+          'accept',
+          'authorization',
+          'content-type',
+          'accept-encoding',
+          'host',
+          'user-agent',
+          'transfer-encoding',
+          'content-length',
+          'connection',
+        }),
+      ),
+    );
+    return (models: models, summary: summary);
+  }
 
   testWidgets(
     'a browsed ChatGPT preset and independent Agent reopen into a stock Chat tool Run',
@@ -578,6 +745,9 @@ void main() {
         '${source.path}/details.txt',
       ).writeAsString(rule);
       final reader = RecordingReadTool(baseline, details: details);
+      final entries = <(String, String, String?)>[];
+      final activities = <RunActivitySnapshot>[];
+      final invocations = <String>[];
       await createPreset(_siwc, effort: 'medium');
       await withSession(tester, reader: reader, (ui) async {
         await ui.dismiss();
@@ -585,19 +755,9 @@ void main() {
         await selectPreset();
         await chat.configureSession(session.id.value, _instructions);
         final captured = pair();
-        final entries = <(String, String, String?)>[];
-        final invocations = <String>[];
         final executions = <String>[];
-        var previous = <Map<String, Object?>>[];
         var suffix = <Map<String, Object?>>[];
         late RunActivitySnapshot failed;
-
-        Map<String, Object?> reasoning(String id) => {
-          'type': 'reasoning',
-          'id': 'rs-$id',
-          'summary': <Object?>[],
-          'encrypted_content': 'opaque-$id',
-        };
 
         // The failed response still proposed a tool, but the proposal can
         // appear only inside the observation, never as a replayable call.
@@ -635,41 +795,6 @@ void main() {
           return message('assistant', text);
         }
 
-        // Compare the peer's actual input, including key order. With fixed
-        // context the only growth in the POST is a comma and each new item.
-        void checkRequest(int n, {required bool continuing}) {
-          expect(bodies, hasLength(n));
-          final current = input();
-          if (n == 1) {
-            expect(current.first['role'], 'developer');
-            expect(current.first['content'], contains(_instructions));
-            suffix.insert(0, current.first);
-          } else {
-            expect(
-              jsonEncode(current.sublist(0, previous.length)),
-              jsonEncode(previous),
-              reason: 'request $n',
-            );
-            expect(bodies.last, {...bodies.first, 'input': current});
-          }
-          if (continuing) {
-            suffix.insert(0, unfinished(current[previous.length]));
-          }
-          expect(current.skip(previous.length), suffix, reason: 'request $n');
-          final bytes = peer.requestBodyBytes;
-          if (n > 1) {
-            expect(
-              bytes.last - bytes[n - 2],
-              suffix.fold<int>(
-                0,
-                (size, item) => size + 1 + utf8.encode(jsonEncode(item)).length,
-              ),
-              reason: 'request $n',
-            );
-          }
-          previous = current;
-        }
-
         // One Run: approve each scripted read, then answer or fail with an
         // unresolved proposal. Each response supplies the next expected suffix.
         Future<void> send(
@@ -704,8 +829,9 @@ void main() {
             ];
             nextItems = output;
             peer.failResponse = failure;
-            // Synthetic counters, independent of request sizes and cache use.
-            peer.responseUsage = n == 3
+            // No usage on the middle turn of Run 4. Even the failed seventh
+            // response must compare against request 6, not the older fifth.
+            peer.responseUsage = n == 6
                 ? null
                 : {
                     'input_tokens': 100 * n,
@@ -736,7 +862,11 @@ void main() {
             invocations.add(run.value);
             expect(reader.runIds, executions);
             expect(policyCalls, executions.length + (read == null ? 0 : 1));
-            checkRequest(n, continuing: turn == 0 && prompt == 'Continue');
+            if (turn == 0 && prompt == 'Continue') {
+              final previous = input(n - 2);
+              suffix.insert(0, unfinished(input()[previous.length]));
+            }
+            checkGrowth(n, suffix);
             suffix = [
               if (!failure) ...output,
               if (read != null)
@@ -748,6 +878,7 @@ void main() {
             ];
           }
           final activity = owner.retainedActivityForRun(run)!;
+          activities.add(activity);
           expect(activity.rejectedProposals, isEmpty);
           expect(
             activity.tools.map((t) => t.canonicalArguments['path']),
@@ -793,84 +924,218 @@ void main() {
         await send('Did the baseline limit change?', 'It stayed at 200.');
         await send('List the two gate values in order.', '160, then 180.');
         captured.expectSame(pair());
-        expect(peer.badRequests, 0);
         expect(executions, hasLength(4));
-
-        // Use the existing collector directly over the same durable Project.
-        final evidence = await readSessionEvidence(
-          SessionEvidenceCollector(
-            ProjectStorageHost(
-              lifecycle: app.lifecycle,
-              owner: sessionEvaluatorPluginId,
-              validateAccess: () =>
-                  expect(app.store.session(session.id), same(session)),
-            ),
-          ),
-          session.id.value,
-        );
-        final conversation =
-            ((evidence['conversation'] as Map)['entries'] as List)
-                .cast<Map<String, Object?>>();
-        expect(
-          conversation.map((e) => (e['role'], e['content'], e['run_id'])),
-          entries,
-        );
-        final runs = {
-          for (final run
-              in (evidence['runs'] as List).cast<Map<String, Object?>>())
-            run['id']: run['evidence'] as Map,
-        };
-        expect(runs, hasLength(10));
-        final models = [
-          for (final entry in conversation)
-            if (entry['run_id'] case final String id)
-              ...(runs[id]!['model_invocations'] as List)
-                  .cast<Map<String, Object?>>(),
-        ];
-        expect(models, hasLength(14));
-        expect(models.map((m) => m['run_id']), invocations);
-        for (final (index, model) in models.indexed) {
-          final n = index + 1;
-          expect((
-            model['settlement'],
-            model['failure_kind'],
-          ), n == 7 ? (null, 'providerFailure') : ('completed', null));
-          expect(model['usage_present'], n == 3 ? 0 : 1);
-          expect(model['input_tokens'], n == 3 ? null : 100 * n);
-          expect(model['output_tokens'], n == 3 ? null : n);
-          expect(
-            model['cache_read_tokens'],
-            n == 3 || n == 7 ? null : 10 * index,
-          );
-          expect(model['cache_write_tokens'], switch (n) {
-            1 => 0,
-            7 => 3,
-            _ => null,
-          });
-        }
-        final summary = summarizeSessionEvidence(evidence);
-        final tools = summary['tools'] as Map;
-        expect(tools['observed_execution_starts'], 4);
-        expect(tools['recorded_completions'], 4);
-        expect((tools['approvals'] as Map)['requests'], 4);
-        expect((tools['approvals'] as Map)['approved'], 4);
-        final modelSummary = summary['models'] as Map;
-        expect(modelSummary['with_reported_usage'], 13);
-        expect(modelSummary['usage'], {
-          for (final (key, total, count) in [
-            ('input_tokens', 10200, 13),
-            ('output_tokens', 102, 13),
-            ('cache_read_tokens', 830, 12),
-            ('cache_write_tokens', 3, 2),
-          ])
-            key: {
-              'reported_total': total,
-              'contributing_invocations': count,
-              'denominator_invocations': 14,
-              'coverage': 'partial',
-            },
-        });
       });
+      expect(activities, hasLength(10));
+      final (:models, :summary) = await reopenedHandoff(
+        tester,
+        entries,
+        activities,
+      );
+      expect(models, hasLength(14));
+      expect(models.map((m) => m['run_id']), invocations);
+      for (final (index, model) in models.indexed) {
+        final n = index + 1;
+        expect((
+          model['settlement'],
+          model['failure_kind'],
+        ), n == 7 ? (null, 'providerFailure') : ('completed', null));
+        expect(model['usage_present'], n == 6 ? 0 : 1);
+        expect(model['input_tokens'], n == 6 ? null : 100 * n);
+        expect(model['output_tokens'], n == 6 ? null : n);
+        expect(
+          model['cache_read_tokens'],
+          n == 6 || n == 7 ? null : 10 * index,
+        );
+        expect(model['cache_write_tokens'], switch (n) {
+          1 => 0,
+          7 => 3,
+          _ => null,
+        });
+      }
+      final tools = summary['tools'] as Map;
+      expect(tools['observed_execution_starts'], 4);
+      expect(tools['recorded_completions'], 4);
+      expect((tools['approvals'] as Map)['requests'], 4);
+      expect((tools['approvals'] as Map)['approved'], 4);
+      final modelSummary = summary['models'] as Map;
+      expect(modelSummary['with_reported_usage'], 13);
+      expect(modelSummary['usage'], {
+        for (final (key, total, count) in [
+          ('input_tokens', 9900, 13),
+          ('output_tokens', 99, 13),
+          ('cache_read_tokens', 800, 12),
+          ('cache_write_tokens', 3, 2),
+        ])
+          key: {
+            'reported_total': total,
+            'contributing_invocations': count,
+            'denominator_invocations': 14,
+            'coverage': 'partial',
+          },
+      });
+    }),
+  );
+
+  testWidgets(
+    '39 SIWC invocations in one Chat Run agree with captured HTTP and reopened evidence',
+    (tester) => tester.runAsync(() async {
+      const prompt = 'Compare the upload samples in each batch.';
+      const answer = 'All batches reviewed.';
+      const guidance = 'Report latency in \u00b5s.';
+      final baseline = File('${source.path}/baseline.txt');
+      final details = File('${source.path}/details.txt');
+      final reader = RecordingReadTool(baseline, details: details);
+      late RunActivitySnapshot activity;
+      await createPreset(_siwc, model: _astra, effort: 'xhigh');
+      await withSession(tester, reader: reader, (ui) async {
+        await ui.dismiss();
+        await authorize(ChatGptAuthorizationIntent.initial);
+        await selectPreset();
+        await chat.configureSession(session.id.value, _instructions);
+        final captured = pair();
+        var captures = 0;
+        final context = app.extensions.register(
+          point: inferenceContextSources,
+          id: ExtensionId('test.batch.instructions'),
+          value: InferenceContextSourceContribution(
+            failureMode: InferenceContextFailureMode.required,
+            snapshot: (_) async => [
+              InferenceInstructionMaterial(
+                key: 'batch',
+                text: guidance,
+                revision: '${++captures}',
+              ),
+            ],
+          ),
+        );
+        addTearDown(context.close);
+
+        late RunId run;
+        var suffix = [message('user', prompt)];
+        for (var n = 1; n <= 39; n++) {
+          // Large initial reads, then progressively smaller follow-ups.
+          final (count, rows) = switch (n) {
+            <= 12 => (4, 240),
+            <= 22 => (4, 150),
+            <= 38 => (3, 60),
+            _ => (0, 0),
+          };
+          final output = [
+            reasoning('$n'),
+            if (n <= 30)
+              message(
+                'assistant',
+                'Checking batch $n \u2014 latency in \u00b5s.',
+                id: 'msg-$n',
+                phase: 'commentary',
+              ),
+            for (var j = 0; j < count; j++)
+              {
+                ..._call,
+                'id': 'fc-$n-$j',
+                'call_id': 'read-$n-$j',
+                'name': 'read_fixture',
+                'arguments':
+                    '{ "path" : "${j.isEven ? 'baseline' : 'details'}.txt" }',
+              },
+            if (count > 0)
+              reasoning('after-$n')
+            else
+              message('assistant', answer, id: 'msg-$n', phase: 'final_answer'),
+          ];
+          nextItems = output;
+          // Synthetic usage is independent of request size and prefix matches.
+          peer.responseUsage = {
+            'input_tokens': 4000 * n,
+            'output_tokens': 700,
+            'input_tokens_details': {
+              'cached_tokens': 0,
+              'cache_write_tokens': 0,
+            },
+          };
+          if (n == 1) {
+            run = await advance(prompt, RunState.waiting);
+          } else {
+            await approve(); // Last read of the preceding batch.
+          }
+          checkGrowth(n, suffix);
+          suffix = [...output];
+          // Rotate the synthetic files between approvals. Later requests must
+          // retain the exact earlier contents, not a reread of the same path.
+          for (var j = 0; j < count; j++) {
+            final file = j.isEven ? baseline : details;
+            final text = [
+              for (var i = 0; i < rows; i++)
+                'batch_$n/part_$j\t"upload_$i"\tlatency=${n + i}\u00b5s\n',
+            ].join();
+            await file.writeAsString(text);
+            suffix.add({
+              'type': 'function_call_output',
+              'call_id': 'read-$n-$j',
+              'output': '${file.uri.pathSegments.last}:\n$text',
+            });
+            if (j + 1 < count) await approve();
+          }
+        }
+        expect(
+          owner.stateForRun(run),
+          RunState.completed,
+          reason: owner.failureMessage,
+        );
+        captured.expectSame(pair());
+        expect(captures, 39);
+        expect(reader.runIds, List.filled(136, run.value));
+        expect(input(), hasLength(380));
+        expect(peer.requestBodyBytes.last, inInclusiveRange(900000, 1200000));
+        expect(bodies.first, {
+          'model': _astra,
+          'input': [
+            {
+              'role': 'developer',
+              'content':
+                  '$chatToolNarrationGuidance\n\n$_instructions\n\n$guidance',
+            },
+            message('user', prompt),
+          ],
+          'tools': [
+            {
+              'type': 'namespace',
+              'name': 'adele',
+              'description': 'Functions provided by ADELE.',
+              'tools': [
+                {
+                  'type': 'function',
+                  'name': 'read_fixture',
+                  'description': 'Read baseline.txt or details.txt.',
+                  'parameters': {'type': 'object'},
+                  'strict': false,
+                },
+              ],
+            },
+          ],
+          'tool_choice': 'auto',
+          'parallel_tool_calls': true,
+          'reasoning': {'effort': 'xhigh'},
+          'include': ['reasoning.encrypted_content'],
+          'store': false,
+          'stream': true,
+        });
+        activity = owner.retainedActivityForRun(run)!;
+      });
+      final (:models, :summary) = await reopenedHandoff(
+        tester,
+        [('user', prompt, activity.runId.value), ('assistant', answer, null)],
+        [activity],
+      );
+      expect(models, hasLength(39));
+      expect(models.map((m) => m['settlement']), everyElement('completed'));
+      expect(
+        models.map((m) => (m['cache_read_tokens'], m['cache_write_tokens'])),
+        everyElement((0, 0)),
+      );
+      expect((summary['models'] as Map)['with_reported_usage'], 39);
+      expect((summary['tools'] as Map)['recorded_completions'], 136);
     }),
   );
 

@@ -45,7 +45,6 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
   final Map<String, Object?> providerOptions;
   final ModelProviderRoutingAffinity _routingAffinity;
   ModelProviderNativeEnvelope? _affinityState;
-  int _affinityRevision = 0;
   int _invocationCount = 0;
   final _scopes = Expando<String>();
 
@@ -144,13 +143,18 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
       sync: true,
       onListen: () {
         try {
+          final invocation = ++_invocationCount;
+          // Consume before dispatch: cancellation, encoding/transport failure
+          // or a missing terminal must not reuse an older turn's state.
+          final state = _affinityState;
+          _affinityState = null;
           final ModelProviderService client = ModelProviderServiceClient(
             _binding.streamChannel,
           );
-          _invocationCount++;
-          final int affinityRevision = _affinityRevision;
           final StreamSubscription<ModelProviderEvent> created = client
-              .invoke(_toProviderRequest(request, this, session, exchanges))
+              .invoke(
+                _toProviderRequest(request, this, session, exchanges, state),
+              )
               .listen(
                 (ModelProviderEvent event) {
                   if (settled || semanticTerminal) return;
@@ -181,11 +185,9 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
                           _scopes[terminal.metadata] =
                               event.terminal!.replayScope;
                         }
-                        // Only the first terminal using this state revision may
-                        // replace it; a late concurrent response cannot undo it.
-                        if (affinityRevision == _affinityRevision) {
+                        // Only the latest invocation can supply the next hint.
+                        if (invocation == _invocationCount) {
                           _affinityState = event.terminal!.affinityState;
-                          _affinityRevision++;
                         }
                         semanticTerminal = true;
                         settled = true;
@@ -257,6 +259,7 @@ ModelProviderRequest _toProviderRequest(
   ModelProviderCapabilityAdapter adapter,
   Session? session,
   Map<HistoricalExchange, RunActivitySnapshot> exchanges,
+  ModelProviderNativeEnvelope? affinityState,
 ) => ModelProviderRequest(
   model: adapter.selectedModel,
   instructions: renderInferenceInstructions(request.context),
@@ -285,7 +288,7 @@ ModelProviderRequest _toProviderRequest(
   nativeState: null,
   affinity: ModelProviderAffinity(
     id: adapter._routingAffinity._id,
-    state: adapter._affinityState,
+    state: affinityState,
   ),
 );
 
