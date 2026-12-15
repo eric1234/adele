@@ -22,7 +22,9 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:chat_strategy_contract/chat_strategy_contract.dart';
 import 'package:dart_eval/dart_eval.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -398,6 +400,189 @@ void main() {
   );
 
   testWidgets(
+    'message Copy uses exact canonical Markdown, including long responses',
+    (tester) async {
+      const prompt =
+          '  [link](https://example.org/)  \r\n\r\n```dart\n\tπ 🐾\n```\n ';
+      final answer = '\t# Heading\n${'α🚀 word  \n' * 1800}last  \n\n';
+      expect(answer.length, greaterThan(16384));
+      source.entries.addAll([
+        _message('u', 'user', prompt),
+        _message('a', 'assistant', answer),
+      ]);
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      expect(find.byTooltip('Copy message'), findsNWidgets(2));
+      expect(copies, isEmpty);
+
+      // The first focusable control is the first message's native button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await _frames(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      expect(copies, [prompt]);
+      expect(find.byTooltip('Copied'), findsOneWidget);
+      await tester.tap(find.byTooltip('Copy message'));
+      await _frames(tester);
+      expect(copies, [prompt, answer]);
+      expect(find.byTooltip('Copied'), findsNWidgets(2));
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byTooltip('Copy message'), findsNWidgets(2));
+      expect(source.writes, isEmpty);
+      expect(source.submitted, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'message selection survives activity insertion and canonical refresh',
+    (tester) async {
+      const question = 'first question';
+      const answer = 'prefix FIRST\nSECOND suffix';
+      source.entries.addAll([
+        _message('u', 'user', question, runId: 'r'),
+        _message('a', 'assistant', answer),
+      ]);
+      source.historicalHandles['r'] = 'history';
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      final owner = _owner(tester);
+      await _enterText(tester, 'Keep my draft');
+      expect(source.writes, ['Keep my draft']);
+      await tester.tap(find.text(question), kind: PointerDeviceKind.mouse);
+      await _control(tester, LogicalKeyboardKey.keyA);
+      await _control(tester, LogicalKeyboardKey.keyC);
+      expect(copies, [question]);
+
+      // Drag just part of the response across its newline.
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(answer), matching: find.byType(RichText)),
+      );
+      Offset at(int offset) => paragraph.localToGlobal(
+        paragraph.getOffsetForCaret(TextPosition(offset: offset), Rect.zero) +
+            const Offset(0, 5),
+      );
+      final drag = await tester.startGesture(
+        at(7),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(at(19));
+      await drag.up();
+      await _frames(tester);
+      source.activities['history'] = [
+        _model('batch', [_tool('call', 'read_file')]),
+      ];
+      source.notifyListeners();
+      await _frames(tester);
+      expect(find.text('COMPACT call'), findsOneWidget);
+      expect(source.snapshotReads, 1);
+      source.entries.add(_message('repeat', 'user', answer));
+      source.finish();
+      await _frames(tester);
+      expect(source.snapshotReads, 2);
+      expect(find.byTooltip('Copy message'), findsNWidgets(3));
+      await _control(tester, LogicalKeyboardKey.keyC);
+      expect(copies, [question, 'FIRST\nSECOND']);
+      await tester.tapAt(
+        at(9),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _frames(tester);
+      await tester.tap(find.text('Copy'));
+      await _frames(tester);
+      expect(copies.last, 'FIRST\nSECOND');
+      expect(copies, hasLength(3));
+
+      // Identical content is still two independently actionable occurrences.
+      for (final id in ['repeat', 'u', 'a']) {
+        final row = find.byKey(Key('message-$id'));
+        await tester.tap(
+          find.descendant(of: row, matching: find.byTooltip('Copy message')),
+        );
+        await _frames(tester);
+        expect(
+          find.descendant(of: row, matching: find.byTooltip('Copied')),
+          findsOneWidget,
+        );
+      }
+      expect(copies.skip(3), [answer, question, answer]);
+      expect(_owner(tester), same(owner));
+      expect(_draft(tester), 'Keep my draft');
+      expect(source.writes, ['Keep my draft']);
+      await _enterText(tester, 'Still editable');
+      await tester.ensureVisible(find.text('Send'));
+      await tester.tap(find.text('Send'));
+      await _frames(tester);
+      expect(source.submitted, ['Still editable']);
+      expect(source.starts, 1);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('message Copy reports platform failure, never success', (
+    tester,
+  ) async {
+    source.entries.add(_message('u', 'user', 'try again'));
+    final copies = _captureCopies(
+      tester,
+      onWrite: () async {
+        throw PlatformException(code: 'private');
+      },
+    );
+    await tester.pumpWidget(_host(generation, source));
+    await _frames(tester);
+    await tester.tap(find.byTooltip('Copy message'));
+    await _frames(tester);
+    expect(copies, ['try again']);
+    expect(find.byTooltip('Copied'), findsNothing);
+    expect(find.byTooltip('Copy failed. Try again.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'message Copy, selected text and an open menu retire before unmount',
+    (tester) async {
+      source.entries.add(_message('a', 'assistant', 'retained answer'));
+      final gate = Completer<void>();
+      final copies = _captureCopies(tester, onWrite: () => gate.future);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      final button = tester.widget<IconButton>(find.byType(IconButton).first);
+      button.onPressed!();
+      expect(copies, ['retained answer']);
+      final answer = find.text('retained answer');
+      await tester.tap(answer, kind: PointerDeviceKind.mouse);
+      await _control(tester, LogicalKeyboardKey.keyA);
+      await tester.tap(
+        answer,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _frames(tester);
+      expect(find.text('Copy'), findsOneWidget);
+      generation.retainPresentations();
+      gate.complete();
+      button.onPressed!();
+      await tester.tap(find.text('Copy'));
+      await _control(tester, LogicalKeyboardKey.keyC);
+      expect(answer, findsOneWidget);
+      expect(find.byTooltip('Copied'), findsNothing);
+      expect(copies, ['retained answer']);
+      generation.releasePresentations();
+      await _frames(tester);
+      button.onPressed!();
+      expect(copies, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
     'feedback metadata alone selects compact rows and exact Inspect',
     (tester) async {
       source.entries.addAll([
@@ -439,6 +624,8 @@ void main() {
       );
       expect(find.text('Ordinary assistant answer'), findsOneWidget);
       expect(find.text('COMPACT review-tool'), findsOneWidget);
+      expect(find.byTooltip('Copy message'), findsNWidgets(2));
+      expect(find.byType(SelectionArea), findsNWidgets(2));
       expect(_draft(tester), 'Unchanged draft');
       expect(source.contentInspections, isEmpty);
       expect(source.calls.map((call) => call.$1), ['chat.session.snapshot']);
@@ -3450,6 +3637,33 @@ Future<bool> configure() async {
       }
     },
   );
+}
+
+ChatEntry _message(String id, String role, String content, {String? runId}) =>
+    ChatEntry(
+      id: id,
+      role: role,
+      content: content,
+      runId: runId,
+      feedback: null,
+    );
+
+List<String> _captureCopies(
+  WidgetTester tester, {
+  Future<void> Function()? onWrite,
+}) {
+  final copies = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copies.add(call.arguments['text'] as String);
+        await onWrite?.call();
+      }
+      return null;
+    },
+  );
+  return copies;
 }
 
 ChatEntry _feedbackEntry(

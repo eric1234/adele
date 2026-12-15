@@ -9,6 +9,11 @@ not acquire those services. If the pane cannot bind to its exact Chat backend
 and strategy, it cannot switch to a replacement or a native Chat view. See
 [pane service ownership](../../../../docs/architecture/plugin-system/main-content.md#pane-services).
 
+Select text within an ordinary prompt or answer to copy a passage. **Copy
+message** beside the author copies the entire original Markdown, without the
+label or Run activity. If the text contains a NUL character, Copy reports a
+failure rather than placing a truncated message on the desktop clipboard.
+
 ## Rich Composer
 
 The first successful Chat snapshot creates the native editor from the exact
