@@ -572,6 +572,45 @@ void main() {
     },
   );
 
+  for (final gap in ['cancelled', 'rejected']) {
+    test(
+      'late terminal cannot restore affinity after a $gap subscription',
+      () async {
+        final pending = <MultiStreamController<ModelProviderEvent>>[];
+        final channel = _ProviderChannel(
+          events: Stream<ModelProviderEvent>.multi(pending.add),
+        );
+        var available = true;
+        final adapter = ModelProviderCapabilityAdapter(
+          _binding(channel, isAvailable: () => available),
+          selectedModel: 'scripted-v1',
+        );
+        final older = adapter.invoke(_request('older')).toList();
+        final newer = adapter.invoke(_request('newer'));
+        if (gap == 'cancelled') {
+          await newer.listen(null).cancel();
+          expect(adapter.invocationCount, 2);
+        } else {
+          available = false;
+          final failure = await newer.single as ModelInvocationFailedEvent;
+          expect(failure.error, isA<ProviderEndpointUnavailable>());
+          expect(adapter.invocationCount, 1);
+          available = true;
+        }
+        pending.first.add(_terminal(affinityState: _affinityState('older')));
+        expect(await older, [isA<ModelInvocationSettledEvent>()]);
+
+        final next = adapter.invoke(_request('next')).toList();
+        final affinity =
+            channel.requests.last['affinity']! as Map<Object?, Object?>;
+        expect(affinity['state'], isNull);
+        expect(adapter.invocationCount, channel.streamCount);
+        pending.last.add(_terminal());
+        await next;
+      },
+    );
+  }
+
   for (final lateState in [null, _affinityState('late')]) {
     test(
       'late concurrent terminal cannot overwrite affinity (null=${lateState == null})',
@@ -1570,7 +1609,10 @@ ModelProviderEvent _failedTerminal({
   ),
 );
 
-ProviderBinding _binding(AdeleStreamChannel channel) {
+ProviderBinding _binding(
+  AdeleStreamChannel channel, {
+  bool Function()? isAvailable,
+}) {
   final CapabilityRegistry registry = CapabilityRegistry();
   registry.register(
     provider: ProviderDescriptor(
@@ -1583,7 +1625,7 @@ ProviderBinding _binding(AdeleStreamChannel channel) {
     endpoint: AdeleRequestChannelEndpoint(
       channel: channel,
       serviceId: modelProviderServiceId,
-      isAvailable: () => true,
+      isAvailable: isAvailable ?? () => true,
     ),
   );
   return registry.resolve(modelProviderCapability);

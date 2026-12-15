@@ -45,6 +45,7 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
   final Map<String, Object?> providerOptions;
   final ModelProviderRoutingAffinity _routingAffinity;
   ModelProviderNativeEnvelope? _affinityState;
+  int _affinityRevision = 0;
   int _invocationCount = 0;
   final _scopes = Expando<String>();
 
@@ -143,14 +144,15 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
       sync: true,
       onListen: () {
         try {
-          final invocation = ++_invocationCount;
-          // Consume before dispatch: cancellation, encoding/transport failure
-          // or a missing terminal must not reuse an older turn's state.
+          // Even a rejected subscription consumes the hint and invalidates
+          // older terminals, but only a resolved binding counts as an invocation.
+          final affinityRevision = ++_affinityRevision;
           final state = _affinityState;
           _affinityState = null;
           final ModelProviderService client = ModelProviderServiceClient(
             _binding.streamChannel,
           );
+          _invocationCount++;
           final StreamSubscription<ModelProviderEvent> created = client
               .invoke(
                 _toProviderRequest(request, this, session, exchanges, state),
@@ -185,8 +187,7 @@ final class ModelProviderCapabilityAdapter implements ModelPort {
                           _scopes[terminal.metadata] =
                               event.terminal!.replayScope;
                         }
-                        // Only the latest invocation can supply the next hint.
-                        if (invocation == _invocationCount) {
+                        if (affinityRevision == _affinityRevision) {
                           _affinityState = event.terminal!.affinityState;
                         }
                         semanticTerminal = true;
