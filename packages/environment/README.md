@@ -2,7 +2,7 @@
 
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
-foreground execution. Add search, shell, buffered-process or terminal
+foreground execution. Add external file reads, search, shell, buffered-process or terminal
 support to **that provider**, not as separately selected Capabilities. Consumers use host-authorized
 views. The package neither selects the Session's Environment nor implements its I/O.
 
@@ -40,7 +40,7 @@ undo external provider effects.
 ## Files and authority
 
 `readDirectory` lists **direct children** (`file`, `directory`, `other`), not a
-recursive search. `readFile` returns bounded text and the provider's opaque
+recursive search. Workspace-only `readFile` returns bounded text and the provider's opaque
 revision for the observed file. Providers own path confinement, including process
 working directories; valid DTO syntax does not establish confinement.
 
@@ -56,6 +56,27 @@ specified. The [mutation fixture](test/authorized_environment_mutation_test.dart
 passes the created revision to replace, then the replacement revision to delete.
 [Filesystem Tools](../../plugins/filesystem_tools/lib/filesystem_tools_plugin.dart) uses
 separate read and mutation facets when applying a patch.
+
+### Provider file addresses
+
+`EnvironmentFileAddress.parse` distinguishes workspace, filesystem root (`/`)
+and home (`~/`) **before** removing repeated slashes and `.` components. The
+canonical `path` is relative to that `origin`. Use `render()` to retain the
+origin: `./~/notes` names a workspace file, `~/notes` a home file. Only `/`
+separates components. Parent traversal, NUL, malformed Unicode and an empty
+result are invalid. There is no trimming, globbing, shell or URI expansion.
+
+Use `readFile` with the workspace path, even when its first component is `~`.
+Only the other two origins are valid for the optional provider method
+`EnvironmentExternalFileReadProvider.readExternalFile`. The selected provider
+resolves them on its own filesystem, even if the target is inside the workspace.
+Return the requested address, exact UTF-8 text (including a leading BOM), original
+byte count (at most 1 MiB) and opaque whole-file revision. Unsupported providers
+report `external_file_read_unavailable`; never retry elsewhere. See the
+[address and transport tests](test/environment_external_file_test.dart).
+
+This method grants no access to Agents. Existing Session file readers and the
+authorized read service remain workspace-only.
 
 ### Use the narrow grant
 

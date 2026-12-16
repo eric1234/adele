@@ -14,6 +14,10 @@ part 'adele_environment.g.dart';
 /// Failure code for a create-new operation whose target already exists.
 const String environmentFileAlreadyExistsCode = 'file_already_exists';
 
+const String environmentExternalFileReadUnavailableCode =
+    'external_file_read_unavailable';
+const int environmentExternalFileByteLimit = 1024 * 1024;
+
 /// Failure code for a rejected stale conditional text-file mutation.
 const String environmentRevisionConflictCode = 'revision_conflict';
 
@@ -357,6 +361,110 @@ final class EnvironmentInitialInsert {
 
 final RegExp _initialParameterName = RegExp(r'^[:@$][A-Za-z_][A-Za-z0-9_]*$');
 
+/// A lexical starting point in the selected Environment, not a permission or
+/// a statement about where the file physically resides.
+enum EnvironmentFileOrigin { workspace, filesystemRoot, home }
+
+@AdeleValue('environment.fileAddress')
+final class EnvironmentFileAddress {
+  EnvironmentFileAddress({required this.origin, required this.path}) {
+    _requireProcessText('File path', path);
+    if (path
+        .split('/')
+        .any((part) => part.isEmpty || part == '.' || part == '..')) {
+      throw const FormatException('Expected a canonical path to a file.');
+    }
+  }
+
+  final EnvironmentFileOrigin origin;
+
+  /// Canonical slash-separated components below [origin]. Never reparse this
+  /// field alone: its first component can be a literal `~`.
+  final String path;
+
+  static EnvironmentFileAddress parse(String input) {
+    final (origin, rest) = switch (input) {
+      _ when input.startsWith('/') => (
+        EnvironmentFileOrigin.filesystemRoot,
+        input.substring(1),
+      ),
+      _ when input.startsWith('~/') => (
+        EnvironmentFileOrigin.home,
+        input.substring(2),
+      ),
+      _ => (EnvironmentFileOrigin.workspace, input),
+    };
+    return EnvironmentFileAddress(
+      origin: origin,
+      path: rest
+          .split('/')
+          .where((part) => part.isNotEmpty && part != '.')
+          .join('/'),
+    );
+  }
+
+  String render() => switch (origin) {
+    EnvironmentFileOrigin.workspace => path.startsWith('~/') ? './$path' : path,
+    EnvironmentFileOrigin.filesystemRoot => '/$path',
+    EnvironmentFileOrigin.home => '~/$path',
+  };
+
+  void _requireExternal() {
+    if (origin == EnvironmentFileOrigin.workspace) {
+      throw const FormatException('Workspace files require readFile.');
+    }
+  }
+}
+
+@AdeleValue('environment.externalFileReadRequest')
+final class EnvironmentExternalFileReadRequest {
+  EnvironmentExternalFileReadRequest({required this.address}) {
+    address._requireExternal();
+  }
+
+  final EnvironmentFileAddress address;
+
+  EnvironmentExternalTextFile validateResult(
+    EnvironmentExternalTextFile result,
+  ) {
+    if (address.origin != result.address.origin ||
+        address.path != result.address.path) {
+      throw const AdeleProtocolException('External file address mismatch.');
+    }
+    return result;
+  }
+}
+
+/// Exact whole-file UTF-8 text (including any leading BOM). The address is
+/// the request, not a resolved native path; the revision is provider-opaque.
+@AdeleValue('environment.externalTextFile')
+final class EnvironmentExternalTextFile {
+  EnvironmentExternalTextFile({
+    required this.address,
+    required this.text,
+    required this.sizeBytes,
+    required this.revision,
+  }) {
+    address._requireExternal();
+    if (sizeBytes < text.length ||
+        sizeBytes > environmentExternalFileByteLimit ||
+        convert.utf8.encode(text).length != sizeBytes) {
+      throw const FormatException('Invalid external file byte count.');
+    }
+    _requireWellFormedUnicode('File text', text);
+    if (revision.isEmpty) {
+      throw const FormatException('File revision must not be empty.');
+    }
+    _requireWellFormedUnicode('File revision', revision);
+  }
+
+  final EnvironmentFileAddress address;
+  final String text;
+  final int sizeBytes;
+  final String revision;
+}
+
+/// A file addressed relative to the Environment workspace only.
 @AdeleValue('environment.textFile')
 final class EnvironmentTextFile {
   const EnvironmentTextFile({
@@ -1152,6 +1260,12 @@ abstract interface class EnvironmentProviderService {
     String relativePath,
   );
 
+  @AdeleMethod('readExternalFile')
+  Future<EnvironmentExternalTextFile> readExternalFile(
+    String environmentId,
+    EnvironmentExternalFileReadRequest request,
+  );
+
   /// Creates a text file only when no filesystem entity occupies its path.
   ///
   /// An existing target fails with [environmentFileAlreadyExistsCode].
@@ -1418,6 +1532,7 @@ abstract interface class EnvironmentProvider {
 
   Future<EnvironmentProviderResult> restore(LocalEnvironment environment);
 
+  /// Workspace-relative only. A leading `~/` here is literal, not home.
   Future<EnvironmentTextFile> readFile(
     product.EnvironmentId environmentId,
     String relativePath,
@@ -1466,6 +1581,7 @@ abstract interface class EnvironmentProvider {
 final class GeneratedEnvironmentProvider
     implements
         EnvironmentProvider,
+        EnvironmentExternalFileReadProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentSearchProvider,
         EnvironmentShellProvider,
@@ -1513,6 +1629,14 @@ final class GeneratedEnvironmentProvider
     product.EnvironmentId environmentId,
     String relativePath,
   ) => _service.readFile(environmentId.value, relativePath);
+
+  @override
+  Future<EnvironmentExternalTextFile> readExternalFile(
+    product.EnvironmentId environmentId,
+    EnvironmentExternalFileReadRequest request,
+  ) async => request.validateResult(
+    await _service.readExternalFile(environmentId.value, request),
+  );
 
   @override
   Future<EnvironmentTextFileCreation> createTextFile(
@@ -1720,6 +1844,24 @@ final class EnvironmentProviderServiceAdapter
   ) => _provider.readFile(_environmentId(environmentId), relativePath);
 
   @override
+  Future<EnvironmentExternalTextFile> readExternalFile(
+    String environmentId,
+    EnvironmentExternalFileReadRequest request,
+  ) async {
+    if (_provider case final EnvironmentExternalFileReadProvider provider) {
+      return request.validateResult(
+        await provider.readExternalFile(_environmentId(environmentId), request),
+      );
+    }
+    throw const EnvironmentFailure(
+      code: environmentExternalFileReadUnavailableCode,
+      message:
+          'This Environment provider does not support external file reads.',
+      details: {},
+    );
+  }
+
+  @override
   Future<EnvironmentTextFileCreation> createTextFile(
     String environmentId,
     String relativePath,
@@ -1925,6 +2067,16 @@ final class EnvironmentProviderServiceAdapter
     }
     return environment;
   }
+}
+
+/// Optional whole-file read from the live Environment's filesystem root or
+/// home. Only the selected provider resolves these origins. No Session grant
+/// or fallback to a workspace read, host path or command is implied.
+abstract interface class EnvironmentExternalFileReadProvider {
+  Future<EnvironmentExternalTextFile> readExternalFile(
+    product.EnvironmentId environmentId,
+    EnvironmentExternalFileReadRequest request,
+  );
 }
 
 /// Optional finite binary process facet of the same selected Environment provider.

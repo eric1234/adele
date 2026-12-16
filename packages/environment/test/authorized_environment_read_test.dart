@@ -170,7 +170,9 @@ void main() {
       }
       for (final String method in <String>[
         environmentProviderServiceReadFileId,
+        environmentProviderServiceReadExternalFileId,
         environmentProviderServiceRunBufferedProcessId,
+        'authorizedEnvironmentRead.readExternalFile',
         'authorizedEnvironmentRead.replaceExistingTextFile',
         'authorizedEnvironmentRead.runForegroundProcess',
         'authorizedEnvironmentRead.runBufferedProcess',
