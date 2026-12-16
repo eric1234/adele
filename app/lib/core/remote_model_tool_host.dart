@@ -376,10 +376,10 @@ final class _RemoteToolExecutable implements ToolExecutable {
             authorizedEnvironmentSearchServiceId,
           ) &&
           (result.effects.length != 1 ||
-              result.effects.single != RemoteToolEffect.sourceRead ||
+              result.effects.single != RemoteToolEffect.fileRead ||
               result.uncertainty != RemoteEffectUncertainty.none)) {
         throw const ExtensionContractException(
-          'Search requires a certain source-read effect.',
+          'Search requires exactly one certain file-read effect.',
         );
       }
       return result.toLocal();

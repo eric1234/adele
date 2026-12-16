@@ -129,12 +129,7 @@ final class ToolArgumentValidationException implements FormatException {
   String toString() => 'ToolArgumentValidationException: $message';
 }
 
-enum ToolEffect {
-  resourceInspection,
-  sourceRead,
-  sourceMutation,
-  processExecution,
-}
+enum ToolEffect { resourceInspection, fileRead, fileMutation, processExecution }
 
 enum EffectUncertainty { none, uncertain }
 

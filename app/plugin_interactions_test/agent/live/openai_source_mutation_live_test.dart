@@ -275,7 +275,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
   );
   final ToolPolicyEvaluated policy = policyRecord.event as ToolPolicyEvaluated;
   expect(policy.decision, ToolPolicyDecision.allow);
-  expect(policy.effects.effects, <ToolEffect>{ToolEffect.sourceMutation});
+  expect(policy.effects.effects, <ToolEffect>{ToolEffect.fileMutation});
   expect(policy.effects.uncertainty, EffectUncertainty.none);
   expect(
     policy.effects.targets.single.uri.toString(),

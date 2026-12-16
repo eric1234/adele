@@ -158,7 +158,7 @@ final class _ReadFileExecutable implements ToolExecutable {
     _requireAuthorizedSession(context);
     final String relativePath = arguments.snapshot['relativePath']! as String;
     return EffectDescription(
-      effects: const <ToolEffect>[ToolEffect.sourceRead],
+      effects: const <ToolEffect>[ToolEffect.fileRead],
       targets: <EffectTarget>[
         EffectTarget(
           uri: Uri(
@@ -472,7 +472,7 @@ final class _ApplyPatchExecutable implements ToolExecutable {
     final String relativePath = arguments.snapshot['relativePath']! as String;
     final int editCount = (arguments.snapshot['edits']! as List).length;
     return EffectDescription(
-      effects: const <ToolEffect>[ToolEffect.sourceMutation],
+      effects: const <ToolEffect>[ToolEffect.fileMutation],
       targets: <EffectTarget>[
         EffectTarget(
           uri: Uri(
@@ -801,7 +801,7 @@ final class _CreateFileExecutable implements ToolExecutable {
     _requireAuthorizedSession(context);
     final String relativePath = arguments.snapshot['relativePath']! as String;
     return EffectDescription(
-      effects: const <ToolEffect>[ToolEffect.sourceMutation],
+      effects: const <ToolEffect>[ToolEffect.fileMutation],
       targets: <EffectTarget>[
         EffectTarget(
           uri: Uri(
@@ -1005,7 +1005,7 @@ final class _DeleteFileExecutable implements ToolExecutable {
     _requireAuthorizedSession(context);
     final String relativePath = arguments.snapshot['relativePath']! as String;
     return EffectDescription(
-      effects: const <ToolEffect>[ToolEffect.sourceMutation],
+      effects: const <ToolEffect>[ToolEffect.fileMutation],
       targets: <EffectTarget>[
         EffectTarget(
           uri: Uri(

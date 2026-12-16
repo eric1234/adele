@@ -134,7 +134,7 @@ void main() {
         'invocation',
         'captured',
       );
-      expect(effects.effects, [RemoteToolEffect.sourceRead]);
+      expect(effects.effects, [RemoteToolEffect.fileRead]);
       expect(effects.uncertainty, RemoteEffectUncertainty.none);
       expect(
         effects.targetUris.single.toString(),

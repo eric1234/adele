@@ -613,10 +613,7 @@ void main() {
           failure == BatchInfrastructureFailure.effectDescription,
         );
         if (failure == BatchInfrastructureFailure.policyEvaluation) {
-          expect(
-            activity.effects!.effects,
-            contains(ToolEffect.sourceMutation),
-          );
+          expect(activity.effects!.effects, contains(ToolEffect.fileMutation));
           expect(activity.changes.map((c) => c.kind), [
             ToolActivityKind.prepared,
             ToolActivityKind.policyFailed,

@@ -80,7 +80,7 @@ void main() {
 }
 
 final _effects = EffectDescription(
-  effects: [ToolEffect.sourceRead],
+  effects: [ToolEffect.fileRead],
   targets: [EffectTarget(uri: Uri.parse('file:///normalized.dart'))],
   summary: 'Read normalized source.',
 );

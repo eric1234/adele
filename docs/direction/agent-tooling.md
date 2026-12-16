@@ -19,7 +19,7 @@ Consider finding a declaration. A model could construct a command for the local
 shell, quote a pattern and path for its dialect, and parse the output. A search
 tool can instead distinguish the pattern from the scope, return paths and line
 numbers, and say whether its results cover the scope. The host can authorize a
-source read and show navigable matches rather than infer intent from terminal
+file read and show navigable matches rather than infer intent from terminal
 text. The same operation makes sense in a remote Environment with neither a
 local checkout nor the model's preferred search executable.
 

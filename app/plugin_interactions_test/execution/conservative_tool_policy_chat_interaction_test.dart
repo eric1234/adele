@@ -26,13 +26,10 @@ void main() {
     fixture = await artifacts.createRuntime();
   });
 
-  final mutation = policyEffects([ToolEffect.sourceMutation]);
-  final mixed = policyEffects([
-    ToolEffect.sourceRead,
-    ToolEffect.sourceMutation,
-  ]);
+  final mutation = policyEffects([ToolEffect.fileMutation]);
+  final mixed = policyEffects([ToolEffect.fileRead, ToolEffect.fileMutation]);
   for (final (effects, expected) in [
-    (policyEffects([ToolEffect.sourceRead]), ToolPolicyDecision.allow),
+    (policyEffects([ToolEffect.fileRead]), ToolPolicyDecision.allow),
     (mutation, ToolPolicyDecision.ask),
     (
       policyEffects([ToolEffect.processExecution], EffectUncertainty.uncertain),

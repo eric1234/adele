@@ -469,6 +469,16 @@ void main() {
       }
       expect(
         changes
+            .where((row) => row['kind'] == 'policyEvaluated')
+            .map((row) => jsonDecode(row['effects_json'] as String)['effects']),
+        [
+          ['fileRead'],
+          ['fileRead'],
+          ['fileMutation'],
+        ],
+      );
+      expect(
+        changes
             .where((row) => row['kind'] == 'executionStarted')
             .map((row) => row['tool_invocation_id']),
         ['executed'],
@@ -771,6 +781,8 @@ void main() {
         s.rows[_outputs.name]!.first['model_invocation_id'] = 'other-run-model',
     'changed proposal alias': (s) =>
         s.rows[_tools.name]!.first['alias'] = 'different-alias',
+    'unknown tool effect': (s) => s.rows[_changes.name]![1]['effects_json'] =
+        '{"effects":["FileRead"],"targets":[],"summary":"Read","uncertainty":"none"}',
     'inconsistent Session authority': (s) =>
         s.identity['environment_task_id'] = 'different-task',
   }.entries) {
@@ -2445,13 +2457,16 @@ final class _QueryFixture implements ProjectStorageService {
       );
     }
 
-    const effects =
-        '{"effects":["sourceRead"],"targets":["file:///source"],'
+    const read =
+        '{"effects":["fileRead"],"targets":["file:///source"],'
         '"summary":"Read source","uncertainty":"none"}';
-    for (final (id, proposal, prepared, policy, disposition) in [
-      ('executed', 5, 11, 'allow', 'success'),
-      ('denied', 6, 15, 'deny', 'policyDenied'),
-      ('user-rejected', 8, 18, 'ask', 'userRejected'),
+    const mutation =
+        '{"effects":["fileMutation"],"targets":["file:///source"],'
+        '"summary":"Modify file","uncertainty":"none"}';
+    for (final (id, proposal, prepared, policy, disposition, effects) in [
+      ('executed', 5, 11, 'allow', 'success', read),
+      ('denied', 6, 15, 'deny', 'policyDenied', read),
+      ('user-rejected', 8, 18, 'ask', 'userRejected', mutation),
     ]) {
       rows[_tools.name]!.add(
         _row(_tools, {

@@ -42,7 +42,7 @@ Only `search_unavailable` yields a null profile for that dependency. Omit search
 descriptors in that case; unrelated tools may remain. Otherwise retain the
 `RemoteEnvironmentSearchProfile` with the exact executable route, not as shared
 backend state. A descriptor requesting search must describe only a certain
-`sourceRead` and may additionally request independently declared file reads.
+`fileRead` and may additionally request independently declared file reads.
 See the [remote probe](../../app/test/core/fixtures/remote_model_tool_probe.dart).
 
 Materialization, argument validation and effect description receive no invocation

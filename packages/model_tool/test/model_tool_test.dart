@@ -60,9 +60,9 @@ void main() {
     expect(outcome.hostData['privateDiagnostic'], 'host-only');
   });
 
-  test('effect descriptions represent source mutation explicitly', () {
+  test('effect descriptions represent file mutation explicitly', () {
     final EffectDescription description = EffectDescription(
-      effects: const <ToolEffect>[ToolEffect.sourceMutation],
+      effects: const <ToolEffect>[ToolEffect.fileMutation],
       targets: <EffectTarget>[
         EffectTarget(
           uri: Uri.parse('adele-environment:/environment-1/source.dart'),
@@ -71,7 +71,7 @@ void main() {
       summary: 'Patch Environment file source.dart.',
     );
 
-    expect(description.effects, <ToolEffect>{ToolEffect.sourceMutation});
+    expect(description.effects, <ToolEffect>{ToolEffect.fileMutation});
     expect(
       description.targets.single.uri.toString(),
       'adele-environment:/environment-1/source.dart',

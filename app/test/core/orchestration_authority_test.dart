@@ -1419,7 +1419,7 @@ final class _Tool implements ToolExecutable {
   ) async {
     await beforeDescription?.call();
     return EffectDescription(
-      effects: const <ToolEffect>[ToolEffect.sourceMutation],
+      effects: const <ToolEffect>[ToolEffect.fileMutation],
       targets: const <EffectTarget>[],
       summary: 'Test effect',
     );

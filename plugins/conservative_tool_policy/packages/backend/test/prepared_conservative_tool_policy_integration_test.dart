@@ -46,10 +46,10 @@ void main() {
             context: invocation.context,
           );
           final expected = switch (effects.effects.toList()) {
-            [ToolEffect.sourceRead || ToolEffect.resourceInspection]
+            [ToolEffect.fileRead || ToolEffect.resourceInspection]
                 when uncertainty == EffectUncertainty.none =>
               ToolPolicyDecision.allow,
-            [ToolEffect.sourceMutation]
+            [ToolEffect.fileMutation]
                 when uncertainty == EffectUncertainty.none =>
               ToolPolicyDecision.ask,
             [ToolEffect.processExecution] => ToolPolicyDecision.ask,

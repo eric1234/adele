@@ -901,9 +901,7 @@ void main() {
         'adele-environment:/filesystem-environment/${invocation.canonicalArguments['relativePath']}',
       );
       expect(effects.effects, {
-        alias == 'read_file'
-            ? ToolEffect.sourceRead
-            : ToolEffect.sourceMutation,
+        alias == 'read_file' ? ToolEffect.fileRead : ToolEffect.fileMutation,
       });
       expect(effects.uncertainty, EffectUncertainty.none);
       return (await collectToolExecution(

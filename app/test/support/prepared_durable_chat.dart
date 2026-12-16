@@ -335,7 +335,7 @@ final class RecordingReadTool implements ToolExecutable, ModelToolContribution {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async => EffectDescription(
-    effects: const [ToolEffect.sourceRead],
+    effects: const [ToolEffect.fileRead],
     targets: const [],
     summary: 'Read ${arguments.snapshot['path']}.',
   );

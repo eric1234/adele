@@ -9,7 +9,7 @@ import '../../../../../app/test/support/remote_search_fixture.dart';
 
 void main() {
   test(
-    'gate retains both native source reads without starting searches',
+    'gate retains both native file reads without starting searches',
     () async {
       final extensions = ExtensionRegistry();
       addTearDown(const SearchToolsPlugin().activate(extensions).close);
@@ -33,7 +33,7 @@ void main() {
           policy: const FixedToolPolicy(ToolPolicyDecision.ask),
           interruptionId: RunInterruptionId('approval-$alias'),
         );
-        expect(result.effects.effects, {ToolEffect.sourceRead});
+        expect(result.effects.effects, {ToolEffect.fileRead});
         expect(result.effects.uncertainty, EffectUncertainty.none);
         expect(
           result.effects.targets.single.uri.toString(),

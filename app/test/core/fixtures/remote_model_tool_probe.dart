@@ -473,16 +473,15 @@ final class _Probe implements RemoteModelToolService {
       EffectDescription(
         effects: search
             ? [
-                for (final name
-                    in options['effects'] as List? ?? ['sourceRead'])
+                for (final name in options['effects'] as List? ?? ['fileRead'])
                   ToolEffect.values.byName(name as String),
               ]
             : process ||
                   options['shell'] == true && options['falseRead'] != true
             ? [ToolEffect.processExecution]
             : options['mutation'] == true
-            ? [ToolEffect.sourceMutation]
-            : [ToolEffect.resourceInspection, ToolEffect.sourceRead],
+            ? [ToolEffect.fileMutation]
+            : [ToolEffect.resourceInspection, ToolEffect.fileRead],
         targets: [
           EffectTarget(
             uri: Uri.parse(

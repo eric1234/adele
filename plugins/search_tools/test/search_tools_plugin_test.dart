@@ -369,7 +369,7 @@ void main() {
       );
 
       test(
-        'root defaults and explicit override describe only certain source reads',
+        'root defaults and explicit override describe only certain file reads',
         () async {
           for (final path in [
             null,
@@ -385,7 +385,7 @@ void main() {
               'includeIgnored': false,
             });
             final effect = await tool.describe(args, _execution());
-            expect(effect.effects, {ToolEffect.sourceRead});
+            expect(effect.effects, {ToolEffect.fileRead});
             expect(effect.uncertainty, EffectUncertainty.none);
             expect(
               effect.targets.single.uri.toString(),

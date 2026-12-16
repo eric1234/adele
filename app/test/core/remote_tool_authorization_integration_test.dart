@@ -921,7 +921,7 @@ Future<Map<String, Object?>> _snapshot(
 
 final class _Tool implements ToolExecutable {
   EffectDescription effects = EffectDescription(
-    effects: [ToolEffect.sourceRead],
+    effects: [ToolEffect.fileRead],
     targets: [EffectTarget(uri: Uri.parse('file:///source.dart'))],
     summary: 'Read source.',
   );

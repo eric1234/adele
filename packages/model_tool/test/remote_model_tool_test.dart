@@ -404,6 +404,12 @@ void main() {
         final wire = Map<String, Object?>.from(
           channel.response!['payload']! as Map,
         );
+        expect(wire['effects'], [
+          'resourceInspection',
+          'fileRead',
+          'fileMutation',
+          'processExecution',
+        ]);
         expect(effect.toJson(), wire);
         final projected = RemoteEffectDescription.fromJson(wire);
         expect(projected.toJson(), wire);
@@ -786,7 +792,7 @@ void main() {
       );
       expect(
         () => RemoteEffectDescription(
-          effects: [RemoteToolEffect.sourceRead, RemoteToolEffect.sourceRead],
+          effects: [RemoteToolEffect.fileRead, RemoteToolEffect.fileRead],
           targetUris: [],
           summary: 'Read',
           uncertainty: RemoteEffectUncertainty.none,

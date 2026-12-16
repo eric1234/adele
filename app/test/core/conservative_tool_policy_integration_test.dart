@@ -77,7 +77,7 @@ void main() {
               )
               .close,
         );
-        fixture.tool.effects = policyEffects([ToolEffect.sourceMutation]);
+        fixture.tool.effects = policyEffects([ToolEffect.fileMutation]);
         final (controller, runId) = await fixture.runChat();
         final outcome = controller.activityForRun(runId)!.tools.single.outcome!;
         expect(outcome.disposition, ToolOutcomeDisposition.failure);
@@ -123,10 +123,7 @@ void main() {
     },
   );
 
-  final mixed = policyEffects([
-    ToolEffect.sourceRead,
-    ToolEffect.sourceMutation,
-  ]);
+  final mixed = policyEffects([ToolEffect.fileRead, ToolEffect.fileMutation]);
   for (final (opinion, expected) in [
     (ToolAuthorizationDecision.ask, ToolPolicyDecision.ask),
     (ToolAuthorizationDecision.deny, ToolPolicyDecision.deny),

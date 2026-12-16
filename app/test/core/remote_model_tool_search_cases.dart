@@ -371,6 +371,10 @@ void _searchCases(
   const gate = ToolPolicyGate();
   for (final invalid in [
     {'uncertain': true},
+    {'effects': <String>[]},
+    {
+      'effects': ['fileMutation'],
+    },
     {
       'effects': ['resourceInspection'],
     },
@@ -378,7 +382,7 @@ void _searchCases(
       'effects': ['processExecution'],
     },
     {
-      'effects': ['sourceRead', 'sourceMutation'],
+      'effects': ['fileRead', 'fileMutation'],
     },
   ]) {
     test('rejects $invalid before policy evaluation', () async {
@@ -548,7 +552,7 @@ void _searchCases(
     };
     group(name, () {
       test(
-        'a Run permits source reads while denying direct execution',
+        'a Run permits certain file reads while denying direct execution',
         () async {
           await launch({
             ...options,
@@ -592,7 +596,7 @@ void _searchCases(
                   as ToolExecutionAllowed;
           expect(policy.seen, [
             ToolEffect.processExecution,
-            ToolEffect.sourceRead,
+            ToolEffect.fileRead,
           ]);
           expect(allowed.effects.uncertainty, EffectUncertainty.none);
           expect(provider.requests, isEmpty);
@@ -869,7 +873,7 @@ final class _ReadOnlyPolicy implements ToolPolicy {
   ToolPolicyDecision evaluate(ToolPolicyInput input) {
     final effect = input.effects.effects.single;
     seen.add(effect);
-    return effect == ToolEffect.sourceRead
+    return effect == ToolEffect.fileRead
         ? ToolPolicyDecision.allow
         : ToolPolicyDecision.deny;
   }

@@ -313,7 +313,7 @@ void main() {
       final effective = limit ?? 100;
       final coverage = truncated ? 'matchLimit' : 'complete';
       final description = limit == null
-          ? '$alias needs only a certain source read; denial and pending approval start nothing'
+          ? '$alias needs only a certain file read; denial and pending approval start nothing'
           : '$alias preserves explicit limit $limit through approval ($coverage)';
       test(description, () async {
         await remote.start(RemoteToolBackend.search);
@@ -355,7 +355,7 @@ void main() {
                   interruptionId: RunInterruptionId('ask'),
                 )
                 as ToolApprovalRequired;
-        expect(ask.effects.effects, {ToolEffect.sourceRead});
+        expect(ask.effects.effects, {ToolEffect.fileRead});
         expect(ask.effects.uncertainty, EffectUncertainty.none);
         expect(ask.effects.targets.single.uri.pathSegments, [
           context.fixture.environmentId.value,

@@ -151,7 +151,7 @@ void main() {
               args,
               _execution(fs.sessionId),
             );
-            expect(effect.effects, <ToolEffect>{ToolEffect.sourceRead});
+            expect(effect.effects, <ToolEffect>{ToolEffect.fileRead});
             expect(
               effect.targets.single.uri.toString(),
               'adele-environment:/environment-1/source.dart',
@@ -378,7 +378,7 @@ void main() {
       _execution(fileSystem.sessionId),
     );
 
-    expect(effects.effects, <ToolEffect>{ToolEffect.sourceRead});
+    expect(effects.effects, <ToolEffect>{ToolEffect.fileRead});
     expect(
       effects.targets.single.uri.toString(),
       'adele-environment:/environment-1/source.dart',
@@ -556,7 +556,7 @@ void main() {
       );
 
       expect(arguments.snapshot['relativePath'], fixture.canonical);
-      expect(effects.effects, <ToolEffect>{ToolEffect.sourceMutation});
+      expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
       expect(effects.uncertainty, EffectUncertainty.none);
       expect(
         effects.targets.single.uri.toString(),
@@ -735,7 +735,7 @@ void main() {
         fileSystem.sessionId,
       );
 
-      expect(effects.effects, <ToolEffect>{ToolEffect.sourceMutation});
+      expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
       expect(effects.uncertainty, EffectUncertainty.none);
       expect(
         effects.targets.single.uri.toString(),
@@ -1095,7 +1095,7 @@ void main() {
     },
   );
 
-  test('Apply Patch describes the authorized source mutation target', () async {
+  test('Apply Patch describes the authorized file mutation target', () async {
     final _FileSystem fileSystem = _FileSystem();
     final ToolExecutable executable = await _tool(fileSystem, 'apply_patch');
     final EffectDescription effects = await executable.describe(
@@ -1103,7 +1103,7 @@ void main() {
       _execution(fileSystem.sessionId),
     );
 
-    expect(effects.effects, <ToolEffect>{ToolEffect.sourceMutation});
+    expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
     expect(
       effects.targets.single.uri.toString(),
       'adele-environment:/environment-1/source.dart',
@@ -1245,7 +1245,7 @@ void main() {
         arguments,
         _execution(fileSystem.sessionId),
       );
-      expect(effects.effects, <ToolEffect>{ToolEffect.sourceMutation});
+      expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
       expect(effects.targets, hasLength(1));
       expect(
         effects.summary,
