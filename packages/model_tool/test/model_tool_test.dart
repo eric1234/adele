@@ -1,8 +1,65 @@
+import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('external file targets preserve literal segments and origin', () {
+    final environment = EnvironmentId('env/A %2F?#\u00e9');
+    const path = 'a b/\u96ea/%2F/%2e%2e/#?';
+    EffectTarget target(String input) => EffectTarget.externalFile(
+      environment,
+      EnvironmentFileAddress.parse(input),
+    );
+    final home = target('~/$path');
+    expect(home.scope, FileSystemScope.external);
+    expect(
+      home.uri.toString(),
+      'adele-external-file:/environment:env%2FA%20%252F%3F%23%C3%A9/'
+      'home/a%20b/%E9%9B%AA/%252F/%252e%252e/%23%3F',
+    );
+    expect(home.uri.pathSegments, [
+      'environment:${environment.value}',
+      'home',
+      ...path.split('/'),
+    ]);
+    expect(EffectTarget.fromJson(home.toJson()).uri, home.uri);
+    expect(target('/$path').uri, isNot(home.uri));
+    expect(target('/~/$path').uri, isNot(home.uri));
+    expect(() => target('./~/$path'), throwsFormatException);
+    for (final id in ['.', '..']) {
+      final uri = EffectTarget.externalFile(
+        EnvironmentId(id),
+        EnvironmentFileAddress.parse('/x'),
+      ).uri;
+      expect(uri.pathSegments, ['environment:$id', 'filesystemRoot', 'x']);
+    }
+  });
+
+  test('only a canonical path can bind a single-file description', () {
+    final environment = EnvironmentId('env');
+    final effects = EffectDescription(
+      effects: [ToolEffect.fileRead],
+      targets: [
+        EffectTarget.externalFile(
+          environment,
+          EnvironmentFileAddress.parse('~/x'),
+        ),
+      ],
+      summary: 'Inspect',
+    );
+    for (final path in [null, 42, '~/./x', '~//x', '~/../x', './~/x']) {
+      expect(
+        () => SingleFileReadTool.externalRequest(
+          environment,
+          CanonicalToolArguments({'path': path}),
+          effects,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+
   test(
     'execution context retains opaque invocation identity and rejects blanks',
     () {

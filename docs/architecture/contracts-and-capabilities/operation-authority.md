@@ -1,8 +1,8 @@
 # Operation-scoped host calls
 
-Role: Canonical architecture for backend access to host services during one operation.
+Role: Canonical architecture for access to host services during one operation.
 
-The admitting host captures canonical local authority and opens a fresh
+For backend operations the admitting host captures canonical local authority and opens a fresh
 `PluginHostInvocation` on the exact backend connection. Its opaque token grants
 only the listed services for this operation; never persist it or reuse it on a
 replacement. Neither a route, a plugin ID, nor transported Session, Task,
@@ -113,6 +113,30 @@ The [native authority tests](../../../app/test/core/orchestration_authority_test
 include a returned callback with detached model/tool work: close drains it and
 the Run remains `running`. Callback completion alone does not establish settlement.
 
+## Native single-file reads
+
+The [Session catalog](../../../app/lib/core/model_tool_host.dart) binds a
+`SingleFileReadTool` to its exact contribution and the same provider generation
+as the other Session facets. Only [authorized dispatch](../execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty)
+can issue a reader. The preflight context, recorded invocation, public executable
+and Session service lookup cannot mint one. `./~/x` uses the workspace facet;
+`~/x` and `/x` are distinct external requests in the selected Environment.
+
+On listen, the [host adapter](../../../app/lib/core/model_tool_external_read.dart)
+binds the reader to one request. It consumes the attempt before provider I/O,
+validates the returned address and checks both bindings at use and settlement,
+including errors. Only the selected provider resolves the address and enforces
+isolation. Unsupported reads fail with `external_file_read_unavailable`.
+No retry, fallback or replacement is authorized.
+
+The grant lasts at most until stream completion, first failure, cancellation,
+application interruption or retirement of either registration. A terminal tool
+item alone is not closure. Revocation releases a waiting reader and fences late
+replies without waiting for the provider or undoing admitted I/O. See the
+[native Session tests](../../../app/test/core/model_tool_external_read_test.dart).
+No stock tool opts in. Ordinary Session file reads, inference context, frontend
+and contextual read bridges, and generated remote tool reads remain workspace-only.
+
 ## Remote model tools
 
 Materialization captures the exact contribution and coherent Session/Environment facets:
@@ -151,7 +175,7 @@ even before a reverse call, while paused, or between a terminal tool item and
 outer EOF. Cancellation requests cleanup without proving process termination.
 
 **Native Environment settlement gap.** In the [native Environment facets](../../../app/lib/core/model_tool_host.dart),
-`_SessionEnvironmentAuthority._perform` validates before file reads and mutations
+`_SessionEnvironmentAuthority._perform` validates before workspace file reads and mutations
 but does not recheck the binding after `await`. The original provider can return a
 late result; no retargeting is involved. The native direct-process facet likewise
 checks on listen, not on every item or normal close. Shell discovery does recheck

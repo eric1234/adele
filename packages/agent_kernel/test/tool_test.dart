@@ -475,12 +475,13 @@ void main() {
 
         switch (decision) {
           case ToolPolicyDecision.allow:
+            final start = run.startToolExecution(
+              result as ToolExecutionAllowed,
+            );
+            expect(start.invocation, same(invocation));
+            expect(start.effects, same(input.effects));
             final ToolExecutionObservation observation =
-                await collectToolExecution(
-                  run
-                      .startToolExecution(result as ToolExecutionAllowed)
-                      .events(),
-                );
+                await collectToolExecution(start.events());
             expect(
               observation.outcome.disposition,
               ToolOutcomeDisposition.success,
@@ -509,14 +510,13 @@ void main() {
                 approved: true,
               ),
             );
+            final start = run.startToolExecution(
+              const ToolPolicyGate().approve(resolved),
+            );
+            expect(start.invocation, same(invocation));
+            expect(start.effects, same(input.effects));
             final ToolExecutionObservation observation =
-                await collectToolExecution(
-                  run
-                      .startToolExecution(
-                        const ToolPolicyGate().approve(resolved),
-                      )
-                      .events(),
-                );
+                await collectToolExecution(start.events());
             expect(
               observation.outcome.disposition,
               ToolOutcomeDisposition.success,
@@ -544,6 +544,7 @@ void main() {
       final ToolExecutionObservation observation = await collectToolExecution(
         start.events(),
       );
+      expect(start.events, throwsA(isA<ToolExecutionAlreadyStarted>()));
       expect(observation.outcome.disposition, ToolOutcomeDisposition.success);
       expect(executable.executions, 1);
       expect(

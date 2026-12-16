@@ -72,6 +72,14 @@ Environment nor implies access to the ADELE application's host. Scope describes
 the proposed operation for policy, approval and history; it does not resolve
 paths or widen execution grants. Stock file operations still target `workspace`.
 
+Only a [single-file opt-in](../../../packages/model_tool/README.md#native-single-file-reads)
+gives the host a `path` convention. Before policy it checks the canonical
+address, one certain `fileRead` and one scoped target. For external requests
+the target must match the URI constructed from the captured Environment ID,
+origin and path. A mismatch fails description, even with no policy contributors.
+The host never derives a path from a summary or URI, expands home or compares
+physical files. Other tools retain the general effect and target rules.
+
 The kernel's `ToolPolicyGate` asks for one decision. In normal application
 composition only the registered `dev.adele.extension.tool-authorization-policies`
 contributions supply opinions; the host has no fallback classifier. Each gets
@@ -139,7 +147,10 @@ validates the retained executable. Stale or unavailable bindings at this check
 yield an outcome without execution or replacement lookup. The host must commit
 the required [execution-start checkpoint](evidence.md#checkpoint-and-dispatch)
 **before** calling the executable, even if `execute()` could act synchronously.
-Checkpoint failure fences the Run without creating a tool outcome. For remote execution
+Checkpoint failure fences the Run without creating a tool outcome. `ToolExecutionStart`
+retains the original invocation and effects for both Allow and approved Ask. Its
+single `events()` call can dispatch an [execution-only external reader](../contracts-and-capabilities/operation-authority.md#native-single-file-reads)
+on listen, without repeating description or policy. For remote execution
 only the authorized descriptor's needed services are granted, for the enclosing
 operation. Receiving a terminal tool item alone does not end that grant. Neither
 Allow nor approval is a general Environment permission or OS sandbox.
