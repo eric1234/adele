@@ -88,6 +88,8 @@ final class SearchExecutable extends _SearchTool {
       description:
           'Search by regular expression using the Environment provider '
           '(stock: standard ripgrep regex syntax), case-sensitive and line-oriented by default. '
+          'For targeted lookups, prefer distinctive names or phrases. '
+          'Even in one file, adding a common term with | can crowd out relevant matches. '
           'Prefer a narrow literal Environment-relative file or directory path. '
           'If the location is unknown, omit path or use empty or dot for root. '
           'Returns paths, line numbers and bounded display snippets; read relevant '
