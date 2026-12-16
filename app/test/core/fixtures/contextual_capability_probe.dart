@@ -276,6 +276,7 @@ final class _EnvironmentService implements EnvironmentProviderService {
     String pattern,
     String relativePath,
     bool includeIgnored,
+    int limit,
   ) async* {
     final profile = await describeSearch(environmentId);
     if (expectedProfileId != profile.profileId) {
@@ -286,6 +287,7 @@ final class _EnvironmentService implements EnvironmentProviderService {
       );
     }
     yield EnvironmentContentSearchResult(
+      limit: limit,
       matches: [
         EnvironmentContentMatch(
           path: relativePath,
@@ -303,6 +305,7 @@ final class _EnvironmentService implements EnvironmentProviderService {
     String expectedProfileId,
     String pattern,
     bool includeIgnored,
+    int limit,
   ) => StreamController<EnvironmentFileDiscoveryResult>(
     onListen: () => state.checkpoint('discover:$environmentId'),
     onCancel: () => state.checkpoint('cancel:$environmentId'),

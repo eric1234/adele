@@ -524,15 +524,16 @@ final class _ModelToolEnvironmentServices
     String expectedProfileId,
     String pattern,
     bool includeIgnored,
-  ) => _performStream(
-    () => binding.search!.discoverFiles(
-      EnvironmentFileDiscoveryRequest(
-        expectedProfileId: _searchProfileId(expectedProfileId),
-        pattern: pattern,
-        includeIgnored: includeIgnored,
-      ),
-    ),
-  );
+    int limit,
+  ) => _performStream(() {
+    final request = EnvironmentFileDiscoveryRequest(
+      expectedProfileId: _searchProfileId(expectedProfileId),
+      pattern: pattern,
+      includeIgnored: includeIgnored,
+      limit: limit,
+    );
+    return binding.search!.discoverFiles(request).map(request.validateResult);
+  });
 
   @override
   Stream<EnvironmentContentSearchResult> searchContent(
@@ -540,16 +541,17 @@ final class _ModelToolEnvironmentServices
     String pattern,
     String relativePath,
     bool includeIgnored,
-  ) => _performStream(
-    () => binding.search!.searchContent(
-      EnvironmentContentSearchRequest(
-        expectedProfileId: _searchProfileId(expectedProfileId),
-        pattern: pattern,
-        relativePath: relativePath,
-        includeIgnored: includeIgnored,
-      ),
-    ),
-  );
+    int limit,
+  ) => _performStream(() {
+    final request = EnvironmentContentSearchRequest(
+      expectedProfileId: _searchProfileId(expectedProfileId),
+      pattern: pattern,
+      relativePath: relativePath,
+      includeIgnored: includeIgnored,
+      limit: limit,
+    );
+    return binding.search!.searchContent(request).map(request.validateResult);
+  });
 
   @override
   Future<EnvironmentTextFileCreation> createTextFile(

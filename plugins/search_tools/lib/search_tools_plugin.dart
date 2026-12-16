@@ -93,9 +93,9 @@ final class SearchExecutable extends _SearchTool {
           'Prefer a narrow literal Environment-relative file or directory path. '
           'If the location is unknown, omit path or use empty or dot for root. '
           'Returns paths, line numbers and bounded display snippets; read relevant '
-          'source before editing. Results may truncate at $environmentContentSearchLimit '
-          'matching lines globally. $_ignorePolicy',
-      argumentsSchema: _schema(withScope: true),
+          'source before editing. Limit counts matching lines globally. '
+          '$_limitGuidance $_ignorePolicy',
+      argumentsSchema: _schema(_maximum, withScope: true),
     ),
     executable: this,
   );
@@ -106,6 +106,7 @@ final class SearchExecutable extends _SearchTool {
         pattern: args['pattern']! as String,
         relativePath: args['path'] as String? ?? '',
         includeIgnored: args['includeIgnored'] as bool? ?? false,
+        limit: args['limit'] as int? ?? _maximum,
       );
 
   @override
@@ -115,6 +116,7 @@ final class SearchExecutable extends _SearchTool {
       'pattern': request.pattern,
       'path': request.relativePath,
       'includeIgnored': request.includeIgnored,
+      if (args.containsKey('limit')) 'limit': request.limit,
     };
   }
 
@@ -123,9 +125,11 @@ final class SearchExecutable extends _SearchTool {
     final request = _request(args);
     return _search
         .searchContent(request)
+        .map(request.validateResult)
         .map(
           (result) => _success(
             args,
+            limit: result.limit,
             coverage: result.coverage.name,
             truncated: result.truncated,
             matchLines: _matchLines(request.relativePath, result.matches),
@@ -174,9 +178,9 @@ final class GlobExecutable extends _SearchTool {
           'Discover regular files by Environment-relative, case-sensitive POSIX '
           'pathname glob. * matches root files; ** recurses. **/ requires a '
           'directory level: **/*.dart omits root files; use {*.dart,**/*.dart} '
-          'for both. Returns at most $environmentFileDiscoveryLimit paths globally; '
-          'no contents, directories or symbolic links. $_ignorePolicy',
-      argumentsSchema: _schema(withScope: false),
+          'for both. Limit counts file paths globally; no contents, directories '
+          'or symbolic links. $_limitGuidance $_ignorePolicy',
+      argumentsSchema: _schema(_maximum, withScope: false),
     ),
     executable: this,
   );
@@ -186,6 +190,7 @@ final class GlobExecutable extends _SearchTool {
         expectedProfileId: _profile.profileId,
         pattern: args['pattern']! as String,
         includeIgnored: args['includeIgnored'] as bool? ?? false,
+        limit: args['limit'] as int? ?? _maximum,
       );
 
   @override
@@ -194,30 +199,36 @@ final class GlobExecutable extends _SearchTool {
     return {
       'pattern': request.pattern,
       'includeIgnored': request.includeIgnored,
+      if (args.containsKey('limit')) 'limit': request.limit,
     };
   }
 
   @override
-  Stream<ToolOutcome> _run(Map<String, Object?> args) => _search
-      .discoverFiles(_request(args))
-      .map(
-        (result) => _success(
-          args,
-          coverage: result.coverage.name,
-          truncated: result.truncated,
-          matchLines: [
-            'Files:',
-            for (final path in result.paths) _resultString(path),
-          ],
-          matches: [
-            for (final path in result.paths)
-              {'relativePath': path, 'kind': 'file'},
-          ],
-        ),
-      );
+  Stream<ToolOutcome> _run(Map<String, Object?> args) {
+    final request = _request(args);
+    return _search
+        .discoverFiles(request)
+        .map(request.validateResult)
+        .map(
+          (result) => _success(
+            args,
+            limit: result.limit,
+            coverage: result.coverage.name,
+            truncated: result.truncated,
+            matchLines: [
+              'Files:',
+              for (final path in result.paths) _resultString(path),
+            ],
+            matches: [
+              for (final path in result.paths)
+                {'relativePath': path, 'kind': 'file'},
+            ],
+          ),
+        );
+  }
 }
 
-Map<String, Object?> _schema({required bool withScope}) => {
+Map<String, Object?> _schema(int maximum, {required bool withScope}) => {
   'type': 'object',
   'required': ['pattern'],
   'properties': {
@@ -228,6 +239,12 @@ Map<String, Object?> _schema({required bool withScope}) => {
         'maxLength': environmentDiscoveryPathByteLimit,
       },
     'includeIgnored': {'type': 'boolean', 'default': false},
+    'limit': {
+      'type': 'integer',
+      'minimum': 1,
+      'maximum': maximum,
+      'default': maximum,
+    },
   },
   'additionalProperties': false,
 };
@@ -237,6 +254,13 @@ sealed class _SearchTool implements ToolExecutable {
 
   final AuthorizedEnvironmentSearchFacet? _bound;
   final EnvironmentSearchProfile _profile;
+  int get _maximum => this is SearchExecutable
+      ? environmentContentSearchLimit
+      : environmentFileDiscoveryLimit;
+  String get _limitGuidance =>
+      'Use limit: 1 to check for a hit, a few for examples, or omit it for '
+      'broader coverage up to $_maximum.';
+
   AuthorizedEnvironmentSearchFacet get _search =>
       _bound ?? (throw StateError('Search requires a captured Environment.'));
 
@@ -252,13 +276,14 @@ sealed class _SearchTool implements ToolExecutable {
             'pattern' => false,
             'path' => this is! SearchExecutable || entry.value is! String,
             'includeIgnored' => entry.value is! bool,
+            'limit' => entry.value is! int,
             _ => true,
           },
         )) {
       throw ToolArgumentValidationException(
         this is SearchExecutable
-            ? 'search requires string pattern and accepts optional string path and boolean includeIgnored.'
-            : 'glob requires string pattern and accepts optional boolean includeIgnored.',
+            ? 'search requires string pattern and accepts optional string path, boolean includeIgnored and integer limit.'
+            : 'glob requires string pattern and accepts optional boolean includeIgnored and integer limit.',
       );
     }
     try {
@@ -387,6 +412,7 @@ sealed class _SearchTool implements ToolExecutable {
     'pattern': args['pattern'],
     'path': ?_scope(args),
     'includeIgnored': args['includeIgnored'],
+    'limit': ?args['limit'],
     'environmentId': _search.environmentId.value,
     'engine': _profile.engine,
     'version': _profile.version,
@@ -394,6 +420,7 @@ sealed class _SearchTool implements ToolExecutable {
 
   ToolOutcome _success(
     Map<String, Object?> args, {
+    required int limit,
     required String coverage,
     required bool truncated,
     required Iterable<String> matchLines,
@@ -414,7 +441,8 @@ sealed class _SearchTool implements ToolExecutable {
         'Project ignores: ${args['includeIgnored'] == true ? 'disabled' : 'applied'}.',
         if (matches.isEmpty) 'No matches.' else ...matchLines,
         if (truncated)
-          'Results truncated: match limit (${matches.length}). Narrow the ${path == null ? 'pattern' : 'scope or pattern'}.'
+          'Results truncated: match limit ($limit). '
+              '${limit < _maximum ? 'Raise the limit or narrow' : 'Narrow'} the ${path == null ? 'pattern' : 'scope or pattern'}.'
         else
           'Complete.',
       ].join('\n'),

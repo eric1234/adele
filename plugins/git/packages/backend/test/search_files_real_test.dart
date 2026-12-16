@@ -95,6 +95,7 @@ Future<void> main() async {
 
   Future<EnvironmentFileDiscoveryResult> discover(
     String pattern, {
+    int limit = environmentFileDiscoveryLimit,
     bool includeIgnored = false,
   }) => provider
       .discoverFiles(
@@ -102,6 +103,7 @@ Future<void> main() async {
         EnvironmentFileDiscoveryRequest(
           expectedProfileId: profile.profileId,
           pattern: pattern,
+          limit: limit,
           includeIgnored: includeIgnored,
         ),
       )
@@ -110,10 +112,16 @@ Future<void> main() async {
   Future<void> check(
     String pattern,
     List<String> paths, {
+    int limit = environmentFileDiscoveryLimit,
     bool includeIgnored = false,
     bool truncated = false,
   }) async {
-    final result = await discover(pattern, includeIgnored: includeIgnored);
+    final result = await discover(
+      pattern,
+      limit: limit,
+      includeIgnored: includeIgnored,
+    );
+    expect(result.limit, limit, reason: pattern);
     expect(result.paths, [...paths]..sort(), reason: pattern);
     expect(result.truncated, truncated, reason: pattern);
     expect(result.complete, !truncated, reason: pattern);
@@ -121,6 +129,7 @@ Future<void> main() async {
 
   Future<EnvironmentContentSearchResult> search(
     String pattern, {
+    int limit = environmentContentSearchLimit,
     bool includeIgnored = false,
     String scope = '',
   }) => provider
@@ -129,6 +138,7 @@ Future<void> main() async {
         EnvironmentContentSearchRequest(
           expectedProfileId: profile.profileId,
           pattern: pattern,
+          limit: limit,
           relativePath: scope,
           includeIgnored: includeIgnored,
         ),
@@ -138,15 +148,18 @@ Future<void> main() async {
   Future<void> checkContent(
     String pattern,
     List<(String, int, String)> matches, {
+    int limit = environmentContentSearchLimit,
     bool includeIgnored = false,
     bool truncated = false,
     String scope = '',
   }) async {
     final result = await search(
       pattern,
+      limit: limit,
       includeIgnored: includeIgnored,
       scope: scope,
     );
+    expect(result.limit, limit, reason: pattern);
     expect(
       result.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
       matches,
@@ -275,6 +288,23 @@ Future<void> main() async {
         ),
       ),
     );
+  });
+
+  test('glob limits count only matching paths before sorting', () async {
+    const pattern = '{*.dart,**/*.dart}';
+    const first = 'a/b/c.dart';
+    const second = 'a/b.dart';
+    put('0.txt');
+    put('z.txt');
+    await check(pattern, [], limit: 2);
+    put(first);
+    await check(pattern, [first], limit: 2);
+    await check(pattern, [first], limit: 1);
+    put(second);
+    await check(pattern, [first], limit: 1, truncated: true);
+    await check(pattern, [second, first], limit: 2);
+    put('a.dart');
+    await check(pattern, [second, first], limit: 2, truncated: true);
   });
 
   test(
@@ -591,6 +621,22 @@ Future<void> main() async {
       }
     },
   );
+
+  test('search limits count lines across files before sorting', () async {
+    const first = ('a/b/c', 2, 'hit hit');
+    const second = ('a/b/c', 3, 'hit');
+    const retained = [('a/b.txt', 1, 'hit'), first, second];
+    await checkContent('hit', [], limit: 3);
+    put('a/b/c', 'miss\nhit hit\n');
+    await checkContent('hit', [first], limit: 1);
+    put('a/b/c', 'miss\nhit hit\nhit\n');
+    await checkContent('hit', [first], limit: 1, truncated: true);
+    await checkContent('hit', [first, second], limit: 3);
+    put('a/b.txt', 'hit');
+    await checkContent('hit', retained, limit: 3);
+    put('a.txt', 'hit');
+    await checkContent('hit', retained, limit: 3, truncated: true);
+  });
 
   test(
     'only line 101 truncates; retained hits sort by path then line',

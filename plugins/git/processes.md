@@ -76,7 +76,9 @@ output. Content search uses ripgrep's standard case-sensitive, line-oriented
 regex engine and native binary detection. The [JSON reader](packages/backend/lib/src/search_content.dart)
 keeps one snippet per matching line. Invalid UTF-8 in display text is replaced;
 unrepresentable paths, diagnostics and events over 2 MiB fail the call. This is
-not a file-size limit. Both operations stop on hit 101 and sort the retained hits.
+not a file-size limit. Both operations retain the first eligible hits in traversal
+order up to the requested limit, stop on the next eligible hit and sort only
+the retained hits.
 
 For a literal content scope Git excludes immediate siblings along the path with
 anchored, escaped negative globs. Explicit paths and positive globs could override

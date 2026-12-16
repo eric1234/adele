@@ -204,6 +204,7 @@ final class _OperationSearchFacet implements AuthorizedEnvironmentSearchFacet {
     request.expectedProfileId,
     request.pattern,
     request.includeIgnored,
+    request.limit,
   );
 
   @override
@@ -214,6 +215,7 @@ final class _OperationSearchFacet implements AuthorizedEnvironmentSearchFacet {
     request.pattern,
     request.relativePath,
     request.includeIgnored,
+    request.limit,
   );
 
   // The host owns exact binding validation and operation retirement.

@@ -232,14 +232,18 @@ final class _SessionEnvironmentAuthority
     EnvironmentFileDiscoveryRequest request,
   ) => _performStream(
     _StreamKind.search,
-    () => _searchProvider.discoverFiles(environmentId, request),
+    () => _searchProvider
+        .discoverFiles(environmentId, request)
+        .map(request.validateResult),
   );
 
   Stream<EnvironmentContentSearchResult> searchContent(
     EnvironmentContentSearchRequest request,
   ) => _performStream(
     _StreamKind.search,
-    () => _searchProvider.searchContent(environmentId, request),
+    () => _searchProvider
+        .searchContent(environmentId, request)
+        .map(request.validateResult),
   );
 
   EnvironmentShellProvider get _shellProvider {

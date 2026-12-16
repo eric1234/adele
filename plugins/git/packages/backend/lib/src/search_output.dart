@@ -9,7 +9,8 @@ void _validateSearchPath(String path) {
 
 sealed class _SearchRecords<T extends Object> {
   String get expectedProfileId;
-  bool capped = false;
+  String? extraPath;
+  bool get capped => extraPath != null;
   bool sawHit = false;
   void prepare() {}
   bool consume(List<int> bytes);
@@ -27,6 +28,7 @@ final class _SearchOutput<T extends Object> {
   Future<Isolate>? _worker;
   Future<void>? _closing;
   late final T result;
+  late final String? extraPath;
   bool stopping = false;
 
   Iterable<String> get paths => switch (result) {
@@ -48,7 +50,11 @@ final class _SearchOutput<T extends Object> {
     input.listen((bytes) {
       try {
         if (bytes == null) {
-          Isolate.exit(reply, (records.finish(), records.sawHit));
+          Isolate.exit(reply, (
+            records.finish(),
+            records.sawHit,
+            records.extraPath,
+          ));
         }
         reply.send(records.consume(bytes as List<int>));
       } on EnvironmentFailure catch (error) {
@@ -113,12 +119,13 @@ final class _SearchOutput<T extends Object> {
       throw _traversalFailure(exitCode, stderr.isNotEmpty);
     }
     _input.send(null);
-    final (value, sawHit) = await _receive<(T, bool)>();
+    final (value, sawHit, extra) = await _receive<(T, bool, String?)>();
     if ((exitCode == 1 && sawHit) ||
         (exitCode == 0 && !sawHit && records is _ContentRecords)) {
       throw _traversalFailure(exitCode, false);
     }
     result = value;
+    extraPath = extra;
   }
 
   EnvironmentFailure _traversalFailure(int exitCode, bool diagnostic) =>

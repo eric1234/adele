@@ -53,6 +53,12 @@ void main() {
             if (model.alias == 'search')
               'path': {'type': 'string', 'maxLength': 4096},
             'includeIgnored': {'type': 'boolean', 'default': false},
+            'limit': {
+              'type': 'integer',
+              'minimum': 1,
+              'maximum': 100,
+              'default': 100,
+            },
           },
           'additionalProperties': false,
         });
@@ -63,6 +69,7 @@ void main() {
           'includeIgnored',
           'Git metadata',
           'Hidden paths',
+          'limit: 1',
           '100',
           'case-sensitive',
         ]) {
@@ -163,12 +170,12 @@ void main() {
         }
       }
       expect(original.calls, [
-        ('first', 'needle', '', false),
-        ('first', 'needle', null, false),
+        ('first', 'needle', '', false, 100),
+        ('first', 'needle', null, false, 100),
       ]);
       expect(context.search.calls, [
-        ('second', 'needle', '', false),
-        ('second', 'needle', null, false),
+        ('second', 'needle', '', false, 100),
+        ('second', 'needle', null, false, 100),
       ]);
       expect(context.description.probes, 2);
     },
@@ -191,6 +198,7 @@ void main() {
         EnvironmentContentSearchResult(
           matches: matches,
           coverage: EnvironmentContentSearchCoverage.matchLimit,
+          limit: 100,
         ),
       );
       final tool = (await materialize()).first.executable;
@@ -233,6 +241,7 @@ void main() {
               ),
           ],
           coverage: EnvironmentContentSearchCoverage.complete,
+          limit: 100,
         ),
       );
       final outcome = await _run(
@@ -312,6 +321,8 @@ void main() {
               {'pattern': pattern},
             for (final value in [null, 'true', 1])
               {'pattern': '*', 'includeIgnored': value},
+            for (final limit in [null, '1', true, 1.0, 0, -1, 101])
+              {'pattern': 'needle', 'limit': limit},
             for (final key in [
               'unknown',
               'sessionId',
@@ -398,7 +409,7 @@ void main() {
           final outcome =
               (await stream.single as ToolExecutionTerminal).outcome;
           expect(facet.calls, [
-            ('first', ' needle ', content ? 'build/ $_path' : null, true),
+            ('first', ' needle ', content ? 'build/ $_path' : null, true, 100),
           ]);
           expect(outcome.hostData, {
             ...scoped.snapshot,
@@ -421,12 +432,13 @@ void main() {
         },
       );
 
-      test(
-        '100 ordered matches can be complete or truncated by the provider',
-        () async {
-          for (final truncated in [false, true]) {
+      for (final limit in <int?>[null, 100, 1, 3]) {
+        final effective = limit ?? 100;
+        for (final truncated in [false, true]) {
+          final coverage = truncated ? 'matchLimit' : 'complete';
+          test('$coverage at limit ${limit ?? 'omitted'}', () async {
             final prefixes = [
-              for (var i = 0; i < 100; i++) i.toString().padLeft(2, '0'),
+              for (var i = 0; i < effective; i++) i.toString().padLeft(2, '0'),
             ];
             final paths = [for (final prefix in prefixes) '$prefix/$_path'];
             facet.files = () => Stream.value(
@@ -435,6 +447,7 @@ void main() {
                 coverage: truncated
                     ? EnvironmentFileDiscoveryCoverage.matchLimit
                     : EnvironmentFileDiscoveryCoverage.complete,
+                limit: effective,
               ),
             );
             facet.lines = () => Stream.value(
@@ -450,12 +463,23 @@ void main() {
                 coverage: truncated
                     ? EnvironmentContentSearchCoverage.matchLimit
                     : EnvironmentContentSearchCoverage.complete,
+                limit: effective,
               ),
             );
-            final outcome = await _run(
-              tool,
-              pattern: content ? 'needle' : '*/$_path',
-            );
+            final pattern = content ? 'needle' : '*/$_path';
+            final proposed = {'pattern': pattern, 'limit': ?limit};
+            final canonical = {
+              ...proposed,
+              if (content) 'path': '',
+              'includeIgnored': false,
+            };
+            final args = await tool.validateAndNormalize(proposed);
+            expect(args.snapshot, canonical);
+            final terminal = await tool.execute(args, _execution()).single;
+            final outcome = (terminal as ToolExecutionTerminal).outcome;
+            expect(facet.calls, [
+              ('first', pattern, content ? '' : null, false, effective),
+            ]);
             final matches = [
               for (final path in paths)
                 {
@@ -470,16 +494,14 @@ void main() {
             expect(outcome.disposition, ToolOutcomeDisposition.success);
             expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
             expect(outcome.hostData, {
-              'pattern': content ? 'needle' : '*/$_path',
-              if (content) 'path': '',
-              'includeIgnored': false,
+              ...canonical,
               'environmentId': 'environment',
               'engine': 'example',
               'version': '1.2',
               'matches': matches,
-              'coverage': truncated ? 'matchLimit' : 'complete',
+              'coverage': coverage,
               'truncated': truncated,
-              'retainedCount': 100,
+              'retainedCount': effective,
             });
             expect(outcome.modelContent.split('\n'), [
               if (content) ...[
@@ -497,16 +519,19 @@ void main() {
                   r'7: "\"\\\u2028\u2029"',
                 ] else
                   '"$prefix/$_escapedPath"',
-              if (truncated)
+              if (!truncated)
+                'Complete.'
+              else if (effective < 100)
+                'Results truncated: match limit ($effective). '
+                    'Raise the limit or narrow the ${content ? 'scope or pattern' : 'pattern'}.'
+              else
                 content
                     ? 'Results truncated: match limit (100). Narrow the scope or pattern.'
-                    : 'Results truncated: match limit (100). Narrow the pattern.'
-              else
-                'Complete.',
+                    : 'Results truncated: match limit (100). Narrow the pattern.',
             ]);
-          }
-        },
-      );
+          });
+        }
+      }
 
       test('no execution on cross-Session or invalidated captures', () async {
         await expectLater(
@@ -561,11 +586,51 @@ void main() {
             expect(outcome.effectCertainty, EffectCertainty.uncertain);
             expect(outcome.hostData['code'], code);
             expect(outcome.hostData['details'], {'reason': 'example'});
+            expect(outcome.hostData, isNot(contains('limit')));
             expect(outcome.hostData, isNot(contains('coverage')));
             expect(outcome.modelContent, contains(code));
           }
         },
       );
+
+      test('a valid result for a different limit is not coverage', () async {
+        facet.lines = () => Stream.value(
+          EnvironmentContentSearchResult(
+            matches: [],
+            coverage: EnvironmentContentSearchCoverage.complete,
+            limit: 2,
+          ),
+        );
+        facet.files = () => Stream.value(
+          EnvironmentFileDiscoveryResult(
+            paths: [],
+            coverage: EnvironmentFileDiscoveryCoverage.complete,
+            limit: 2,
+          ),
+        );
+        for (final limit in <int?>[null, 100, 1]) {
+          final outcome = await _run(tool, limit: limit);
+          expect(facet.calls.last, (
+            'first',
+            'needle',
+            content ? '' : null,
+            false,
+            limit ?? 100,
+          ));
+          expect(outcome.disposition, ToolOutcomeDisposition.failure);
+          expect(outcome.failureKind, ToolFailureKind.infrastructure);
+          expect(outcome.effectCertainty, EffectCertainty.uncertain);
+          expect(outcome.hostData, {
+            'pattern': 'needle',
+            if (content) 'path': '',
+            'includeIgnored': false,
+            'limit': ?limit,
+            'environmentId': 'environment',
+            'engine': 'example',
+            'version': '1.2',
+          });
+        }
+      });
 
       test(
         'missing, duplicate and lost results cannot publish success',
@@ -640,10 +705,12 @@ const _unavailable = AuthorizedEnvironmentBindingUnavailable('endpoint lost');
 final _emptyFiles = EnvironmentFileDiscoveryResult(
   paths: [],
   coverage: EnvironmentFileDiscoveryCoverage.complete,
+  limit: 100,
 );
 final _emptyLines = EnvironmentContentSearchResult(
   matches: [],
   coverage: EnvironmentContentSearchCoverage.complete,
+  limit: 100,
 );
 
 EnvironmentFailure _domain(String code) => EnvironmentFailure(
@@ -664,10 +731,12 @@ Future<ToolOutcome> _run(
   String session = 'session',
   String pattern = 'needle',
   String? path,
+  int? limit,
 }) async {
   final args = await tool.validateAndNormalize({
     'pattern': pattern,
     'path': ?path,
+    'limit': ?limit,
   });
   return (await tool.execute(args, _execution(session)).single
           as ToolExecutionTerminal)
@@ -705,7 +774,7 @@ final class _Facet
     engine: 'example',
     version: '1.2',
   );
-  final calls = <(String, String, String?, bool)>[];
+  final calls = <(String, String, String?, bool, int)>[];
   var probes = 0;
   Object? discoveryFailure;
   Object? bindingFailure;
@@ -737,6 +806,7 @@ final class _Facet
       request.pattern,
       null,
       request.includeIgnored,
+      request.limit,
     ));
     return files();
   }
@@ -750,6 +820,7 @@ final class _Facet
       request.pattern,
       request.relativePath,
       request.includeIgnored,
+      request.limit,
     ));
     return lines();
   }

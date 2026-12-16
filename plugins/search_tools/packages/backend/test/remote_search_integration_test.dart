@@ -89,6 +89,12 @@ void main() {
                 'maxLength': environmentDiscoveryPathByteLimit,
               },
             'includeIgnored': {'type': 'boolean', 'default': false},
+            'limit': {
+              'type': 'integer',
+              'minimum': 1,
+              'maximum': 100,
+              'default': 100,
+            },
           },
           'additionalProperties': false,
         });
@@ -169,6 +175,10 @@ void main() {
 
   for (final alias in ['search', 'glob']) {
     final content = alias == 'search';
+    int requestLimit(Object request) => content
+        ? (request as EnvironmentContentSearchRequest).limit
+        : (request as EnvironmentFileDiscoveryRequest).limit;
+
     test(
       '$alias rejects structural errors and authority fields but leaves syntax to the provider',
       () async {
@@ -181,6 +191,8 @@ void main() {
           {'pattern': 'bad\ud800'},
           {'pattern': 'a\u0000b'},
           {'pattern': 'needle', 'includeIgnored': 'true'},
+          for (final limit in [null, '1', true, 1.0, 0, -1, 101])
+            {'pattern': 'needle', 'limit': limit},
           {'pattern': 'needle', 'query': 'needle'},
           if (content) ...[
             {'pattern': 'a\nb'},
@@ -214,39 +226,96 @@ void main() {
           expect(failure.cause, isA<ToolArgumentValidationException>());
           expect(failure.message, isNotEmpty);
         }
-        final invocation = await resolveSearch(tools, context.sessionId, {
-          'pattern': '[',
-        }, alias: alias);
-        expect(invocation.canonicalArguments, {
-          'pattern': '[',
-          if (content) 'path': '',
-          'includeIgnored': false,
-        });
         expect(context.provider.requests, isEmpty);
         const invalid = EnvironmentFailure(
           code: 'search_invalid_pattern',
           message: 'Invalid pattern.',
           details: {'reason': 'syntax'},
         );
-        if (content) {
-          context.provider.content = Stream.error(invalid);
-        } else {
-          context.provider.files = Stream.error(invalid);
+        for (final (index, limit) in <int?>[null, 100, 3].indexed) {
+          final invocation = await resolveSearch(tools, context.sessionId, {
+            'pattern': '[',
+            'limit': ?limit,
+          }, alias: alias);
+          expect(invocation.canonicalArguments, {
+            'pattern': '[',
+            if (content) 'path': '',
+            'includeIgnored': false,
+            'limit': ?limit,
+          });
+          expect(context.provider.requests, hasLength(index));
+          if (content) {
+            context.provider.content = Stream.error(invalid);
+          } else {
+            context.provider.files = Stream.error(invalid);
+          }
+          final failure = await executeResolvedSearch(invocation);
+          expect(failure.failureKind, ToolFailureKind.domain);
+          expect(failure.effectCertainty, EffectCertainty.uncertain);
+          expect(failure.hostData, {
+            ...invocation.canonicalArguments,
+            'environmentId': context.fixture.environmentId.value,
+            'engine': context.provider.profile.engine,
+            'version': context.provider.profile.version,
+            'code': invalid.code,
+            'details': invalid.details,
+          });
+          expect(failure.cause, isNull);
         }
-        final failure = await executeResolvedSearch(invocation);
-        expect(failure.failureKind, ToolFailureKind.domain);
-        expect(failure.effectCertainty, EffectCertainty.uncertain);
-        expect(failure.hostData['code'], invalid.code);
-        expect(failure.hostData['details'], invalid.details);
-        expect(failure.cause, isNull);
-        expect(failure.hostData, isNot(contains('coverage')));
-        expect(context.provider.requests, hasLength(1));
+        expect(context.provider.requests.map(requestLimit), [100, 100, 3]);
       },
     );
 
-    test(
-      '$alias needs only a certain source read; denial and pending approval start nothing',
-      () async {
+    const snippet = 'prefix \t"needle"';
+    void respond(
+      List<String> paths, {
+      required int limit,
+      bool truncated = false,
+    }) {
+      if (content) {
+        context.provider.content = Stream.value(
+          EnvironmentContentSearchResult(
+            matches: [
+              for (final path in paths)
+                EnvironmentContentMatch(
+                  path: path,
+                  lineNumber: 7,
+                  snippet: snippet,
+                ),
+            ],
+            coverage: truncated
+                ? EnvironmentContentSearchCoverage.matchLimit
+                : EnvironmentContentSearchCoverage.complete,
+            limit: limit,
+          ),
+        );
+      } else {
+        context.provider.files = Stream.value(
+          EnvironmentFileDiscoveryResult(
+            paths: paths,
+            coverage: truncated
+                ? EnvironmentFileDiscoveryCoverage.matchLimit
+                : EnvironmentFileDiscoveryCoverage.complete,
+            limit: limit,
+          ),
+        );
+      }
+    }
+
+    for (final (limit, truncated) in [
+      (null, false),
+      (100, false),
+      (1, false),
+      (1, true),
+      (3, false),
+      (3, true),
+    ]) {
+      final effective = limit ?? 100;
+      final coverage = truncated ? 'matchLimit' : 'complete';
+      final description = limit == null
+          ? '$alias needs only a certain source read; denial and pending approval start nothing'
+          : '$alias preserves explicit limit $limit through approval ($coverage)';
+      test(description, () async {
         await remote.start(RemoteToolBackend.search);
         final tools = await compose();
         const scope = 'build/ [literal] ';
@@ -255,6 +324,7 @@ void main() {
           'pattern': pattern,
           if (content) 'path': './$scope//./',
           'includeIgnored': true,
+          'limit': ?limit,
         };
         final invocation = await resolveSearch(
           tools,
@@ -310,64 +380,62 @@ void main() {
         );
         final events = run.startToolExecution(approved).events();
         expect(provider.requests, isEmpty);
-        const name = 'a"\n.txt';
-        final path = content ? '$scope/$name' : 'build/src/$name';
-        const snippet = 'prefix \t"needle"';
-        if (content) {
-          provider.content = Stream.value(
-            EnvironmentContentSearchResult(
-              matches: [
-                EnvironmentContentMatch(
-                  path: path,
-                  lineNumber: 7,
-                  snippet: snippet,
-                ),
-              ],
-              coverage: EnvironmentContentSearchCoverage.complete,
-            ),
-          );
-        } else {
-          provider.files = Stream.value(
-            EnvironmentFileDiscoveryResult(
-              paths: [path],
-              coverage: EnvironmentFileDiscoveryCoverage.complete,
-            ),
-          );
-        }
+        final directory = content ? scope : 'build/src';
+        final paths = [
+          '$directory/a"\n.txt',
+          if (truncated)
+            for (var i = 1; i < effective; i++) '$directory/b$i.txt',
+        ];
+        respond(paths, limit: effective, truncated: truncated);
         final terminal =
             await events.single.timeout(remoteToolBound)
                 as ToolExecutionTerminal;
         final outcome = terminal.outcome;
         expect(outcome.disposition, ToolOutcomeDisposition.success);
         expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
-        final match = {
-          'relativePath': path,
-          if (content) ...{
-            'lineNumber': 7,
-            'snippet': snippet,
-          } else
-            'kind': 'file',
-        };
         expect(outcome.hostData, {
           ...canonical,
           'environmentId': context.fixture.environmentId.value,
           'engine': provider.profile.engine,
           'version': provider.profile.version,
-          'matches': [match],
-          'coverage': 'complete',
-          'truncated': false,
-          'retainedCount': 1,
+          'matches': [
+            for (final path in paths)
+              {
+                'relativePath': path,
+                if (content) ...{
+                  'lineNumber': 7,
+                  'snippet': snippet,
+                } else
+                  'kind': 'file',
+              },
+          ],
+          'coverage': coverage,
+          'truncated': truncated,
+          'retainedCount': paths.length,
         });
         expect(() => outcome.hostData.clear(), throwsUnsupportedError);
-        expect(
-          outcome.modelContent,
-          content
-              ? 'Search results:\nScope: ${jsonEncode(scope)}\n'
-                    'Project ignores: disabled.\nFile: ${jsonEncode(path)}\n'
-                    '7: ${jsonEncode(snippet)}\nComplete.'
-              : 'Glob results:\nPattern: ${jsonEncode(pattern)}\n'
-                    'Project ignores: disabled.\nFiles:\n${jsonEncode(path)}\nComplete.',
-        );
+        expect(outcome.modelContent.split('\n'), [
+          if (content) ...[
+            'Search results:',
+            'Scope: ${jsonEncode(scope)}',
+          ] else ...[
+            'Glob results:',
+            'Pattern: ${jsonEncode(pattern)}',
+          ],
+          'Project ignores: disabled.',
+          if (!content) 'Files:',
+          for (final path in paths)
+            if (content) ...[
+              'File: ${jsonEncode(path)}',
+              '7: ${jsonEncode(snippet)}',
+            ] else
+              jsonEncode(path),
+          if (truncated)
+            'Results truncated: match limit ($effective). '
+                'Raise the limit or narrow the ${content ? 'scope or pattern' : 'pattern'}.'
+          else
+            'Complete.',
+        ]);
         expect(provider.descriptions, [context.fixture.environmentId]);
         expect(provider.environments, [context.fixture.environmentId]);
         if (content) {
@@ -377,12 +445,14 @@ void main() {
           expect(request.pattern, pattern);
           expect(request.relativePath, scope);
           expect(request.includeIgnored, isTrue);
+          expect(request.limit, effective);
         } else {
           final request =
               provider.requests.single as EnvironmentFileDiscoveryRequest;
           expect(request.expectedProfileId, provider.profile.profileId);
           expect(request.pattern, pattern);
           expect(request.includeIgnored, isTrue);
+          expect(request.limit, effective);
         }
         expect(context.requested, [
           AuthorizedEnvironmentSearchDescriptionFacet,
@@ -391,8 +461,31 @@ void main() {
         expect(provider.fileEnvironmentIds, isEmpty);
         expect(provider.directoryEnvironmentIds, isEmpty);
         expect(provider.processEnvironmentIds, isEmpty);
-      },
-    );
+      });
+    }
+
+    test('$alias rejects a valid response for a different limit', () async {
+      await remote.start(RemoteToolBackend.search);
+      final invocation = await resolveSearch(
+        await compose(),
+        context.sessionId,
+        {'pattern': 'needle', 'limit': 1},
+        alias: alias,
+      );
+      final provider = context.provider;
+      respond(['needle'], limit: 2);
+      final failure = await executeResolvedSearch(invocation);
+      expect(requestLimit(provider.requests.single), 1);
+      expect(failure.disposition, ToolOutcomeDisposition.failure);
+      expect(failure.failureKind, ToolFailureKind.infrastructure);
+      expect(failure.effectCertainty, EffectCertainty.uncertain);
+      expect(failure.hostData, {
+        ...invocation.canonicalArguments,
+        'environmentId': context.fixture.environmentId.value,
+        'engine': provider.profile.engine,
+        'version': provider.profile.version,
+      });
+    });
   }
 
   test(
@@ -434,6 +527,7 @@ void main() {
             (i) => 'lib/${i.toString().padLeft(2, '0')}.dart',
           ),
           coverage: EnvironmentFileDiscoveryCoverage.matchLimit,
+          limit: 100,
         ),
       );
       final bounded = await executeResolvedSearch(
@@ -462,6 +556,7 @@ void main() {
         EnvironmentContentSearchResult(
           matches: [],
           coverage: EnvironmentContentSearchCoverage.complete,
+          limit: 100,
         ),
       );
       final empty = await executeSearch(fresh, context.sessionId);

@@ -35,8 +35,10 @@ void main() {
     pattern: r'\b(alpha|beta)\b',
     relativePath: 'lib/[literal] *',
     includeIgnored: true,
+    limit: 1,
   );
   final paths = EnvironmentFileDiscoveryResult(
+    limit: files.limit,
     paths: List.generate(
       environmentFileDiscoveryLimit,
       (i) => 'a${i.toString().padLeft(3, '0')}.dart',
@@ -44,6 +46,7 @@ void main() {
     coverage: EnvironmentFileDiscoveryCoverage.matchLimit,
   );
   final lines = EnvironmentContentSearchResult(
+    limit: content.limit,
     matches: [
       EnvironmentContentMatch(
         path: '${content.relativePath}/a.dart',
@@ -151,6 +154,32 @@ void main() {
         expect(
           facet.validateBinding,
           throwsA(isA<AuthorizedEnvironmentBindingStale>()),
+        );
+      }
+    });
+
+    test('a result for another limit fails before publication', () async {
+      provider.files = Stream.value(
+        EnvironmentFileDiscoveryResult(
+          paths: ['a.dart'],
+          coverage: EnvironmentFileDiscoveryCoverage.complete,
+          limit: 2,
+        ),
+      );
+      provider.content = Stream.value(
+        EnvironmentContentSearchResult(
+          matches: lines.matches,
+          coverage: EnvironmentContentSearchCoverage.complete,
+          limit: 2,
+        ),
+      );
+      for (final stream in [
+        search.discoverFiles(files),
+        search.searchContent(content),
+      ]) {
+        await expectLater(
+          stream,
+          emitsInOrder([emitsError(isA<AdeleProtocolException>()), emitsDone]),
         );
       }
     });

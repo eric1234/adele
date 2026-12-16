@@ -85,21 +85,25 @@ void main() {
 
   EnvironmentContentSearchRequest query(
     EnvironmentSearchProfile profile, {
+    int limit = environmentContentSearchLimit,
     bool includeIgnored = false,
     String scope = '',
   }) => EnvironmentContentSearchRequest(
     expectedProfileId: profile.profileId,
     pattern: '--version',
+    limit: limit,
     includeIgnored: includeIgnored,
     relativePath: scope,
   );
 
   EnvironmentFileDiscoveryRequest request(
     EnvironmentSearchProfile profile, {
+    int limit = environmentFileDiscoveryLimit,
     bool includeIgnored = false,
   }) => EnvironmentFileDiscoveryRequest(
     expectedProfileId: profile.profileId,
     pattern: '**',
+    limit: limit,
     includeIgnored: includeIgnored,
   );
 
@@ -337,54 +341,75 @@ void main() {
     await rootFile('hold').create();
   }
 
+  Future<T> afterCleanup<T>(Stream<T> results) => results
+      .map((result) {
+        final pid = int.parse(rootFile('started').readAsStringSync().trim());
+        expect(Directory('/proc/$pid').existsSync(), isFalse);
+        return result;
+      })
+      .single
+      .timeout(const Duration(seconds: 5));
+
+  final invalidExtraHit = throwsA(
+    _failure(
+      'search_invalid_output',
+    ).having((e) => e.details, 'details', {'environmentId': id.value}),
+  );
+
   for (final content in [false, true]) {
     final operation = content ? 'content search' : 'enumeration';
     Stream<Object> execute(
       GitBufferedProcessSupervisor supervisor,
-      EnvironmentSearchProfile profile,
-    ) => content
+      EnvironmentSearchProfile profile, {
+      int limit = 100,
+    }) => content
         ? supervisor.searchContent(
             environmentId: id,
             environment: environment,
             requireBinding: () => 1,
-            request: query(profile, scope: 'ok'),
+            request: query(profile, scope: 'ok', limit: limit),
           )
         : supervisor.discoverFiles(
             environmentId: id,
             environment: environment,
             requireBinding: () => 1,
-            request: request(profile),
+            request: request(profile, limit: limit),
           );
 
-    test(
-      'the deadline kills and reaps $operation held at 100 matches',
-      () async {
-        await install();
-        final supervisor = GitBufferedProcessSupervisor(
-          searchDeadline: const Duration(seconds: 1),
-          searchInstallationDirectories: [installation.path],
-        );
-        addTearDown(supervisor.close);
-        final profile = await supervisor.describeSearch(
-          environmentId: id,
-          environment: environment,
-          requireBinding: () => 1,
-        );
-        if (content) {
-          await holdContent(100);
-        } else {
-          await holdMatches(100);
-        }
-        final rejected = expectLater(
-          execute(supervisor, profile).single,
-          throwsA(_failure('process_timed_out')),
-        );
-        final pid = await waitForStart(rootFile('started'));
-        await rejected.timeout(const Duration(seconds: 5));
-        expect(await Directory('/proc/$pid').exists(), isFalse);
-        expect(supervisor.activeExecutionCount, 0);
-      },
-    );
+    for (final limit in [2, 100]) {
+      test(
+        'the deadline kills and reaps $operation held at $limit matches',
+        () async {
+          await install();
+          final supervisor = GitBufferedProcessSupervisor(
+            searchDeadline: const Duration(seconds: 1),
+            searchInstallationDirectories: [installation.path],
+          );
+          addTearDown(supervisor.close);
+          final profile = await supervisor.describeSearch(
+            environmentId: id,
+            environment: environment,
+            requireBinding: () => 1,
+          );
+          if (content) {
+            await holdContent(limit);
+          } else {
+            await holdMatches(limit);
+          }
+          final rejected = expectLater(
+            execute(supervisor, profile, limit: limit),
+            emitsInOrder([
+              emitsError(_failure('process_timed_out')),
+              emitsDone,
+            ]),
+          );
+          final pid = await waitForStart(rootFile('started'));
+          await rejected.timeout(const Duration(seconds: 5));
+          expect(await Directory('/proc/$pid').exists(), isFalse);
+          expect(supervisor.activeExecutionCount, 0);
+        },
+      );
+    }
 
     test('cancellation retains ownership of a late $operation start', () async {
       await install();
@@ -455,10 +480,14 @@ void main() {
     });
 
     Future<EnvironmentContentSearchResult> search({
+      int limit = environmentContentSearchLimit,
       bool all = false,
       String scope = '',
     }) => provider
-        .searchContent(id, query(profile, includeIgnored: all, scope: scope))
+        .searchContent(
+          id,
+          query(profile, limit: limit, includeIgnored: all, scope: scope),
+        )
         .single;
 
     test('rejects out-of-scope records for files and directories', () async {
@@ -520,6 +549,7 @@ void main() {
           'environmentId': id.value,
           'expectedProfileId': profile.profileId,
           'pattern': '--version',
+          'limit': 1,
           'includeIgnored': false,
           'relativePath': 'ok',
         },
@@ -544,6 +574,7 @@ void main() {
       () async {
         final valid = _content(1);
         final [begin, match, end, summary, _] = valid.split('\n');
+        final extra = _content(2).split('\n')[2];
         for (final bad in [
           '',
           '{oops}\n',
@@ -556,6 +587,7 @@ void main() {
           '$begin\n$match\n$summary\n',
           '$begin\n$match\n$end\n',
           '$begin\n$match\n$match\n$end\n$summary\n',
+          '$begin\n$match\n${extra.replaceFirst('--version', '--invalid')}\n',
           valid.replaceFirst('begin', 'unknown'),
           valid.replaceFirst('./ok', '/ok'),
           valid.replaceFirst('./ok', './../ok'),
@@ -573,7 +605,7 @@ void main() {
           expect(bad, isNot(valid));
           await records.writeAsString(bad);
           await expectLater(
-            search(),
+            search(limit: 1),
             throwsA(_failure('search_invalid_output')),
             reason: bad,
           );
@@ -595,7 +627,7 @@ void main() {
         for (final mode in ['d', '1', '2']) {
           await action.writeAsString(mode);
           await expectLater(
-            search(),
+            search(limit: 1),
             throwsA(_failure('search_traversal_failed')),
           );
         }
@@ -649,14 +681,26 @@ void main() {
       expect(await Directory('/proc/$pid').exists(), isFalse);
     });
 
-    test('match 101 permits a stop only after cleanup', () async {
-      await holdContent(101);
-      final result = await search().timeout(const Duration(seconds: 5));
-      final pid = await waitForStart(searching);
-      expect(await Directory('/proc/$pid').exists(), isFalse);
-      expect(result.matches, hasLength(100));
-      expect(result.truncated, isTrue);
+    test('a directory cannot prove an extra matching line', () async {
+      await Directory(rootFile('other').path).create();
+      final first = _content(1).split('\n').take(3);
+      final extra = _content(1, complete: false)
+          .replaceAll('./ok', './other')
+          .replaceAll('b2s=', base64.encode(utf8.encode('other')));
+      await records.writeAsString('${first.join('\n')}\n$extra');
+      await expectLater(search(limit: 1), invalidExtraHit);
     });
+
+    for (final limit in [2, 100]) {
+      test('match ${limit + 1} permits a stop only after cleanup', () async {
+        await holdContent(limit + 1);
+        final result = await afterCleanup(
+          provider.searchContent(id, query(profile, limit: limit)),
+        );
+        expect(result.matches, hasLength(limit));
+        expect(result.truncated, isTrue);
+      });
+    }
   });
 
   group('file discovery', () {
@@ -677,9 +721,13 @@ void main() {
     });
 
     Future<EnvironmentFileDiscoveryResult> discover({
+      int limit = environmentFileDiscoveryLimit,
       bool includeIgnored = false,
     }) => provider
-        .discoverFiles(id, request(profile, includeIgnored: includeIgnored))
+        .discoverFiles(
+          id,
+          request(profile, limit: limit, includeIgnored: includeIgnored),
+        )
         .single;
 
     test(
@@ -705,6 +753,7 @@ void main() {
             'environmentId': id.value,
             'expectedProfileId': profile.profileId,
             'pattern': '**',
+            'limit': 1,
             'includeIgnored': false,
           },
         });
@@ -844,7 +893,7 @@ void main() {
           'ok\x00unterminated',
         ]) {
           await records.writeAsString(record);
-          await expectLater(discover(), invalid, reason: record);
+          await expectLater(discover(limit: 1), invalid, reason: record);
         }
       },
     );
@@ -870,7 +919,7 @@ void main() {
       for (final (mode, exitCode) in [('d', 0), ('1', 1), ('2', 2)]) {
         await action.writeAsString(mode);
         await expectLater(
-          discover(),
+          discover(limit: 1),
           throwsA(
             _failure('search_traversal_failed').having(
               (error) => error.details,
@@ -887,14 +936,22 @@ void main() {
       expect(empty.coverage, EnvironmentFileDiscoveryCoverage.complete);
     });
 
-    test('match 101 stops and reaps a held enumeration successfully', () async {
-      final paths = await holdMatches(101);
-      final result = await discover().timeout(const Duration(seconds: 5));
-      final pid = await waitForStart(enumerating);
-      expect(await Directory('/proc/$pid').exists(), isFalse);
-      expect(result.paths, paths.take(100).toList()..sort());
-      expect(result.coverage, EnvironmentFileDiscoveryCoverage.matchLimit);
+    test('a symlink cannot prove an extra matching path', () async {
+      await Link(rootFile('alias').path).create('ok');
+      await records.writeAsString('ok\x00alias\x00');
+      await expectLater(discover(limit: 1), invalidExtraHit);
     });
+
+    for (final limit in [2, 100]) {
+      test('match ${limit + 1} stops and reaps a held enumeration', () async {
+        final paths = await holdMatches(limit + 1);
+        final result = await afterCleanup(
+          provider.discoverFiles(id, request(profile, limit: limit)),
+        );
+        expect(result.paths, paths.take(limit).toList()..sort());
+        expect(result.coverage, EnvironmentFileDiscoveryCoverage.matchLimit);
+      });
+    }
   });
 }
 
