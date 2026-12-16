@@ -7,20 +7,30 @@ import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart'
-    show ModelToolComposer, ToolCatalog;
+    show ModelToolComposer, SingleFileReadBinding, ToolCatalog, ToolInvocation;
 
 import 'product_lifecycle.dart';
+
+part 'model_tool_external_read.dart';
 
 Future<ToolCatalog> buildModelToolCatalogForSession({
   required SessionId sessionId,
   required EnvironmentRuntime environmentRuntime,
   required ExtensionRegistry extensions,
-}) => ModelToolComposer(extensions).materialize(
-  SessionModelToolHostContext(
+}) {
+  final context = SessionModelToolHostContext(
     sessionId: sessionId,
     environmentRuntime: environmentRuntime,
-  ),
-);
+  );
+  return ModelToolComposer(extensions).materialize(
+    context,
+    bindSingleFileRead: (binding, tool) async => _SessionSingleFileRead(
+      binding,
+      tool,
+      (await context._requireEnvironmentFacets()).authority,
+    ),
+  );
+}
 
 final class SessionModelToolHostContext implements ModelToolHostContext {
   SessionModelToolHostContext({

@@ -54,7 +54,8 @@ Future<ModelToolHostFixture> createModelToolHostFixture({
   return ModelToolHostFixture(
     session.id,
     created.environment.id,
-    lifecycle.environmentRuntime,
+    lifecycle,
+    extensions,
     provider,
     endpoint,
     registration,
@@ -67,7 +68,8 @@ final class ModelToolHostFixture {
   const ModelToolHostFixture(
     this.sessionId,
     this.environmentId,
-    this.runtime,
+    this.lifecycle,
+    this.extensions,
     this.provider,
     this.endpoint,
     this.registration,
@@ -77,7 +79,9 @@ final class ModelToolHostFixture {
 
   final SessionId sessionId;
   final EnvironmentId environmentId;
-  final EnvironmentRuntime runtime;
+  final ProductLifecycleCoordinator lifecycle;
+  final ExtensionRegistry extensions;
+  EnvironmentRuntime get runtime => lifecycle.environmentRuntime;
   final ModelToolHostProvider provider;
   final ModelToolHostEndpoint endpoint;
   final CapabilityRegistration registration;

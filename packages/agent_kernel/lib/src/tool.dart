@@ -45,13 +45,35 @@ final class ToolCatalog {
   }
 }
 
+/// Host-only dependency captured alongside a participating contribution. Never
+/// exposed through the plugin's materialization or invocation context.
+abstract interface class SingleFileReadBinding {
+  void validateBinding();
+  void validateDescription(
+    CanonicalToolArguments arguments,
+    ToolExecutionContext context,
+    EffectDescription effects,
+  );
+  Stream<ToolExecutionEvent> execute(
+    ToolInvocation invocation,
+    EffectDescription effects,
+  );
+}
+
 /// Generic adapter from public plugin contributions to kernel registrations.
 final class ModelToolComposer {
   const ModelToolComposer(this.registry);
 
   final ExtensionRegistry registry;
 
-  Future<ToolCatalog> materialize(ModelToolHostContext context) async {
+  Future<ToolCatalog> materialize(
+    ModelToolHostContext context, {
+    Future<SingleFileReadBinding> Function(
+      ExtensionBinding<ModelToolContribution>,
+      SingleFileReadTool,
+    )?
+    bindSingleFileRead,
+  }) async {
     final ToolCatalog catalog = ToolCatalog();
     final Set<ToolId> toolIds = <ToolId>{};
     for (final ExtensionBinding<ModelToolContribution> binding
@@ -65,13 +87,25 @@ final class ModelToolComposer {
             'Tool ${registration.definition.id} is contributed more than once.',
           );
         }
+        final executable = registration.executable;
+        SingleFileReadBinding? fileRead;
+        if (executable is SingleFileReadTool) {
+          if (bindSingleFileRead == null) {
+            throw ToolMaterializationException(
+              'Missing single-file read host.',
+            );
+          }
+          fileRead = await bindSingleFileRead(binding, executable);
+          binding.validate();
+        }
         catalog.register(
           ToolRegistration(
             definition: registration.definition,
             modelDefinition: registration.modelDefinition,
             executable: _ExtensionBoundExecutable(
               binding: binding,
-              delegate: registration.executable,
+              delegate: executable,
+              fileRead: fileRead,
             ),
           ),
         );
@@ -87,11 +121,14 @@ final class _ExtensionBoundExecutable implements ToolExecutable {
   const _ExtensionBoundExecutable({
     required ExtensionBinding<ModelToolContribution> binding,
     required ToolExecutable delegate,
+    required SingleFileReadBinding? fileRead,
   }) : _binding = binding,
-       _delegate = delegate;
+       _delegate = delegate,
+       _fileRead = fileRead;
 
   final ExtensionBinding<ModelToolContribution> _binding;
   final ToolExecutable _delegate;
+  final SingleFileReadBinding? _fileRead;
 
   @override
   FutureOr<CanonicalToolArguments> validateAndNormalize(
@@ -105,15 +142,18 @@ final class _ExtensionBoundExecutable implements ToolExecutable {
   Future<EffectDescription> describe(
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
-  ) {
+  ) async {
     _validateContribution();
-    return _delegate.describe(arguments, context);
+    final effects = await _delegate.describe(arguments, context);
+    _fileRead?.validateDescription(arguments, context, effects);
+    return effects;
   }
 
   @override
   void validateBinding() {
     _validateContribution();
     _delegate.validateBinding();
+    _fileRead?.validateBinding();
   }
 
   @override
@@ -136,6 +176,19 @@ final class _ExtensionBoundExecutable implements ToolExecutable {
       );
     }
   }
+}
+
+// Internal to the kernel. In particular, public execute() on the materialized
+// wrapper is not this dispatch path, even with the exact arguments and context.
+Stream<ToolExecutionEvent> dispatchToolExecution(
+  ToolInvocation invocation,
+  EffectDescription effects,
+) {
+  final executable = invocation.tool.executable;
+  if (executable is _ExtensionBoundExecutable && executable._fileRead != null) {
+    return executable._fileRead.execute(invocation, effects);
+  }
+  return executable.execute(invocation.arguments, invocation.context);
 }
 
 final class MaterializedTool {

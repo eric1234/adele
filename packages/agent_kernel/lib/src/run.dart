@@ -73,18 +73,18 @@ final class ToolExecutionAllowed extends ToolPolicyGateResult {
 }
 
 final class ToolExecutionStart {
-  ToolExecutionStart._(this.invocation);
+  ToolExecutionStart._(ToolExecutionAllowed allowed)
+    : invocation = allowed.invocation,
+      effects = allowed.effects;
 
   final ToolInvocation invocation;
+  final EffectDescription effects;
   bool _eventsRead = false;
 
   Stream<ToolExecutionEvent> events() {
     if (_eventsRead) throw ToolExecutionAlreadyStarted(invocation.id);
     _eventsRead = true;
-    return invocation.tool.executable.execute(
-      invocation.arguments,
-      invocation.context,
-    );
+    return dispatchToolExecution(invocation, effects);
   }
 }
 
@@ -490,7 +490,7 @@ final class AgentRun {
     }
     invocation.tool.executable.validateBinding();
     _startedToolInvocations.add(invocation.id);
-    return ToolExecutionStart._(invocation);
+    return ToolExecutionStart._(allowed);
   }
 
   void interrupt(RunInterruption interruption) {

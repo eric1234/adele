@@ -39,6 +39,22 @@ The executable declares scope, not the model. Do not infer it from a URI, tool
 name, arguments or summary. Missing or invalid fields are contract failures, not
 policy decisions. The stock file and search tools remain workspace-only.
 
+### Native single-file reads
+
+Implement `SingleFileReadTool` to use one registration for workspace and external
+files. Normalize the `path` string with [EnvironmentFileAddress.parse and render](../environment/README.md#provider-file-addresses).
+Describe just `fileRead`, with no uncertainty and one scoped target. For a
+workspace address keep the workspace URI and use the existing read facet. For
+home or filesystem root use `EffectTarget.externalFile` with the captured
+Environment ID and typed address. The `adele-external-file` URI encodes the ID,
+origin and literal components separately. `SingleFileReadTool.externalRequest`
+checks that description against canonical arguments without resolving the URI.
+
+Only [authorized external dispatch](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads)
+supplies `execute` with `readExternalFile`. Call it once, without arguments,
+while the execution stream is active. Absence is not permission to use another
+service. No stock tool or generated remote tool uses this reader.
+
 ## Remote materialization
 
 `RemoteModelToolMaterialization` describes the captured Session and optional

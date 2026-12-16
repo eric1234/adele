@@ -75,8 +75,9 @@ byte count (at most 1 MiB) and opaque whole-file revision. Unsupported providers
 report `external_file_read_unavailable`; never retry elsewhere. See the
 [address and transport tests](test/environment_external_file_test.dart).
 
-This method grants no access to Agents. Existing Session file readers and the
-authorized read service remain workspace-only.
+Provider support alone grants no access to Agents. Existing Session file readers
+and the authorized read service remain workspace-only. An opted-in native model
+tool can receive a separate [one-file execution grant](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads).
 
 ### Use the narrow grant
 

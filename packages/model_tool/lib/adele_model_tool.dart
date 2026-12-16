@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 
@@ -90,6 +91,53 @@ abstract interface class ToolExecutable {
   );
 }
 
+/// One attempt to read the exact external file authorized for this execution.
+typedef ExternalFileReader = Future<EnvironmentExternalTextFile> Function();
+
+/// Opts into a single canonical `path`. Workspace calls use ordinary [execute]
+/// with no reader. Neither the arguments nor the context grant access.
+abstract interface class SingleFileReadTool implements ToolExecutable {
+  @override
+  Stream<ToolExecutionEvent> execute(
+    CanonicalToolArguments arguments,
+    ToolExecutionContext context, {
+    ExternalFileReader? readExternalFile,
+  });
+
+  /// Check the prediction, never derive a file address from a target URI.
+  static EnvironmentExternalFileReadRequest? externalRequest(
+    EnvironmentId environmentId,
+    CanonicalToolArguments arguments,
+    EffectDescription description,
+  ) {
+    final path = arguments.snapshot['path'];
+    if (path is! String) {
+      throw const FormatException('Expected a single file path.');
+    }
+    final address = EnvironmentFileAddress.parse(path);
+    if (path != address.render()) {
+      throw const FormatException('Expected a canonical file path.');
+    }
+    final workspace = address.origin == EnvironmentFileOrigin.workspace;
+    if (description.effects.length != 1 ||
+        !description.effects.contains(ToolEffect.fileRead) ||
+        description.uncertainty != EffectUncertainty.none ||
+        description.targets.length != 1 ||
+        description.targets.single.scope !=
+            (workspace
+                ? FileSystemScope.workspace
+                : FileSystemScope.external) ||
+        (!workspace &&
+            EffectTarget.externalFile(environmentId, address).uri !=
+                description.targets.single.uri)) {
+      throw const FormatException('Inconsistent single-file read description.');
+    }
+    return workspace
+        ? null
+        : EnvironmentExternalFileReadRequest(address: address);
+  }
+}
+
 final class ToolRegistration {
   const ToolRegistration({
     required this.definition,
@@ -151,6 +199,28 @@ final class EffectTarget {
     if (!uri.hasScheme) {
       throw const FormatException('Effect target URIs must be absolute.');
     }
+  }
+
+  factory EffectTarget.externalFile(
+    EnvironmentId environmentId,
+    EnvironmentFileAddress address,
+  ) {
+    if (address.origin == EnvironmentFileOrigin.workspace) {
+      throw const FormatException('Expected an external file address.');
+    }
+    return EffectTarget(
+      uri: Uri(
+        scheme: 'adele-external-file',
+        pathSegments: [
+          '',
+          // Even an ID of '.' or '..' must survive URI normalization.
+          'environment:${environmentId.value}',
+          address.origin.name,
+          ...address.path.split('/'),
+        ],
+      ),
+      scope: FileSystemScope.external,
+    );
   }
 
   factory EffectTarget.fromJson(Object? value) {
