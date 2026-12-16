@@ -590,7 +590,12 @@ Future<ToolInvocationId> _recordTool(AgentRun run, String suffix) async {
       decision: ToolPolicyDecision.allow,
       effects: EffectDescription(
         effects: [ToolEffect.fileRead],
-        targets: [],
+        targets: [
+          EffectTarget(
+            uri: Uri.parse('file:///fixture'),
+            scope: FileSystemScope.workspace,
+          ),
+        ],
         summary: 'Read fixture.',
       ),
     ),

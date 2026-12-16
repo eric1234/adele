@@ -341,6 +341,7 @@ sealed class _SearchTool implements ToolExecutable {
               ...?path?.split('/'),
             ],
           ),
+          scope: FileSystemScope.workspace,
         ),
       ],
       summary: args['includeIgnored'] == true

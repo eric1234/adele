@@ -66,16 +66,65 @@ void main() {
       targets: <EffectTarget>[
         EffectTarget(
           uri: Uri.parse('adele-environment:/environment-1/source.dart'),
+          scope: FileSystemScope.workspace,
         ),
       ],
       summary: 'Patch Environment file source.dart.',
     );
 
     expect(description.effects, <ToolEffect>{ToolEffect.fileMutation});
+    expect(description.targets.single.scope, FileSystemScope.workspace);
     expect(
       description.targets.single.uri.toString(),
       'adele-environment:/environment-1/source.dart',
     );
+  });
+
+  test('only file descriptions require nonempty, fully scoped targets', () {
+    final uri = Uri.parse('environment:/source');
+    final file = EffectTarget(uri: uri, scope: FileSystemScope.external);
+    final other = EffectTarget(uri: uri, scope: null);
+    EffectDescription describe(
+      List<ToolEffect> effects,
+      List<EffectTarget> targets,
+    ) => EffectDescription(
+      effects: effects,
+      targets: targets,
+      summary: 'Inspect',
+    );
+    for (final effects in [
+      [ToolEffect.fileRead],
+      [ToolEffect.fileMutation],
+      [ToolEffect.fileRead, ToolEffect.fileMutation],
+    ]) {
+      expect(() => describe(effects, []), throwsFormatException);
+      expect(() => describe(effects, [file, other]), throwsFormatException);
+      expect(describe(effects, [file]).targets.single, file);
+    }
+    for (final effects in [
+      <ToolEffect>[],
+      [ToolEffect.resourceInspection],
+      [ToolEffect.processExecution],
+    ]) {
+      expect(() => describe(effects, [file]), throwsFormatException);
+      expect(describe(effects, [other]).targets.single.scope, isNull);
+    }
+    expect(
+      () => describe([ToolEffect.fileRead, ToolEffect.fileRead], [file]),
+      throwsFormatException,
+    );
+    expect(
+      () => EffectTarget(uri: Uri.parse('relative'), scope: null),
+      throwsFormatException,
+    );
+    final targets = [file, other, file];
+    final mixed = describe([
+      ToolEffect.fileRead,
+      ToolEffect.processExecution,
+    ], targets);
+    targets.clear();
+    expect(mixed.targets, [file, other, file]);
+    expect(mixed.targets.clear, throwsUnsupportedError);
   });
 
   test('tool progress distinguishes status and process output', () {

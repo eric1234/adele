@@ -1191,7 +1191,12 @@ final class _Tool implements ToolExecutable {
     ToolExecutionContext context,
   ) async => EffectDescription(
     effects: [ToolEffect.fileMutation],
-    targets: [],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///probe'),
+        scope: FileSystemScope.workspace,
+      ),
+    ],
     summary: 'Probe $name',
   );
   @override

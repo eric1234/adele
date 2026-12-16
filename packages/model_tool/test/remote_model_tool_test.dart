@@ -398,7 +398,11 @@ void main() {
         ));
         expect(service.arguments!.snapshot, arguments.snapshot);
         expect(effect.effects, RemoteToolEffect.values);
-        expect(effect.targetUris, [Uri.parse('environment://authorized/lib')]);
+        expect(effect.targets.map((target) => target.scope), [
+          'workspace',
+          'external',
+          null,
+        ]);
         expect(effect.summary, 'Inspect authorized source');
         expect(effect.uncertainty, RemoteEffectUncertainty.uncertain);
         final wire = Map<String, Object?>.from(
@@ -410,13 +414,18 @@ void main() {
           'fileMutation',
           'processExecution',
         ]);
+        expect(wire['targets'], [
+          {'uri': 'environment://authorized/lib', 'scope': 'workspace'},
+          {'uri': 'environment://authorized/lib', 'scope': 'external'},
+          {'uri': 'process:check', 'scope': null},
+        ]);
         expect(effect.toJson(), wire);
         final projected = RemoteEffectDescription.fromJson(wire);
         expect(projected.toJson(), wire);
         expect(projected.toLocal().effects, effect.toLocal().effects);
         expect(
-          projected.toLocal().targets.map((target) => target.uri),
-          effect.targetUris,
+          projected.toLocal().targets.map((target) => target.toJson()),
+          wire['targets'],
         );
         expect(projected.toLocal().summary, effect.summary);
         expect(
@@ -424,7 +433,64 @@ void main() {
           local.EffectUncertainty.uncertain,
         );
         expect(() => effect.effects.clear(), throwsUnsupportedError);
-        expect(() => effect.targetUris.clear(), throwsUnsupportedError);
+        expect(() => effect.targets.clear(), throwsUnsupportedError);
+      }
+    },
+  );
+
+  test(
+    'generated and manual description decoders reject malformed targets',
+    () async {
+      const target = {'uri': 'environment:/same', 'scope': 'workspace'};
+      const valid = {
+        'effects': ['fileRead'],
+        'targets': [target],
+        'summary': 'Read',
+        'uncertainty': 'none',
+      };
+      for (final invalid in [
+        {
+          ...valid,
+          'effects': ['fileRead', 'fileRead'],
+        },
+        {
+          ...valid,
+          'effects': ['resourceInspection'],
+        },
+        {...valid, 'targets': <Object?>[]},
+        for (final bad in [
+          null,
+          'environment:/same',
+          {'scope': 'workspace'},
+          {'uri': 'environment:/same'},
+          {...target, 'extra': true},
+          for (final uri in [null, 1, 'relative/path', 'https://['])
+            {...target, 'uri': uri},
+          for (final scope in [null, 1, 'Workspace', 'unknown'])
+            {...target, 'scope': scope},
+        ])
+          {
+            ...valid,
+            'targets': [target, bad],
+          },
+      ]) {
+        expect(
+          () => RemoteEffectDescription.fromJson(invalid),
+          throwsFormatException,
+        );
+        await expectLater(
+          RemoteModelToolServiceClient(
+            _ResponseChannel(response: invalid),
+          ).describe(
+            'route',
+            RemoteCanonicalToolArguments(snapshot: {}),
+            'session',
+            'run',
+            'invocation',
+            null,
+          ),
+          throwsA(isA<AdeleProtocolException>()),
+        );
       }
     },
   );
@@ -784,7 +850,7 @@ void main() {
       expect(
         () => RemoteEffectDescription(
           effects: [],
-          targetUris: [],
+          targets: [],
           summary: ' ',
           uncertainty: RemoteEffectUncertainty.none,
         ),
@@ -793,7 +859,9 @@ void main() {
       expect(
         () => RemoteEffectDescription(
           effects: [RemoteToolEffect.fileRead, RemoteToolEffect.fileRead],
-          targetUris: [],
+          targets: [
+            RemoteEffectTarget(uri: Uri.parse('file:///x'), scope: 'workspace'),
+          ],
           summary: 'Read',
           uncertainty: RemoteEffectUncertainty.none,
         ),
@@ -802,7 +870,9 @@ void main() {
       expect(
         () => RemoteEffectDescription(
           effects: [],
-          targetUris: [Uri.parse('relative/path')],
+          targets: [
+            RemoteEffectTarget(uri: Uri.parse('relative/path'), scope: null),
+          ],
           summary: 'Read',
           uncertainty: RemoteEffectUncertainty.none,
         ),
@@ -860,13 +930,19 @@ void main() {
     for (final uncertainty in local.EffectUncertainty.values) {
       final original = local.EffectDescription(
         effects: local.ToolEffect.values,
-        targets: [local.EffectTarget(uri: Uri.parse('file:///source'))],
+        targets: [
+          local.EffectTarget(
+            uri: Uri.parse('file:///source'),
+            scope: local.FileSystemScope.external,
+          ),
+        ],
         summary: 'All effects',
         uncertainty: uncertainty,
       );
       final restored = RemoteEffectDescription.fromLocal(original).toLocal();
       expect(restored.effects, original.effects);
       expect(restored.targets.single.uri, original.targets.single.uri);
+      expect(restored.targets.single.scope, local.FileSystemScope.external);
       expect(restored.summary, original.summary);
       expect(restored.uncertainty, uncertainty);
     }
@@ -1118,11 +1194,20 @@ final class _Service implements RemoteModelToolService {
       null,
     );
     this.arguments = arguments;
-    return RemoteEffectDescription(
-      effects: RemoteToolEffect.values,
-      targetUris: [Uri.parse('environment://authorized/lib')],
-      summary: 'Inspect authorized source',
-      uncertainty: RemoteEffectUncertainty.uncertain,
+    return RemoteEffectDescription.fromLocal(
+      local.EffectDescription(
+        effects: local.ToolEffect.values,
+        targets: [
+          for (final scope in local.FileSystemScope.values)
+            local.EffectTarget(
+              uri: Uri.parse('environment://authorized/lib'),
+              scope: scope,
+            ),
+          local.EffectTarget(uri: Uri.parse('process:check'), scope: null),
+        ],
+        summary: 'Inspect authorized source',
+        uncertainty: local.EffectUncertainty.uncertain,
+      ),
     );
   }
 

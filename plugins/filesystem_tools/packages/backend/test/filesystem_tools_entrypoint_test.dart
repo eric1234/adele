@@ -85,7 +85,12 @@ void main() {
       expect(response['ok'], isTrue);
       expect(response['payload'], {
         'effects': ['fileMutation'],
-        'targetUris': ['adele-environment:/environment-data/dir/source.dart'],
+        'targets': [
+          {
+            'uri': 'adele-environment:/environment-data/dir/source.dart',
+            'scope': 'workspace',
+          },
+        ],
         'summary': 'Create Environment file dir/source.dart.',
         'uncertainty': 'none',
       });

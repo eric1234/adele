@@ -176,6 +176,7 @@ final class _SearchCommandOutputExecutable implements ToolExecutable {
               request.toolInvocationId,
             ],
           ),
+          scope: null,
         ),
       ],
       summary:

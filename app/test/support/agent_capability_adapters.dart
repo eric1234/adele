@@ -45,7 +45,7 @@ final class ResourceInspectorToolExecutable implements ToolExecutable {
     final Uri uri = _resourceUri(arguments);
     return EffectDescription(
       effects: const <ToolEffect>[ToolEffect.resourceInspection],
-      targets: <EffectTarget>[EffectTarget(uri: uri)],
+      targets: <EffectTarget>[EffectTarget(uri: uri, scope: null)],
       summary: 'Inspect $uri.',
     );
   }

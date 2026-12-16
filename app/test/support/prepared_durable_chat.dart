@@ -336,7 +336,12 @@ final class RecordingReadTool implements ToolExecutable, ModelToolContribution {
     ToolExecutionContext context,
   ) async => EffectDescription(
     effects: const [ToolEffect.fileRead],
-    targets: const [],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///${arguments.snapshot['path']}'),
+        scope: FileSystemScope.workspace,
+      ),
+    ],
     summary: 'Read ${arguments.snapshot['path']}.',
   );
 

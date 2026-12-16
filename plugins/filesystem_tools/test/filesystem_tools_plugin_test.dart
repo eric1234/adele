@@ -152,6 +152,7 @@ void main() {
               _execution(fs.sessionId),
             );
             expect(effect.effects, <ToolEffect>{ToolEffect.fileRead});
+            expect(effect.targets.single.scope, FileSystemScope.workspace);
             expect(
               effect.targets.single.uri.toString(),
               'adele-environment:/environment-1/source.dart',
@@ -379,6 +380,8 @@ void main() {
     );
 
     expect(effects.effects, <ToolEffect>{ToolEffect.fileRead});
+    expect(effects.uncertainty, EffectUncertainty.none);
+    expect(effects.targets.single.scope, FileSystemScope.workspace);
     expect(
       effects.targets.single.uri.toString(),
       'adele-environment:/environment-1/source.dart',
@@ -558,6 +561,7 @@ void main() {
       expect(arguments.snapshot['relativePath'], fixture.canonical);
       expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
       expect(effects.uncertainty, EffectUncertainty.none);
+      expect(effects.targets.single.scope, FileSystemScope.workspace);
       expect(
         effects.targets.single.uri.toString(),
         'adele-environment:/environment-1/${fixture.canonical}',
@@ -737,6 +741,7 @@ void main() {
 
       expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
       expect(effects.uncertainty, EffectUncertainty.none);
+      expect(effects.targets.single.scope, FileSystemScope.workspace);
       expect(
         effects.targets.single.uri.toString(),
         'adele-environment:/environment-1/dir/source.dart',
@@ -1104,6 +1109,8 @@ void main() {
     );
 
     expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
+    expect(effects.uncertainty, EffectUncertainty.none);
+    expect(effects.targets.single.scope, FileSystemScope.workspace);
     expect(
       effects.targets.single.uri.toString(),
       'adele-environment:/environment-1/source.dart',
@@ -1246,7 +1253,7 @@ void main() {
         _execution(fileSystem.sessionId),
       );
       expect(effects.effects, <ToolEffect>{ToolEffect.fileMutation});
-      expect(effects.targets, hasLength(1));
+      expect(effects.targets.single.scope, FileSystemScope.workspace);
       expect(
         effects.summary,
         'Apply 3 exact edits to Environment file source.dart.',

@@ -1056,9 +1056,11 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(jsonDecode(shellApproval.canonicalArgumentsJson), shellArguments);
       expect(shellApproval.effects, {ToolEffect.processExecution});
       expect(shellApproval.uncertainty, EffectUncertainty.uncertain);
-      expect(shellApproval.targets, [
+      expect(
+        shellApproval.targets.single.uri.toString(),
         'adele-environment:/${environment.id.value}/',
-      ]);
+      );
+      expect(shellApproval.targets.single.scope, isNull);
       expect(shellApproval.summary, contains(interpreter));
       expect(shellApproval.summary, contains('posix'));
       expect(shellApproval.summary, contains(r'\n'));
@@ -1076,6 +1078,15 @@ printf '%s\n' 'S2B_SHELL_DONE'
       await terminalTap(
         tester,
         find.descendant(of: approvalView, matching: find.text('Details')),
+      );
+      expect(
+        find.descendant(
+          of: approvalView,
+          matching: find.textContaining(
+            'Target: adele-environment:/${environment.id.value}/',
+          ),
+        ),
+        findsOneWidget,
       );
       expect(
         find.descendant(
@@ -1210,6 +1221,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         directArguments,
       );
       expect(directApproval.effects, {ToolEffect.processExecution});
+      expect(directApproval.targets.single.scope, isNull);
       await terminalTap(tester, find.text('Allow once'));
       await terminalUntil(
         tester,

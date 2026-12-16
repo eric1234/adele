@@ -22,6 +22,23 @@ admitted, `execute` streams optional progress and one terminal `ToolOutcome`.
 Keep model content separate from host diagnostics and report whether effects
 are known to have occurred.
 
+## Effect targets
+
+`EffectDescription.targets` is an ordered list of `EffectTarget`s. Keep each URI
+paired with its `FileSystemScope`, even when URIs repeat. The generated tool
+reply and policy snapshot both carry `targets` as objects with `uri` and `scope`:
+
+- If all effects are `fileRead` or `fileMutation`, supply at least one target
+  and declare `workspace` or `external` on every target.
+- With no file effects, use explicit `null` on each target. A command's working
+  directory does not describe the extent of its effects.
+- File and non-file effects can occur together with scoped and unscoped targets.
+  There is no correspondence between effect and target positions.
+
+The executable declares scope, not the model. Do not infer it from a URI, tool
+name, arguments or summary. Missing or invalid fields are contract failures, not
+policy decisions. The stock file and search tools remain workspace-only.
+
 ## Remote materialization
 
 `RemoteModelToolMaterialization` describes the captured Session and optional

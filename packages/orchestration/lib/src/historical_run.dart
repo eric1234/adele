@@ -483,7 +483,7 @@ Map<String, Object?>? _effectsMap(EffectDescription? effects) => effects == null
     ? null
     : {
         'effects': effects.effects.map((effect) => effect.name),
-        'targets': effects.targets.map((target) => target.uri.toString()),
+        'targets': effects.targets.map((target) => target.toJson()),
         'summary': effects.summary,
         'uncertainty': effects.uncertainty.name,
       };
@@ -497,10 +497,7 @@ EffectDescription? _effects(Object? value) {
       map,
       'effects',
     ).map((item) => _enum(ToolEffect.values, item)),
-    targets: _read<List<Object?>>(
-      map,
-      'targets',
-    ).map((item) => EffectTarget(uri: Uri.parse(_typed<String>(item)))),
+    targets: _read<List<Object?>>(map, 'targets').map(EffectTarget.fromJson),
     summary: _read(map, 'summary'),
     uncertainty: _enum(EffectUncertainty.values, map['uncertainty']),
   );

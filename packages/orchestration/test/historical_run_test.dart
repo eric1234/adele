@@ -83,7 +83,11 @@ void main() {
         });
         expect(tool.canonicalArguments, isNot(proposal.proposal.arguments));
         expect(tool.effects!.effects, {ToolEffect.fileMutation});
-        expect(tool.effects!.targets.single.uri, Uri.parse('file:///target'));
+        const targets = [
+          {'uri': 'file:///target', 'scope': 'workspace'},
+          {'uri': 'file:///target', 'scope': 'external'},
+        ];
+        expect(tool.effects!.targets.map((target) => target.toJson()), targets);
         expect(tool.effects!.summary, 'Change target');
         expect(tool.effects!.uncertainty, EffectUncertainty.uncertain);
         expect(
@@ -101,6 +105,12 @@ void main() {
           expect(change.interruptionId, expected.interruptionId);
           expect(change.approved, expected.approved);
           expect(change.effects?.summary, expected.effects?.summary);
+          if (expected.effects != null) {
+            expect(
+              change.effects!.targets.map((target) => target.toJson()),
+              targets,
+            );
+          }
           expect(change.progress?.kind, expected.progress?.kind);
           expect(change.progress?.content, expected.progress?.content);
           _expectOutcome(change.outcome, expected.outcome);
@@ -1084,6 +1094,7 @@ void main() {
             (['models', 0, 'outputs', 1, 'proposal'], 'extra'),
             (['tools', 0], 'executable'),
             (['tools', 0, 'effects'], 'extra'),
+            (['tools', 0, 'effects', 'targets', 0], 'extra'),
             (['tools', 0, 'outcome'], 'hostData'),
             (['tools', 0, 'changes', 1], 'extra'),
             (['tools', 0, 'changes', 1, 'effects'], 'extra'),
@@ -1109,6 +1120,7 @@ void main() {
             if (state == RunState.failed) ['record'],
             ['models', 0],
             ['tools', 0, 'outcome'],
+            ['tools', 0, 'changes', 1, 'effects', 'targets', 0],
           ]) {
             final value = _copy(valid);
             final target = _at(value, path);
@@ -1124,6 +1136,13 @@ void main() {
                 ([], 'sequence', '90'),
                 (['models', 0, 'outputs', 0], 'kind', 'providerNative'),
                 (['tools', 0, 'outcome'], 'effectCertainty', 'probably'),
+                (['tools', 0, 'effects', 'targets', 0], 'scope', 'outside'),
+                (
+                  ['tools', 0, 'changes', 1, 'effects', 'targets', 1],
+                  'scope',
+                  null,
+                ),
+                (['tools', 0, 'effects'], 'effects', ['fileRead', 'fileRead']),
                 (['tools', 0, 'changes', 3], 'approved', 'true'),
               ]) {
             final value = _copy(valid);
@@ -1584,7 +1603,10 @@ RunActivitySnapshot _richActivity({RunState state = RunState.failed}) {
   );
   final effects = EffectDescription(
     effects: [ToolEffect.fileMutation],
-    targets: [EffectTarget(uri: Uri.parse('file:///target'))],
+    targets: [
+      for (final scope in FileSystemScope.values)
+        EffectTarget(uri: Uri.parse('file:///target'), scope: scope),
+    ],
     summary: 'Change target',
     uncertainty: EffectUncertainty.uncertain,
   );

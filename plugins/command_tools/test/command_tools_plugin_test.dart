@@ -414,6 +414,7 @@ void main() {
         );
         expect(description.effects, {ToolEffect.processExecution});
         expect(description.uncertainty, EffectUncertainty.uncertain);
+        expect(description.targets.single.scope, isNull);
         expect(
           description.targets.single.uri.toString(),
           'adele-environment:/environment-command/',
@@ -692,6 +693,7 @@ void main() {
 
         expect(description.effects, <ToolEffect>{ToolEffect.processExecution});
         expect(description.uncertainty, EffectUncertainty.uncertain);
+        expect(description.targets.single.scope, isNull);
         expect(
           description.targets.single.uri.toString(),
           'adele-environment:/environment-command/',

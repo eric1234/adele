@@ -62,7 +62,8 @@ final class _ToolApprovalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
     return Card.outlined(
       margin: const EdgeInsets.symmetric(vertical: 12),
       child: Padding(
@@ -76,6 +77,18 @@ final class _ToolApprovalCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(approval.effectLabel, style: textTheme.titleSmall),
+            if (approval.hasExternalTargets) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  'External access: files outside the workspace',
+                  style: textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             SelectableText(approval.summary),
             if (approval.hasUnsafeAuthorityText) ...[
@@ -102,7 +115,7 @@ final class _ToolApprovalCard extends StatelessWidget {
                     'Tool ID: ${approval.toolId}\n'
                     'Effects: ${approval.effectNames.join(', ')}\n'
                     'Uncertainty: ${approval.uncertainty.name}\n'
-                    '${approval.targets.map((uri) => 'Target: $uri').join('\n')}',
+                    '${approval.targetLabels.join('\n')}',
                   ),
                 ),
                 const SizedBox(height: 8),

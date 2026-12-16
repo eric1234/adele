@@ -503,6 +503,111 @@ void main() {
     },
   );
 
+  group('recorded tool effects', () {
+    const workspace = {'uri': 'file:///source', 'scope': 'workspace'};
+    const external = {'uri': 'file:///source', 'scope': 'external'};
+    const unscoped = {'uri': 'urn:example:resource#part', 'scope': null};
+    const files = ['fileRead', 'fileMutation'];
+    const inspection = ['resourceInspection'];
+    const mixed = ['fileRead', 'processExecution'];
+    String describe(List<String> effects, Object? targets) => jsonEncode({
+      'effects': effects,
+      'targets': targets,
+      'summary': 'Inspect resources',
+      'uncertainty': 'uncertain',
+    });
+
+    late _Row policy;
+    late _Row ask;
+    late _Row approval;
+    setUp(() {
+      storage.detailedRun();
+      final changes = storage.rows[_changes.name]!;
+      policy = changes.singleWhere((row) => row['policy_decision'] == 'allow');
+      ask = changes.singleWhere((row) => row['policy_decision'] == 'ask');
+      approval = changes.singleWhere(
+        (row) => row['kind'] == 'approvalRequested',
+      );
+    });
+
+    test(
+      'policy and approval retain ordered scopes and repeated URIs',
+      () async {
+        final encoded = describe(files, [external, workspace, external]);
+        ask['effects_json'] = encoded;
+        approval['effects_json'] = ' $encoded ';
+        final evidence = _evidence(await read());
+        expect(evidence['tool_invocations'], storage.rows[_tools.name]);
+        expect(evidence['tool_changes'], storage.rows[_changes.name]);
+      },
+    );
+
+    test('approval cannot swap valid scopes on repeated URIs', () async {
+      ask['effects_json'] = describe(files, [external, workspace]);
+      approval['effects_json'] = describe(files, [workspace, external]);
+      await _expectUnpublishedFailure(collector, 'malformed_data');
+    });
+
+    for (final (effects, targets) in [
+      (inspection, [unscoped]),
+      (mixed, [workspace, unscoped, external]),
+      (mixed, <_Row>[]),
+    ]) {
+      test('$effects retain $targets', () async {
+        policy['effects_json'] = describe(effects, targets);
+        expect(
+          _evidence(await read())['tool_changes'],
+          storage.rows[_changes.name],
+        );
+      });
+    }
+
+    String withTarget(Object? target) => describe(mixed, [target]);
+    for (final entry in <String, String>{
+      'invalid JSON': '{',
+      'non-object': '[]',
+      'duplicate effect': describe(['fileRead', 'fileRead'], [workspace]),
+      'non-list targets': describe(files, external),
+      'legacy URI': withTarget('file:///source'),
+      'missing URI': withTarget({'scope': 'external'}),
+      'non-string URI': withTarget({...workspace, 'uri': 42}),
+      'missing scope': withTarget({'uri': 'urn:example:resource'}),
+      'misnamed scope': withTarget({
+        'uri': 'urn:example:resource',
+        'other': null,
+      }),
+      'extra field': withTarget({...workspace, 'extra': true}),
+      'duplicate scope': withTarget(
+        external,
+      ).replaceFirst('"scope":', '"scope":"workspace","scope":'),
+      'unknown scope': withTarget({...external, 'scope': 'unknown'}),
+      'non-string scope': withTarget({...external, 'scope': false}),
+      for (final uri in [
+        '',
+        'relative/path',
+        '/source',
+        '::bad',
+        'file:///a b',
+      ])
+        'invalid URI "$uri"': withTarget({...external, 'uri': uri}),
+      for (final effects in [
+        ['fileRead'],
+        ['fileMutation'],
+        files,
+      ]) ...{
+        '$effects without targets': describe(effects, <_Row>[]),
+        '$effects with a null scope': describe(effects, [workspace, unscoped]),
+      },
+      'scoped non-file target': describe(inspection, [unscoped, external]),
+      'scope without effects': describe([], [workspace]),
+    }.entries) {
+      test('${entry.key} fails before publication', () async {
+        policy['effects_json'] = entry.value;
+        await _expectUnpublishedFailure(collector, 'malformed_data');
+      });
+    }
+  });
+
   test(
     'metadata and usage presence retain null counts separately from zero',
     () async {
@@ -2458,10 +2563,10 @@ final class _QueryFixture implements ProjectStorageService {
     }
 
     const read =
-        '{"effects":["fileRead"],"targets":["file:///source"],'
+        '{"effects":["fileRead"],"targets":[{"uri":"file:///source","scope":"workspace"}],'
         '"summary":"Read source","uncertainty":"none"}';
     const mutation =
-        '{"effects":["fileMutation"],"targets":["file:///source"],'
+        '{"effects":["fileMutation"],"targets":[{"uri":"file:///source","scope":"external"}],'
         '"summary":"Modify file","uncertainty":"none"}';
     for (final (id, proposal, prepared, policy, disposition, effects) in [
       ('executed', 5, 11, 'allow', 'success', read),

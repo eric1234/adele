@@ -173,9 +173,17 @@ void main() {
         operation,
       );
       expect(description['ok'], isTrue);
-      expect((description['payload']! as Map)['effects'], [
-        'resourceInspection',
-      ]);
+      expect(description['payload'], {
+        'effects': ['resourceInspection'],
+        'targets': [
+          {
+            'uri': 'adele-command-output:session/retained-run/retained-command',
+            'scope': null,
+          },
+        ],
+        'summary': isNotEmpty,
+        'uncertainty': 'none',
+      });
 
       for (final (context, rejectedRoute) in [
         ('configured-default', searchCommandOutputToolId.value),

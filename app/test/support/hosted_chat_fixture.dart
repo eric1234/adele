@@ -250,7 +250,10 @@ final class InspectionExecutable implements ToolExecutable {
     return EffectDescription(
       effects: const <ToolEffect>[ToolEffect.resourceInspection],
       targets: <EffectTarget>[
-        EffectTarget(uri: Uri.parse(arguments.snapshot['uri']! as String)),
+        EffectTarget(
+          uri: Uri.parse(arguments.snapshot['uri']! as String),
+          scope: null,
+        ),
       ],
       summary: 'Inspect.',
     );

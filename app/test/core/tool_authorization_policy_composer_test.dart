@@ -319,19 +319,27 @@ void main() {
   );
 
   test(
-    'effects and uncertainty alone cannot restrict an empty composition',
+    'effects, scope and uncertainty cannot restrict an empty composition',
     () async {
       for (var mask = 0; mask < (1 << ToolEffect.values.length); mask++) {
+        final effects = [
+          for (final effect in ToolEffect.values)
+            if (mask & (1 << effect.index) != 0) effect,
+        ];
         for (final uncertainty in EffectUncertainty.values) {
           final candidate = ToolPolicyInput(
             invocation: invocation,
             context: invocation.context,
             effects: EffectDescription(
-              effects: [
-                for (final effect in ToolEffect.values)
-                  if (mask & (1 << effect.index) != 0) effect,
+              effects: effects,
+              targets: [
+                if (effects.contains(ToolEffect.fileRead) ||
+                    effects.contains(ToolEffect.fileMutation))
+                  EffectTarget(
+                    uri: Uri.parse('file:///source.dart'),
+                    scope: FileSystemScope.external,
+                  ),
               ],
-              targets: const [],
               summary: 'Not an authorization signal.',
               uncertainty: uncertainty,
             ),
@@ -377,7 +385,12 @@ void main() {
 
 final _effects = EffectDescription(
   effects: [ToolEffect.fileRead],
-  targets: [EffectTarget(uri: Uri.parse('file:///source.dart'))],
+  targets: [
+    EffectTarget(
+      uri: Uri.parse('file:///source.dart'),
+      scope: FileSystemScope.workspace,
+    ),
+  ],
   summary: 'Read source.',
 );
 

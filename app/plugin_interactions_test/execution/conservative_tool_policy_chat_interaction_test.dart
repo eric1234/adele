@@ -26,10 +26,22 @@ void main() {
     fixture = await artifacts.createRuntime();
   });
 
+  final workspaceRead = policyEffects([ToolEffect.fileRead]);
+  final externalRead = EffectDescription(
+    effects: workspaceRead.effects,
+    targets: [
+      EffectTarget(
+        uri: workspaceRead.targets.single.uri,
+        scope: FileSystemScope.external,
+      ),
+    ],
+    summary: workspaceRead.summary,
+  );
   final mutation = policyEffects([ToolEffect.fileMutation]);
   final mixed = policyEffects([ToolEffect.fileRead, ToolEffect.fileMutation]);
   for (final (effects, expected) in [
-    (policyEffects([ToolEffect.fileRead]), ToolPolicyDecision.allow),
+    (workspaceRead, ToolPolicyDecision.allow),
+    (externalRead, ToolPolicyDecision.ask),
     (mutation, ToolPolicyDecision.ask),
     (
       policyEffects([ToolEffect.processExecution], EffectUncertainty.uncertain),
@@ -50,8 +62,44 @@ void main() {
     );
   }
 
+  test(
+    'default stock: rejecting an external read never starts execution',
+    () async {
+      await fixture.start();
+      fixture.tool.effects = externalRead;
+      final (controller, runId) = await fixture.runChat();
+      expect(controller.stateForRun(runId), RunState.waiting);
+      final approval = controller.pendingApproval!;
+      expect(approval.targets.single.uri, externalRead.targets.single.uri);
+      expect(approval.targets.single.scope, FileSystemScope.external);
+      expect(fixture.tool.executions, 0);
+      expect(fixture.channels.modelRequests, hasLength(1));
+
+      expect(controller.resolveApproval(approval, approved: false), isTrue);
+      expect(controller.resolveApproval(approval, approved: true), isFalse);
+      await controller.activeRunFuture;
+      expect(controller.failure, isNull);
+      expect(controller.stateForRun(runId), RunState.completed);
+      expect(controller.pendingApproval, isNull);
+      final invocation = controller.activityForRun(runId)!.tools.single;
+      expect(
+        invocation.outcome!.disposition,
+        ToolOutcomeDisposition.userRejected,
+      );
+      expect(
+        invocation.outcome!.effectCertainty,
+        EffectCertainty.knownNotOccurred,
+      );
+      expect(
+        invocation.changes.map((change) => change.kind),
+        isNot(contains(ToolActivityKind.executionStarted)),
+      );
+      expect(fixture.tool.executions, 0);
+    },
+  );
+
   for (final stock in [StockPolicy.absent, StockPolicy.disabled]) {
-    for (final effects in [mutation, mixed]) {
+    for (final effects in [externalRead, mutation, mixed]) {
       test('stock ${stock.name}: normal Chat executes ${effects.effects} '
           'without an approval interruption', () async {
         await fixture.start(stock: stock);

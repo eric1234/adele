@@ -37,6 +37,7 @@ void main() {
       );
       expect(effects.effects, {ToolEffect.resourceInspection});
       expect(effects.uncertainty, EffectUncertainty.none);
+      expect(effects.targets.single.scope, isNull);
       expect(effects.targets.single.uri.toString(), contains('earlier-run'));
       expect(
         effects.targets.single.uri.toString(),

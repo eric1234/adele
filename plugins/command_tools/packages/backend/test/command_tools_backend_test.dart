@@ -102,14 +102,16 @@ void main() {
       expect(description.effects, [RemoteToolEffect.resourceInspection]);
       expect(description.uncertainty, RemoteEffectUncertainty.none);
       expect(description.summary, expectedDescription.summary);
+      expect(description.targets.single.scope, isNull);
       expect(
-        description.targetUris,
-        expectedDescription.targets.map((target) => target.uri),
+        description.targets.single.uri,
+        expectedDescription.targets.single.uri,
       );
       for (final invalid in <Map<String, Object?>>[
         {},
         {..._searchProposed, 'sessionId': 'other'},
         {..._searchProposed, 'environmentId': 'forged'},
+        {..._searchProposed, 'scope': 'workspace'},
         {..._searchProposed, 'program': 'git'},
         {..._searchProposed, 'pattern': '['},
         {..._searchProposed, 'maxMatches': 11},
@@ -347,9 +349,11 @@ void main() {
           environment,
         );
         expect(remote.effects, [RemoteToolEffect.processExecution]);
-        expect(remote.targetUris, [
+        expect(remote.targets.single.scope, isNull);
+        expect(
+          remote.targets.single.uri,
           Uri.parse('adele-environment:/$environment/'),
-        ]);
+        );
         expect(remote.summary, description.summary);
         expect(remote.uncertainty, RemoteEffectUncertainty.uncertain);
       }
@@ -363,6 +367,7 @@ void main() {
       for (final invalid in <Map<String, Object?>>[
         {},
         {..._proposed, 'environmentId': 'forged'},
+        {..._proposed, 'scope': 'workspace'},
         {..._proposed, 'timeoutSeconds': 1801},
         {..._proposed, 'workingDirectory': '../outside'},
         {
@@ -507,9 +512,11 @@ void main() {
         );
         expect(description.effects, [RemoteToolEffect.processExecution]);
         expect(description.uncertainty, RemoteEffectUncertainty.uncertain);
-        expect(description.targetUris, [
+        expect(description.targets.single.scope, isNull);
+        expect(
+          description.targets.single.uri,
           Uri.parse('adele-environment:/environment/'),
-        ]);
+        );
         expect(
           description.summary,
           contains(descriptor == bash ? '/bin/bash' : 'PowerShell'),

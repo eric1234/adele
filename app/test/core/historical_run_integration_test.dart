@@ -835,7 +835,12 @@ RunActivitySnapshot _richActivity(SessionId sessionId, {bool paged = false}) {
   ];
   final effects = EffectDescription(
     effects: [ToolEffect.fileMutation],
-    targets: [EffectTarget(uri: Uri.parse('file:///source/result'))],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///source/result'),
+        scope: FileSystemScope.external,
+      ),
+    ],
     summary: 'Write result',
     uncertainty: EffectUncertainty.uncertain,
   );
@@ -1052,6 +1057,7 @@ void _expectRich(RunActivitySnapshot activity) {
     expect(tool.canonicalArguments, {'normalized': i});
     expect(tool.effects!.summary, 'Write result');
     expect(tool.effects!.effects, [ToolEffect.fileMutation]);
+    expect(tool.effects!.targets.single.scope, FileSystemScope.external);
     expect(
       tool.effects!.targets.single.uri,
       Uri.parse('file:///source/result'),

@@ -93,8 +93,8 @@ void main() {
               original.effects.effects.toList(),
             );
             expect(
-              reconstructed.effects.targets.map((target) => target.uri),
-              original.effects.targets.map((target) => target.uri),
+              reconstructed.effects.targets.map((t) => (t.uri, t.scope)),
+              original.effects.targets.map((t) => (t.uri, t.scope)),
             );
             expect(reconstructed.effects.summary, original.effects.summary);
             expect(reconstructed.effects.uncertainty, uncertainty);
@@ -111,12 +111,10 @@ void main() {
       final values = <Object?>[nested];
       final arguments = <String, Object?>{'values': values};
       final effectNames = List<Object?>.from(_effects['effects']! as List);
-      final targetUris = List<Object?>.from(_effects['targetUris']! as List);
-      final effects = {
-        ..._effects,
-        'effects': effectNames,
-        'targetUris': targetUris,
-      };
+      final targets = [
+        for (final target in _targets) {...target},
+      ];
+      final effects = {..._effects, 'effects': effectNames, 'targets': targets};
       final request = _remoteRequest({
         ..._wireRequest,
         'canonicalArguments': arguments,
@@ -129,7 +127,8 @@ void main() {
       values.clear();
       arguments.clear();
       effectNames.clear();
-      targetUris.clear();
+      targets.first['scope'] = 'workspace';
+      targets.clear();
       effects.clear();
       await client.evaluate('route', request);
 
@@ -155,10 +154,10 @@ void main() {
           () => (snapshot.effects['effects']! as List).clear(),
           throwsUnsupportedError,
         );
-        expect(
-          () => (snapshot.effects['targetUris']! as List).clear(),
-          throwsUnsupportedError,
-        );
+        final retainedTargets = snapshot.effects['targets']! as List<Object?>;
+        expect(() => retainedTargets.clear(), throwsUnsupportedError);
+        final target = retainedTargets.first! as Map<String, Object?>;
+        expect(() => target['scope'] = 'external', throwsUnsupportedError);
         final semantic = snapshot.toLocal();
         expect(
           () => semantic.canonicalArguments.clear(),
@@ -288,14 +287,55 @@ void main() {
         },
         {
           ..._effects,
-          'effects': ['fileRead', 'fileRead'],
+          'effects': ['fileRead', 'fileRead', 'processExecution'],
         },
-        {..._effects, 'targetUris': 'environment://target'},
-        for (final uri in <Object?>[null, 1, '', 'relative/path', 'http://['])
+        {
+          ..._effects,
+          'targetUris': [_fileUri],
+        }..remove('targets'),
+        {..._effects, 'targets': _fileUri},
+        for (final target in <Object?>[
+          null,
+          _fileUri,
+          [],
+          {'uri': _fileUri},
+          {'uri': _fileUri, 'extra': true},
+          {'scope': null},
+          {'uri': _fileUri, 'scope': null, 'extra': true},
+          for (final uri in <Object?>[null, 1, '', 'relative/path', 'http://['])
+            {'uri': uri, 'scope': null},
+          for (final scope in <Object?>[
+            'unknown',
+            'Workspace',
+            'external ',
+            'null',
+            '',
+            1,
+            false,
+            [],
+            {},
+          ])
+            {'uri': _fileUri, 'scope': scope},
+        ])
           {
             ..._effects,
-            'targetUris': [uri],
+            'targets': [target],
           },
+        for (final files in [
+          ['fileRead'],
+          ['fileMutation'],
+          ['fileRead', 'fileMutation'],
+        ]) ...[
+          {..._effects, 'effects': files, 'targets': []},
+          {..._effects, 'effects': files},
+        ],
+        for (final nonFiles in [
+          <String>[],
+          ['resourceInspection'],
+          ['processExecution'],
+          ['resourceInspection', 'processExecution'],
+        ])
+          {..._effects, 'effects': nonFiles},
         {..._effects, 'summary': ' \t'},
         {..._effects, 'summary': []},
         {..._effects, 'uncertainty': 'unknown'},
@@ -320,7 +360,7 @@ void main() {
         'effects': {
           ..._effects,
           'effects': <Object?>[],
-          'targetUris': <Object?>[],
+          'targets': <Object?>[],
         },
       });
       await client.evaluate('route', empty);
@@ -443,6 +483,14 @@ const _arguments = <String, Object?>{
   ],
 };
 
+const _resourceUri = 'environment://captured/lib/a%20b.dart?rev=1#part';
+const _fileUri = 'file:///workspace/lib';
+const _targets = <Map<String, Object?>>[
+  {'uri': _resourceUri, 'scope': null},
+  {'uri': _fileUri, 'scope': 'workspace'},
+  {'uri': _fileUri, 'scope': 'external'},
+];
+
 const _effects = <String, Object?>{
   'effects': [
     'processExecution',
@@ -450,11 +498,7 @@ const _effects = <String, Object?>{
     'fileRead',
     'resourceInspection',
   ],
-  'targetUris': [
-    'environment://captured/lib/a%20b.dart?rev=1#part',
-    'file:///workspace/lib',
-    'file:///workspace/lib',
-  ],
+  'targets': _targets,
   'summary': '  Exact effect summary\n',
   'uncertainty': 'uncertain',
 };
@@ -477,8 +521,15 @@ local.ToolAuthorizationRequest _localRequest(
   effects: local.EffectDescription(
     effects: local.ToolEffect.values.reversed,
     targets: [
-      for (final uri in _effects['targetUris']! as List<String>)
-        local.EffectTarget(uri: Uri.parse(uri)),
+      local.EffectTarget(uri: Uri.parse(_resourceUri), scope: null),
+      local.EffectTarget(
+        uri: Uri.parse(_fileUri),
+        scope: local.FileSystemScope.workspace,
+      ),
+      local.EffectTarget(
+        uri: Uri.parse(_fileUri),
+        scope: local.FileSystemScope.external,
+      ),
     ],
     summary: '  Exact effect summary\n',
     uncertainty: uncertainty,

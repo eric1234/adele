@@ -107,7 +107,10 @@ void main() {
   });
 
   test('projection stops inside a visible collection once over budget', () {
-    final target = EffectTarget(uri: Uri.parse('file:///${'x' * 4096}'));
+    final target = EffectTarget(
+      uri: Uri.parse('file:///${'x' * 4096}'),
+      scope: null,
+    );
     final activity = RunActivitySnapshot(
       runId: RunId('run'),
       sessionId: SessionId('session'),
@@ -129,7 +132,7 @@ void main() {
             summary: 'test',
             targets: [
               ...List.filled(3000, target),
-              EffectTarget(uri: _UnreachedUri()),
+              EffectTarget(uri: _UnreachedUri(), scope: null),
             ],
           ),
         ),
@@ -193,6 +196,9 @@ final _tooLarge = throwsA(
 );
 
 class _UnreachedUri implements Uri {
+  @override
+  bool get hasScheme => true;
+
   @override
   String toString() => throw StateError('Projected past the read bound.');
 

@@ -1463,7 +1463,12 @@ final class _Tool implements ToolExecutable {
     await beforeDescribe?.call();
     return EffectDescription(
       effects: const [ToolEffect.fileMutation],
-      targets: const [],
+      targets: [
+        EffectTarget(
+          uri: Uri.parse('file:///fixture'),
+          scope: FileSystemScope.workspace,
+        ),
+      ],
       summary: 'Deterministic fixture effect',
     );
   }

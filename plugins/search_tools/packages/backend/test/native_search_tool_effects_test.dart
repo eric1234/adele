@@ -19,6 +19,7 @@ void main() {
       ).materialize(context)).materialize();
       final environment = context.fixture.environmentId.value;
       for (final (alias, arguments, target) in [
+        ('search', {'pattern': 'needle'}, '/'),
         ('search', {'pattern': 'needle', 'path': './src//'}, '/src'),
         ('glob', {'pattern': '**/*.dart'}, ''),
       ]) {
@@ -35,6 +36,7 @@ void main() {
         );
         expect(result.effects.effects, {ToolEffect.fileRead});
         expect(result.effects.uncertainty, EffectUncertainty.none);
+        expect(result.effects.targets.single.scope, FileSystemScope.workspace);
         expect(
           result.effects.targets.single.uri.toString(),
           'adele-environment:/$environment$target',

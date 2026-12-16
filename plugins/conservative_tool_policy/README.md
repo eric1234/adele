@@ -42,21 +42,27 @@ not a Deny vote. A missing or invalid resolved startup value is not an opt-out.
 ## Decisions
 
 [`ConservativeToolPolicyBackend`](packages/backend/lib/conservative_tool_policy_backend.dart)
-decides from the complete effect set and the uncertainty of the tool's
-prediction, not from its name, arguments, target URIs, IDs, or descriptive text.
+decides from the complete effect set, the uncertainty of the tool's prediction,
+and the declared scope of each read target. It never infers scope from a URI,
+tool name, arguments, IDs, or descriptive text.
 
 | Effect set | Uncertainty | Decision |
 | --- | --- | --- |
-| Exactly `fileRead` | `none` | Allow |
+| Exactly `fileRead`, all targets `workspace` | `none` | Allow |
+| Exactly `fileRead`, any target `external` | `none` | Ask |
 | Exactly `resourceInspection` | `none` | Allow |
-| Exactly `fileMutation` | `none` | Ask |
+| Exactly `fileMutation`, regardless of scope | `none` | Ask |
 | Exactly `processExecution` | `none` or `uncertain` | Ask |
 | Exactly one of `fileRead`, `resourceInspection`, `fileMutation` | `uncertain` | Deny |
 | Any other valid effect set, including empty or mixed sets | `none` or `uncertain` | Deny |
 
-The policy never returns Abstain. The table applies only to valid requests:
-an unknown effect value, malformed request, unknown route, or evaluator error
-is a failure, not an authorization decision.
+The table applies only to valid requests. File-only effects require at least
+one target and a scope on every target, even when URIs repeat. With no file
+effects, every target's scope must be explicitly `null`. Mixed file and non-file
+effects can have both scoped and unscoped targets.
+
+The policy never returns Abstain. A malformed request (including an invalid
+scope), unknown route, or evaluator error is a failure, not a decision.
 
 ## Authority
 

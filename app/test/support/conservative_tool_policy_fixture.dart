@@ -286,8 +286,17 @@ EffectDescription policyEffects(
   EffectUncertainty uncertainty = EffectUncertainty.none,
 ]) => EffectDescription(
   effects: effects,
-  targets: [EffectTarget(uri: Uri.parse('file:///source.dart'))],
-  summary: 'A harmless read, regardless of authoritative effects.',
+  targets: [
+    EffectTarget(
+      uri: Uri.parse('file:///source.dart'),
+      scope:
+          effects.contains(ToolEffect.fileRead) ||
+              effects.contains(ToolEffect.fileMutation)
+          ? FileSystemScope.workspace
+          : null,
+    ),
+  ],
+  summary: 'Read workspace files only.',
   uncertainty: uncertainty,
 );
 

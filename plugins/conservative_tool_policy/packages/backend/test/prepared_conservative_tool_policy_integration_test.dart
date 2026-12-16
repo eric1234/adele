@@ -87,7 +87,7 @@ void main() {
   );
 
   test(
-    'stock generated service rejects unsupported routes and malformed requests',
+    'stock generated service distinguishes scopes and rejects invalid input',
     () async {
       final plugins = await fixture.start();
       final connection = plugins.backends.single.connection!;
@@ -95,19 +95,31 @@ void main() {
         connection.defaultConfigurationContext,
         remoteToolAuthorizationPolicyServiceId,
       );
-      final request = RemoteToolAuthorizationRequest.fromLocal(
-        ToolAuthorizationRequest(
-          toolId: fixture.tool.definition.id,
-          canonicalArguments: const {'command': 'echo harmless'},
-          effects: fixture.tool.effects,
-          runId: policyRunId,
-          sessionId: fixture.session.id,
-          projectId: fixture.runtime.store
-              .task(fixture.session.taskId)!
-              .projectId,
-          toolInvocationId: ToolInvocationId('invalid-request'),
-        ),
-      );
+      final invocation = await fixture.resolve();
+      final original = fixture.tool.effects;
+      final uri = original.targets.single.uri;
+      RemoteToolAuthorizationRequest read(FileSystemScope scope) =>
+          RemoteToolAuthorizationRequest.fromLocal(
+            ToolAuthorizationRequest(
+              toolId: invocation.toolId,
+              canonicalArguments: invocation.canonicalArguments,
+              effects: EffectDescription(
+                effects: original.effects,
+                targets: [
+                  ...original.targets,
+                  EffectTarget(uri: uri, scope: scope),
+                ],
+                summary: original.summary,
+              ),
+              runId: policyRunId,
+              sessionId: fixture.session.id,
+              projectId: fixture.runtime.store
+                  .task(fixture.session.taskId)!
+                  .projectId,
+              toolInvocationId: invocation.id,
+            ),
+          );
+      final request = read(FileSystemScope.workspace);
       final client = RemoteToolAuthorizationPolicyServiceClient(channel);
       await expectLater(
         client.evaluate('unknown', request),
@@ -119,30 +131,47 @@ void main() {
           ),
         ),
       );
-      await expectLater(
-        channel.request(remoteToolAuthorizationPolicyServiceEvaluateId, {
-          'routeId': 'conservative',
-          'request': {
-            'toolId': request.toolId,
-            'canonicalArguments': request.canonicalArguments,
-            'effects': <String, Object?>{},
-            'runId': request.runId,
-            'sessionId': request.sessionId,
-            'projectId': request.projectId,
-            'toolInvocationId': request.toolInvocationId,
+      for (final effects in <Map<String, Object?>>[
+        {},
+        for (final target in [
+          {'uri': uri.toString()},
+          {'uri': uri.toString(), 'scope': null},
+          {'uri': uri.toString(), 'scope': 'unknown'},
+        ])
+          {
+            ...request.effects,
+            'targets': [target],
           },
-        }),
-        throwsA(
-          isA<PluginRemoteFailure>().having(
-            (e) => e.code,
-            'code',
-            'invalid_request',
+      ]) {
+        await expectLater(
+          channel.request(remoteToolAuthorizationPolicyServiceEvaluateId, {
+            'routeId': 'conservative',
+            'request': {
+              'toolId': request.toolId,
+              'canonicalArguments': request.canonicalArguments,
+              'effects': effects,
+              'runId': request.runId,
+              'sessionId': request.sessionId,
+              'projectId': request.projectId,
+              'toolInvocationId': request.toolInvocationId,
+            },
+          }),
+          throwsA(
+            isA<PluginRemoteFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_request',
+            ),
           ),
-        ),
-      );
+        );
+      }
       expect(
         await client.evaluate('conservative', request),
         RemoteToolAuthorizationDecision.allow,
+      );
+      expect(
+        await client.evaluate('conservative', read(FileSystemScope.external)),
+        RemoteToolAuthorizationDecision.ask,
       );
       expect(fixture.tool.executions, 0);
     },

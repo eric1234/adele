@@ -55,6 +55,11 @@ void main() {
       expect(request.projectId, ProjectId('project'));
       expect(request.toolInvocationId, ToolInvocationId('invocation'));
       expect(request.effects, same(_effects));
+      expect(
+        request.effects.targets.map((target) => (target.uri, target.scope)),
+        [(_uri, FileSystemScope.workspace), (_uri, FileSystemScope.external)],
+      );
+      expect(() => request.effects.targets.clear(), throwsUnsupportedError);
       expect(request.canonicalArguments, {
         'items': [
           {'path': 'normalized.dart'},
@@ -79,9 +84,13 @@ void main() {
   });
 }
 
+final _uri = Uri.parse('file:///normalized.dart');
 final _effects = EffectDescription(
   effects: [ToolEffect.fileRead],
-  targets: [EffectTarget(uri: Uri.parse('file:///normalized.dart'))],
+  targets: [
+    EffectTarget(uri: _uri, scope: FileSystemScope.workspace),
+    EffectTarget(uri: _uri, scope: FileSystemScope.external),
+  ],
   summary: 'Read normalized source.',
 );
 

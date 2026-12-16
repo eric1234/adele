@@ -12,11 +12,7 @@ final class PendingToolApproval {
       effects = interruption.effects.effects,
       summary = approvalDisplayText(interruption.effects.summary),
       uncertainty = interruption.effects.uncertainty,
-      targets = List<String>.unmodifiable(
-        interruption.effects.targets.map(
-          (target) => approvalDisplayText(target.uri.toString()),
-        ),
-      ),
+      targets = interruption.effects.targets,
       canonicalArgumentsJson = approvalDisplayJson(
         interruption.canonicalArguments,
       ),
@@ -35,7 +31,7 @@ final class PendingToolApproval {
   final Set<ToolEffect> effects;
   final String summary;
   final EffectUncertainty uncertainty;
-  final List<String> targets;
+  final List<EffectTarget> targets;
   final String canonicalArgumentsJson;
 
   /// Only raw identity/summary and decoded URI targets block approval. Canonical
@@ -43,8 +39,16 @@ final class PendingToolApproval {
   final bool hasUnsafeAuthorityText;
 
   bool get isUncertain => uncertainty != EffectUncertainty.none;
+  bool get hasExternalTargets =>
+      targets.any((target) => target.scope == FileSystemScope.external);
+  Iterable<String> get targetLabels => targets.map((target) {
+    final scope = target.scope;
+    final label = scope == null ? 'Target' : 'Target (${scope.name})';
+    return '$label: ${approvalDisplayText(target.uri.toString())}';
+  });
   Iterable<String> get effectNames => effects.map((effect) => effect.name);
   String get effectLabel => switch (effects.toList()) {
+    [ToolEffect.fileRead] => 'Read files',
     [ToolEffect.fileMutation] => 'Modify files',
     [ToolEffect.processExecution] => 'Run command',
     _ => 'Tool effects',
