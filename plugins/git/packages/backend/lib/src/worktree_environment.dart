@@ -6,18 +6,23 @@ import 'dart:typed_data';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:crypto/crypto.dart';
 
-const int maximumEnvironmentFileBytes = 1024 * 1024;
+const int maximumEnvironmentFileBytes = environmentExternalFileByteLimit;
 const int maximumEnvironmentDirectoryEntries = 2048;
 const int _maximumInitialReadBufferBytes = 64 * 1024;
 
 final class WorktreeEnvironment {
+  /// [fileEnvironment] replaces the provider process environment for controlled
+  /// file-read tests only. Only HOME is retained, never supplied by a request.
   WorktreeEnvironment(
     Directory root, {
     this.gitCheckout,
     this.projectRepositoryRoot,
-  }) : root = _canonicalRoot(root);
+    Map<String, String>? fileEnvironment,
+  }) : root = _canonicalRoot(root),
+       _home = (fileEnvironment ?? Platform.environment)['HOME'];
 
   final Directory root;
+  final String? _home;
 
   /// Canonical source repository, including Project siblings and Task storage.
   final Directory? projectRepositoryRoot;
@@ -69,19 +74,9 @@ final class WorktreeEnvironment {
       final File file = await _resolveRegularFile(normalized);
       final Uint8List bytes = await _readBounded(file, normalized);
       await _verifyStillDirectRegularFile(file, normalized);
-      final String text;
-      try {
-        text = utf8.decode(bytes, allowMalformed: false);
-      } on FormatException {
-        throw _failure(
-          'invalid_utf8',
-          'The requested file is not valid UTF-8 text.',
-          relativePath: normalized,
-        );
-      }
       return EnvironmentTextFile(
         relativePath: normalized,
-        text: text,
+        text: _decodeText(bytes, normalized),
         sizeBytes: bytes.length,
         revision: _revision(bytes),
       );
@@ -94,6 +89,90 @@ final class WorktreeEnvironment {
         relativePath: normalized,
       );
     }
+  }
+
+  Future<EnvironmentExternalTextFile> readExternalFile(
+    EnvironmentExternalFileReadRequest request,
+    void Function() requireLive,
+  ) async {
+    if (Platform.isWindows) {
+      throw const EnvironmentFailure(
+        code: environmentExternalFileReadUnavailableCode,
+        message: 'External Git file reads require a POSIX filesystem.',
+        details: {},
+      );
+    }
+    final address = request.address;
+    try {
+      final file = await _directExternalFile(address);
+      requireLive();
+      final bytes = await _readBounded(file);
+      await _directExternalFile(address);
+      // Dart's UTF-8 decoder strips one leading BOM. The external operation
+      // preserves it as text and reports the original byte count and revision.
+      final text = _decodeText(bytes);
+      return EnvironmentExternalTextFile(
+        address: address,
+        text:
+            bytes.length >= 3 &&
+                bytes[0] == 0xef &&
+                bytes[1] == 0xbb &&
+                bytes[2] == 0xbf
+            ? '\ufeff$text'
+            : text,
+        sizeBytes: bytes.length,
+        revision: _revision(bytes),
+      );
+    } on FileSystemException {
+      throw _failure('unreadable', 'The requested file could not be read.');
+    }
+  }
+
+  // Inspect the entire path, including the provider's HOME, before opening
+  // and again after reading. These path checks are not an atomic OS operation.
+  Future<File> _directExternalFile(EnvironmentFileAddress address) async {
+    var candidate = '';
+    if (address.origin == EnvironmentFileOrigin.home) {
+      final home = _home;
+      if (home == null || !home.startsWith('/') || home.contains('\x00')) {
+        throw _homeUnavailable;
+      }
+      try {
+        for (final part in home.split('/')) {
+          if (part.isEmpty || part == '.') continue;
+          if (part == '..') throw _homeUnavailable;
+          candidate = '$candidate/$part';
+          if (await FileSystemEntity.type(candidate, followLinks: false) !=
+              FileSystemEntityType.directory) {
+            throw _homeUnavailable;
+          }
+        }
+      } on FileSystemException {
+        throw _homeUnavailable;
+      }
+    }
+    for (final part in address.path.split('/')) {
+      candidate = '$candidate/$part';
+      final type = await FileSystemEntity.type(candidate, followLinks: false);
+      if (type == FileSystemEntityType.link) throw _pathAliasUnsupported();
+      if (type == FileSystemEntityType.notFound) {
+        throw _failure('not_found', 'The requested file does not exist.');
+      }
+    }
+    final file = File(candidate);
+    if (await file.resolveSymbolicLinks() != candidate) {
+      throw _pathAliasUnsupported();
+    }
+    final stat = await file.stat();
+    // Check POSIX S_IFREG as well: devices must never be opened as files.
+    if (stat.type != FileSystemEntityType.file ||
+        stat.mode & 0xf000 != 0x8000) {
+      throw _failure(
+        'not_regular_file',
+        'The requested path is not a regular file.',
+      );
+    }
+    return file;
   }
 
   Future<EnvironmentTextFileCreation> createTextFile(
@@ -697,7 +776,7 @@ final class WorktreeEnvironment {
     return resolved;
   }
 
-  Future<Uint8List> _readBounded(File file, String relativePath) async {
+  Future<Uint8List> _readBounded(File file, [String? relativePath]) async {
     final RandomAccessFile opened = await file.open();
     try {
       final int initialLength = await opened.length();
@@ -796,7 +875,13 @@ final class WorktreeEnvironment {
   }
 }
 
-EnvironmentFailure _pathAliasUnsupported(String relativePath) => _failure(
+const _homeUnavailable = EnvironmentFailure(
+  code: 'home_unavailable',
+  message: 'The Git Environment has no usable direct home directory.',
+  details: {},
+);
+
+EnvironmentFailure _pathAliasUnsupported([String? relativePath]) => _failure(
   'path_alias_unsupported',
   'Symbolic-link aliases are not supported for direct file access.',
   relativePath: relativePath,
@@ -808,7 +893,7 @@ EnvironmentFailure _revisionConflict(String relativePath) => _failure(
   relativePath: relativePath,
 );
 
-String _decodeText(List<int> bytes, String relativePath) {
+String _decodeText(List<int> bytes, [String? relativePath]) {
   try {
     return utf8.decode(bytes, allowMalformed: false);
   } on FormatException {
@@ -952,10 +1037,10 @@ const _gitCheckoutChanged = EnvironmentFailure(
 EnvironmentFailure _failure(
   String code,
   String message, {
-  required String relativePath,
+  String? relativePath,
   int? limit,
 }) => EnvironmentFailure(
   code: code,
   message: message,
-  details: <String, Object?>{'relativePath': relativePath, 'limit': ?limit},
+  details: <String, Object?>{'relativePath': ?relativePath, 'limit': ?limit},
 );

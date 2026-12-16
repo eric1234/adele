@@ -17,6 +17,7 @@ const int gitEnvironmentProviderStateSchemaVersion = 2;
 final class GitWorktreeEnvironmentProvider
     implements
         EnvironmentProvider,
+        EnvironmentExternalFileReadProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentSearchProvider,
@@ -283,6 +284,21 @@ final class GitWorktreeEnvironmentProvider
   ) => _resolve(environmentId).readFile(relativePath);
 
   @override
+  Future<EnvironmentExternalTextFile> readExternalFile(
+    EnvironmentId environmentId,
+    EnvironmentExternalFileReadRequest request,
+  ) async {
+    final environment = _resolve(environmentId);
+    final requireBinding = _bindingGuard(
+      environmentId,
+      operation: 'external file read',
+    );
+    final result = await environment.readExternalFile(request, requireBinding);
+    requireBinding();
+    return result;
+  }
+
+  @override
   Future<EnvironmentTextFileCreation> createTextFile(
     EnvironmentId environmentId,
     String relativePath,
@@ -346,14 +362,17 @@ final class GitWorktreeEnvironmentProvider
     }
   }
 
-  int Function() _bindingGuard(EnvironmentId id) {
+  int Function() _bindingGuard(
+    EnvironmentId id, {
+    String operation = 'search',
+  }) {
     final revision = liveObjects.bindingRevision(id)!;
     return () {
       _requireOpen();
       if (liveObjects.bindingRevision(id) != revision) {
         throw _environmentFailure(
           'environment_not_live',
-          'The live Environment binding changed during search.',
+          'The live Environment binding changed during $operation.',
           environmentId: id,
         );
       }

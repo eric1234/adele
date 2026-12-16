@@ -1246,6 +1246,33 @@ void main() {
         'README.md',
       );
       expect(firstRead.text, 'AOT Git fixture A\n');
+
+      // The backend's HOME is deliberately different from the test client's.
+      final outside = File('${shellHome.path}/.pub-cache/package.dart');
+      await outside.parent.create();
+      const source = 'library sample; // \u00e9\r\n';
+      await outside.writeAsString(source);
+      final bytes = utf8.encode(source);
+      for (final path in ['~/.pub-cache/package.dart', outside.path]) {
+        final file = await providerA.readExternalFile(
+          durable.id,
+          EnvironmentExternalFileReadRequest(
+            address: EnvironmentFileAddress.parse(path),
+          ),
+        );
+        expect(file.address.render(), path);
+        expect(file.text, source);
+        expect(file.sizeBytes, bytes.length);
+        expect(
+          file.revision,
+          sha256.convert(bytes).toString().substring(0, 16),
+        );
+      }
+      await expectLater(
+        providerA.readFile(durable.id, outside.path),
+        throwsA(_failureWithCode('invalid_path')),
+      );
+
       // The prepared plugin uses only stock installations, never a fixture
       // PATH. Discovery must not become an activation prerequisite.
       EnvironmentSearchProfile? profile;
