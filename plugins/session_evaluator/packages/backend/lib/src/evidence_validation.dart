@@ -269,6 +269,10 @@ void validateEvidenceRow(EvidenceTable table, Map<String, Object?> row) {
     if (value != null && key.endsWith('_json')) {
       Object? decoded;
       try {
+        if (key == 'effects_json') {
+          _effects(value as String);
+          continue;
+        }
         decoded = jsonDecode(value as String);
       } on FormatException {
         evidenceRequire(false, 'Malformed JSON in ${table.name}.$key.');
@@ -591,6 +595,7 @@ void validateRunEvidence(Map<String, Object?> run) {
           history.first['sequence'] == entry.value['prepared_sequence'],
       'Missing tool preparation.',
     );
+    Map<String, Object?>? policy;
     String? pending;
     var completed = false;
     for (final change in history) {
@@ -631,12 +636,21 @@ void validateRunEvidence(Map<String, Object?> run) {
           'Invalid tool policy.',
         );
       }
-      if (change['effects_json'] != null) {
-        _effects(
-          jsonDecode(change['effects_json'] as String) as Map<String, dynamic>,
-        );
+      if (change['kind'] == 'policyEvaluated' ||
+          change['kind'] == 'policyFailed') {
+        evidenceRequire(policy == null, 'Repeated tool policy.');
+        policy = change;
       }
       if (change['kind'] == 'approvalRequested') {
+        evidenceRequire(
+          policy != null &&
+              policy['policy_decision'] == 'ask' &&
+              _sameJson(
+                jsonDecode(policy['effects_json'] as String),
+                jsonDecode(change['effects_json'] as String),
+              ),
+          'Approval effects disagree with tool policy.',
+        );
         evidenceRequire(
           pending == null &&
               interruptions.add(change['interruption_id'] as String),
@@ -708,10 +722,22 @@ void validateRunEvidence(Map<String, Object?> run) {
   }
 }
 
-void _effects(Map<String, dynamic> value) {
+void _effects(String encoded) {
+  // Count members before jsonDecode collapses duplicate keys, including scope.
+  var duplicates = 0;
+  final Object? decoded = jsonDecode(
+    encoded,
+    reviver: (key, value) {
+      if (key is String) duplicates++;
+      if (value is Map) duplicates -= value.length;
+      return value;
+    },
+  );
   evidenceRequire(
-    value.keys.toSet().length == 4 &&
-        value.keys.toSet().containsAll([
+    duplicates == 0 &&
+        decoded is Map<String, Object?> &&
+        decoded.length == 4 &&
+        decoded.keys.toSet().containsAll([
           'effects',
           'targets',
           'summary',
@@ -719,24 +745,47 @@ void _effects(Map<String, dynamic> value) {
         ]),
     'Invalid effect fields.',
   );
+  final value = decoded as Map<String, Object?>;
+  const fileEffects = {'fileRead', 'fileMutation'};
+  const knownEffects = {
+    ...fileEffects,
+    'resourceInspection',
+    'processExecution',
+  };
   final effects = value['effects'];
-  final targets = value['targets'];
   evidenceRequire(
-    effects is List &&
+    effects is List<Object?> &&
+        effects.every(knownEffects.contains) &&
         effects.toSet().length == effects.length &&
-        effects.every(
-          (e) => const [
-            'resourceInspection',
-            'fileRead',
-            'fileMutation',
-            'processExecution',
-          ].contains(e),
-        ) &&
-        targets is List &&
-        targets.every((t) => t is String && Uri.tryParse(t)?.toString() == t) &&
         _nonblank(value['summary']) &&
         const ['none', 'uncertain'].contains(value['uncertainty']),
     'Invalid effect description.',
+  );
+  final names = effects as List<Object?>;
+  final hasFile = names.any(fileEffects.contains);
+  final fileOnly = hasFile && names.every(fileEffects.contains);
+  bool validTarget(Object? target) {
+    if (target is! Map<String, Object?> ||
+        target.length != 2 ||
+        !target.containsKey('scope')) {
+      return false;
+    }
+    final text = target['uri'];
+    final uri = text is String ? Uri.tryParse(text) : null;
+    if (uri == null || !uri.hasScheme || uri.toString() != text) return false;
+    return switch (target['scope']) {
+      null => !fileOnly,
+      'workspace' || 'external' => hasFile,
+      _ => false,
+    };
+  }
+
+  final targets = value['targets'];
+  evidenceRequire(
+    targets is List &&
+        (!fileOnly || targets.isNotEmpty) &&
+        targets.every(validTarget),
+    'Invalid effect targets.',
   );
 }
 

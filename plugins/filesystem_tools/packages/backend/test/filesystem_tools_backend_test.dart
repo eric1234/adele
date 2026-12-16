@@ -107,6 +107,13 @@ void main() {
                 .having((error) => error.details, 'details', isEmpty),
           ),
         );
+        await expectLater(
+          fixture.client.validateAndNormalize(_routes[alias]!, {
+            ...proposed,
+            'scope': 'external',
+          }),
+          throwsA(isA<RemoteToolArgumentValidationFailure>()),
+        );
       }
       expect(fixture.requests, isEmpty);
     },
@@ -148,9 +155,11 @@ void main() {
             remote.effects.map((effect) => effect.name),
             local.effects.map((effect) => effect.name),
           );
-          expect(remote.targetUris, [
+          expect(remote.targets.single.scope, 'workspace');
+          expect(
+            remote.targets.single.uri,
             Uri.parse('adele-environment:/$environment/dir/source.dart'),
-          ]);
+          );
           expect(remote.summary, local.summary);
           expect(remote.uncertainty, RemoteEffectUncertainty.none);
         }

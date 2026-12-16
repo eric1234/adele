@@ -263,7 +263,12 @@ final class HostedChatBatchExecutable implements ToolExecutable {
     descriptionContexts.add(context);
     return EffectDescription(
       effects: const <ToolEffect>[ToolEffect.fileMutation],
-      targets: const <EffectTarget>[],
+      targets: [
+        EffectTarget(
+          uri: Uri.parse('file:///step'),
+          scope: FileSystemScope.workspace,
+        ),
+      ],
       summary: 'Perform step.',
     );
   }

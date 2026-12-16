@@ -857,6 +857,37 @@ void main() {
     );
   }
 
+  for (final sealed in [true, false]) {
+    test('restore rejects duplicate approval scope (sealed: $sealed)', () {
+      if (sealed) {
+        database.insertTerminalRun(record, activity);
+      } else {
+        database.checkpointRunActivity(_prefix(activity, 33));
+      }
+      // Keep the policy value last so ordinary JSON decoding hides the conflict.
+      const duplicate = '"scope":"external","scope":"workspace"';
+      inspection.execute(
+        'UPDATE adele_execution_tool_changes '
+        'SET effects_json = replace(effects_json, ?, ?) WHERE sequence = 32',
+        ['"scope":"workspace"', duplicate],
+      );
+      final rows = inspection.select(
+        'SELECT effects_json FROM adele_execution_tool_changes '
+        'WHERE sequence IN (31, 32) ORDER BY sequence',
+      );
+      final approval = rows.last['effects_json'] as String;
+      expect(approval, contains(duplicate));
+      expect(
+        jsonDecode(approval),
+        jsonDecode(rows.first['effects_json'] as String),
+      );
+      expect(
+        () => database.loadExecutionRestoreSet(sealed ? [record] : []),
+        throwsFormatException,
+      );
+    });
+  }
+
   test('obsolete same-version root schema is refused without mutation', () {
     database.close();
     inspection.execute('DROP TABLE adele_execution_run_activity');
@@ -1195,12 +1226,38 @@ void main() {
       tools: [equivalent, ...activity.tools.skip(1)],
     );
     database.insertTerminalRun(record, snapshot);
+    final approval = inspection
+        .select(
+          'SELECT effects_json FROM adele_execution_tool_changes WHERE sequence = 32',
+        )
+        .single;
+    final effects =
+        jsonDecode(approval['effects_json'] as String) as Map<String, Object?>;
+    inspection.execute(
+      'UPDATE adele_execution_tool_changes SET effects_json = ? WHERE sequence = 32',
+      [
+        const JsonEncoder.withIndent(
+          '  ',
+        ).convert(Map.fromEntries(effects.entries.toList().reversed)),
+      ],
+    );
     _expectActivity(load().single, snapshot);
   });
 
   test('tool aggregates must match changes before storage derives them', () {
     final tool = activity.tools.first;
-    for (final omitEffects in [true, false]) {
+    final effects = tool.effects!;
+    final swappedScopes = EffectDescription(
+      effects: effects.effects,
+      targets: [effects.targets[1], effects.targets[0], effects.targets[2]],
+      summary: effects.summary,
+      uncertainty: effects.uncertainty,
+    );
+    for (final (description, outcome) in [
+      (null, tool.outcome),
+      (effects, null),
+      (swappedScopes, tool.outcome),
+    ]) {
       final inconsistent = ToolInvocationActivity(
         id: tool.id,
         preparedSequence: tool.preparedSequence,
@@ -1211,8 +1268,8 @@ void main() {
         providerCallId: tool.providerCallId,
         canonicalArguments: tool.canonicalArguments,
         changes: tool.changes,
-        effects: omitEffects ? null : tool.effects,
-        outcome: omitEffects ? tool.outcome : null,
+        effects: description,
+        outcome: outcome,
       );
       final snapshot = _copy(
         activity,
@@ -1489,6 +1546,10 @@ void main() {
     "UPDATE adele_execution_tool_changes SET policy_decision = 'unknown' WHERE sequence = 31",
     "UPDATE adele_execution_tool_changes SET effects_json = json_set(effects_json, '\$.effects', 'bad') WHERE sequence = 31",
     "UPDATE adele_execution_tool_changes SET effects_json = json_set(effects_json, '\$.targets', 'bad') WHERE sequence = 31",
+    "UPDATE adele_execution_tool_changes SET effects_json = json_remove(effects_json, '\$.targets[0].scope') WHERE sequence = 51",
+    "UPDATE adele_execution_tool_changes SET effects_json = json_set(effects_json, '\$.targets[0].scope', 'unknown') WHERE sequence = 51",
+    "UPDATE adele_execution_tool_changes SET effects_json = json_set(effects_json, '\$.targets[1].scope', 1) WHERE sequence = 51",
+    "UPDATE adele_execution_tool_changes SET effects_json = json_set(effects_json, '\$.targets[1].scope', 'workspace') WHERE sequence = 32",
     "UPDATE adele_execution_tool_changes SET effects_json = json_set(effects_json, '\$.uncertainty', 'unknown') WHERE sequence = 31",
     "UPDATE adele_execution_tool_changes SET approved = 2 WHERE sequence = 35",
     "UPDATE adele_execution_tool_changes SET interruption_id = 'wrong' WHERE sequence = 35",
@@ -1701,8 +1762,9 @@ RunActivitySnapshot _fixture(RunRecord record) {
   final effects = EffectDescription(
     effects: ToolEffect.values,
     targets: [
-      EffectTarget(uri: Uri.parse('file:///source/a%20b')),
-      EffectTarget(uri: Uri.parse('process:check')),
+      for (final scope in FileSystemScope.values)
+        EffectTarget(uri: Uri.parse('file:///source/a%20b'), scope: scope),
+      EffectTarget(uri: Uri.parse('process:check'), scope: null),
     ],
     summary: 'Inspect, mutate, and execute',
     uncertainty: EffectUncertainty.uncertain,
@@ -2090,8 +2152,8 @@ void _expectEffects(EffectDescription? a, EffectDescription? e) {
   expect(a == null, e == null);
   expect(a?.effects, e?.effects);
   expect(
-    a?.targets.map((target) => target.uri),
-    e?.targets.map((target) => target.uri),
+    a?.targets.map((target) => (target.uri, target.scope)),
+    e?.targets.map((target) => (target.uri, target.scope)),
   );
   expect(a?.summary, e?.summary);
   expect(a?.uncertainty, e?.uncertainty);

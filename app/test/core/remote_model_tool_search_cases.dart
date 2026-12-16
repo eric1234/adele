@@ -599,6 +599,10 @@ void _searchCases(
             ToolEffect.fileRead,
           ]);
           expect(allowed.effects.uncertainty, EffectUncertainty.none);
+          expect(
+            allowed.effects.targets.single.scope,
+            FileSystemScope.workspace,
+          );
           expect(provider.requests, isEmpty);
           final observed = await collectToolExecution(
             run.startToolExecution(allowed).events(),

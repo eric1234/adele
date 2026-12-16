@@ -136,8 +136,9 @@ void main() {
       );
       expect(effects.effects, [RemoteToolEffect.fileRead]);
       expect(effects.uncertainty, RemoteEffectUncertainty.none);
+      expect(effects.targets.single.scope, 'workspace');
       expect(
-        effects.targetUris.single.toString(),
+        effects.targets.single.uri.toString(),
         content
             ? 'adele-environment:/captured/src'
             : 'adele-environment:/captured',

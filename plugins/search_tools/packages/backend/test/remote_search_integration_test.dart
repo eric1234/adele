@@ -136,6 +136,22 @@ void main() {
         final args = await client.validateAndNormalize(route, {
           'pattern': 'needle',
         });
+        final environmentId = context.fixture.environmentId.value;
+        final description = await client.describe(
+          route,
+          args,
+          context.sessionId.value,
+          'forged-run',
+          'forged-invocation',
+          environmentId,
+        );
+        expect(description.effects, [RemoteToolEffect.fileRead]);
+        expect(description.uncertainty, RemoteEffectUncertainty.none);
+        expect(description.targets.single.scope, 'workspace');
+        expect(
+          description.targets.single.uri.toString(),
+          'adele-environment:/$environmentId${descriptor.modelAlias == 'search' ? '/' : ''}',
+        );
         await expectLater(
           client.validateAndNormalize('$route!', {'pattern': 'needle'}),
           throwsA(
@@ -153,7 +169,7 @@ void main() {
               context.sessionId.value,
               'forged-run',
               'forged-invocation',
-              context.fixture.environmentId.value,
+              environmentId,
               'invented-token',
             )
             .single
@@ -194,6 +210,7 @@ void main() {
           for (final limit in [null, '1', true, 1.0, 0, -1, 101])
             {'pattern': 'needle', 'limit': limit},
           {'pattern': 'needle', 'query': 'needle'},
+          {'pattern': 'needle', 'scope': 'external'},
           if (content) ...[
             {'pattern': 'a\nb'},
             {'pattern': 'needle', 'path': '/outside'},
@@ -357,6 +374,7 @@ void main() {
                 as ToolApprovalRequired;
         expect(ask.effects.effects, {ToolEffect.fileRead});
         expect(ask.effects.uncertainty, EffectUncertainty.none);
+        expect(ask.effects.targets.single.scope, FileSystemScope.workspace);
         expect(ask.effects.targets.single.uri.pathSegments, [
           context.fixture.environmentId.value,
           if (content) ...scope.split('/'),

@@ -32,7 +32,12 @@ final class ConservativeToolPolicyBackend
       return RemoteToolAuthorizationDecision.deny;
     }
     return switch (effect) {
-      ToolEffect.fileRead ||
+      ToolEffect.fileRead =>
+        description.targets.every(
+              (target) => target.scope == FileSystemScope.workspace,
+            )
+            ? RemoteToolAuthorizationDecision.allow
+            : RemoteToolAuthorizationDecision.ask,
       ToolEffect.resourceInspection => RemoteToolAuthorizationDecision.allow,
       ToolEffect.fileMutation => RemoteToolAuthorizationDecision.ask,
       _ => RemoteToolAuthorizationDecision.deny,

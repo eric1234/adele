@@ -25,6 +25,35 @@ void main() {
   });
   tearDown(() => dispatcher.close());
 
+  Future<void> checkDecision(
+    ToolAuthorizationRequest local,
+    RemoteToolAuthorizationDecision expected,
+  ) async {
+    final request = RemoteToolAuthorizationRequest.fromLocal(local);
+    expect(
+      await backend.evaluate(conservativeToolPolicyRouteId, request),
+      expected,
+    );
+    expect(
+      await client.evaluate(conservativeToolPolicyRouteId, request),
+      expected,
+    );
+    expect(channel.response, {
+      'kind': 'response',
+      'requestId': 1,
+      'ok': true,
+      'payload': expected.name,
+    });
+    final received = service.request!.toLocal().effects;
+    expect(received.effects, unorderedEquals(local.effects.effects));
+    expect(received.uncertainty, local.effects.uncertainty);
+    expect(received.summary, local.effects.summary);
+    expect(
+      received.targets.map((t) => (t.uri, t.scope)),
+      local.effects.targets.map((t) => (t.uri, t.scope)),
+    );
+  }
+
   const effects = [
     ToolEffect.resourceInspection,
     ToolEffect.fileRead,
@@ -46,8 +75,20 @@ void main() {
           for (var index = 0; index < effects.length; index++)
             if (mask & (1 << index) != 0) effects[index],
         ];
-        final request = RemoteToolAuthorizationRequest.fromLocal(
-          _localRequest(selected, uncertainty),
+        final local = _localRequest(
+          selected,
+          uncertainty,
+          targets: [
+            for (final effect in selected)
+              EffectTarget(
+                uri: Uri.parse(_fileUri),
+                scope: switch (effect) {
+                  ToolEffect.fileRead => FileSystemScope.workspace,
+                  ToolEffect.fileMutation => FileSystemScope.external,
+                  _ => null,
+                },
+              ),
+          ],
         );
         final expected = switch ((mask, uncertainty)) {
           (1 || 2, EffectUncertainty.none) =>
@@ -56,35 +97,54 @@ void main() {
           (8, _) => RemoteToolAuthorizationDecision.ask,
           _ => RemoteToolAuthorizationDecision.deny,
         };
-        expect(
-          await backend.evaluate(conservativeToolPolicyRouteId, request),
-          expected,
-        );
-        expect(
-          await client.evaluate(conservativeToolPolicyRouteId, request),
-          expected,
-        );
-        expect(channel.response, {
-          'kind': 'response',
-          'requestId': 1,
-          'ok': true,
-          'payload': expected.name,
-        });
-        expect(
-          service.request!.toLocal().effects.effects,
-          unorderedEquals(selected),
-        );
-        expect(service.request!.toLocal().effects.uncertainty, uncertainty);
+        await checkDecision(local, expected);
       });
     }
   }
 
   test(
+    'file opinions use every scope, even for identical URIs and summaries',
+    () async {
+      const workspace = FileSystemScope.workspace;
+      const external = FileSystemScope.external;
+      const allow = RemoteToolAuthorizationDecision.allow;
+      const ask = RemoteToolAuthorizationDecision.ask;
+      const deny = RemoteToolAuthorizationDecision.deny;
+      for (final (scopes, readDecision) in [
+        ([workspace, workspace], allow),
+        ([workspace, external], ask),
+        ([external, workspace], ask),
+        ([workspace, external, workspace], ask),
+        ([external, external], ask),
+      ]) {
+        for (final (effect, uncertainty, expected) in [
+          (ToolEffect.fileRead, EffectUncertainty.none, readDecision),
+          (ToolEffect.fileMutation, EffectUncertainty.none, ask),
+          (ToolEffect.fileRead, EffectUncertainty.uncertain, deny),
+          (ToolEffect.fileMutation, EffectUncertainty.uncertain, deny),
+        ]) {
+          final local = _localRequest(
+            [effect],
+            uncertainty,
+            targets: [
+              for (final scope in scopes)
+                EffectTarget(uri: Uri.parse(_fileUri), scope: scope),
+            ],
+          );
+          await checkDecision(local, expected);
+        }
+      }
+    },
+  );
+
+  test(
     'generated dispatch and conversion retain exact canonical data',
     () async {
-      final local = _localRequest([
-        ToolEffect.fileRead,
-      ], EffectUncertainty.none);
+      final local = _localRequest(
+        [ToolEffect.fileRead],
+        EffectUncertainty.none,
+        targets: _workspaceTargets,
+      );
       final request = RemoteToolAuthorizationRequest.fromLocal(local);
       expect(
         await client.evaluate(conservativeToolPolicyRouteId, request),
@@ -111,8 +171,8 @@ void main() {
         expect((numbers.last as double).isNegative, isTrue);
         expect(reconstructed.effects.summary, _effects['summary']);
         expect(
-          reconstructed.effects.targets.map((target) => target.uri.toString()),
-          _effects['targetUris'],
+          reconstructed.effects.targets.map((t) => (t.uri, t.scope)),
+          local.effects.targets.map((t) => (t.uri, t.scope)),
         );
         expect(
           () => snapshot.canonicalArguments.clear(),
@@ -134,7 +194,11 @@ void main() {
   for (final route in ['', 'Conservative', 'conservative ', 'other']) {
     test('unknown route "$route" is a failure, not a decision', () async {
       final request = RemoteToolAuthorizationRequest.fromLocal(
-        _localRequest([ToolEffect.fileRead], EffectUncertainty.none),
+        _localRequest(
+          [ToolEffect.fileRead],
+          EffectUncertainty.none,
+          targets: _workspaceTargets,
+        ),
       );
       await expectLater(
         backend.evaluate(route, request),
@@ -236,11 +300,31 @@ void main() {
             ..._effects,
             'effects': [effect],
           },
-        for (final uri in <Object?>['relative/path', '', 'http://[', null, 1])
+        {..._effects, 'targets': []},
+        for (final target in <Object?>[
+          _fileUri,
+          {'uri': _fileUri},
+          {'uri': _fileUri, 'scope': 'workspace', 'extra': true},
+          for (final scope in <Object?>[null, 'unknown', 'Workspace', 1])
+            {'uri': _fileUri, 'scope': scope},
+          for (final uri in <Object?>['relative/path', '', 'http://[', null, 1])
+            {'uri': uri, 'scope': 'workspace'},
+        ])
           {
             ..._effects,
-            'targetUris': [uri],
+            'targets': [
+              {'uri': _fileUri, 'scope': 'workspace'},
+              target,
+            ],
           },
+        {
+          ..._effects,
+          'effects': ['resourceInspection'],
+        },
+        {
+          ..._effects,
+          'effects': ['processExecution'],
+        },
         {..._effects, 'summary': ' \n'},
         {..._effects, 'summary': null},
         for (final value in <Object?>['unknown', 'None', null, 1])
@@ -283,11 +367,12 @@ void main() {
       expect(AdeleCapabilityExposure.fromReady(running.ready), isEmpty);
       expect(AdeleExtensionExposure.fromReady(running.ready), hasLength(1));
 
-      for (final (effect, uncertainty, decision) in [
-        ('fileRead', 'none', 'allow'),
-        ('fileMutation', 'none', 'ask'),
-        ('processExecution', 'uncertain', 'ask'),
-        ('fileMutation', 'uncertain', 'deny'),
+      for (final (effect, scope, uncertainty, decision) in [
+        ('fileRead', 'workspace', 'none', 'allow'),
+        ('fileRead', 'external', 'none', 'ask'),
+        ('fileMutation', 'workspace', 'none', 'ask'),
+        ('processExecution', null, 'uncertain', 'ask'),
+        ('fileMutation', 'external', 'uncertain', 'deny'),
       ]) {
         final response = await running.request({
           'payload': {
@@ -297,6 +382,9 @@ void main() {
               'effects': {
                 ..._effects,
                 'effects': [effect],
+                'targets': [
+                  {'uri': _fileUri, 'scope': scope},
+                ],
                 'uncertainty': uncertainty,
               },
             },
@@ -429,12 +517,19 @@ const _arguments = <String, Object?>{
   ],
 };
 
+const _resourceUri = 'environment://captured/lib/a%20b.dart?rev=1#part';
+const _fileUri = 'file:///workspace/lib';
+final _workspaceTargets = [
+  for (final uri in [_resourceUri, _fileUri, _fileUri])
+    EffectTarget(uri: Uri.parse(uri), scope: FileSystemScope.workspace),
+];
+
 const _effects = <String, Object?>{
   'effects': ['fileRead'],
-  'targetUris': [
-    'environment://captured/lib/a%20b.dart?rev=1#part',
-    'file:///workspace/lib',
-    'file:///workspace/lib',
+  'targets': [
+    {'uri': _resourceUri, 'scope': 'workspace'},
+    {'uri': _fileUri, 'scope': 'workspace'},
+    {'uri': _fileUri, 'scope': 'workspace'},
   ],
   'summary': '  Exact effect summary\n',
   'uncertainty': 'none',
@@ -452,16 +547,14 @@ const _wireRequest = <String, Object?>{
 
 ToolAuthorizationRequest _localRequest(
   Iterable<ToolEffect> effects,
-  EffectUncertainty uncertainty,
-) => ToolAuthorizationRequest(
+  EffectUncertainty uncertainty, {
+  required Iterable<EffectTarget> targets,
+}) => ToolAuthorizationRequest(
   toolId: ToolId(' exact tool ID '),
   canonicalArguments: _arguments,
   effects: EffectDescription(
     effects: effects,
-    targets: [
-      for (final uri in _effects['targetUris']! as List<String>)
-        EffectTarget(uri: Uri.parse(uri)),
-    ],
+    targets: targets,
     summary: '  Exact effect summary\n',
     uncertainty: uncertainty,
   ),

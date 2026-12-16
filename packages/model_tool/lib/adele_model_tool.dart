@@ -133,10 +133,48 @@ enum ToolEffect { resourceInspection, fileRead, fileMutation, processExecution }
 
 enum EffectUncertainty { none, uncertain }
 
+/// Location within the same Environment, not a grant or provider selector.
+enum FileSystemScope {
+  workspace,
+  external;
+
+  static FileSystemScope? fromJson(Object? value) => switch (value) {
+    'workspace' => workspace,
+    'external' => external,
+    null => null,
+    _ => throw const FormatException('Invalid filesystem scope.'),
+  };
+}
+
 final class EffectTarget {
-  const EffectTarget({required this.uri});
+  EffectTarget({required this.uri, required this.scope}) {
+    if (!uri.hasScheme) {
+      throw const FormatException('Effect target URIs must be absolute.');
+    }
+  }
+
+  factory EffectTarget.fromJson(Object? value) {
+    if (value is! Map<String, Object?> ||
+        value.length != 2 ||
+        !value.containsKey('scope') ||
+        value['uri'] is! String) {
+      throw const FormatException('Invalid effect target fields.');
+    }
+    return EffectTarget(
+      uri: Uri.parse(value['uri']! as String),
+      scope: FileSystemScope.fromJson(value['scope']),
+    );
+  }
 
   final Uri uri;
+
+  /// Null for a non-file target, including a command's working directory.
+  final FileSystemScope? scope;
+
+  Map<String, Object?> toJson() => {
+    'uri': uri.toString(),
+    'scope': scope?.name,
+  };
 }
 
 final class EffectDescription {
@@ -145,11 +183,41 @@ final class EffectDescription {
     required Iterable<EffectTarget> targets,
     required this.summary,
     this.uncertainty = EffectUncertainty.none,
-  }) : effects = Set<ToolEffect>.unmodifiable(effects),
+  }) : effects = _uniqueEffects(effects),
        targets = List<EffectTarget>.unmodifiable(targets) {
     if (summary.trim().isEmpty) {
       throw const FormatException('Effect summary must not be empty.');
     }
+    final fileEffects = this.effects
+        .where(
+          (effect) =>
+              effect == ToolEffect.fileRead ||
+              effect == ToolEffect.fileMutation,
+        )
+        .length;
+    if (fileEffects == 0) {
+      if (this.targets.any((target) => target.scope != null)) {
+        throw const FormatException(
+          'Non-file effects cannot have filesystem scope.',
+        );
+      }
+    } else if (fileEffects == this.effects.length &&
+        (this.targets.isEmpty ||
+            this.targets.any((target) => target.scope == null))) {
+      throw const FormatException('File effects require scoped targets.');
+    }
+  }
+
+  static Set<ToolEffect> _uniqueEffects(Iterable<ToolEffect> effects) {
+    final result = <ToolEffect>{};
+    for (final effect in effects) {
+      if (!result.add(effect)) {
+        throw const FormatException(
+          'Tool effects must not contain duplicates.',
+        );
+      }
+    }
+    return Set.unmodifiable(result);
   }
 
   final Set<ToolEffect> effects;

@@ -153,7 +153,9 @@ for read settlement checks.
 
 To contribute an opinion, register a [`ToolAuthorizationPolicyContribution`](lib/src/tool.dart)
 at `toolAuthorizationPolicies`. Evaluate the canonical arguments and described
-effects. Return `allow`, `deny`, `ask` or `abstain`; a thrown error is not a vote.
+effects. Use each [target's declared filesystem scope](../model_tool/README.md#effect-targets),
+not the URI or summary, to distinguish workspace and external files. Return
+`allow`, `deny`, `ask` or `abstain`; a thrown error is not a vote.
 The [Conservative policy](../../plugins/conservative_tool_policy/packages/backend/lib/conservative_tool_policy_backend.dart)
 implements the [remote evaluator](lib/remote_tool_authorization.dart) with
 `routeId` metadata and receives **no host-service token**. A policy supplies an

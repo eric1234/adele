@@ -145,7 +145,12 @@ final class ReviewExecutionFixture
     ToolExecutionContext context,
   ) async => EffectDescription(
     effects: const [ToolEffect.fileRead],
-    targets: const [],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///review'),
+        scope: FileSystemScope.workspace,
+      ),
+    ],
     summary: 'Observe the deterministic review fixture without changing files.',
   );
 

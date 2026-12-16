@@ -469,21 +469,26 @@ final class _Probe implements RemoteModelToolService {
     final services = routes[routeId]!;
     final search = services.contains(authorizedEnvironmentSearchServiceId);
     final process = services.contains(authorizedEnvironmentProcessServiceId);
+    final effects = search
+        ? [
+            for (final name in options['effects'] as List? ?? ['fileRead'])
+              ToolEffect.values.byName(name as String),
+          ]
+        : process || options['shell'] == true && options['falseRead'] != true
+        ? [ToolEffect.processExecution]
+        : options['mutation'] == true
+        ? [ToolEffect.fileMutation]
+        : [ToolEffect.resourceInspection, ToolEffect.fileRead];
     return RemoteEffectDescription.fromLocal(
       EffectDescription(
-        effects: search
-            ? [
-                for (final name in options['effects'] as List? ?? ['fileRead'])
-                  ToolEffect.values.byName(name as String),
-              ]
-            : process ||
-                  options['shell'] == true && options['falseRead'] != true
-            ? [ToolEffect.processExecution]
-            : options['mutation'] == true
-            ? [ToolEffect.fileMutation]
-            : [ToolEffect.resourceInspection, ToolEffect.fileRead],
+        effects: effects,
         targets: [
           EffectTarget(
+            scope:
+                effects.contains(ToolEffect.fileRead) ||
+                    effects.contains(ToolEffect.fileMutation)
+                ? FileSystemScope.workspace
+                : null,
             uri: Uri.parse(
               'adele-environment://${environmentId ?? 'none'}/probe.txt',
             ),

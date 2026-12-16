@@ -135,6 +135,7 @@ void main() {
       registration.executable.validateBinding();
       expect(effects.effects, {ToolEffect.resourceInspection});
       expect(effects.uncertainty, EffectUncertainty.none);
+      expect(effects.targets.single.scope, isNull);
       expect(effects.targets.single.uri.scheme, 'adele-command-output');
       expect(effects.targets.single.uri.pathSegments, [
         'session',

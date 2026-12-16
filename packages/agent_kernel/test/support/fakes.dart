@@ -29,7 +29,7 @@ final class TestExecutable implements ToolExecutable {
     final Uri uri = Uri.parse(arguments.snapshot['uri']! as String);
     return EffectDescription(
       effects: const <ToolEffect>[ToolEffect.resourceInspection],
-      targets: <EffectTarget>[EffectTarget(uri: uri)],
+      targets: <EffectTarget>[EffectTarget(uri: uri, scope: null)],
       summary: 'Inspect $uri.',
     );
   }

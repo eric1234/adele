@@ -370,6 +370,7 @@ final class _RunCommandExecutable implements ToolExecutable {
             scheme: 'adele-environment',
             path: '/${_process.environmentId.value}/',
           ),
+          scope: null,
         ),
       ],
       summary: shellCommand == null

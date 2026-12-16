@@ -259,8 +259,18 @@ void main() {
       tool.effects = EffectDescription(
         effects: ToolEffect.values,
         targets: [
-          EffectTarget(uri: Uri.parse('file:///source.dart')),
-          EffectTarget(uri: Uri.parse('https://example.test/a%20b?q=1#part')),
+          EffectTarget(
+            uri: Uri.parse('file:///source.dart'),
+            scope: FileSystemScope.workspace,
+          ),
+          EffectTarget(
+            uri: Uri.parse('file:///other.dart'),
+            scope: FileSystemScope.external,
+          ),
+          EffectTarget(
+            uri: Uri.parse('https://example.test/a%20b?q=1#part'),
+            scope: null,
+          ),
         ],
         summary: 'Exact effect summary.\nNot authorization.',
         uncertainty: EffectUncertainty.uncertain,
@@ -525,6 +535,21 @@ void main() {
           },
         },
       },
+      for (final target in [
+        {'uri': 'file:///source.dart'},
+        {'uri': 'file:///source.dart', 'scope': null},
+        {'uri': 'file:///source.dart', 'scope': 'unknown'},
+      ])
+        {
+          'routeId': 'allow',
+          'request': {
+            ...valid,
+            'effects': {
+              ...valid['effects']! as Map<String, Object?>,
+              'targets': [target],
+            },
+          },
+        },
     ];
     final channel = probe.connection.channelFor(
       probe.connection.defaultConfigurationContext,
@@ -868,7 +893,10 @@ Map<String, Object?> _wireRequest(
   'canonicalArguments': _arguments,
   'effects': {
     'effects': effects.effects.map((e) => e.name).toList(),
-    'targetUris': effects.targets.map((t) => t.uri.toString()).toList(),
+    'targets': [
+      for (final target in effects.targets)
+        {'uri': target.uri.toString(), 'scope': target.scope?.name},
+    ],
     'summary': effects.summary,
     'uncertainty': effects.uncertainty.name,
   },
@@ -922,7 +950,12 @@ Future<Map<String, Object?>> _snapshot(
 final class _Tool implements ToolExecutable {
   EffectDescription effects = EffectDescription(
     effects: [ToolEffect.fileRead],
-    targets: [EffectTarget(uri: Uri.parse('file:///source.dart'))],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///source.dart'),
+        scope: FileSystemScope.workspace,
+      ),
+    ],
     summary: 'Read source.',
   );
   int executions = 0;

@@ -1472,8 +1472,13 @@ Widget build(String handle) => buildSessionActivity(handle);
       expect(fixture.tool.executions, 0);
       expect(fixture.model.calls, hasLength(1));
       expect(find.text('Modify files'), findsOneWidget);
+      expect(find.textContaining('External access:'), findsNothing);
       await tester.tap(find.text('Details'));
       await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Target (workspace): file:///source.dart'),
+        findsOneWidget,
+      );
       final allow = find.widgetWithText(FilledButton, 'Allow once');
       final retainedAllow = tester.widget<FilledButton>(allow).onPressed!;
       await tester.ensureVisible(allow);
@@ -1530,6 +1535,67 @@ Widget build(String handle) => buildSessionActivity(handle);
         secondId,
       ]);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }),
+  );
+
+  testWidgets(
+    'external access is visible before Details despite a workspace-only summary',
+    (tester) => tester.runAsync(() async {
+      await requireApprovalFor(_effectToolId);
+      fixture.tool
+        ..effect = ToolEffect.fileRead
+        ..summary = 'Read workspace files only.'
+        ..targets.add(
+          EffectTarget(
+            uri: Uri.parse('file:///other%20file.dart'),
+            scope: FileSystemScope.external,
+          ),
+        );
+      final controller = fixture.controller();
+      await controller.startRun();
+      final starting = controller.activeRunFuture!;
+      final call = await fixture.model.callAt(0);
+      call.propose('read');
+      call.settle();
+      await starting;
+      final source = SessionExecutionPresentationSource(
+        controller: controller,
+        extensions: fixture.runtime.extensions,
+        isActive: () => true,
+        inspect: (_, _) => false,
+      );
+      addTearDown(source.invalidate);
+      Widget status() => MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: source.buildStatus()),
+        ),
+      );
+      await tester.pumpWidget(status());
+      final warning = find.text('External access: files outside the workspace');
+      final allow = find.widgetWithText(FilledButton, 'Allow once');
+      final deny = find.widgetWithText(OutlinedButton, 'Deny');
+      expect(find.text('Read files'), findsOneWidget);
+      expect(warning, findsOneWidget);
+      expect(find.text(fixture.tool.summary), findsOneWidget);
+      expect(find.textContaining('Target ('), findsNothing);
+      expect(tester.widget<FilledButton>(allow).onPressed, isNotNull);
+      await tester.tap(find.text('Details'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          'Target (workspace): file:///source.dart\n'
+          'Target (external): file:///other%20file.dart',
+        ),
+        findsOneWidget,
+      );
+
+      source.retainPresentation();
+      await tester.pumpWidget(status());
+      expect(warning, findsOneWidget);
+      expect(tester.widget<FilledButton>(allow).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(deny).onPressed, isNull);
+      expect(fixture.tool.executions, 0);
       await tester.pumpWidget(const SizedBox.shrink());
     }),
   );
@@ -1619,6 +1685,12 @@ Widget build(String handle) => buildSessionActivity(handle);
 
   test('activity retains tool semantics on stable output handles', () async {
     await requireApprovalFor(_effectToolId);
+    fixture.tool.targets.add(
+      EffectTarget(
+        uri: fixture.tool.targets.single.uri,
+        scope: FileSystemScope.external,
+      ),
+    );
     final controller = fixture.controller();
     final source = SessionExecutionPresentationSource(
       controller: controller,
@@ -1663,6 +1735,17 @@ Widget build(String handle) => buildSessionActivity(handle);
     ]);
     expect(changes[1]['policyDecision'], 'ask');
     expect((first['effects']! as Map)['effects'], ['fileMutation']);
+    for (final observation in [first, changes[1], changes[2]]) {
+      final targets = (observation['effects']! as Map)['targets']! as List;
+      expect(targets, [
+        {'uri': 'file:///source.dart', 'scope': 'workspace'},
+        {'uri': 'file:///source.dart', 'scope': 'external'},
+      ]);
+      expect(
+        () => (targets.last as Map)['scope'] = null,
+        throwsUnsupportedError,
+      );
+    }
     expect(waiting[2]['tool'], isNull);
     expect(waiting[2]['rejection'], isNull);
     expect(() => first['lifecycle'] = 'completed', throwsUnsupportedError);
@@ -1753,6 +1836,7 @@ Widget build(String handle) => buildSessionActivity(handle);
           fixture.tool.targets = [
             EffectTarget(
               uri: Uri.parse('adele-environment:/source/file%E2%80%AE.dart'),
+              scope: FileSystemScope.external,
             ),
           ];
         }
@@ -1767,6 +1851,9 @@ Widget build(String handle) => buildSessionActivity(handle);
         expect(approval.hasUnsafeAuthorityText, isTrue);
         if (authority == 'summary') {
           expect(approval.summary, contains(r'\u202E'));
+        } else {
+          expect(approval.hasExternalTargets, isTrue);
+          expect(approval.targetLabels.single, contains('file%E2%80%AE.dart'));
         }
         final journal = controller.currentRun!.run.journal.records;
         expect(controller.resolveApproval(approval, approved: true), isFalse);
@@ -2597,6 +2684,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
         expect(request.effects, same(policy.effects));
         expect(request.effects.effects, {ToolEffect.fileRead});
         expect(request.effects.uncertainty, EffectUncertainty.none);
+        expect(first.targets.single.scope, FileSystemScope.workspace);
         expect(
           request.effects.targets.single.uri.path,
           endsWith('/${_EnvironmentChannel.sourcePath}'),
@@ -4534,8 +4622,14 @@ final class _Execution implements OrchestrationExecution {
 
 final class _Tool implements ModelToolContribution, ToolExecutable {
   int executions = 0;
+  ToolEffect effect = ToolEffect.fileMutation;
   String summary = 'Mutate fixture source';
-  List<EffectTarget> targets = [];
+  List<EffectTarget> targets = [
+    EffectTarget(
+      uri: Uri.parse('file:///source.dart'),
+      scope: FileSystemScope.workspace,
+    ),
+  ];
   Completer<void>? gate;
   final entered = Completer<void>();
   Completer<void>? materializeGate;
@@ -4578,11 +4672,8 @@ final class _Tool implements ModelToolContribution, ToolExecutable {
   Future<EffectDescription> describe(
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
-  ) async => EffectDescription(
-    effects: const [ToolEffect.fileMutation],
-    targets: targets,
-    summary: summary,
-  );
+  ) async =>
+      EffectDescription(effects: [effect], targets: targets, summary: summary);
   @override
   Stream<ToolExecutionEvent> execute(
     CanonicalToolArguments arguments,

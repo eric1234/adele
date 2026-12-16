@@ -21,6 +21,7 @@ export 'package:adele_model_tool/adele_model_tool.dart'
         ToolId,
         EffectDescription,
         EffectTarget,
+        FileSystemScope,
         ToolEffect,
         EffectUncertainty,
         ToolProgress,

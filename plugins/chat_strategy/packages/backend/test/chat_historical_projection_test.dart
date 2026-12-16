@@ -160,7 +160,9 @@ void main() {
           {...a, 'uncertainty': 'uncertain'},
           {
             ...a,
-            'targets': ['file:///different.dart'],
+            'targets': [
+              {'uri': 'file:///different.dart', 'scope': 'workspace'},
+            ],
           },
           {...a, 'targets': (a['targets'] as List).reversed.toList()},
           {
@@ -458,7 +460,10 @@ void main() {
                   if (workload == 'repeated effects')
                     'targets': [
                       for (var index = 0; index < 70; index++)
-                        'file:///workspace/source/feature_$index.dart',
+                        {
+                          'uri': 'file:///workspace/source/feature_$index.dart',
+                          'scope': 'workspace',
+                        },
                     ],
                 },
               null,
@@ -2244,7 +2249,10 @@ Map<String, Object?> _expandReferences(Map<String, Object?> record) {
 
 Map<String, Object?> _effectDescription() => {
   'effects': ['fileRead', 'resourceInspection'],
-  'targets': ['file:///lib/source.dart', 'file:///lib/other.dart'],
+  'targets': [
+    {'uri': 'file:///lib/source.dart', 'scope': 'workspace'},
+    {'uri': 'file:///lib/source.dart', 'scope': 'external'},
+  ],
   'summary': 'Inspect source without changing it.',
   'uncertainty': 'none',
 };
@@ -2729,7 +2737,10 @@ HistoricalRunEvidence _interruptedEvidence(String stage) {
             effects: EffectDescription(
               effects: [ToolEffect.fileRead],
               targets: [
-                EffectTarget(uri: Uri.parse('file:///lib/source.dart')),
+                EffectTarget(
+                  uri: Uri.parse('file:///lib/source.dart'),
+                  scope: FileSystemScope.workspace,
+                ),
               ],
               summary: 'Inspect source.',
             ),
@@ -2896,7 +2907,10 @@ HistoricalRunEvidence _richEvidence({bool resolved = false}) {
             effects: EffectDescription(
               effects: [ToolEffect.fileRead],
               targets: [
-                EffectTarget(uri: Uri.parse('file:///lib/source.dart')),
+                EffectTarget(
+                  uri: Uri.parse('file:///lib/source.dart'),
+                  scope: FileSystemScope.workspace,
+                ),
               ],
               summary: 'Inspect source.',
             ),

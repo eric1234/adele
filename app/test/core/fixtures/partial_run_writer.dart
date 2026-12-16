@@ -181,7 +181,12 @@ final class _Tool implements ToolExecutable {
     ToolExecutionContext context,
   ) async => EffectDescription(
     effects: const [ToolEffect.fileMutation],
-    targets: const [],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///fixture'),
+        scope: FileSystemScope.workspace,
+      ),
+    ],
     summary: 'Fixture effect',
   );
 

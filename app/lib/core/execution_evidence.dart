@@ -248,6 +248,10 @@ void _validateRunActivity(
               interruptions.add(change.interruptionId!),
           'invalid or duplicate approval request.',
         );
+        require(
+          _equal(_effectsData(effects), _effectsData(change.effects)),
+          'approval effects disagree with the policy evaluation.',
+        );
         approvalRequested = true;
         pending = change.interruptionId;
       }
@@ -1026,7 +1030,7 @@ ToolActivityChange _changeFrom(Row row) {
       'policy_decision',
       ToolActivityPolicyDecision.values,
     ),
-    effects: _optionalJson(row, 'effects_json', _effectsFrom),
+    effects: _effectsFrom(_optionalText(row, 'effects_json')),
     interruptionId: interruption == null
         ? null
         : RunInterruptionId(interruption),
@@ -1068,11 +1072,6 @@ Map<String, Object?> _map(Object? value) {
 
 Map<String, Object?> _jsonMap(Row row, String column) =>
     _map(jsonDecode(_text(row, column)));
-T? _optionalJson<T>(
-  Row row,
-  String column,
-  T Function(Map<String, Object?>) decode,
-) => row[column] == null ? null : decode(_jsonMap(row, column));
 String? _encode(Object? value) => value == null ? null : jsonEncode(value);
 void _shape(Map<String, Object?> value, Set<String> keys) {
   if (value.length != keys.length || !keys.every(value.containsKey)) {
@@ -1216,31 +1215,42 @@ Map<String, Object?>? _effectsData(EffectDescription? value) => value == null
     ? null
     : {
         'effects': value.effects.map((effect) => effect.name).toList()..sort(),
-        'targets': value.targets
-            .map((target) => target.uri.toString())
-            .toList(),
+        'targets': [for (final target in value.targets) target.toJson()],
         'summary': value.summary,
         'uncertainty': value.uncertainty.name,
       };
-EffectDescription _effectsFrom(Map<String, Object?> value) {
+EffectDescription? _effectsFrom(String? encoded) {
+  if (encoded == null) return null;
+  // The reviver sees every member, but each completed map retains only unique keys.
+  var duplicates = 0;
+  final Object? decoded = jsonDecode(
+    encoded,
+    reviver: (key, value) {
+      if (key is String) duplicates++;
+      if (value is Map) duplicates -= value.length;
+      return value;
+    },
+  );
+  if (duplicates != 0) {
+    throw const FormatException('Duplicate member in stored effects.');
+  }
+  final value = _map(decoded);
   _shape(value, {'effects', 'targets', 'summary', 'uncertainty'});
   final effects = value['effects'];
   final targets = value['targets'];
   if (effects is! List ||
       targets is! List ||
-      effects.any((item) => item is! String) ||
-      targets.any((item) => item is! String) ||
-      effects.toSet().length != effects.length) {
-    throw const FormatException('Invalid effect names or target URIs.');
+      effects.any((item) => item is! String)) {
+    throw const FormatException('Invalid effect names or targets.');
   }
   return EffectDescription(
     effects: effects.map((item) => ToolEffect.values.byName(item as String)),
     targets: targets.map((item) {
-      final uri = Uri.parse(item as String);
-      if (uri.toString() != item) {
+      final target = EffectTarget.fromJson(item);
+      if (target.uri.toString() != item['uri']) {
         throw const FormatException('Noncanonical effect URI.');
       }
-      return EffectTarget(uri: uri);
+      return target;
     }),
     summary: _text(value, 'summary'),
     uncertainty: EffectUncertainty.values.byName(_text(value, 'uncertainty')),

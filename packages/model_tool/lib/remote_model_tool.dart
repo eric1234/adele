@@ -212,47 +212,61 @@ final class RemoteCanonicalToolArguments {
       local.CanonicalToolArguments(snapshot);
 }
 
+@AdeleValue('modelTool.effectTarget')
+final class RemoteEffectTarget {
+  RemoteEffectTarget({required this.uri, required this.scope}) {
+    toLocal();
+  }
+
+  final Uri uri;
+
+  // The generated schema reserves `external` as an identifier. Keep its wire
+  // spelling and validate with the native enum rather than introducing aliases.
+  final String? scope;
+
+  static RemoteEffectTarget fromLocal(local.EffectTarget target) =>
+      RemoteEffectTarget(uri: target.uri, scope: target.scope?.name);
+
+  local.EffectTarget toLocal() => local.EffectTarget(
+    uri: uri,
+    scope: local.FileSystemScope.fromJson(scope),
+  );
+}
+
 @AdeleValue('modelTool.effectDescription')
 final class RemoteEffectDescription {
   RemoteEffectDescription({
     required List<RemoteToolEffect> effects,
-    required List<Uri> targetUris,
+    required List<RemoteEffectTarget> targets,
     required this.summary,
     required this.uncertainty,
   }) : effects = List<RemoteToolEffect>.unmodifiable(effects),
-       targetUris = List<Uri>.unmodifiable(targetUris) {
-    _requireNonBlank(summary, 'Effect summary');
-    if (this.effects.toSet().length != this.effects.length) {
-      throw const FormatException('Tool effects must not contain duplicates.');
-    }
-    for (final uri in this.targetUris) {
-      if (!uri.hasScheme) {
-        throw const FormatException('Effect target URIs must be absolute.');
-      }
-    }
+       targets = List<RemoteEffectTarget>.unmodifiable(targets) {
+    // Apply the same description invariants to tool replies and policy input.
+    toLocal();
   }
 
   final List<RemoteToolEffect> effects;
-  final List<Uri> targetUris;
+  final List<RemoteEffectTarget> targets;
   final String summary;
   final RemoteEffectUncertainty uncertainty;
 
   /// The same wire fields for contracts that cannot import this value schema.
   Map<String, Object?> toJson() => {
     'effects': [for (final effect in effects) effect.name],
-    'targetUris': [for (final uri in targetUris) uri.toString()],
+    'targets': [for (final target in targets) target.toLocal().toJson()],
     'summary': summary,
     'uncertainty': uncertainty.name,
   };
 
   static RemoteEffectDescription fromJson(Map<String, Object?> value) {
     final effects = value['effects'];
-    final targetUris = value['targetUris'];
+    final targets = value['targets'];
     final summary = value['summary'];
     final uncertainty = value['uncertainty'];
     if (value.length != 4 ||
         effects is! List<Object?> ||
-        targetUris is! List<Object?> ||
+        targets is! List<Object?> ||
         summary is! String ||
         uncertainty is! String) {
       throw const FormatException('Invalid effect description fields.');
@@ -270,12 +284,9 @@ final class RemoteEffectDescription {
         for (final effect in effects)
           enumValue(RemoteToolEffect.values, effect),
       ],
-      targetUris: [
-        for (final uri in targetUris)
-          if (uri is String)
-            Uri.parse(uri)
-          else
-            throw const FormatException('Invalid effect target URI type.'),
+      targets: [
+        for (final target in targets)
+          RemoteEffectTarget.fromLocal(local.EffectTarget.fromJson(target)),
       ],
       summary: summary,
       uncertainty: enumValue(RemoteEffectUncertainty.values, uncertainty),
@@ -288,7 +299,7 @@ final class RemoteEffectDescription {
           for (final effect in value.effects)
             RemoteToolEffect.values.byName(effect.name),
         ],
-        targetUris: [for (final target in value.targets) target.uri],
+        targets: value.targets.map(RemoteEffectTarget.fromLocal).toList(),
         summary: value.summary,
         uncertainty: RemoteEffectUncertainty.values.byName(
           value.uncertainty.name,
@@ -299,7 +310,7 @@ final class RemoteEffectDescription {
     effects: [
       for (final effect in effects) local.ToolEffect.values.byName(effect.name),
     ],
-    targets: [for (final uri in targetUris) local.EffectTarget(uri: uri)],
+    targets: targets.map((target) => target.toLocal()),
     summary: summary,
     uncertainty: local.EffectUncertainty.values.byName(uncertainty.name),
   );

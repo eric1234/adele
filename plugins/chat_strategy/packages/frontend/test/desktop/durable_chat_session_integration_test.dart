@@ -2904,7 +2904,9 @@ void _expectRecordedReads(
     expect(policy['policyDecision'], 'allow');
     expect(policy['effects'], {
       'effects': ['fileRead'],
-      'targets': <String>[],
+      'targets': [
+        {'uri': 'file:///$path', 'scope': 'workspace'},
+      ],
       'summary': 'Read $path.',
       'uncertainty': 'none',
     });
@@ -2940,7 +2942,9 @@ void _expectPendingRead(
     'policyDecision': 'ask',
     'effects': {
       'effects': ['fileRead'],
-      'targets': <String>[],
+      'targets': [
+        {'uri': 'file:///baseline.txt', 'scope': 'workspace'},
+      ],
       'summary': 'Read baseline.txt.',
       'uncertainty': 'none',
     },
@@ -3079,7 +3083,12 @@ final class _NeverExecutedTool implements ToolExecutable {
     ToolExecutionContext context,
   ) async => EffectDescription(
     effects: const [ToolEffect.fileMutation],
-    targets: const [],
+    targets: [
+      EffectTarget(
+        uri: Uri.parse('file:///fixture'),
+        scope: FileSystemScope.workspace,
+      ),
+    ],
     summary: 'Approval fixture',
   );
   @override

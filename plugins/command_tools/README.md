@@ -6,6 +6,11 @@ invocation without running it again. Command Tools owns the arguments, capture
 of decoded stdout/stderr, search, and read-only presentations. The Environment
 provider runs the process; the host captures the binding and admits execution.
 
+Both tools report `null` filesystem scope. `run_command` targets the Environment
+for process execution, even when a working directory is specified.
+`search_command_output` targets a retained transcript for `resourceInspection`,
+not a workspace file.
+
 | Task | Start here |
 | --- | --- |
 | Call a program or submit a shell script | [Execution forms](#execution-forms) |

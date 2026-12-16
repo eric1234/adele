@@ -327,6 +327,7 @@ void main() {
               'unknown',
               'sessionId',
               'environmentId',
+              'scope',
               'profileId',
               'expectedProfileId',
               'hostInvocationContext',
@@ -387,6 +388,7 @@ void main() {
             final effect = await tool.describe(args, _execution());
             expect(effect.effects, {ToolEffect.fileRead});
             expect(effect.uncertainty, EffectUncertainty.none);
+            expect(effect.targets.single.scope, FileSystemScope.workspace);
             expect(
               effect.targets.single.uri.toString(),
               'adele-environment:/environment${content ? '/' : ''}',
@@ -398,6 +400,9 @@ void main() {
             'includeIgnored': true,
           });
           final effect = await tool.describe(scoped, _execution());
+          expect(effect.effects, {ToolEffect.fileRead});
+          expect(effect.uncertainty, EffectUncertainty.none);
+          expect(effect.targets.single.scope, FileSystemScope.workspace);
           expect(effect.targets.single.uri.pathSegments, [
             'environment',
             if (content) ...['build', ' $_path'],

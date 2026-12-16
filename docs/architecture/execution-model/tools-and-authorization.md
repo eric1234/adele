@@ -64,6 +64,14 @@ canonical arguments and host context, without doing it. The `EffectDescription`
 identifies effects and targets; its uncertainty concerns the *prediction*, not
 whether anything happened. Description failure stops preflight before policy.
 
+The Environment supplies the Task's filesystem and execution context. Its
+provider determines isolation. The workspace is the default working directory
+within that Environment. An `external` [file target](../../../packages/model_tool/README.md#effect-targets)
+is outside the workspace **in the same Environment**. It neither selects another
+Environment nor implies access to the ADELE application's host. Scope describes
+the proposed operation for policy, approval and history; it does not resolve
+paths or widen execution grants. Stock file operations still target `workspace`.
+
 The kernel's `ToolPolicyGate` asks for one decision. In normal application
 composition only the registered `dev.adele.extension.tool-authorization-policies`
 contributions supply opinions; the host has no fallback classifier. Each gets
@@ -113,7 +121,9 @@ decision survives that wait, even if a policy retires or is replaced. Resume
 does not ask the policies again.
 
 Approval binds the pending interruption **and** invocation, including canonical
-arguments, described effects and exact executable. Only the actual host-supplied
+arguments, described effects, ordered targets with their scopes and exact
+executable. The card flags external access independently of the summary before
+expansion and labels each file target in Details. Only the actual host-supplied
 decision for this resume can be applied, once. A strategy cannot forge approval
 from matching IDs, swap rejection for approval or resolve another Run's request.
 Rejection returns `userRejected` without execution. Approval still requires the

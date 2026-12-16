@@ -93,6 +93,12 @@ void main() {
               )
               as ToolApprovalRequired;
       expect(required.effects.effects, {ToolEffect.processExecution});
+      expect(required.effects.uncertainty, EffectUncertainty.uncertain);
+      expect(required.effects.targets.single.scope, isNull);
+      expect(
+        required.effects.targets.single.uri.toString(),
+        'adele-environment:/tool-environment/',
+      );
       expect(captured.processRequests, isEmpty);
       expect(files.reads, isEmpty);
       expect(mutations.mutations, isEmpty);

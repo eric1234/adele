@@ -1420,7 +1420,12 @@ final class _Tool implements ToolExecutable {
     await beforeDescription?.call();
     return EffectDescription(
       effects: const <ToolEffect>[ToolEffect.fileMutation],
-      targets: const <EffectTarget>[],
+      targets: [
+        EffectTarget(
+          uri: Uri.parse('file:///test'),
+          scope: FileSystemScope.workspace,
+        ),
+      ],
       summary: 'Test effect',
     );
   }

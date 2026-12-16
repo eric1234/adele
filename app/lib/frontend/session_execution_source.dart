@@ -410,9 +410,7 @@ Map<String, Object?>? _effectsData(EffectDescription? effects) =>
     ? null
     : {
         'effects': [for (final effect in effects.effects) effect.name],
-        'targets': [
-          for (final target in effects.targets) target.uri.toString(),
-        ],
+        'targets': [for (final target in effects.targets) target.toJson()],
         'summary': effects.summary,
         'uncertainty': effects.uncertainty.name,
       };
