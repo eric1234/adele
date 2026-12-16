@@ -135,7 +135,7 @@ item alone is not closure. Revocation releases a waiting reader and fences late
 replies without waiting for the provider or undoing admitted I/O. See the
 [native Session tests](../../../app/test/core/model_tool_external_read_test.dart).
 No stock tool opts in. Ordinary Session file reads, inference context, frontend
-and contextual read bridges, and generated remote tool reads remain workspace-only.
+and contextual read bridges remain workspace-only.
 
 ## Remote model tools
 
@@ -145,6 +145,24 @@ nor effect description receives execution authority. Only execution after host
 policy or approval gets that tool descriptor's validated subset: file read, search,
 mutation, direct process and shell remain independent. An empty subset gets no token.
 Continuations validate the retained bindings, never select by transported IDs.
+
+**Single-file reads.** An exposure declares both `authorizedEnvironmentRead` and
+`authorizedEnvironmentExternalFileRead` in `hostServices`. Only a descriptor
+listing exactly those two dependencies once each in `executionHostServices` opts
+in. Other descriptors can request their own subsets. The [adapter](../../../app/lib/core/remote_model_tool_host.dart)
+implements `SingleFileReadTool` for the opted-in route, so the [same Session binding](#native-single-file-reads)
+checks its frozen `path` and predicted target before policy. Allow and approved
+Ask retain that decision through the execution-start checkpoint.
+
+The two dependencies are **never granted together**. Workspace addresses, including
+`./~/notes`, get only the workspace read service. Home and filesystem-root addresses
+get only `AuthorizedEnvironmentExternalFileReadService.readExternalFile()`. Its
+empty request cannot select a path or Environment. The execution-local dispatcher
+forwards the host-issued reader, not a new attempt. An inconsistent or missing
+grant fails before opening the invocation. The reader and the exact connection's
+invocation must both be live; cancellation or retirement fences held replies even
+when the stream is paused. See the [AOT Session cases](../../../app/test/core/remote_model_tool_external_read_cases.dart).
+Stock `read_file` still requests workspace reads only.
 
 For shell, a read-only facet describes the selected Environment, not the host OS.
 The backend receives immutable profile data, no token. Only `shell_unavailable`

@@ -34,6 +34,12 @@ final class RemoteModelToolAdapter
         'Unsupported or duplicate model-tool host service.',
       );
     }
+    if (services.contains(authorizedEnvironmentExternalFileReadServiceId) &&
+        !services.contains(authorizedEnvironmentReadServiceId)) {
+      throw const ExtensionContractException(
+        'External file reads require the workspace read dependency.',
+      );
+    }
     return _RemoteModelTools(
       remote,
       Set<String>.unmodifiable(services.cast<String>()),
@@ -43,6 +49,7 @@ final class RemoteModelToolAdapter
 
 const _knownHostServices = {
   authorizedEnvironmentReadServiceId,
+  authorizedEnvironmentExternalFileReadServiceId,
   authorizedEnvironmentSearchServiceId,
   authorizedEnvironmentMutationServiceId,
   authorizedEnvironmentProcessServiceId,
@@ -175,6 +182,7 @@ final class _RemoteModelTools implements ModelToolContribution {
     // Description facets are only needed until descriptor publication.
     shellDescription?.validateBinding();
     searchDescription?.validateBinding();
+    final registrations = <ToolRegistration>[];
     for (final descriptor in descriptors) {
       final services = descriptor.executionHostServices;
       if (services.toSet().length != services.length ||
@@ -185,6 +193,16 @@ final class _RemoteModelTools implements ModelToolContribution {
           )) {
         throw const ExtensionContractException(
           'Tool execution host services must be unique, known captured dependencies.',
+        );
+      }
+      final singleFile = services.contains(
+        authorizedEnvironmentExternalFileReadServiceId,
+      );
+      if (singleFile &&
+          (services.length != 2 ||
+              !services.contains(authorizedEnvironmentReadServiceId))) {
+        throw const ExtensionContractException(
+          'Single-file tools require only workspace and external reads.',
         );
       }
       if (services.contains(authorizedEnvironmentSearchServiceId)) {
@@ -203,15 +221,17 @@ final class _RemoteModelTools implements ModelToolContribution {
           );
         }
       }
-    }
-    return List<ToolRegistration>.unmodifiable([
-      for (final descriptor in descriptors)
+      registrations.add(
         ToolRegistration(
           definition: descriptor.toToolDefinition(),
           modelDefinition: descriptor.toModelDefinition(),
-          executable: _RemoteToolExecutable(binding, descriptor),
+          executable: singleFile
+              ? _RemoteSingleFileRead(binding, descriptor)
+              : _RemoteToolExecutable(binding, descriptor),
         ),
-    ]);
+      );
+    }
+    return List<ToolRegistration>.unmodifiable(registrations);
   }
 }
 
@@ -391,11 +411,20 @@ final class _RemoteToolExecutable implements ToolExecutable {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async* {
+    yield* _execute(arguments, context, descriptor.executionHostServices);
+  }
+
+  Stream<ToolExecutionEvent> _execute(
+    CanonicalToolArguments arguments,
+    ToolExecutionContext context,
+    List<String> allowed, {
+    ExternalFileReader? reader,
+  }) {
     binding.validateContext(context);
-    final environment = _ModelToolEnvironmentServices(binding);
-    yield* binding.remote
+    final environment = _ModelToolEnvironmentServices(binding, reader);
+    return binding.remote
         .invokeStream(
-          environment.services(descriptor.executionHostServices),
+          environment.services(allowed),
           (invocation) {
             binding.validateContext(context);
             environment.invocation = invocation;
@@ -407,9 +436,7 @@ final class _RemoteToolExecutable implements ToolExecutable {
                   context.runId.value,
                   context.toolInvocationId,
                   binding.environmentId?.value,
-                  descriptor.executionHostServices.isEmpty
-                      ? null
-                      : invocation.id,
+                  allowed.isEmpty ? null : invocation.id,
                 )
                 .map((event) {
                   validateBinding();
@@ -442,23 +469,59 @@ final class _RemoteToolExecutable implements ToolExecutable {
   }
 }
 
+/// Only this descriptor participates in the Session's single-file dispatch.
+final class _RemoteSingleFileRead extends _RemoteToolExecutable
+    implements SingleFileReadTool {
+  const _RemoteSingleFileRead(super.binding, super.descriptor);
+
+  @override
+  Stream<ToolExecutionEvent> execute(
+    CanonicalToolArguments arguments,
+    ToolExecutionContext context, {
+    ExternalFileReader? readExternalFile,
+  }) async* {
+    final address = SingleFileReadTool.canonicalAddress(arguments);
+    final workspace = address.origin == EnvironmentFileOrigin.workspace;
+    if (workspace != (readExternalFile == null)) {
+      throw StateError('The file address and execution grant do not match.');
+    }
+    yield* _execute(
+      arguments,
+      context,
+      workspace
+          ? const [authorizedEnvironmentReadServiceId]
+          : const [authorizedEnvironmentExternalFileReadServiceId],
+      reader: readExternalFile,
+    );
+  }
+}
+
 /// Separate generated dispatchers expose only the exact execute-route allowlist.
 final class _ModelToolEnvironmentServices
     implements
         AuthorizedEnvironmentReadService,
+        AuthorizedEnvironmentExternalFileReadService,
         AuthorizedEnvironmentSearchService,
         AuthorizedEnvironmentMutationService,
         AuthorizedEnvironmentProcessService,
         AuthorizedEnvironmentShellService {
-  _ModelToolEnvironmentServices(this.binding);
+  _ModelToolEnvironmentServices(this.binding, this.reader);
 
   final _ModelToolBinding binding;
+  final ExternalFileReader? reader;
   PluginHostInvocation? invocation;
 
   Map<String, AdeleBackendDispatcher> services(List<String> allowed) => {
     if (allowed.contains(authorizedEnvironmentReadServiceId))
       authorizedEnvironmentReadServiceId:
           AuthorizedEnvironmentReadServiceDispatcher(this),
+    if (allowed.contains(authorizedEnvironmentExternalFileReadServiceId))
+      // Let the one-shot reader reject duplicates even while I/O is pending.
+      authorizedEnvironmentExternalFileReadServiceId:
+          AuthorizedEnvironmentExternalFileReadServiceDispatcher(
+            this,
+            concurrent: true,
+          ),
     if (allowed.contains(authorizedEnvironmentSearchServiceId))
       authorizedEnvironmentSearchServiceId:
           AuthorizedEnvironmentSearchServiceDispatcher(this),
@@ -497,6 +560,9 @@ final class _ModelToolEnvironmentServices
       environmentId: files.environmentId.value,
     );
   });
+
+  @override
+  Future<EnvironmentExternalTextFile> readExternalFile() => perform(reader!);
 
   @override
   Future<EnvironmentTextFile> readFile(String relativePath) =>

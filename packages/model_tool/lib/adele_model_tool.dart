@@ -104,11 +104,9 @@ abstract interface class SingleFileReadTool implements ToolExecutable {
     ExternalFileReader? readExternalFile,
   });
 
-  /// Check the prediction, never derive a file address from a target URI.
-  static EnvironmentExternalFileReadRequest? externalRequest(
-    EnvironmentId environmentId,
+  /// The frozen address used for both preflight and execution service selection.
+  static EnvironmentFileAddress canonicalAddress(
     CanonicalToolArguments arguments,
-    EffectDescription description,
   ) {
     final path = arguments.snapshot['path'];
     if (path is! String) {
@@ -118,6 +116,16 @@ abstract interface class SingleFileReadTool implements ToolExecutable {
     if (path != address.render()) {
       throw const FormatException('Expected a canonical file path.');
     }
+    return address;
+  }
+
+  /// Check the prediction, never derive a file address from a target URI.
+  static EnvironmentExternalFileReadRequest? externalRequest(
+    EnvironmentId environmentId,
+    CanonicalToolArguments arguments,
+    EffectDescription description,
+  ) {
+    final address = canonicalAddress(arguments);
     final workspace = address.origin == EnvironmentFileOrigin.workspace;
     if (description.effects.length != 1 ||
         !description.effects.contains(ToolEffect.fileRead) ||

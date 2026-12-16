@@ -76,8 +76,8 @@ report `external_file_read_unavailable`; never retry elsewhere. See the
 [address and transport tests](test/environment_external_file_test.dart).
 
 Provider support alone grants no access to Agents. Existing Session file readers
-and the authorized read service remain workspace-only. An opted-in native model
-tool can receive a separate [one-file execution grant](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads).
+and `AuthorizedEnvironmentReadService` remain workspace-only. Opted-in native
+and remote model tools share the same [one-file execution grant](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads).
 
 ### Use the narrow grant
 
@@ -88,6 +88,7 @@ remote host services take no authority selectors:
 | Consumer | Authorized surface |
 | --- | --- |
 | File or directory reader | `AuthorizedEnvironmentFileReadFacet` / `AuthorizedEnvironmentReadService`. [`authority()`](test/authorized_environment_read_test.dart) identifies the capture, not a choice. |
+| External file reader | `AuthorizedEnvironmentExternalFileReadService.readExternalFile()` takes no arguments and returns `EnvironmentExternalTextFile`. One attempt, no workspace access or identity query. |
 | File writer | `AuthorizedEnvironmentFileMutationFacet` / `AuthorizedEnvironmentMutationService`; no read or identity query. |
 | Source search | `AuthorizedEnvironmentSearchDescriptionFacet` describes only. `AuthorizedEnvironmentSearchFacet` / `AuthorizedEnvironmentSearchService` grant bounded searches, not discovery of a profile, arbitrary file reads or command execution. |
 | Direct command | `AuthorizedEnvironmentProcessFacet` / `AuthorizedEnvironmentProcessService`; no shell, buffered execution or terminal. |

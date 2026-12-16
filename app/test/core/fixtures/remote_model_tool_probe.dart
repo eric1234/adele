@@ -7,6 +7,7 @@ import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_model_tool/remote_model_tool.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
+import 'package:adele_product/adele_product.dart' show EnvironmentId;
 
 Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final bootstrap = bootstrapMessage! as Map;
@@ -36,6 +37,8 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
                 'hostServices': [
                   if (options['read'] != false)
                     authorizedEnvironmentReadServiceId,
+                  if (options['external'] == true)
+                    authorizedEnvironmentExternalFileReadServiceId,
                   if (options['mutation'] == true)
                     authorizedEnvironmentMutationServiceId,
                   if (options['shell'] == true)
@@ -150,6 +153,9 @@ final class _Probe implements RemoteModelToolService {
   int nextMaterialization = 0;
   String? malformed;
   String? lastExecutionToken;
+
+  bool singleFile(String routeId) =>
+      routes[routeId]!.contains(authorizedEnvironmentExternalFileReadServiceId);
 
   Future<Map<String, Object?>> call(
     String token, {
@@ -277,6 +283,14 @@ final class _Probe implements RemoteModelToolService {
     final token = record['token'] as String?;
     if (record['operation'] != 'execute') {
       record['attempts'] = {
+        if (options['external'] == true)
+          'external': await call(
+            'invented-pre-policy',
+            service: authorizedEnvironmentExternalFileReadServiceId,
+            method:
+                authorizedEnvironmentExternalFileReadServiceReadExternalFileId,
+            payload: const {},
+          ),
         'read': await call(lastExecutionToken ?? 'invented-pre-policy'),
         'mutation': await call(
           lastExecutionToken ?? 'invented-pre-policy',
@@ -292,6 +306,7 @@ final class _Probe implements RemoteModelToolService {
     }
     final services = routes[record['routeId']] ?? const <String>[];
     if (token != null &&
+        !services.contains(authorizedEnvironmentExternalFileReadServiceId) &&
         services.contains(authorizedEnvironmentReadServiceId)) {
       final read = AuthorizedEnvironmentReadServiceClient(
         _HostChannel(this, token, authorizedEnvironmentReadServiceId),
@@ -377,6 +392,8 @@ final class _Probe implements RemoteModelToolService {
                 : [
                     if (options['read'] != false)
                       authorizedEnvironmentReadServiceId,
+                    if (options['external'] == true && index == 0)
+                      authorizedEnvironmentExternalFileReadServiceId,
                     if (options['mutation'] == true)
                       authorizedEnvironmentMutationServiceId,
                     if (search && index == 0)
@@ -440,8 +457,11 @@ final class _Probe implements RemoteModelToolService {
     if (proposedArguments['value'] == 'crash') {
       throw StateError('Backend defect, not invalid arguments.');
     }
+    final value = proposedArguments['value']! as String;
     return RemoteCanonicalToolArguments(
-      snapshot: {'value': (proposedArguments['value']! as String).trim()},
+      snapshot: singleFile(routeId)
+          ? {'path': EnvironmentFileAddress.parse(value).render()}
+          : {'value': value.trim()},
     );
   }
 
@@ -467,6 +487,31 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
     });
     final services = routes[routeId]!;
+    if (singleFile(routeId)) {
+      final address = EnvironmentFileAddress.parse(
+        (options['effectPath'] ?? arguments.snapshot['path'])! as String,
+      );
+      return RemoteEffectDescription.fromLocal(
+        EffectDescription(
+          effects: const [ToolEffect.fileRead],
+          targets: [
+            address.origin == EnvironmentFileOrigin.workspace
+                ? EffectTarget(
+                    uri: Uri(
+                      scheme: 'adele-environment',
+                      path: '/$environmentId/${address.path}',
+                    ),
+                    scope: FileSystemScope.workspace,
+                  )
+                : EffectTarget.externalFile(
+                    EnvironmentId(environmentId!),
+                    address,
+                  ),
+          ],
+          summary: 'Inspect one file',
+        ),
+      );
+    }
     final search = services.contains(authorizedEnvironmentSearchServiceId);
     final process = services.contains(authorizedEnvironmentProcessServiceId);
     final effects = search
@@ -517,7 +562,7 @@ final class _Probe implements RemoteModelToolService {
     if (!routes.containsKey(routeId)) {
       throw StateError('Unknown route $routeId.');
     }
-    await operation({
+    final record = <String, Object?>{
       'operation': 'execute',
       'routeId': routeId,
       'arguments': arguments.snapshot,
@@ -526,7 +571,60 @@ final class _Probe implements RemoteModelToolService {
       'toolInvocationId': toolInvocationId,
       'environmentId': environmentId,
       'token': hostInvocationContext,
-    });
+    };
+    await operation(record);
+    if (singleFile(routeId)) {
+      final address = EnvironmentFileAddress.parse(
+        arguments.snapshot['path']! as String,
+      );
+      ToolOutcome outcome;
+      try {
+        if (address.origin == EnvironmentFileOrigin.workspace) {
+          final client = AuthorizedEnvironmentReadServiceClient(
+            hostRequests.bind(
+              hostInvocationContext: hostInvocationContext!,
+              serviceId: authorizedEnvironmentReadServiceId,
+            ),
+          );
+          record['workspace'] = (await client.readFile(
+            address.path,
+          )).relativePath;
+        } else if (options['skipRead'] != true) {
+          final client = AuthorizedEnvironmentExternalFileReadServiceClient(
+            hostRequests.bind(
+              hostInvocationContext: hostInvocationContext!,
+              serviceId: authorizedEnvironmentExternalFileReadServiceId,
+            ),
+          );
+          final file = await client.readExternalFile();
+          record['external'] = {
+            'address': file.address.render(),
+            'text': file.text,
+            'sizeBytes': file.sizeBytes,
+            'revision': file.revision,
+          };
+        }
+        outcome = ToolOutcome(
+          disposition: ToolOutcomeDisposition.success,
+          effectCertainty: EffectCertainty.knownOccurred,
+          modelContent: 'File probe completed',
+        );
+      } on EnvironmentFailure catch (error) {
+        outcome = ToolOutcome(
+          disposition: ToolOutcomeDisposition.failure,
+          failureKind: ToolFailureKind.domain,
+          effectCertainty: EffectCertainty.uncertain,
+          modelContent: error.message,
+          hostData: {'code': error.code, 'details': error.details},
+        );
+      }
+      yield RemoteToolExecutionEvent.fromLocal(ToolExecutionTerminal(outcome));
+      await hold('done');
+      if (options['failAfterTerminal'] == true) {
+        throw StateError('Probe failed.');
+      }
+      return;
+    }
     if (routes[routeId]!.contains(authorizedEnvironmentSearchServiceId)) {
       final client = AuthorizedEnvironmentSearchServiceClient(
         hostRequests.bind(

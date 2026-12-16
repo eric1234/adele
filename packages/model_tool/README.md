@@ -53,7 +53,7 @@ checks that description against canonical arguments without resolving the URI.
 Only [authorized external dispatch](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads)
 supplies `execute` with `readExternalFile`. Call it once, without arguments,
 while the execution stream is active. Absence is not permission to use another
-service. No stock tool or generated remote tool uses this reader.
+service. No stock tool uses this reader.
 
 ## Remote materialization
 
@@ -81,6 +81,15 @@ See the [remote probe](../../app/test/core/fixtures/remote_model_tool_probe.dart
 Materialization, argument validation and effect description receive no invocation
 authority. Only execution can receive the host-issued operation context; an empty
 service set needs no token.
+
+For a [remote single-file route](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-model-tools),
+declare `authorizedEnvironmentReadServiceId` and `authorizedEnvironmentExternalFileReadServiceId`
+in the exposure's `hostServices` and exactly that pair in the descriptor's
+`executionHostServices`. Follow the [same normalization and description rules](#native-single-file-reads).
+Bind the generated client with `AdeleHostRequestMultiplexer.bind` for this execution
+only. A workspace call gets the ordinary read service; an external call gets only
+`AuthorizedEnvironmentExternalFileReadServiceClient.readExternalFile()` with no
+arguments. A failed attempt consumes the reader too.
 
 ## Validation
 
