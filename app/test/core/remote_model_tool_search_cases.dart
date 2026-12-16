@@ -21,6 +21,7 @@ void _searchCases(
   late _SearchContext context;
   late PluginBackendActivation probe;
   final paths = EnvironmentFileDiscoveryResult(
+    limit: environmentFileDiscoveryLimit,
     paths: List.generate(
       environmentFileDiscoveryLimit,
       (i) => 'lib/${i.toString().padLeft(3, '0')}.dart',
@@ -29,6 +30,7 @@ void _searchCases(
   );
   const scope = 'src/[literal] * ';
   final lines = EnvironmentContentSearchResult(
+    limit: 1,
     matches: [
       EnvironmentContentMatch(
         path: '$scope/file',
@@ -606,6 +608,7 @@ void _searchCases(
             expect(request.pattern, pattern);
             expect(request.relativePath, scope);
             expect(request.includeIgnored, isTrue);
+            expect(request.limit, 1);
             expect(observed.outcome.hostData, {
               'matches': [
                 ['$scope/file', 7, 'alpha'],
@@ -618,6 +621,7 @@ void _searchCases(
             expect(request.expectedProfileId, 'first');
             expect(request.pattern, pattern);
             expect(request.includeIgnored, isTrue);
+            expect(request.limit, environmentFileDiscoveryLimit);
             expect(observed.outcome.hostData, {
               'paths': paths.paths,
               'coverage': 'matchLimit',

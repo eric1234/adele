@@ -465,15 +465,23 @@ final class EnvironmentSearchProfile {
   final String version;
 }
 
+void _requireSearchLimit(int limit, int maximum) {
+  if (limit < 1 || limit > maximum) {
+    throw FormatException('Expected a search limit of 1..$maximum.');
+  }
+}
+
 /// A case-sensitive POSIX pathname glob, never a traversal root. The generated
-/// service carries all three fields explicitly, including the resolved default.
+/// service carries all fields explicitly, including resolved defaults.
 final class EnvironmentFileDiscoveryRequest {
   EnvironmentFileDiscoveryRequest({
     required this.expectedProfileId,
     required this.pattern,
     this.includeIgnored = false,
+    this.limit = environmentFileDiscoveryLimit,
   }) {
     _requireProfileId('Search', expectedProfileId);
+    _requireSearchLimit(limit, environmentFileDiscoveryLimit);
     if (pattern.isEmpty ||
         pattern.length > 512 ||
         pattern.startsWith('/') ||
@@ -490,6 +498,16 @@ final class EnvironmentFileDiscoveryRequest {
   final String expectedProfileId;
   final String pattern;
   final bool includeIgnored;
+  final int limit;
+
+  EnvironmentFileDiscoveryResult validateResult(
+    EnvironmentFileDiscoveryResult result,
+  ) {
+    if (result.limit != limit) {
+      throw const AdeleProtocolException('File discovery limit mismatch.');
+    }
+    return result;
+  }
 }
 
 enum EnvironmentFileDiscoveryCoverage { complete, matchLimit }
@@ -501,10 +519,12 @@ final class EnvironmentFileDiscoveryResult {
   EnvironmentFileDiscoveryResult({
     required List<String> paths,
     required this.coverage,
+    required this.limit,
   }) : paths = List<String>.unmodifiable(paths) {
-    if (this.paths.length > environmentFileDiscoveryLimit ||
+    _requireSearchLimit(limit, environmentFileDiscoveryLimit);
+    if (this.paths.length > limit ||
         (coverage == EnvironmentFileDiscoveryCoverage.matchLimit &&
-            this.paths.length != environmentFileDiscoveryLimit)) {
+            this.paths.length != limit)) {
       throw const FormatException('Inconsistent file discovery limit.');
     }
     String? previous;
@@ -519,6 +539,7 @@ final class EnvironmentFileDiscoveryResult {
 
   final List<String> paths;
   final EnvironmentFileDiscoveryCoverage coverage;
+  final int limit;
 }
 
 extension EnvironmentFileDiscoveryStatus on EnvironmentFileDiscoveryResult {
@@ -547,8 +568,10 @@ final class EnvironmentContentSearchRequest {
     required this.pattern,
     String relativePath = '',
     this.includeIgnored = false,
+    this.limit = environmentContentSearchLimit,
   }) : relativePath = _scope(relativePath) {
     _requireProfileId('Search', expectedProfileId);
+    _requireSearchLimit(limit, environmentContentSearchLimit);
     if (pattern.isEmpty ||
         pattern.length > 512 ||
         pattern.contains('\r') ||
@@ -565,6 +588,16 @@ final class EnvironmentContentSearchRequest {
   /// dot means the root. Only '/' separates components; never trim filenames.
   final String relativePath;
   final bool includeIgnored;
+  final int limit;
+
+  EnvironmentContentSearchResult validateResult(
+    EnvironmentContentSearchResult result,
+  ) {
+    if (result.limit != limit) {
+      throw const AdeleProtocolException('Content search limit mismatch.');
+    }
+    return result;
+  }
 
   static String _scope(String path) {
     if (path.startsWith('/') ||
@@ -621,10 +654,12 @@ final class EnvironmentContentSearchResult {
   EnvironmentContentSearchResult({
     required List<EnvironmentContentMatch> matches,
     required this.coverage,
+    required this.limit,
   }) : matches = List.unmodifiable(matches) {
-    if (this.matches.length > environmentContentSearchLimit ||
+    _requireSearchLimit(limit, environmentContentSearchLimit);
+    if (this.matches.length > limit ||
         (coverage == EnvironmentContentSearchCoverage.matchLimit &&
-            this.matches.length != environmentContentSearchLimit)) {
+            this.matches.length != limit)) {
       throw const FormatException('Inconsistent content search limit.');
     }
     EnvironmentContentMatch? previous;
@@ -643,6 +678,7 @@ final class EnvironmentContentSearchResult {
 
   final List<EnvironmentContentMatch> matches;
   final EnvironmentContentSearchCoverage coverage;
+  final int limit;
 }
 
 extension EnvironmentContentSearchStatus on EnvironmentContentSearchResult {
@@ -1174,6 +1210,7 @@ abstract interface class EnvironmentProviderService {
     String expectedProfileId,
     String pattern,
     bool includeIgnored,
+    int limit,
   );
 
   @AdeleMethod('searchContent')
@@ -1183,6 +1220,7 @@ abstract interface class EnvironmentProviderService {
     String pattern,
     String relativePath,
     bool includeIgnored,
+    int limit,
   );
 
   @AdeleMethod('describeShell')
@@ -1250,6 +1288,7 @@ abstract interface class AuthorizedEnvironmentSearchService {
     String expectedProfileId,
     String pattern,
     bool includeIgnored,
+    int limit,
   );
 
   @AdeleMethod('searchContent')
@@ -1258,6 +1297,7 @@ abstract interface class AuthorizedEnvironmentSearchService {
     String pattern,
     String relativePath,
     bool includeIgnored,
+    int limit,
   );
 }
 
@@ -1538,8 +1578,9 @@ final class GeneratedEnvironmentProvider
       request.expectedProfileId,
       request.pattern,
       request.includeIgnored,
+      request.limit,
     );
-    return _singleSearchResult(stream);
+    return _singleSearchResult(stream.map(request.validateResult));
   }
 
   @override
@@ -1547,13 +1588,16 @@ final class GeneratedEnvironmentProvider
     product.EnvironmentId environmentId,
     EnvironmentContentSearchRequest request,
   ) => _singleSearchResult(
-    _service.searchContent(
-      environmentId.value,
-      request.expectedProfileId,
-      request.pattern,
-      request.relativePath,
-      request.includeIgnored,
-    ),
+    _service
+        .searchContent(
+          environmentId.value,
+          request.expectedProfileId,
+          request.pattern,
+          request.relativePath,
+          request.includeIgnored,
+          request.limit,
+        )
+        .map(request.validateResult),
   );
 
   Stream<T> _singleSearchResult<T extends Object>(Stream<T> stream) {
@@ -1764,6 +1808,7 @@ final class EnvironmentProviderServiceAdapter
     String expectedProfileId,
     String pattern,
     bool includeIgnored,
+    int limit,
   ) async* {
     yield* _search.discoverFiles(
       _environmentId(environmentId),
@@ -1771,6 +1816,7 @@ final class EnvironmentProviderServiceAdapter
         expectedProfileId: expectedProfileId,
         pattern: pattern,
         includeIgnored: includeIgnored,
+        limit: limit,
       ),
     );
   }
@@ -1782,6 +1828,7 @@ final class EnvironmentProviderServiceAdapter
     String pattern,
     String relativePath,
     bool includeIgnored,
+    int limit,
   ) async* {
     yield* _search.searchContent(
       _environmentId(environmentId),
@@ -1790,6 +1837,7 @@ final class EnvironmentProviderServiceAdapter
         pattern: pattern,
         relativePath: relativePath,
         includeIgnored: includeIgnored,
+        limit: limit,
       ),
     );
   }

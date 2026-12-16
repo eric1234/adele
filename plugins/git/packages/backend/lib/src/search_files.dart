@@ -67,8 +67,8 @@ final class _PathRecords
       }
       sawHit = true;
       if (!_glob.matches(path)) continue;
-      if (_paths.length == environmentFileDiscoveryLimit) {
-        capped = true;
+      if (_paths.length == request.limit) {
+        extraPath = path;
         return true;
       }
       _paths.add(path);
@@ -81,6 +81,7 @@ final class _PathRecords
     if (_length != 0) throw const FormatException('Unterminated record.');
     return EnvironmentFileDiscoveryResult(
       paths: _paths.toList()..sort(),
+      limit: request.limit,
       coverage: capped
           ? EnvironmentFileDiscoveryCoverage.matchLimit
           : EnvironmentFileDiscoveryCoverage.complete,

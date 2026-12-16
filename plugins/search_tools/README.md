@@ -47,10 +47,11 @@ eligible unless ignored; Git metadata stays excluded. There is no fixed list
 of excluded dependency or build directories. Naming a scope does not override
 ignore rules.
 
-`complete` covers eligible matches only, possibly none. `matchLimit` means an
-extra match was observed beyond the global 100 lines or 100 paths: narrow the
-scope or pattern. Other coverage failures fail the invocation. Host data
-includes canonical arguments, ordered matches, coverage, `truncated`,
+Optional `limit` (1–100, default 100) counts matching lines for `search` or
+regular-file paths for `glob` across the whole call. `complete` covers all
+eligible matches, possibly none. `matchLimit` means an extra match was observed:
+raise a small limit or narrow the query. Errors invalidate the whole call.
+Host data includes canonical arguments, ordered matches, coverage, `truncated`,
 `retainedCount`, Environment identity and observed engine/version.
 
 ## Validation

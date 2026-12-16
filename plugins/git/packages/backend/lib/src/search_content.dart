@@ -228,8 +228,8 @@ final class _ContentRecords
     }
     if (first == null) throw const FormatException('Missing submatch.');
     sawHit = true;
-    if (_matches.length == environmentContentSearchLimit) {
-      capped = true;
+    if (_matches.length == request.limit) {
+      extraPath = path;
       return;
     }
     _matches.add(
@@ -294,6 +294,7 @@ final class _ContentRecords
     );
     return EnvironmentContentSearchResult(
       matches: _matches,
+      limit: request.limit,
       coverage: capped
           ? EnvironmentContentSearchCoverage.matchLimit
           : EnvironmentContentSearchCoverage.complete,

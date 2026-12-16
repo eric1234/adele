@@ -225,6 +225,7 @@ final class _Probe implements RemoteModelToolService {
         'expectedProfileId': 'first',
         'pattern': '*.dart',
         'includeIgnored': false,
+        'limit': environmentFileDiscoveryLimit,
         ...?payload['extra'] as Map<String, Object?>?,
       }).single;
       return {'ok': true};
@@ -535,12 +536,18 @@ final class _Probe implements RemoteModelToolService {
       final pattern = arguments.snapshot['value']! as String;
       final ignored = options['includeIgnored'] == true;
       final stream = options['scope'] == null
-          ? client.discoverFiles(profile, pattern, ignored)
+          ? client.discoverFiles(
+              profile,
+              pattern,
+              ignored,
+              environmentFileDiscoveryLimit,
+            )
           : client.searchContent(
               profile,
               pattern,
               options['scope']! as String,
               ignored,
+              1,
             );
       ToolOutcome outcome;
       try {

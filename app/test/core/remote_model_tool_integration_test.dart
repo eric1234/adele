@@ -26,6 +26,7 @@ void main() {
       ).materialize(context)).materialize();
 
   final lines = EnvironmentContentSearchResult(
+    limit: 1,
     matches: [
       EnvironmentContentMatch(
         path: 'src/a.txt',
@@ -50,6 +51,7 @@ void main() {
       final invocation = await resolveSearch(tools, context.sessionId, {
         'pattern': 'needle.*',
         'path': 'src/a.txt',
+        'limit': 1,
       }, runId: RunId('forged-run'));
       final executable = invocation.tool.executable;
       final wrongSession = ToolExecutionContext(
@@ -81,6 +83,7 @@ void main() {
       context.provider.content = Stream.value(lines);
       final outcome = await executeResolvedSearch(invocation);
       expect(outcome.hostData['environmentId'], environment.value);
+      expect(outcome.hostData['limit'], 1);
       expect(outcome.modelContent, contains('needle first'));
       expect(context.provider.environments, [environment]);
       expect(other.provider.requests, isEmpty);
@@ -106,6 +109,7 @@ void main() {
           final tools = await compose(context);
           final invocation = await resolveSearch(tools, context.sessionId, {
             'pattern': pattern,
+            'limit': 1,
           }, alias: alias);
           final started = Completer<void>();
           final cancelled = Completer<void>();
@@ -176,6 +180,7 @@ void main() {
     'glob',
     '*.txt',
     EnvironmentFileDiscoveryResult(
+      limit: 1,
       paths: ['a.txt'],
       coverage: EnvironmentFileDiscoveryCoverage.complete,
     ),

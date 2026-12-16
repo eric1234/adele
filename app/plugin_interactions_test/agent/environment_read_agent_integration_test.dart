@@ -202,10 +202,12 @@ void main() {
       Future<ToolOutcome> discover(
         String pattern, {
         bool includeIgnored = false,
+        int? limit,
       }) async {
         final arguments = await glob.executable.validateAndNormalize({
           'pattern': pattern,
           if (includeIgnored) 'includeIgnored': true,
+          'limit': ?limit,
         });
         return (await glob.executable
                     .execute(
@@ -251,6 +253,11 @@ void main() {
         {'relativePath': 'glob-fixture/nested/child.dart', 'kind': 'file'},
         {'relativePath': 'glob-fixture/source.dart', 'kind': 'file'},
       ]);
+      final limited = await discover('glob-fixture/**', limit: 1);
+      expect(limited.hostData['limit'], 1);
+      expect(limited.hostData['coverage'], 'matchLimit');
+      expect(limited.hostData['matches'], hasLength(1));
+      expect(limited.modelContent, contains('match limit (1)'));
       const ignored = 'glob-fixture/dependencies/0.txt';
       final override = await discover(ignored, includeIgnored: true);
       expect(override.hostData['matches'], [
@@ -311,7 +318,9 @@ void main() {
         'pattern': sourceCodingSettingId,
         'path': '',
         'includeIgnored': false,
+        'limit': 1,
       });
+      expect(search.outcome.hostData['limit'], 1);
       expect(search.outcome.hostData['coverage'], 'complete');
       expect(search.outcome.hostData['retainedCount'], 1);
       expect(model.discoveredPath, _sourceRelativePath);
@@ -1412,8 +1421,9 @@ final class _SearchReadModel implements ModelPort {
             'pattern',
             'path',
             'includeIgnored',
+            'limit',
           }).isNotEmpty ||
-          searchProperties.length != 3 ||
+          searchProperties.length != 4 ||
           readProperties is! Map<String, Object?> ||
           readProperties.keys.toSet().difference(<String>{
             'relativePath',
@@ -1434,6 +1444,7 @@ final class _SearchReadModel implements ModelPort {
             arguments: <String, Object?>{
               'pattern': sourceCodingSettingId,
               'path': ?scope,
+              'limit': 1,
             },
           ),
         ),

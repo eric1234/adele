@@ -393,6 +393,16 @@ final class _BufferedProcessExecution {
           _requireLive();
           await environment.validateDiscoveredFile(path);
         }
+        // The hit proving truncation must also be a confined regular file.
+        // Keep its identity out of both the result and failure details.
+        if (discovery.extraPath case final path?) {
+          _requireLive();
+          try {
+            await environment.validateDiscoveredFile(path);
+          } on EnvironmentFailure {
+            throw _error('search_invalid_output', 'Invalid search output.');
+          }
+        }
         if (discovery.records case final _ContentRecords content) {
           await content.validateScope(environment, _requireLive);
         }

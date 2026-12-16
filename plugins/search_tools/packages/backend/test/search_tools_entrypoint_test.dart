@@ -66,6 +66,7 @@ void main() {
       else
         'paths': ['build/file.txt'],
       'coverage': 'complete',
+      'limit': 100,
     };
 
     Future<int> open({int credit = 2}) async {
@@ -86,6 +87,7 @@ void main() {
           'pattern': pattern,
           if (content) 'relativePath': 'build',
           'includeIgnored': false,
+          'limit': 100,
         },
       });
       final id = request['requestId']! as int;
@@ -114,6 +116,7 @@ void main() {
         expect(outcome['effectCertainty'], 'knownOccurred');
         final data = outcome['hostData']! as Map;
         expect(data['environmentId'], 'captured-environment');
+        expect(data, isNot(contains('limit')));
         expect(data['matches'], [
           {
             'relativePath': 'build/file.txt',
@@ -134,6 +137,29 @@ void main() {
         await backend.shutdown();
       },
     );
+
+    test('$alias rejects a reverse result for another limit', () async {
+      final id = await open();
+      backend.commands.send({
+        'kind': 'hostStreamItem',
+        'requestId': id,
+        'payload': {...result, 'limit': 1},
+      });
+      final outcome = await backend.terminal();
+      expect(outcome['disposition'], 'failure');
+      expect(outcome['failureKind'], 'infrastructure');
+      final data = outcome['hostData']! as Map;
+      expect(data, isNot(contains('matches')));
+      expect(data, isNot(contains('coverage')));
+      expect(await backend.next(), {
+        'kind': 'hostStreamCancel',
+        'requestId': id,
+      });
+      backend.commands.send({'kind': 'hostStreamCancelled', 'requestId': id});
+      expect(await backend.next(), {'kind': 'hostStreamAck', 'requestId': id});
+      expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
+      await backend.shutdown();
+    });
 
     test(
       '$alias cannot publish a provisional item when the reverse stream fails',
@@ -166,6 +192,7 @@ void main() {
         final data = outcome['hostData']! as Map;
         expect(data['code'], 'search_traversal_failed');
         expect(data['details'], {'scope': 'build'});
+        expect(data, isNot(contains('limit')));
         expect(data, isNot(contains('matches')));
         expect(data, isNot(contains('coverage')));
         expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
