@@ -820,7 +820,8 @@ String _decodeText(List<int> bytes, String relativePath) {
   }
 }
 
-String _revision(List<int> bytes) => sha256.convert(bytes).toString();
+String _revision(List<int> bytes) =>
+    sha256.convert(bytes).toString().substring(0, 16);
 
 Future<void> _applyPosixPermissions(File file, int permissions) async {
   if (Platform.isWindows) return;

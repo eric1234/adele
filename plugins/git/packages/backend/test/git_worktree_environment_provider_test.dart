@@ -2544,22 +2544,25 @@ void main() {
       environment.id,
       'README.md',
     );
+    const String replacement = 'unchanged first line\noriginal\n';
     final EnvironmentTextFileReplacement replaced = await provider
         .replaceExistingTextFile(
           environment.id,
           'README.md',
-          'replacement\n',
+          replacement,
           first.revision,
         );
     final EnvironmentTextFile second = await provider.readFile(
       environment.id,
       'README.md',
     );
-    expect(second.text, 'replacement\n');
+    expect(second.text, replacement);
+    expect(second.revision, '829fdfd714778f59');
     expect(replaced.revision, second.revision);
     expect(second.revision, isNot(first.revision));
 
-    await File('${root.path}/README.md').writeAsString('external change\n');
+    const String external = 'unchanged first line\nexternal\n';
+    await File('${root.path}/README.md').writeAsString(external);
     await expectLater(
       provider.replaceExistingTextFile(
         environment.id,
@@ -2569,10 +2572,43 @@ void main() {
       ),
       throwsA(_failureWithCode('revision_conflict')),
     );
-    expect(
-      await File('${root.path}/README.md').readAsString(),
-      'external change\n',
+    expect(await File('${root.path}/README.md').readAsString(), external);
+  });
+
+  test('replace and delete require the exact whole-file revision', () async {
+    final Directory root = await Directory.systemTemp.createTemp(
+      'adele-worktree-environment-revision-',
     );
+    addTearDown(() => root.delete(recursive: true));
+    final WorktreeEnvironment environment = WorktreeEnvironment(root);
+    final File file = File('${root.path}/target.txt');
+    // The UTF-8 BOM is part of the original bytes but not the decoded text.
+    final bytes = utf8.encode('\ufefforiginal\n');
+    await file.writeAsBytes(bytes);
+    final String revision = (await environment.readFile('target.txt')).revision;
+    expect(revision, 'cfdfa276be8d487e');
+    expect((await environment.readFile('target.txt')).revision, revision);
+
+    for (final mismatch in <String>[
+      revision.substring(0, 15),
+      'cfdfa276be8d487ea7d12b7498540ef919d5eca226b49b315082f03ca3d80e1e',
+      'cfdfa276be8d487f',
+      revision.toUpperCase(),
+      ' $revision ',
+    ]) {
+      await expectLater(
+        environment.replaceExistingTextFile('target.txt', 'new', mismatch),
+        throwsA(_failureWithCode(environmentRevisionConflictCode)),
+        reason: 'replace with "$mismatch"',
+      );
+      expect(await file.readAsBytes(), bytes);
+      await expectLater(
+        environment.deleteExistingTextFile('target.txt', mismatch),
+        throwsA(_failureWithCode(environmentRevisionConflictCode)),
+        reason: 'delete with "$mismatch"',
+      );
+      expect(await file.readAsBytes(), bytes);
+    }
   });
 
   test('creates new bounded UTF-8 files under existing directories', () async {
@@ -2609,9 +2645,11 @@ void main() {
 
     expect(created.text, 'created \u{1f642}\n');
     expect(created.sizeBytes, 13);
+    expect(created.revision, 'a00554296b9e70fe');
     expect(created.revision, creation.revision);
     expect(empty.text, isEmpty);
     expect(empty.sizeBytes, 0);
+    expect(empty.revision, 'e3b0c44298fc1c14');
     expect(empty.revision, emptyCreation.revision);
     expect(
       await root
@@ -2841,8 +2879,7 @@ void main() {
       'not_found',
     );
 
-    const String emptyRevision =
-        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    const String emptyRevision = 'e3b0c44298fc1c14';
     final Future<EnvironmentTextFileCreation> create = environment
         .createTextFile('create-delete.txt', '');
     final Future<void> delete = environment.deleteExistingTextFile(
