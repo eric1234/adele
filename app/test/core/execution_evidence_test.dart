@@ -857,6 +857,37 @@ void main() {
     );
   }
 
+  for (final sealed in [true, false]) {
+    test('restore rejects duplicate approval scope (sealed: $sealed)', () {
+      if (sealed) {
+        database.insertTerminalRun(record, activity);
+      } else {
+        database.checkpointRunActivity(_prefix(activity, 33));
+      }
+      // Keep the policy value last so ordinary JSON decoding hides the conflict.
+      const duplicate = '"scope":"external","scope":"workspace"';
+      inspection.execute(
+        'UPDATE adele_execution_tool_changes '
+        'SET effects_json = replace(effects_json, ?, ?) WHERE sequence = 32',
+        ['"scope":"workspace"', duplicate],
+      );
+      final rows = inspection.select(
+        'SELECT effects_json FROM adele_execution_tool_changes '
+        'WHERE sequence IN (31, 32) ORDER BY sequence',
+      );
+      final approval = rows.last['effects_json'] as String;
+      expect(approval, contains(duplicate));
+      expect(
+        jsonDecode(approval),
+        jsonDecode(rows.first['effects_json'] as String),
+      );
+      expect(
+        () => database.loadExecutionRestoreSet(sealed ? [record] : []),
+        throwsFormatException,
+      );
+    });
+  }
+
   test('obsolete same-version root schema is refused without mutation', () {
     database.close();
     inspection.execute('DROP TABLE adele_execution_run_activity');
@@ -1195,6 +1226,21 @@ void main() {
       tools: [equivalent, ...activity.tools.skip(1)],
     );
     database.insertTerminalRun(record, snapshot);
+    final approval = inspection
+        .select(
+          'SELECT effects_json FROM adele_execution_tool_changes WHERE sequence = 32',
+        )
+        .single;
+    final effects =
+        jsonDecode(approval['effects_json'] as String) as Map<String, Object?>;
+    inspection.execute(
+      'UPDATE adele_execution_tool_changes SET effects_json = ? WHERE sequence = 32',
+      [
+        const JsonEncoder.withIndent(
+          '  ',
+        ).convert(Map.fromEntries(effects.entries.toList().reversed)),
+      ],
+    );
     _expectActivity(load().single, snapshot);
   });
 

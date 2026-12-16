@@ -1030,7 +1030,7 @@ ToolActivityChange _changeFrom(Row row) {
       'policy_decision',
       ToolActivityPolicyDecision.values,
     ),
-    effects: _optionalJson(row, 'effects_json', _effectsFrom),
+    effects: _effectsFrom(_optionalText(row, 'effects_json')),
     interruptionId: interruption == null
         ? null
         : RunInterruptionId(interruption),
@@ -1072,11 +1072,6 @@ Map<String, Object?> _map(Object? value) {
 
 Map<String, Object?> _jsonMap(Row row, String column) =>
     _map(jsonDecode(_text(row, column)));
-T? _optionalJson<T>(
-  Row row,
-  String column,
-  T Function(Map<String, Object?>) decode,
-) => row[column] == null ? null : decode(_jsonMap(row, column));
 String? _encode(Object? value) => value == null ? null : jsonEncode(value);
 void _shape(Map<String, Object?> value, Set<String> keys) {
   if (value.length != keys.length || !keys.every(value.containsKey)) {
@@ -1224,7 +1219,22 @@ Map<String, Object?>? _effectsData(EffectDescription? value) => value == null
         'summary': value.summary,
         'uncertainty': value.uncertainty.name,
       };
-EffectDescription _effectsFrom(Map<String, Object?> value) {
+EffectDescription? _effectsFrom(String? encoded) {
+  if (encoded == null) return null;
+  // The reviver sees every member, but each completed map retains only unique keys.
+  var duplicates = 0;
+  final Object? decoded = jsonDecode(
+    encoded,
+    reviver: (key, value) {
+      if (key is String) duplicates++;
+      if (value is Map) duplicates -= value.length;
+      return value;
+    },
+  );
+  if (duplicates != 0) {
+    throw const FormatException('Duplicate member in stored effects.');
+  }
+  final value = _map(decoded);
   _shape(value, {'effects', 'targets', 'summary', 'uncertainty'});
   final effects = value['effects'];
   final targets = value['targets'];
