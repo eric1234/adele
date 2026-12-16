@@ -301,7 +301,7 @@ final class PolicyTool implements ModelToolContribution, ToolExecutable {
     description: 'Read only',
     argumentsSchema: const {'type': 'object'},
   );
-  EffectDescription effects = policyEffects([ToolEffect.sourceRead]);
+  EffectDescription effects = policyEffects([ToolEffect.fileRead]);
   int executions = 0;
 
   @override

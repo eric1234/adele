@@ -1462,7 +1462,7 @@ final class _Tool implements ToolExecutable {
   ) async {
     await beforeDescribe?.call();
     return EffectDescription(
-      effects: const [ToolEffect.sourceMutation],
+      effects: const [ToolEffect.fileMutation],
       targets: const [],
       summary: 'Deterministic fixture effect',
     );

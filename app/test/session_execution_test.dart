@@ -1346,7 +1346,7 @@ Widget build(String handle) => buildSessionActivity(handle);
       expect(tool['canonicalArguments'], proposal['arguments']);
       expect(tool['lifecycle'], 'approvalRequested');
       expect(tool['outcome'], isNull);
-      expect((tool['effects']! as Map)['effects'], ['sourceMutation']);
+      expect((tool['effects']! as Map)['effects'], ['fileMutation']);
       expect(
         (tool['changes']! as List).map((change) => (change as Map)['kind']),
         ['prepared', 'policyEvaluated', 'approvalRequested'],
@@ -1471,6 +1471,7 @@ Widget build(String handle) => buildSessionActivity(handle);
       expect(run.state, RunState.waiting);
       expect(fixture.tool.executions, 0);
       expect(fixture.model.calls, hasLength(1));
+      expect(find.text('Modify files'), findsOneWidget);
       await tester.tap(find.text('Details'));
       await tester.pumpAndSettle();
       final allow = find.widgetWithText(FilledButton, 'Allow once');
@@ -1661,7 +1662,7 @@ Widget build(String handle) => buildSessionActivity(handle);
       'approvalRequested',
     ]);
     expect(changes[1]['policyDecision'], 'ask');
-    expect((first['effects']! as Map)['effects'], ['sourceMutation']);
+    expect((first['effects']! as Map)['effects'], ['fileMutation']);
     expect(waiting[2]['tool'], isNull);
     expect(waiting[2]['rejection'], isNull);
     expect(() => first['lifecycle'] = 'completed', throwsUnsupportedError);
@@ -2594,7 +2595,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
           request.canonicalArguments,
         );
         expect(request.effects, same(policy.effects));
-        expect(request.effects.effects, {ToolEffect.sourceRead});
+        expect(request.effects.effects, {ToolEffect.fileRead});
         expect(request.effects.uncertainty, EffectUncertainty.none);
         expect(
           request.effects.targets.single.uri.path,
@@ -4578,7 +4579,7 @@ final class _Tool implements ModelToolContribution, ToolExecutable {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async => EffectDescription(
-    effects: const [ToolEffect.sourceMutation],
+    effects: const [ToolEffect.fileMutation],
     targets: targets,
     summary: summary,
   );

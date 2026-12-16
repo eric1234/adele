@@ -1190,7 +1190,7 @@ final class _Tool implements ToolExecutable {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async => EffectDescription(
-    effects: [ToolEffect.sourceMutation],
+    effects: [ToolEffect.fileMutation],
     targets: [],
     summary: 'Probe $name',
   );

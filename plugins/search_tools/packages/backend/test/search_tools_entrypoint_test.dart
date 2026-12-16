@@ -362,7 +362,7 @@ final class _RunningBackend {
     };
     final effects =
         await request(remoteModelToolServiceDescribeId, operation) as Map;
-    expect(effects['effects'], ['sourceRead']);
+    expect(effects['effects'], ['fileRead']);
     expect(effects['uncertainty'], 'none');
     expect(effects['targetUris'], [
       'adele-environment:/captured-environment${content ? '/build' : ''}',

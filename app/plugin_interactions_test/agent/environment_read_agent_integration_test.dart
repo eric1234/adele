@@ -1027,7 +1027,7 @@ void main() {
       expect(policyEvaluations, hasLength(3));
       expect(policyEvaluations.last.decision, ToolPolicyDecision.allow);
       expect(policyEvaluations[1].effects.effects, <ToolEffect>{
-        ToolEffect.sourceMutation,
+        ToolEffect.fileMutation,
       });
       expect(
         policyEvaluations[1].effects.targets.single.uri.toString(),
@@ -1349,13 +1349,9 @@ void main() {
         policy.map((event) => event.decision),
         everyElement(ToolPolicyDecision.allow),
       );
-      expect(policy[0].effects.effects, <ToolEffect>{
-        ToolEffect.sourceMutation,
-      });
-      expect(policy[1].effects.effects, <ToolEffect>{ToolEffect.sourceRead});
-      expect(policy[2].effects.effects, <ToolEffect>{
-        ToolEffect.sourceMutation,
-      });
+      expect(policy[0].effects.effects, <ToolEffect>{ToolEffect.fileMutation});
+      expect(policy[1].effects.effects, <ToolEffect>{ToolEffect.fileRead});
+      expect(policy[2].effects.effects, <ToolEffect>{ToolEffect.fileMutation});
       expect(
         policy.map((event) => event.effects.uncertainty),
         everyElement(EffectUncertainty.none),

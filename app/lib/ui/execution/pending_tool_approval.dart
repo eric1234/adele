@@ -45,7 +45,7 @@ final class PendingToolApproval {
   bool get isUncertain => uncertainty != EffectUncertainty.none;
   Iterable<String> get effectNames => effects.map((effect) => effect.name);
   String get effectLabel => switch (effects.toList()) {
-    [ToolEffect.sourceMutation] => 'Modify source',
+    [ToolEffect.fileMutation] => 'Modify files',
     [ToolEffect.processExecution] => 'Run command',
     _ => 'Tool effects',
   };

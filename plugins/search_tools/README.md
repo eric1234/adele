@@ -1,7 +1,7 @@
 # Search Tools
 
 Use `search` for **content** and `glob` for **file paths**. Both are certain
-`sourceRead` operations on the Session's [authorized Environment](../../packages/environment/README.md#search-discovery).
+`fileRead` operations on the Session's [authorized Environment](../../packages/environment/README.md#search-discovery).
 The contribution describes search when the tool catalog is built. If the
 provider reports `search_unavailable`, neither tool appears. Other discovery
 failures propagate. See the [stock Git prerequisites](../git/processes.md#search-discovery).

@@ -82,7 +82,7 @@ void main() {
           'nested': [index, true, null, 1.5],
         });
         expect(tool.canonicalArguments, isNot(proposal.proposal.arguments));
-        expect(tool.effects!.effects, {ToolEffect.sourceMutation});
+        expect(tool.effects!.effects, {ToolEffect.fileMutation});
         expect(tool.effects!.targets.single.uri, Uri.parse('file:///target'));
         expect(tool.effects!.summary, 'Change target');
         expect(tool.effects!.uncertainty, EffectUncertainty.uncertain);
@@ -1583,7 +1583,7 @@ RunActivitySnapshot _richActivity({RunState state = RunState.failed}) {
     data: {'private-native': 'encrypted'},
   );
   final effects = EffectDescription(
-    effects: [ToolEffect.sourceMutation],
+    effects: [ToolEffect.fileMutation],
     targets: [EffectTarget(uri: Uri.parse('file:///target'))],
     summary: 'Change target',
     uncertainty: EffectUncertainty.uncertain,

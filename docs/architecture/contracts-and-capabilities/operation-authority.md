@@ -137,8 +137,8 @@ and [policy, profile drift, and retirement tests](../../../app/test/core/remote_
 Session description and execution facets. Materialization describes search once;
 only `search_unavailable` means absence. The contribution decides which tools to
 omit. The host rejects a search descriptor without a profile or with services
-beyond search and separately declared file reads. Before policy it requires a
-certain `sourceRead`, not command execution.
+beyond search and separately declared file reads. Before policy it requires
+exactly one certain `fileRead` effect, not command execution.
 
 The service offers only file discovery and scoped content search. The host checks
 the expected ID against the exact materialization's immutable observation; the

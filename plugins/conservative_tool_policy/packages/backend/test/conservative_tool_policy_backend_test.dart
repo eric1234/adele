@@ -27,8 +27,8 @@ void main() {
 
   const effects = [
     ToolEffect.resourceInspection,
-    ToolEffect.sourceRead,
-    ToolEffect.sourceMutation,
+    ToolEffect.fileRead,
+    ToolEffect.fileMutation,
     ToolEffect.processExecution,
   ];
   test('decision matrix covers the complete public effect vocabulary', () {
@@ -83,7 +83,7 @@ void main() {
     'generated dispatch and conversion retain exact canonical data',
     () async {
       final local = _localRequest([
-        ToolEffect.sourceRead,
+        ToolEffect.fileRead,
       ], EffectUncertainty.none);
       final request = RemoteToolAuthorizationRequest.fromLocal(local);
       expect(
@@ -134,7 +134,7 @@ void main() {
   for (final route in ['', 'Conservative', 'conservative ', 'other']) {
     test('unknown route "$route" is a failure, not a decision', () async {
       final request = RemoteToolAuthorizationRequest.fromLocal(
-        _localRequest([ToolEffect.sourceRead], EffectUncertainty.none),
+        _localRequest([ToolEffect.fileRead], EffectUncertainty.none),
       );
       await expectLater(
         backend.evaluate(route, request),
@@ -226,12 +226,12 @@ void main() {
       for (final effects in <Map<String, Object?>>[
         for (final key in _effects.keys) {..._effects}..remove(key),
         {..._effects, 'extra': true},
-        {..._effects, 'effects': 'sourceRead'},
+        {..._effects, 'effects': 'fileRead'},
         {
           ..._effects,
-          'effects': ['sourceRead', 'sourceRead'],
+          'effects': ['fileRead', 'fileRead'],
         },
-        for (final effect in <Object?>['unknown', 'SourceRead', null, 1])
+        for (final effect in <Object?>['unknown', 'FileRead', null, 1])
           {
             ..._effects,
             'effects': [effect],
@@ -284,9 +284,10 @@ void main() {
       expect(AdeleExtensionExposure.fromReady(running.ready), hasLength(1));
 
       for (final (effect, uncertainty, decision) in [
-        ('sourceRead', 'none', 'allow'),
+        ('fileRead', 'none', 'allow'),
+        ('fileMutation', 'none', 'ask'),
         ('processExecution', 'uncertain', 'ask'),
-        ('sourceMutation', 'uncertain', 'deny'),
+        ('fileMutation', 'uncertain', 'deny'),
       ]) {
         final response = await running.request({
           'payload': {
@@ -429,7 +430,7 @@ const _arguments = <String, Object?>{
 };
 
 const _effects = <String, Object?>{
-  'effects': ['sourceRead'],
+  'effects': ['fileRead'],
   'targetUris': [
     'environment://captured/lib/a%20b.dart?rev=1#part',
     'file:///workspace/lib',

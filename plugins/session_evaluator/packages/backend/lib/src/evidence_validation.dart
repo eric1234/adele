@@ -727,8 +727,8 @@ void _effects(Map<String, dynamic> value) {
         effects.every(
           (e) => const [
             'resourceInspection',
-            'sourceRead',
-            'sourceMutation',
+            'fileRead',
+            'fileMutation',
             'processExecution',
           ].contains(e),
         ) &&

@@ -10,9 +10,9 @@ import '../../../../../app/test/support/native_tool_effects.dart';
 
 void main() {
   registerNativeToolEffects(const FilesystemToolsPlugin().activate, const {
-    'read_file': (ToolEffect.sourceRead, {'relativePath': 'source.dart'}),
+    'read_file': (ToolEffect.fileRead, {'relativePath': 'source.dart'}),
     'apply_patch': (
-      ToolEffect.sourceMutation,
+      ToolEffect.fileMutation,
       {
         'relativePath': 'source.dart',
         'expectedRevision': 'observed-revision',
@@ -22,11 +22,11 @@ void main() {
       },
     ),
     'create_file': (
-      ToolEffect.sourceMutation,
+      ToolEffect.fileMutation,
       {'relativePath': 'new.dart', 'content': 'new source'},
     ),
     'delete_file': (
-      ToolEffect.sourceMutation,
+      ToolEffect.fileMutation,
       {'relativePath': 'source.dart', 'expectedRevision': 'observed-revision'},
     ),
   });

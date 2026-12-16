@@ -375,7 +375,7 @@ void main() {
     final effect = await tool.executable.describe(arguments, execution);
     expect(effect.effects, {
       ToolEffect.resourceInspection,
-      ToolEffect.sourceRead,
+      ToolEffect.fileRead,
     });
     expect(effect.targets.map((target) => target.uri.toString()), [
       'adele-environment://tool-environment/probe.txt',
@@ -682,7 +682,7 @@ void main() {
       ..start();
     run.interrupt(required.interruption);
     expect(run.state, RunState.waiting);
-    expect(required.effects.effects, {ToolEffect.sourceMutation});
+    expect(required.effects.effects, {ToolEffect.fileMutation});
     expect(mutations.mutations, isEmpty);
     expect(files.reads, isEmpty);
     for (final record in await _records(probe.connection)) {

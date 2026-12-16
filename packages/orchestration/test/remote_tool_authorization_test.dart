@@ -269,14 +269,14 @@ void main() {
         {..._effects, 'extra': true},
         for (final key in _effects.keys)
           for (final value in <Object?>[null, 1, {}]) {..._effects, key: value},
-        {..._effects, 'effects': 'sourceRead'},
+        {..._effects, 'effects': 'fileRead'},
         {
           ..._effects,
           'effects': ['unknown'],
         },
         {
           ..._effects,
-          'effects': ['SourceRead'],
+          'effects': ['FileRead'],
         },
         {
           ..._effects,
@@ -288,7 +288,7 @@ void main() {
         },
         {
           ..._effects,
-          'effects': ['sourceRead', 'sourceRead'],
+          'effects': ['fileRead', 'fileRead'],
         },
         {..._effects, 'targetUris': 'environment://target'},
         for (final uri in <Object?>[null, 1, '', 'relative/path', 'http://['])
@@ -446,8 +446,8 @@ const _arguments = <String, Object?>{
 const _effects = <String, Object?>{
   'effects': [
     'processExecution',
-    'sourceMutation',
-    'sourceRead',
+    'fileMutation',
+    'fileRead',
     'resourceInspection',
   ],
   'targetUris': [

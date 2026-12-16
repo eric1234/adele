@@ -339,7 +339,7 @@ _ValidationEvidence _expectSuccessfulValidationRun({
   final ToolPolicyEvaluated patchPolicy =
       patchPolicyRecord.event as ToolPolicyEvaluated;
   expect(patchPolicy.decision, ToolPolicyDecision.allow);
-  expect(patchPolicy.effects.effects, <ToolEffect>{ToolEffect.sourceMutation});
+  expect(patchPolicy.effects.effects, <ToolEffect>{ToolEffect.fileMutation});
   expect(patchPolicy.effects.uncertainty, EffectUncertainty.none);
   expect(
     patchPolicy.effects.targets.single.uri.toString(),

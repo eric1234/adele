@@ -5,8 +5,8 @@ the current Session. Give each tool an Environment-relative `relativePath`, not
 an Environment ID or host path. The host captures read and mutation access for
 the same Session and Environment. At execution, `read_file` needs only read
 access, `create_file` only mutation access, and `apply_patch` and `delete_file`
-need both. A read describes a `sourceRead`; the other tools describe a
-`sourceMutation`. In each case the target is the canonical file path and the
+need both. `read_file` describes only `fileRead`; the other tools describe only
+`fileMutation`. In each case the target is the canonical file path and the
 [host decides whether execution is allowed](../../docs/architecture/execution-model/tools-and-authorization.md#authorization-composition).
 
 ## Read a file

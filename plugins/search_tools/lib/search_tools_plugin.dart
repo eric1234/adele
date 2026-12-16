@@ -330,7 +330,7 @@ sealed class _SearchTool implements ToolExecutable {
       _ => 'Search the Environment scope ${_json(path)}',
     };
     return EffectDescription(
-      effects: const [ToolEffect.sourceRead],
+      effects: const [ToolEffect.fileRead],
       targets: [
         EffectTarget(
           uri: Uri(

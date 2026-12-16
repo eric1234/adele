@@ -165,7 +165,7 @@ void main() {
           {...a, 'targets': (a['targets'] as List).reversed.toList()},
           {
             ...a,
-            'effects': ['sourceMutation'],
+            'effects': ['fileMutation'],
           },
           {...a, 'effects': (a['effects'] as List).reversed.toList()},
         ];
@@ -2243,7 +2243,7 @@ Map<String, Object?> _expandReferences(Map<String, Object?> record) {
 }
 
 Map<String, Object?> _effectDescription() => {
-  'effects': ['sourceRead', 'resourceInspection'],
+  'effects': ['fileRead', 'resourceInspection'],
   'targets': ['file:///lib/source.dart', 'file:///lib/other.dart'],
   'summary': 'Inspect source without changing it.',
   'uncertainty': 'none',
@@ -2727,7 +2727,7 @@ HistoricalRunEvidence _interruptedEvidence(String stage) {
             kind: ToolActivityKind.policyEvaluated,
             policyDecision: ToolActivityPolicyDecision.ask,
             effects: EffectDescription(
-              effects: [ToolEffect.sourceRead],
+              effects: [ToolEffect.fileRead],
               targets: [
                 EffectTarget(uri: Uri.parse('file:///lib/source.dart')),
               ],
@@ -2894,7 +2894,7 @@ HistoricalRunEvidence _richEvidence({bool resolved = false}) {
                 ? ToolActivityPolicyDecision.ask
                 : ToolActivityPolicyDecision.allow,
             effects: EffectDescription(
-              effects: [ToolEffect.sourceRead],
+              effects: [ToolEffect.fileRead],
               targets: [
                 EffectTarget(uri: Uri.parse('file:///lib/source.dart')),
               ],

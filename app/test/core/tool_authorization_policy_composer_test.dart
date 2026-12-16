@@ -376,7 +376,7 @@ void main() {
 }
 
 final _effects = EffectDescription(
-  effects: [ToolEffect.sourceRead],
+  effects: [ToolEffect.fileRead],
   targets: [EffectTarget(uri: Uri.parse('file:///source.dart'))],
   summary: 'Read source.',
 );

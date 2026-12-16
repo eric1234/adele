@@ -144,7 +144,7 @@ final class ReviewExecutionFixture
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async => EffectDescription(
-    effects: const [ToolEffect.sourceRead],
+    effects: const [ToolEffect.fileRead],
     targets: const [],
     summary: 'Observe the deterministic review fixture without changing files.',
   );

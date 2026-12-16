@@ -180,7 +180,7 @@ final class _Tool implements ToolExecutable {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async => EffectDescription(
-    effects: const [ToolEffect.sourceMutation],
+    effects: const [ToolEffect.fileMutation],
     targets: const [],
     summary: 'Fixture effect',
   );

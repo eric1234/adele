@@ -2903,7 +2903,7 @@ void _expectRecordedReads(
     );
     expect(policy['policyDecision'], 'allow');
     expect(policy['effects'], {
-      'effects': ['sourceRead'],
+      'effects': ['fileRead'],
       'targets': <String>[],
       'summary': 'Read $path.',
       'uncertainty': 'none',
@@ -2939,7 +2939,7 @@ void _expectPendingRead(
     'sequence': policy.sequence,
     'policyDecision': 'ask',
     'effects': {
-      'effects': ['sourceRead'],
+      'effects': ['fileRead'],
       'targets': <String>[],
       'summary': 'Read baseline.txt.',
       'uncertainty': 'none',
@@ -3078,7 +3078,7 @@ final class _NeverExecutedTool implements ToolExecutable {
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
   ) async => EffectDescription(
-    effects: const [ToolEffect.sourceMutation],
+    effects: const [ToolEffect.fileMutation],
     targets: const [],
     summary: 'Approval fixture',
   );

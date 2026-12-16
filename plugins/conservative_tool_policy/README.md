@@ -47,11 +47,11 @@ prediction, not from its name, arguments, target URIs, IDs, or descriptive text.
 
 | Effect set | Uncertainty | Decision |
 | --- | --- | --- |
-| Exactly `sourceRead` | `none` | Allow |
+| Exactly `fileRead` | `none` | Allow |
 | Exactly `resourceInspection` | `none` | Allow |
-| Exactly `sourceMutation` | `none` | Ask |
+| Exactly `fileMutation` | `none` | Ask |
 | Exactly `processExecution` | `none` or `uncertain` | Ask |
-| Exactly one of `sourceRead`, `resourceInspection`, `sourceMutation` | `uncertain` | Deny |
+| Exactly one of `fileRead`, `resourceInspection`, `fileMutation` | `uncertain` | Deny |
 | Any other valid effect set, including empty or mixed sets | `none` or `uncertain` | Deny |
 
 The policy never returns Abstain. The table applies only to valid requests:

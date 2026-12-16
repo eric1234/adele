@@ -10,8 +10,8 @@ part 'remote_model_tool.g.dart';
 
 enum RemoteToolEffect {
   resourceInspection,
-  sourceRead,
-  sourceMutation,
+  fileRead,
+  fileMutation,
   processExecution,
 }
 
