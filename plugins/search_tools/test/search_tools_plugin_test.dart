@@ -75,6 +75,9 @@ void main() {
           contains('ripgrep regex'),
           contains('read relevant source'),
           contains('line-oriented'),
+          contains('prefer distinctive names or phrases'),
+          contains('common term with |'),
+          contains('crowd out relevant matches'),
         ),
       );
       expect(
