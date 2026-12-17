@@ -90,7 +90,7 @@ remote host services take no authority selectors:
 | File or directory reader | `AuthorizedEnvironmentFileReadFacet` / `AuthorizedEnvironmentReadService`. [`authority()`](test/authorized_environment_read_test.dart) identifies the capture, not a choice. |
 | External file reader | `AuthorizedEnvironmentExternalFileReadService.readExternalFile()` takes no arguments and returns `EnvironmentExternalTextFile`. One attempt, no workspace access or identity query. |
 | File writer | `AuthorizedEnvironmentFileMutationFacet` / `AuthorizedEnvironmentMutationService`; no read or identity query. |
-| Source search | `AuthorizedEnvironmentSearchDescriptionFacet` describes only. `AuthorizedEnvironmentSearchFacet` / `AuthorizedEnvironmentSearchService` grant bounded searches, not discovery of a profile, arbitrary file reads or command execution. |
+| Source search | `AuthorizedEnvironmentSearchDescriptionFacet` describes only. `AuthorizedEnvironmentSearchFacet` / `AuthorizedEnvironmentSearchService` grant bounded workspace searches, not discovery of a profile, external searches, arbitrary file reads or command execution. |
 | Direct command | `AuthorizedEnvironmentProcessFacet` / `AuthorizedEnvironmentProcessService`; no shell, buffered execution or terminal. |
 | Shell command | `AuthorizedEnvironmentShellDescriptionFacet` describes only. `AuthorizedEnvironmentShellFacet` / `AuthorizedEnvironmentShellService` execute; the service cannot discover a profile. |
 | Binary operation | `AuthorizedEnvironmentBufferedProcessService`. Its `capturedIdentity()` checks the live capture without calling the provider or granting reads. |
@@ -113,23 +113,24 @@ on the selected live Environment. The opaque `profileId` is local to that Enviro
 and provider generation. It grants no execution and selects no executable. Only
 `search_unavailable` means no compatible support; preserve other failures.
 
-Pass the observed ID to either search. For remote tools the host checks it
-against the exact profile retained at materialization before calling the native
-facet. The provider still checks its live selection; `search_profile_changed`
+Pass the observed ID as `expectedProfileId` on every search. For remote tools
+the host checks it against the exact profile retained at materialization before
+calling the native facet. The provider still checks its live selection; `search_profile_changed`
 is a failure, not a request to rediscover and retry. The stock
 [Search Tools](../../plugins/search_tools/README.md) contribution uses only this
 search authority and omits both tools when support is absent.
 
-`discoverFiles` takes a case-sensitive POSIX glob
-over the root and returns regular-file paths. `searchContent` takes a single-line
-regular expression and an optional literal `relativePath`. Omitted, empty or `.`
-means the root; otherwise name an existing direct file or directory. `/` separates
+`discoverFiles` takes a case-sensitive POSIX glob over the workspace root and
+returns regular-file paths. `searchContent` takes a single-line regular expression
+and an optional literal `relativePath`. Omitted, empty or `.` means the workspace
+root; otherwise name an existing direct file or directory. `~/sdk` here is a
+literal workspace path. `/` separates
 components, redundant separators and `.` are removed, and `..` is invalid.
 Missing or unsupported scopes fail. Project ignores still apply to explicit
 scopes unless `includeIgnored` is true. An empty result means no eligible match,
 not that the scope was missing or necessarily ignored.
 
-Matching lines retain Environment-relative paths in path and line-number order.
+Matching lines retain origin-relative paths in path and line-number order.
 Snippets are bounded display context, not exact source or file revisions. Read
 the file before editing.
 
@@ -137,6 +138,40 @@ Require exactly one bounded result and clean EOF. Check `coverage`: `matchLimit`
 means an additional path or matching line was observed. Other failures invalidate
 the call. Cancel the subscription to abandon the operation. See the
 [generated transport tests](test/environment_search_test.dart) and [Git installation policy](../../plugins/git/processes.md#search-discovery).
+
+### Provider-only scoped searches
+
+Two independent extensions of `EnvironmentSearchProvider` use the same live
+binding and profile. Neither adds a Session grant, an authorized service method
+or a stock tool argument. The Git provider does not implement them.
+
+| Extension | Literal target and pattern | Unsupported extension |
+| --- | --- | --- |
+| `EnvironmentScopedFileDiscoveryProvider.discoverScopedFiles` | Existing directory at any origin. Match the separate case-sensitive POSIX glob against paths **relative to that directory**. `*.dart` in `~/pkg/lib` matches `a.dart`, not `src/b.dart`. The glob never selects the traversal root. | `scoped_file_discovery_unavailable` |
+| `EnvironmentExternalContentSearchProvider.searchExternalContent` | One existing regular file or directory at home or filesystem root. Use the same single-line regex as `searchContent`. Workspace scopes are invalid. | `external_content_search_unavailable` |
+
+Use `EnvironmentSearchScope.parse` at the caller boundary. Omitted, empty and
+`.` mean workspace root; `~/` and `/` select the provider's home and filesystem
+root. As for file addresses, `~` alone is a workspace name. Always send explicit
+`origin` and canonical `path` (empty at a root), pattern, profile ID,
+`includeIgnored` and resolved limit. The 4,096 UTF-8 byte bound applies to
+components including separators, not the prefix added by `render()`.
+
+The selected provider checks the live binding and profile, resolves the origin
+and verifies the target. Reject missing, unsafe, symlinked or unsupported scopes.
+Never follow symlinks during traversal. Only eligible regular files count;
+`includeIgnored` relaxes ignore processing, not other exclusions. Do not widen
+the search or retry through a read, command, desktop path or another provider.
+
+Echo the scope even for no matches. Wrap the usual bounded `files` or `content`
+result, with the directory prefix already present **once** in each path. Discovery
+returns strict descendants; content matches name either the exact file or only
+descendants. Sort by unrendered path, then line. Only observing an extra match
+permits `matchLimit`; exactly filling the limit can still be `complete`.
+The generated provider checks the scope and limit and waits for clean EOF.
+Use `result.scope.fileAddress(path).render()` rather than parsing a provider
+filename: `~/sdk/a.dart` under workspace `./~/sdk` renders as `./~/sdk/a.dart`,
+and `pkg/lib/a.dart` under `~/pkg/lib` renders as `~/pkg/lib/a.dart`.
 
 ## Direct foreground execution
 

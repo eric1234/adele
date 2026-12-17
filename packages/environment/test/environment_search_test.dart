@@ -266,6 +266,7 @@ void main() {
       String scope(String path) => query('x', relativePath: path).relativePath;
       expect(scope('././/'), '');
       expect(scope('./src//./ui/'), 'src/ui');
+      expect(scope('~/sdk'), '~/sdk');
       for (final path in [' ', 'a b/\n\u00e9', r'--[a]*\?', 'é' * 2048]) {
         expect(scope(path), path);
       }
@@ -419,6 +420,522 @@ void main() {
       expect(cancelled.isCompleted, isTrue);
       await held.close();
     });
+  });
+
+  group('selected provider scoped search', () {
+    final scope = EnvironmentSearchScope.parse('~/pkg/lib');
+    final profile = _profile().profileId;
+    EnvironmentScopedFileDiscoveryRequest discovery([
+      EnvironmentSearchScope? target,
+      String pattern = '*.dart',
+    ]) => EnvironmentScopedFileDiscoveryRequest(
+      expectedProfileId: profile,
+      scope: target ?? scope,
+      pattern: pattern,
+      includeIgnored: true,
+      limit: 2,
+    );
+    EnvironmentExternalContentSearchRequest search([
+      EnvironmentSearchScope? target,
+    ]) => EnvironmentExternalContentSearchRequest(
+      expectedProfileId: profile,
+      scope: target ?? scope,
+      pattern: r'\bSelectableRegion\b',
+      includeIgnored: false,
+      limit: 2,
+    );
+    final emptyFiles = EnvironmentScopedFileDiscoveryResult(
+      scope: scope,
+      files: result([], limit: 2),
+    );
+    final emptyContent = EnvironmentExternalContentSearchResult(
+      scope: scope,
+      content: hits([], limit: 2),
+    );
+    Matcher failure(String code) =>
+        isA<EnvironmentFailure>().having((e) => e.code, 'code', code);
+    final protocolError = emitsInOrder([
+      emitsError(isA<AdeleProtocolException>()),
+      emitsDone,
+    ]);
+
+    void checkAddress(
+      EnvironmentSearchScope target,
+      String path,
+      String rendered,
+    ) {
+      final address = target.fileAddress(path);
+      expect(address.render(), rendered);
+      final parsed = EnvironmentFileAddress.parse(address.render());
+      expect((parsed.origin, parsed.path), (target.origin, path));
+    }
+
+    test(
+      'directory and glob travel separately; results retain origin-relative names',
+      () async {
+        for (final (input, path, rendered) in [
+          ('./~/sdk', '~/sdk/a.dart', './~/sdk/a.dart'),
+          ('~//pkg/./lib', 'pkg/lib/a.dart', '~/pkg/lib/a.dart'),
+          ('/opt/flutter', 'opt/flutter/a.dart', '/opt/flutter/a.dart'),
+          ('~/~/sdk', r'~/sdk/ %20*[x]\é.dart', r'~/~/sdk/ %20*[x]\é.dart'),
+          ('', 'a.dart', 'a.dart'),
+          ('~/', 'a.dart', '~/a.dart'),
+          ('/', 'a.dart', '/a.dart'),
+        ]) {
+          final target = EnvironmentSearchScope.parse(input);
+          final sent = discovery(target);
+          final found = EnvironmentScopedFileDiscoveryResult(
+            scope: target,
+            files: result([path], limit: 2),
+          );
+          final provider = _ScopedDiscovery(id)..files = Stream.value(found);
+          final stream = _host(provider).discoverScopedFiles(id, sent);
+          expect(provider.discoveries, isEmpty);
+          final received = await stream.single;
+          final (observed, request) = provider.discoveries.single;
+          expect(observed, id);
+          expect(request, isNot(same(sent)));
+          expect(request.expectedProfileId, profile);
+          expect(request.pattern, '*.dart');
+          expect(request.includeIgnored, isTrue);
+          expect(request.limit, 2);
+          expect(request.scope.render(), target.render());
+          expect(received.scope, isNot(same(target)));
+          expect(received.files, isNot(same(found.files)));
+          expect(received.files.complete, isTrue);
+          expect(received.files.paths.single, path);
+          checkAddress(received.scope, received.files.paths.single, rendered);
+          expect(() => received.files.paths.clear(), throwsUnsupportedError);
+          expect(() => stream.listen(null), throwsStateError);
+        }
+      },
+    );
+
+    test(
+      'external matches name the exact file or descendants, including at roots',
+      () async {
+        const sdk = 'opt/flutter/packages/flutter/lib/src';
+        for (final (input, path, rendered) in [
+          ('/$sdk', '$sdk/widgets/a.dart', '/$sdk/widgets/a.dart'),
+          ('~/~/a.dart', '~/a.dart', '~/~/a.dart'),
+          ('~/', 'a.dart', '~/a.dart'),
+          ('/', 'a.dart', '/a.dart'),
+        ]) {
+          final target = EnvironmentSearchScope.parse(input);
+          final sent = search(target);
+          final lines = hits([
+            line(1, path: path, snippet: 'SelectableRegion('),
+            line(7, path: path, snippet: 'SelectableRegion('),
+          ], limit: 2);
+          final provider = _Both(id)
+            ..lines = Stream.value(
+              EnvironmentExternalContentSearchResult(
+                scope: target,
+                content: lines,
+              ),
+            );
+          final stream = _host(provider).searchExternalContent(id, sent);
+          expect(provider.searches, isEmpty);
+          final received = await stream.single;
+          final (observed, request) = provider.searches.single;
+          expect(observed, id);
+          expect(request, isNot(same(sent)));
+          expect(request.expectedProfileId, profile);
+          expect(request.scope.render(), target.render());
+          expect(request.pattern, r'\bSelectableRegion\b');
+          expect(request.includeIgnored, isFalse);
+          expect(request.limit, 2);
+          expect(received.content.complete, isTrue);
+          final last = received.content.matches.last;
+          expect(last, isNot(same(lines.matches.last)));
+          expect((last.lineNumber, last.snippet), (7, 'SelectableRegion('));
+          checkAddress(received.scope, last.path, rendered);
+          expect(
+            () => received.content.matches.clear(),
+            throwsUnsupportedError,
+          );
+          expect(() => stream.listen(null), throwsStateError);
+        }
+      },
+    );
+
+    test('coverage and ordering are measured before rendering paths', () async {
+      final root = EnvironmentSearchScope.parse();
+      final provider = _Both(id)
+        ..files = Stream.value(
+          EnvironmentScopedFileDiscoveryResult(
+            scope: root,
+            files: result(['a.dart', '~/b.dart'], limit: 2, capped: true),
+          ),
+        )
+        ..lines = Stream.value(
+          EnvironmentExternalContentSearchResult(
+            scope: scope,
+            content: hits(
+              [line(3, path: 'pkg/lib/a'), line(1, path: 'pkg/lib/b')],
+              limit: 2,
+              capped: true,
+            ),
+          ),
+        );
+      final host = _host(provider);
+      final found = await host
+          .discoverScopedFiles(id, discovery(root, '**'))
+          .single;
+      expect(found.files.truncated, isTrue);
+      expect(found.files.paths, ['a.dart', '~/b.dart']);
+      final received = await host.searchExternalContent(id, search()).single;
+      expect(received.content.truncated, isTrue);
+      expect(received.content.matches.map((m) => m.lineNumber), [3, 1]);
+    });
+
+    test(
+      'optional support is independent; no broader or substitute operation',
+      () async {
+        const unavailable = environmentSearchUnavailableCode;
+        const noFiles = environmentScopedFileDiscoveryUnavailableCode;
+        const noContent = environmentExternalContentSearchUnavailableCode;
+        for (final (provider, fileError, contentError) in [
+          (_Provider(), unavailable, unavailable),
+          (_Search(), noFiles, noContent),
+          (_ScopedDiscovery(id), null, noContent),
+          (_Both(id), null, null),
+        ]) {
+          final host = _host(provider);
+          if (provider is _ScopedDiscovery) {
+            provider.files = Stream.value(emptyFiles);
+          }
+          if (provider is _Both) provider.lines = Stream.value(emptyContent);
+          final files = host.discoverScopedFiles(id, discovery()).single;
+          if (fileError == null) {
+            final found = await files;
+            expect(found.files.paths, isEmpty);
+            expect(found.files.complete, isTrue);
+          } else {
+            await expectLater(files, throwsA(failure(fileError)));
+          }
+          final lines = host.searchExternalContent(id, search()).single;
+          if (contentError == null) {
+            final found = await lines;
+            expect(found.content.matches, isEmpty);
+            expect(found.content.complete, isTrue);
+          } else {
+            await expectLater(lines, throwsA(failure(contentError)));
+          }
+          if (provider is _Both) expect(provider.searches, hasLength(1));
+          if (provider is _ScopedDiscovery) {
+            expect(provider.discoveries, hasLength(1));
+          }
+          if (provider is _Search) expect(provider.observed, isNull);
+          expect(provider.unexpectedCalls, 0);
+        }
+      },
+    );
+
+    test(
+      'providers check live binding and profile on listen, with no retry',
+      () async {
+        for (final code in [
+          'environment_not_live',
+          environmentSearchProfileChangedCode,
+        ]) {
+          final provider = _Both(id);
+          final host = _host(provider);
+          expect((await host.describeSearch(id)).profileId, profile);
+          provider.observed = null;
+          final files = host.discoverScopedFiles(id, discovery());
+          final lines = host.searchExternalContent(id, search());
+          if (code == 'environment_not_live') {
+            provider.live = EnvironmentId('other');
+          } else {
+            provider.profile = _profile(id: 'new:2');
+          }
+          for (final stream in [files, lines]) {
+            await expectLater(stream.single, throwsA(failure(code)));
+          }
+          expect(provider.discoveries, hasLength(1));
+          expect(provider.searches, hasLength(1));
+          expect(provider.observed, isNull);
+          expect(provider.unexpectedCalls, 0);
+        }
+      },
+    );
+
+    const wireScope = {'origin': 'home', 'path': 'pkg/lib'};
+    test(
+      'dispatcher rejects malformed scopes, selectors and invalid requests before execution',
+      () async {
+        final provider = _Both(id);
+        final dispatcher = EnvironmentProviderServiceDispatcher(
+          EnvironmentProviderServiceAdapter(provider),
+        );
+        addTearDown(dispatcher.close);
+        final channel = _Channel(dispatcher);
+        for (final method in [
+          environmentProviderServiceDiscoverScopedFilesId,
+          environmentProviderServiceSearchExternalContentId,
+        ]) {
+          final external =
+              method == environmentProviderServiceSearchExternalContentId;
+          final valid = <String, Object?>{
+            'scope': wireScope,
+            'pattern': external ? 'x' : '*.dart',
+            'expectedProfileId': profile,
+            'includeIgnored': false,
+            'limit': 2,
+          };
+          for (final invalid in [
+            for (final key in valid.keys) {...valid}..remove(key),
+            {...valid, 'allowed': true},
+            {...valid, 'environmentId': 'other'},
+            {...valid, 'expectedProfileId': 'bad token'},
+            {...valid, 'includeIgnored': 'true'},
+            {...valid, 'limit': 0},
+            {...valid, 'limit': 101},
+            for (final pattern in [
+              '',
+              'a' * 513,
+              '\x00',
+              '\ud800',
+              if (external) 'a\nb' else ...['/a', '../*', r'C:\*'],
+            ])
+              {...valid, 'pattern': pattern},
+            for (final bad in <Object?>[
+              null,
+              {},
+              {'path': ''},
+              {'origin': 'home'},
+              {...wireScope, 'origin': 'unknown'},
+              {...wireScope, 'home': '/home/other'},
+              if (external) {'origin': 'workspace', 'path': '~/sdk'},
+              for (final path in [
+                null,
+                '/',
+                '.',
+                'x//y',
+                'x/.',
+                'x/..',
+                'x/',
+                '\x00',
+                '\ud800',
+                'é' * 2049,
+              ])
+                {...wireScope, 'path': path},
+            ])
+              {...valid, 'scope': bad},
+          ]) {
+            await expectLater(
+              channel.stream(method, {
+                'environmentId': id.value,
+                'request': invalid,
+              }).toList(),
+              throwsA(
+                isA<AdeleRemoteFailure>().having(
+                  (e) => e.code,
+                  'code',
+                  'invalid_request',
+                ),
+              ),
+            );
+          }
+        }
+        expect(provider.discoveries, isEmpty);
+        expect(provider.searches, isEmpty);
+        expect(provider.observed, isNull);
+        expect(provider.unexpectedCalls, 0);
+      },
+    );
+
+    GeneratedEnvironmentProvider forged(Map<String, Object?> item) =>
+        GeneratedEnvironmentProvider(
+          providerId: _Provider().providerId,
+          service: EnvironmentProviderServiceClient(_MalformedChannel(item)),
+        );
+
+    test(
+      'even empty wire results require the exact scope, limit and coverage',
+      () async {
+        for (final field in ['files', 'content']) {
+          final empty = <String, Object?>{
+            'limit': 2,
+            'coverage': 'complete',
+            (field == 'files' ? 'paths' : 'matches'): [],
+          };
+          for (final item in [
+            {field: empty},
+            for (final bad in [
+              {'path': 'pkg/lib'},
+              {...wireScope, 'origin': 'unknown'},
+              {...wireScope, 'origin': 'filesystemRoot'},
+              {...wireScope, 'origin': 'workspace'},
+              {...wireScope, 'path': 'pkg//lib'},
+              {...wireScope, 'path': 'pkg'},
+            ])
+              {'scope': bad, field: empty},
+            for (final bad in [
+              {...empty, 'limit': 1},
+              {...empty, 'coverage': 'matchLimit'},
+            ])
+              {'scope': wireScope, field: bad},
+          ]) {
+            final host = forged(item);
+            await expectLater(
+              field == 'files'
+                  ? host.discoverScopedFiles(id, discovery())
+                  : host.searchExternalContent(id, search()),
+              protocolError,
+            );
+          }
+        }
+      },
+    );
+
+    test(
+      'wire paths stay inside complete components and one scope kind',
+      () async {
+        const fields = {'coverage': 'complete', 'limit': 2};
+        for (final paths in [
+          ['pkg/lib'],
+          ['pkg/lib2/a'],
+          ['a'],
+          ['pkg/lib/../x'],
+          ['pkg/lib/a', 'pkg/lib/a'],
+          ['pkg/lib/b', 'pkg/lib/a'],
+        ]) {
+          final host = forged({
+            'scope': wireScope,
+            'files': {...fields, 'paths': paths},
+          });
+          await expectLater(
+            host.discoverScopedFiles(id, discovery()),
+            protocolError,
+          );
+        }
+        Map<String, Object> match(String path, int n) => {
+          'path': path,
+          'lineNumber': n,
+          'snippet': 'x',
+        };
+        for (final matches in [
+          [match('pkg/lib2/a', 1)],
+          [match('a', 1)],
+          [match('pkg/lib', 1), match('pkg/lib/a', 2)],
+          [match('pkg/lib/a', 0)],
+          [match('pkg/lib/a', 2), match('pkg/lib/a', 1)],
+          [match('pkg/lib/a', 1), match('pkg/lib/a', 1)],
+          [
+            {...match('pkg/lib', 1), 'snippet': 'x' * 501},
+          ],
+        ]) {
+          final host = forged({
+            'scope': wireScope,
+            'content': {...fields, 'matches': matches},
+          });
+          await expectLater(
+            host.searchExternalContent(id, search()),
+            protocolError,
+          );
+        }
+        expect(() => scope.fileAddress('pkg/lib2/a'), throwsFormatException);
+        expect(
+          () => search(EnvironmentSearchScope.parse('./~/sdk')),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'no result on missing or duplicate data or a late provider failure',
+      () async {
+        final provider = _Both(id);
+        final host = _host(provider);
+        for (final count in [0, 2]) {
+          provider.files = Stream.fromIterable(List.filled(count, emptyFiles));
+          provider.lines = Stream.fromIterable(
+            List.filled(count, emptyContent),
+          );
+          await expectLater(
+            host.discoverScopedFiles(id, discovery()),
+            protocolError,
+          );
+          await expectLater(
+            host.searchExternalContent(id, search()),
+            protocolError,
+          );
+        }
+        for (final code in [
+          'scope_not_found',
+          'unsafe_scope',
+          environmentSearchUnavailableCode,
+        ]) {
+          final error = EnvironmentFailure(
+            code: code,
+            message: 'Rejected.',
+            details: {'reason': code},
+          );
+          Stream<T> failed<T>(T item) async* {
+            if (code == environmentSearchUnavailableCode) yield item;
+            throw error;
+          }
+
+          provider.files = failed(emptyFiles);
+          provider.lines = failed(emptyContent);
+          for (final stream in [
+            host.discoverScopedFiles(id, discovery()),
+            host.searchExternalContent(id, search()),
+          ]) {
+            await expectLater(
+              stream,
+              emitsInOrder([
+                emitsError(
+                  isA<EnvironmentFailure>()
+                      .having((e) => e.code, 'code', code)
+                      .having((e) => e.details, 'details', error.details),
+                ),
+                emitsDone,
+              ]),
+            );
+          }
+        }
+        expect(provider.discoveries, hasLength(5));
+        expect(provider.searches, hasLength(5));
+        expect(provider.observed, isNull);
+        expect(provider.unexpectedCalls, 0);
+      },
+    );
+
+    test(
+      'cancels only the selected subscription before its first item',
+      () async {
+        final filesOpen = Completer<void>();
+        final linesOpen = Completer<void>();
+        final files = StreamController<EnvironmentScopedFileDiscoveryResult>(
+          onListen: filesOpen.complete,
+        );
+        final lines = StreamController<EnvironmentExternalContentSearchResult>(
+          onListen: linesOpen.complete,
+        );
+        final host = _host(
+          _Both(id)
+            ..files = files.stream
+            ..lines = lines.stream,
+        );
+        final first = host
+            .discoverScopedFiles(id, discovery())
+            .listen((_) => fail('Late file'));
+        final second = host
+            .searchExternalContent(id, search())
+            .listen((_) => fail('Late line'));
+        await Future.wait([filesOpen.future, linesOpen.future]);
+        await first.cancel();
+        expect(files.hasListener, isFalse);
+        expect(lines.hasListener, isTrue);
+        await second.cancel();
+        expect(lines.hasListener, isFalse);
+        await files.close();
+        await lines.close();
+      },
+    );
   });
 
   group('generated authorized search', () {
@@ -608,6 +1125,8 @@ void main() {
               'hostInvocationContext',
               'engine',
               'executable',
+              'scope',
+              'origin',
               if (!valid.containsKey('relativePath')) 'relativePath',
             ])
               {...valid, field: 'forged'},
@@ -618,6 +1137,10 @@ void main() {
         for (final method in [
           environmentProviderServiceDiscoverFilesId,
           environmentProviderServiceSearchContentId,
+          environmentProviderServiceDiscoverScopedFilesId,
+          environmentProviderServiceSearchExternalContentId,
+          'authorizedEnvironmentSearch.discoverScopedFiles',
+          'authorizedEnvironmentSearch.searchExternalContent',
           'authorizedEnvironmentSearch.describeSearch',
           'authorizedEnvironmentSearch.authority',
           'authorizedEnvironmentSearch.readFile',
@@ -776,16 +1299,20 @@ EnvironmentSearchProfile _profile({
 }) => EnvironmentSearchProfile(profileId: id, engine: engine, version: version);
 
 class _Provider implements EnvironmentProvider {
+  int unexpectedCalls = 0;
+
   @override
   ProviderId get providerId => ProviderId('dev.adele.environment.fixture');
 
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnsupportedError('Unexpected provider operation.');
+  dynamic noSuchMethod(Invocation invocation) {
+    unexpectedCalls++;
+    throw UnsupportedError('Unexpected provider operation.');
+  }
 }
 
 final class _Search extends _Provider implements EnvironmentSearchProvider {
-  final profile = _profile();
+  EnvironmentSearchProfile profile = _profile();
   EnvironmentId? observed;
   EnvironmentFailure? failure;
   EnvironmentFileDiscoveryRequest? request;
@@ -820,6 +1347,56 @@ final class _Search extends _Provider implements EnvironmentSearchProvider {
     observed = environmentId;
     if (failure case final error?) throw error;
     return profile;
+  }
+}
+
+final class _ScopedDiscovery extends _Search
+    implements EnvironmentScopedFileDiscoveryProvider {
+  _ScopedDiscovery(this.live);
+
+  EnvironmentId live;
+  final discoveries =
+      <(EnvironmentId, EnvironmentScopedFileDiscoveryRequest)>[];
+  late Stream<EnvironmentScopedFileDiscoveryResult> files;
+
+  void checkBinding(EnvironmentId id, String expected) {
+    if (id != live || expected != profile.profileId) {
+      throw EnvironmentFailure(
+        code: id != live
+            ? 'environment_not_live'
+            : environmentSearchProfileChangedCode,
+        message: 'Changed binding.',
+        details: {},
+      );
+    }
+  }
+
+  @override
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    EnvironmentId environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  ) {
+    discoveries.add((environmentId, request));
+    checkBinding(environmentId, request.expectedProfileId);
+    return files;
+  }
+}
+
+final class _Both extends _ScopedDiscovery
+    implements EnvironmentExternalContentSearchProvider {
+  _Both(super.live);
+
+  final searches = <(EnvironmentId, EnvironmentExternalContentSearchRequest)>[];
+  late Stream<EnvironmentExternalContentSearchResult> lines;
+
+  @override
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    EnvironmentId environmentId,
+    EnvironmentExternalContentSearchRequest request,
+  ) {
+    searches.add((environmentId, request));
+    checkBinding(environmentId, request.expectedProfileId);
+    return lines;
   }
 }
 

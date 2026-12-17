@@ -62,6 +62,78 @@ void main() {
     }
   });
 
+  test('search scopes retain the origin even at roots and literal tildes', () {
+    const workspace = EnvironmentFileOrigin.workspace;
+    const root = EnvironmentFileOrigin.filesystemRoot;
+    const home = EnvironmentFileOrigin.home;
+    const literal = ' \u{1d11e} %2e%2e *?[a] \\name ';
+    expect(EnvironmentSearchScope.parse().render(), '');
+    for (final (input, origin, path, rendered) in [
+      ('', workspace, '', ''),
+      ('.', workspace, '', ''),
+      ('./lib//./src', workspace, 'lib/src', 'lib/src'),
+      ('~', workspace, '~', '~'),
+      ('.//./~//sdk', workspace, '~/sdk', './~/sdk'),
+      ('~/', home, '', '~/'),
+      ('~//./~/sdk', home, '~/sdk', '~/~/sdk'),
+      ('/', root, '', '/'),
+      ('/opt//flutter', root, 'opt/flutter', '/opt/flutter'),
+      ('/~/sdk', root, '~/sdk', '/~/sdk'),
+      ('~/$literal', home, literal, '~/$literal'),
+      (r'$HOME/..\x', workspace, r'$HOME/..\x', r'$HOME/..\x'),
+    ]) {
+      final scope = EnvironmentSearchScope.parse(input);
+      expect(
+        (scope.origin, scope.path, scope.render()),
+        (origin, path, rendered),
+      );
+      final again = EnvironmentSearchScope.parse(scope.render());
+      expect((again.origin, again.path), (origin, path));
+      if (path.isEmpty) {
+        expect(
+          () => EnvironmentFileAddress.parse(rendered),
+          throwsFormatException,
+        );
+      }
+    }
+  });
+
+  test(
+    'search bounds canonical bytes, not origin or disambiguation prefixes',
+    () {
+      for (final origin in EnvironmentFileOrigin.values) {
+        final path = '~/${'\u00e9' * 2047}';
+        final scope = EnvironmentSearchScope(origin: origin, path: path);
+        expect(utf8.encode(path), hasLength(environmentDiscoveryPathByteLimit));
+        final parsed = EnvironmentSearchScope.parse(scope.render());
+        expect((parsed.origin, parsed.path), (origin, path));
+        final address = EnvironmentFileAddress.parse(
+          scope.fileAddress(path).render(),
+        );
+        expect((address.origin, address.path), (origin, path));
+        expect(
+          () => EnvironmentSearchScope.parse('${scope.render()}x'),
+          throwsFormatException,
+        );
+      }
+      for (final prefix in ['', '~/', '/']) {
+        for (final bad in [
+          '..',
+          'a/../b',
+          '\x00',
+          '\ud800',
+          'a/\udc00',
+          'x' * 4097,
+        ]) {
+          expect(
+            () => EnvironmentSearchScope.parse('$prefix$bad'),
+            throwsFormatException,
+          );
+        }
+      }
+    },
+  );
+
   final id = EnvironmentId('environment-one');
   final request = EnvironmentExternalFileReadRequest(
     address: EnvironmentFileAddress.parse('~//./pkg/file'),
