@@ -30,6 +30,7 @@ void main() {
           'metadata': {
             'hostServices': [
               'authorizedEnvironmentRead',
+              'authorizedEnvironmentExternalFileRead',
               'authorizedEnvironmentMutation',
             ],
           },
@@ -55,7 +56,7 @@ void main() {
         'delete_file',
       ]);
       expect(descriptors.map((tool) => tool['executionHostServices']), [
-        ['authorizedEnvironmentRead'],
+        ['authorizedEnvironmentRead', 'authorizedEnvironmentExternalFileRead'],
         ['authorizedEnvironmentRead', 'authorizedEnvironmentMutation'],
         ['authorizedEnvironmentMutation'],
         ['authorizedEnvironmentRead', 'authorizedEnvironmentMutation'],

@@ -21,7 +21,8 @@ const String _mutationPrompt =
     'tool. Do not modify any other source. After apply_patch succeeds, report '
     'that the change was made.';
 const String _mutationInstructions =
-    'You must inspect the exact requested file with read_file before editing. '
+    'Before editing, call read_file with `path` set to the requested '
+    'workspace-relative file path. '
     'Do not invent, infer, transform, or derive the revision. Copy the exact '
     'opaque Revision visible in the read_file result into apply_patch as '
     'expectedRevision. Perform the edit with apply_patch using relativePath, '
@@ -182,7 +183,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
             read.terminalRecord.sequence <
                 successfulPatch.preparedRecord.sequence &&
             read.outcome.disposition == ToolOutcomeDisposition.success &&
-            read.prepared.invocation.canonicalArguments['relativePath'] ==
+            read.prepared.invocation.canonicalArguments['path'] ==
                 sourceCodingSettingsPath,
       ),
       isNotEmpty,
@@ -222,7 +223,7 @@ _MutationEvidence _expectSuccessfulMutationRun({
   final SourceCodingToolAttempt relevantRead = expectRelevantSourceRead(
     reads: reads,
     beforeSequence: successfulPatch.preparedRecord.sequence,
-    relativePath: sourceCodingSettingsPath,
+    path: sourceCodingSettingsPath,
     revision: readRevision,
     originalFragment: _originalFragment,
   );
@@ -236,15 +237,11 @@ _MutationEvidence _expectSuccessfulMutationRun({
     relevantRead.outcome.hostData['environmentId'],
     authority.environmentId.value,
   );
-  expect(
-    relevantRead.outcome.hostData['relativePath'],
-    sourceCodingSettingsPath,
-  );
   expectSourceReadEvidence(
     arguments: relevantRead.prepared.invocation.canonicalArguments,
     outcome: relevantRead.outcome,
     originalText: originalText,
-    relativePath: sourceCodingSettingsPath,
+    path: sourceCodingSettingsPath,
     revision: readRevision,
   );
 

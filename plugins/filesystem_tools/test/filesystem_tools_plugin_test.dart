@@ -26,9 +26,9 @@ void main() {
       );
       expect(registration.modelDefinition.argumentsSchema, <String, Object?>{
         'type': 'object',
-        'required': <Object?>['relativePath'],
+        'required': <Object?>['path'],
         'properties': <String, Object?>{
-          'relativePath': <String, Object?>{'type': 'string', 'minLength': 1},
+          'path': <String, Object?>{'type': 'string', 'minLength': 1},
           'startLine': <String, Object?>{'type': 'integer', 'minimum': 1},
           'lineCount': <String, Object?>{'type': 'integer', 'minimum': 1},
         },
@@ -48,7 +48,7 @@ void main() {
         ]) {
           await expectLater(
             () => tool.validateAndNormalize(<String, Object?>{
-              'relativePath': 'a',
+              'path': 'a',
               field: value,
             }),
             throwsA(isA<ToolArgumentValidationException>()),
@@ -56,10 +56,10 @@ void main() {
         }
         expect(
           (await tool.validateAndNormalize(<String, Object?>{
-            'relativePath': './a',
+            'path': './a',
             field: 1,
           })).snapshot,
-          <String, Object?>{'relativePath': 'a', field: 1},
+          <String, Object?>{'path': 'a', field: 1},
         );
       }
       for (final String field in <String>[
@@ -69,15 +69,194 @@ void main() {
         'start',
         'count',
         'environmentId',
+        'relativePath',
+        'scope',
+        'provider',
+        'home',
+        'permission',
       ]) {
         await expectLater(
           () => tool.validateAndNormalize(<String, Object?>{
-            'relativePath': 'a',
+            'path': 'a',
             field: 1,
           }),
           throwsA(isA<ToolArgumentValidationException>()),
         );
       }
+    },
+  );
+
+  test(
+    'Read File rejects old arguments and invalid addresses before access',
+    () async {
+      final fs = _FileSystem();
+      final tool = await _tool(fs, 'read_file');
+      for (final proposed in <Map<String, Object?>>[
+        {},
+        {'relativePath': 'source.dart'},
+        for (final path in [
+          null,
+          1,
+          '',
+          '.',
+          '/',
+          '~/',
+          '~/./',
+          '/..',
+          '~/a/../b',
+          'a\x00b',
+          '/\ud800',
+          '~/\udfff',
+        ])
+          {'path': path},
+      ]) {
+        await expectLater(
+          () => tool.validateAndNormalize(proposed),
+          throwsA(isA<ToolArgumentValidationException>()),
+        );
+      }
+      expect(fs.readPaths, isEmpty);
+    },
+  );
+
+  for (final (input, path, origin) in [
+    ('./~//./notes', './~/notes', EnvironmentFileOrigin.workspace),
+    ('~//./notes', '~/notes', EnvironmentFileOrigin.home),
+    (
+      '//workspace/./notes',
+      '/workspace/notes',
+      EnvironmentFileOrigin.filesystemRoot,
+    ),
+  ]) {
+    test(
+      'Read File preserves $origin, literal components and continuations',
+      () async {
+        const suffix = ' \u96ea%2F*?[]"\n ';
+        const text = '\ufeff\u96ea\r\nsecond\rthird\n';
+        const revision = 'opaque"\n';
+        final fs = _FileSystem(text: text, revision: revision);
+        final tool = await _tool(fs, 'read_file') as SingleFileReadTool;
+        final canonical = '$path$suffix';
+        final address = EnvironmentFileAddress.parse(canonical);
+        final workspace = origin == EnvironmentFileOrigin.workspace;
+        var reads = 0;
+        Future<ToolOutcome> read(Map<String, Object?> proposed) async {
+          final args = await tool.validateAndNormalize(proposed);
+          expect(args.snapshot['path'], canonical);
+          final context = _execution(fs.sessionId);
+          final effect = await tool.describe(args, context);
+          expect(effect.effects, {ToolEffect.fileRead});
+          expect(effect.uncertainty, EffectUncertainty.none);
+          expect(effect.summary, 'Read Environment file $canonical.');
+          final target = effect.targets.single;
+          expect(
+            target.scope,
+            workspace ? FileSystemScope.workspace : FileSystemScope.external,
+          );
+          expect(
+            target.uri,
+            workspace
+                ? Uri(
+                    scheme: 'adele-environment',
+                    path: '/environment-1/~/notes$suffix',
+                  )
+                : EffectTarget.externalFile(fs.environmentId, address).uri,
+          );
+          expect(address.origin, origin);
+          final event =
+              await tool
+                      .execute(
+                        args,
+                        context,
+                        readExternalFile: workspace
+                            ? null
+                            : () async {
+                                reads++;
+                                return EnvironmentExternalTextFile(
+                                  address: address,
+                                  text: text,
+                                  sizeBytes: utf8.encode(text).length,
+                                  revision: revision,
+                                );
+                              },
+                      )
+                      .single
+                  as ToolExecutionTerminal;
+          final outcome = event.outcome;
+          expect(outcome.hostData['path'], canonical);
+          expect(outcome.hostData, isNot(contains('relativePath')));
+          expect(outcome.hostData['sizeBytes'], utf8.encode(text).length);
+          expect(outcome.hostData['revision'], revision);
+          return outcome;
+        }
+
+        final heading =
+            'File: ${jsonEncode(canonical)}\nRevision: ${jsonEncode(revision)}';
+        final whole = await read({'path': '$input$suffix'});
+        expect(whole.modelContent, '$heading\n\n$text');
+        final first = await read({'path': '$input$suffix', 'lineCount': 2});
+        final next = jsonEncode({
+          'path': canonical,
+          'startLine': 3,
+          'lineCount': 2,
+        });
+        expect(
+          first.modelContent,
+          '$heading\nLines: 1-2 of 3\nNext read: $next\n\n\ufeff\u96ea\r\nsecond\r',
+        );
+        final follow = await read(
+          jsonDecode(
+                first.modelContent.split('Next read: ').last.split('\n').first,
+              )
+              as Map<String, Object?>,
+        );
+        expect(follow.modelContent, '$heading\nLines: 3-3 of 3\n\nthird\n');
+        final empty = await read({'path': canonical, 'startLine': 4});
+        expect(
+          empty.modelContent,
+          '$heading\nLines: empty selection at line 4 of 3 (0 returned)\n\n',
+        );
+        expect(
+          fs.readPaths,
+          workspace ? List.filled(4, '~/notes$suffix') : isEmpty,
+        );
+        expect(reads, workspace ? 0 : 4);
+      },
+    );
+  }
+
+  test(
+    'external reads fail closed without the matching reader or Session',
+    () async {
+      final fs = _FileSystem();
+      final tool = await _tool(fs, 'read_file') as SingleFileReadTool;
+      final args = await tool.validateAndNormalize({'path': '~/./notes'});
+      var calls = 0;
+      Future<EnvironmentExternalTextFile> mismatch() async {
+        calls++;
+        return EnvironmentExternalTextFile(
+          address: EnvironmentFileAddress.parse('/notes'),
+          text: 'wrong',
+          sizeBytes: 5,
+          revision: 'R',
+        );
+      }
+
+      for (final result in [
+        await _execute(tool, args, fs.sessionId),
+        for (final id in [SessionId('other'), fs.sessionId])
+          (await tool
+                      .execute(args, _execution(id), readExternalFile: mismatch)
+                      .single
+                  as ToolExecutionTerminal)
+              .outcome,
+      ]) {
+        expect(result.failureKind, ToolFailureKind.infrastructure);
+        expect(result.hostData['path'], '~/notes');
+        expect(result.modelContent, isNot(contains('wrong')));
+      }
+      expect(calls, 1);
+      expect(fs.readPaths, isEmpty);
     },
   );
 
@@ -117,17 +296,18 @@ void main() {
                     effective - 1 + selected.length < lines.length
                 ? effective + selected.length
                 : null;
-            final CanonicalToolArguments args = await tool
-                .validateAndNormalize(<String, Object?>{
-                  'relativePath': './source.dart',
-                  'startLine': ?start,
-                  'lineCount': ?count,
-                });
+            final CanonicalToolArguments args = await tool.validateAndNormalize(
+              <String, Object?>{
+                'path': './source.dart',
+                'startLine': ?start,
+                'lineCount': ?count,
+              },
+            );
             final ToolOutcome result = await _execute(tool, args, fs.sessionId);
             expect(result.disposition, ToolOutcomeDisposition.success);
             expect(result.hostData, <String, Object?>{
               'environmentId': 'environment-1',
-              'relativePath': 'source.dart',
+              'path': 'source.dart',
               'sizeBytes': utf8.encode(source).length,
               'revision': 'whole revision',
               'text': selected.join(),
@@ -142,7 +322,7 @@ void main() {
                 : 'Lines: $effective-${effective + selected.length - 1} of ${lines.length}';
             final String continuation = next == null
                 ? ''
-                : '\nNext read: ${jsonEncode(<String, Object?>{'relativePath': 'source.dart', 'startLine': next, 'lineCount': count})}';
+                : '\nNext read: ${jsonEncode(<String, Object?>{'path': 'source.dart', 'startLine': next, 'lineCount': count})}';
             expect(
               result.modelContent,
               'File: "source.dart"\nRevision: "whole revision"\n$heading$continuation\n\n${selected.join()}',
@@ -177,7 +357,7 @@ void main() {
       final ToolOutcome view = await _execute(
         read,
         read.validateAndNormalize(<String, Object?>{
-          'relativePath': 'source.dart',
+          'path': 'source.dart',
           'lineCount': 1,
         }),
         fs.sessionId,
@@ -217,7 +397,7 @@ void main() {
     final ToolExecutable tool = await _tool(fs, 'read_file');
     final CanonicalToolArguments args = await tool.validateAndNormalize(
       <String, Object?>{
-        'relativePath': 'source.dart',
+        'path': 'source.dart',
         'startLine': 100,
         'lineCount': 1,
       },
@@ -263,7 +443,7 @@ void main() {
   });
 
   test(
-    'activation contributes four exact-generation filesystem tools',
+    'activation opts in only read_file and requires the single-file host',
     () async {
       final ExtensionRegistry extensions = ExtensionRegistry();
       expect(extensions.discover(modelToolContributions), isEmpty);
@@ -271,30 +451,35 @@ void main() {
       final ExtensionRegistration activation = const FilesystemToolsPlugin()
           .activate(extensions);
       final _FileSystem fileSystem = _FileSystem();
-      final ToolCatalog catalog = await ModelToolComposer(
-        extensions,
-      ).materialize(_Context(fileSystem));
-      final MaterializedToolSet tools = catalog.materialize();
+      final binding = extensions.discover(modelToolContributions).single;
+      final tools = await binding.value.materialize(_Context(fileSystem));
+      await expectLater(
+        ModelToolComposer(extensions).materialize(_Context(fileSystem)),
+        throwsA(isA<ToolMaterializationException>()),
+      );
 
-      expect(tools.tools.map((tool) => tool.modelDefinition.alias), <String>[
+      expect(tools.map((tool) => tool.modelDefinition.alias), <String>[
         'read_file',
         'apply_patch',
         'create_file',
         'delete_file',
       ]);
       expect(
-        tools.tools.map((tool) => tool.definition.id.value),
+        tools.map((tool) => tool.definition.id.value),
         everyElement(contains('filesystem-tools')),
       );
 
+      expect(
+        tools
+            .where((tool) => tool.executable is SingleFileReadTool)
+            .single
+            .modelDefinition
+            .alias,
+        'read_file',
+      );
       await activation.close();
       expect(extensions.discover(modelToolContributions), isEmpty);
-      for (final MaterializedTool tool in tools.tools) {
-        expect(
-          tool.executable.validateBinding,
-          throwsA(isA<StaleToolBindingException>()),
-        );
-      }
+      expect(binding.validate, throwsA(isA<StaleExtensionBinding>()));
     },
   );
 
@@ -307,7 +492,7 @@ void main() {
 
     await expectLater(
       () => executable.validateAndNormalize(const <String, Object?>{
-        'relativePath': 'source.dart',
+        'path': 'source.dart',
         'environmentId': 'forbidden',
       }),
       throwsA(isA<ToolArgumentValidationException>()),
@@ -315,7 +500,7 @@ void main() {
     final ToolOutcome outcome = await _execute(
       executable,
       executable.validateAndNormalize(const <String, Object?>{
-        'relativePath': 'source.dart',
+        'path': 'source.dart',
       }),
       fileSystem.sessionId,
     );
@@ -329,7 +514,7 @@ void main() {
       'plugin-owned source',
     );
     expect(outcome.hostData, containsPair('environmentId', 'environment-1'));
-    expect(outcome.hostData, containsPair('relativePath', 'source.dart'));
+    expect(outcome.hostData, containsPair('path', 'source.dart'));
     expect(outcome.hostData, containsPair('revision', 'opaque "revision"\n2'));
     expect(outcome.hostData, containsPair('text', 'plugin-owned source'));
   });
@@ -343,10 +528,10 @@ void main() {
     final ToolExecutable executable = await _tool(fileSystem, 'read_file');
     final CanonicalToolArguments arguments = await executable
         .validateAndNormalize(const <String, Object?>{
-          'relativePath': 'dir//./source.dart',
+          'path': 'dir//./source.dart',
         });
 
-    expect(arguments.snapshot['relativePath'], 'dir/source.dart');
+    expect(arguments.snapshot['path'], 'dir/source.dart');
     final EffectDescription effects = await executable.describe(
       arguments,
       _execution(fileSystem.sessionId),
@@ -364,16 +549,14 @@ void main() {
 
     expect(fileSystem.readPaths, <String>['dir/source.dart']);
     expect(outcome.modelContent, startsWith('File: "dir/source.dart"\n'));
-    expect(outcome.hostData['relativePath'], 'dir/source.dart');
+    expect(outcome.hostData['path'], 'dir/source.dart');
   });
 
   test('Read File describes effects and preserves failure classes', () async {
     final _FileSystem fileSystem = _FileSystem();
     final ToolExecutable executable = await _tool(fileSystem, 'read_file');
     final CanonicalToolArguments arguments = await executable
-        .validateAndNormalize(const <String, Object?>{
-          'relativePath': 'source.dart',
-        });
+        .validateAndNormalize(const <String, Object?>{'path': 'source.dart'});
     final EffectDescription effects = await executable.describe(
       arguments,
       _execution(fileSystem.sessionId),
@@ -401,7 +584,7 @@ void main() {
     final ToolOutcome domainOutcome = await _execute(
       domainTool,
       domainTool.validateAndNormalize(const <String, Object?>{
-        'relativePath': 'missing.dart',
+        'path': 'missing.dart',
       }),
       domainFileSystem.sessionId,
     );
@@ -1168,7 +1351,7 @@ void main() {
       for (final String path in <String>[
         '../source.dart',
         'dir/../source.dart',
-        '/source.dart',
+        if (alias != 'read_file') '/source.dart',
         './',
       ]) {
         final _FileSystem fileSystem = _FileSystem();
@@ -1861,7 +2044,7 @@ Future<ToolOutcome> _execute(
 
 Map<String, Object?> _argumentsFor(String alias, String relativePath) =>
     switch (alias) {
-      'read_file' => <String, Object?>{'relativePath': relativePath},
+      'read_file' => <String, Object?>{'path': relativePath},
       'apply_patch' => <String, Object?>{
         'relativePath': relativePath,
         'expectedRevision': 'R1',

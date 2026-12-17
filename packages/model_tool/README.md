@@ -37,7 +37,7 @@ reply and policy snapshot both carry `targets` as objects with `uri` and `scope`
 
 The executable declares scope, not the model. Do not infer it from a URI, tool
 name, arguments or summary. Missing or invalid fields are contract failures, not
-policy decisions. The stock file and search tools remain workspace-only.
+policy decisions.
 
 ### Native single-file reads
 
@@ -53,7 +53,7 @@ checks that description against canonical arguments without resolving the URI.
 Only [authorized external dispatch](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads)
 supplies `execute` with `readExternalFile`. Call it once, without arguments,
 while the execution stream is active. Absence is not permission to use another
-service. No stock tool uses this reader.
+service. See the [stock `read_file` implementation](../../plugins/filesystem_tools/lib/filesystem_tools_plugin.dart).
 
 ## Remote materialization
 

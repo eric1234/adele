@@ -134,8 +134,8 @@ application interruption or retirement of either registration. A terminal tool
 item alone is not closure. Revocation releases a waiting reader and fences late
 replies without waiting for the provider or undoing admitted I/O. See the
 [native Session tests](../../../app/test/core/model_tool_external_read_test.dart).
-No stock tool opts in. Ordinary Session file reads, inference context, frontend
-and contextual read bridges remain workspace-only.
+Ordinary Session file reads, inference context, frontend and contextual read
+bridges remain workspace-only.
 
 ## Remote model tools
 
@@ -149,7 +149,8 @@ Continuations validate the retained bindings, never select by transported IDs.
 **Single-file reads.** An exposure declares both `authorizedEnvironmentRead` and
 `authorizedEnvironmentExternalFileRead` in `hostServices`. Only a descriptor
 listing exactly those two dependencies once each in `executionHostServices` opts
-in. Other descriptors can request their own subsets. The [adapter](../../../app/lib/core/remote_model_tool_host.dart)
+in, as [stock `read_file`](../../../plugins/filesystem_tools/README.md#read-a-file) does.
+Other descriptors can request their own subsets. The [adapter](../../../app/lib/core/remote_model_tool_host.dart)
 implements `SingleFileReadTool` for the opted-in route, so the [same Session binding](#native-single-file-reads)
 checks its frozen `path` and predicted target before policy. Allow and approved
 Ask retain that decision through the execution-start checkpoint.
@@ -162,7 +163,6 @@ forwards the host-issued reader, not a new attempt. An inconsistent or missing
 grant fails before opening the invocation. The reader and the exact connection's
 invocation must both be live; cancellation or retirement fences held replies even
 when the stream is paused. See the [AOT Session cases](../../../app/test/core/remote_model_tool_external_read_cases.dart).
-Stock `read_file` still requests workspace reads only.
 
 For shell, a read-only facet describes the selected Environment, not the host OS.
 The backend receives immutable profile data, no token. Only `shell_unavailable`

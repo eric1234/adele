@@ -82,17 +82,45 @@ final class FilesystemToolsBackend implements RemoteModelToolService {
     String? environmentId,
     String? hostInvocationContext,
   ) async* {
-    final services = _executionHostServices(
-      _registration(routeId, const _IdentityFacets()),
-    );
     if (hostInvocationContext == null) {
       throw StateError(
         'Filesystem Tools requires an authorized host invocation context.',
       );
     }
-    final facets = _OperationFacets(
+    final context = ToolExecutionContext(
       sessionId: SessionId(sessionId),
-      environmentId: _requireEnvironment(environmentId),
+      runId: RunId(runId),
+      toolInvocationId: toolInvocationId,
+    );
+    final environment = _requireEnvironment(environmentId);
+    final registration = _registration(
+      routeId,
+      _IdentityFacets(sessionId: context.sessionId, environmentId: environment),
+    );
+    final tool = registration.executable;
+    final canonical = arguments.toLocal();
+    if (tool is SingleFileReadTool &&
+        SingleFileReadTool.canonicalAddress(canonical).origin !=
+            EnvironmentFileOrigin.workspace) {
+      final reader = AuthorizedEnvironmentExternalFileReadServiceClient(
+        _hostRequests.bind(
+          hostInvocationContext: hostInvocationContext,
+          serviceId: authorizedEnvironmentExternalFileReadServiceId,
+        ),
+      );
+      yield* tool
+          .execute(
+            canonical,
+            context,
+            readExternalFile: reader.readExternalFile,
+          )
+          .map(RemoteToolExecutionEvent.fromLocal);
+      return;
+    }
+    final services = _executionHostServices(registration);
+    final facets = _OperationFacets(
+      sessionId: context.sessionId,
+      environmentId: environment,
       read: services.contains(authorizedEnvironmentReadServiceId)
           ? AuthorizedEnvironmentReadServiceClient(
               _hostRequests.bind(
@@ -111,14 +139,7 @@ final class FilesystemToolsBackend implements RemoteModelToolService {
           : null,
     );
     yield* _registration(routeId, facets).executable
-        .execute(
-          arguments.toLocal(),
-          ToolExecutionContext(
-            sessionId: facets.sessionId,
-            runId: RunId(runId),
-            toolInvocationId: toolInvocationId,
-          ),
-        )
+        .execute(canonical, context)
         .map(RemoteToolExecutionEvent.fromLocal);
   }
 
@@ -135,7 +156,10 @@ final class FilesystemToolsBackend implements RemoteModelToolService {
 
   List<String> _executionHostServices(ToolRegistration registration) =>
       switch (registration.modelDefinition.alias) {
-        'read_file' => const [authorizedEnvironmentReadServiceId],
+        'read_file' => const [
+          authorizedEnvironmentReadServiceId,
+          authorizedEnvironmentExternalFileReadServiceId,
+        ],
         'create_file' => const [authorizedEnvironmentMutationServiceId],
         'apply_patch' || 'delete_file' => const [
           authorizedEnvironmentReadServiceId,

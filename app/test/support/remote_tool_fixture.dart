@@ -15,6 +15,10 @@ const remoteToolBound = Duration(seconds: 10);
 enum RemoteToolBackend {
   search('dev.adele.plugin.search-tools', 'search_tools'),
   filesystem('dev.adele.plugin.filesystem-tools', 'filesystem_tools'),
+  conservativePolicy(
+    'dev.adele.plugin.conservative-tool-policy',
+    'conservative_tool_policy',
+  ),
   command('dev.adele.plugin.command-tools', 'command_tools'),
   git('dev.adele.plugin.git', 'git');
 
@@ -74,11 +78,13 @@ final class RemoteToolFixture {
 
   Future<PluginBackendActivation> start(
     RemoteToolBackend backend, {
+    Map<String, Object> settings = const {},
     Map<String, AdeleBackendDispatcher> Function(PluginBackendConnection)?
     createInfrastructureServices,
   }) async {
     final connection = await host.startPlugin(
       pluginId: backend.pluginId,
+      settings: settings,
       artifactUri: _artifact(backend.name).uri,
       createInfrastructureServices: createInfrastructureServices,
     );

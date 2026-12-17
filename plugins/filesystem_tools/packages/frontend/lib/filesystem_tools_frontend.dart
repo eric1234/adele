@@ -178,7 +178,7 @@ class _ReadFileInspectionState extends State<ReadFileInspection> {
   Widget build(BuildContext context) {
     final ToolActivityInspectionSnapshot snapshot = readToolActivitySnapshot();
     final Map<String, dynamic> arguments = snapshot.canonicalArguments;
-    final dynamic target = arguments['relativePath'];
+    final dynamic target = arguments['path'];
     final dynamic start = arguments['startLine'];
     final dynamic count = arguments['lineCount'];
     final bool ranged = start != null || count != null;
@@ -225,7 +225,7 @@ class _ReadFileInspectionState extends State<ReadFileInspection> {
     final List<Widget> children = <Widget>[
       Text('Read File', style: TextStyle(fontWeight: FontWeight.bold)),
       SizedBox(height: 8),
-      Text('Relative path: "$path"'),
+      Text('Path: "$path"'),
       Text('Requested scope: $scope'),
       Text('Status: ${inspectionDisplayText(status)}'),
       Text('Lifecycle: ${inspectionDisplayText(lifecycle)}'),

@@ -69,7 +69,9 @@ List<ToolRegistration> filesystemToolRegistrations(
   _DeleteFileExecutable(read, mutation).registration,
 ];
 
-final class _ReadFileExecutable implements ToolExecutable {
+typedef _FileContents = ({String text, int sizeBytes, String revision});
+
+final class _ReadFileExecutable implements SingleFileReadTool {
   const _ReadFileExecutable(this._fileSystem);
 
   static final ToolId _toolId = ToolId(
@@ -86,23 +88,21 @@ final class _ReadFileExecutable implements ToolExecutable {
     modelDefinition: ModelToolDefinition(
       alias: 'read_file',
       description:
-          'Use for ordinary source inspection in the current Session Environment '
-          'by relativePath, returning exact, unnumbered UTF-8 text and a '
-          'provider-produced opaque whole-file revision. For larger files, select '
-          'relevant line ranges rather than unrelated text. startLine (1-based) '
-          'and lineCount (a count, not an ending line) are independently optional '
-          'positive integers; defaults are line 1 and through EOF, and omitting '
-          'both reads the whole file. Ranged reads still return the complete '
-          "observed file's revision and size. Follow returned continuation "
-          'information when more source is needed. Whole-file provider bounds '
-          'still apply; ranges do not permit oversized-file reads. Pass the '
-          'returned revision unchanged as expectedRevision to apply_patch or '
-          'delete_file.',
+          'Read exact, unnumbered UTF-8 text by known path in the Session '
+          'Environment: lib/a.dart or ./lib/a.dart (workspace), ./~/a (literal '
+          'workspace ~), ~/a (home), /a (filesystem root). External reads '
+          'depend on the provider; Git requires a direct path without symlinks. '
+          'Select relevant line ranges: startLine (1-based) and lineCount '
+          '(count, not end) are independently optional positive integers, '
+          'defaulting to line 1 and through EOF. Even ranges use the whole-file '
+          'revision and size limit (1 MiB externally). Workspace mutations use '
+          'relativePath; only pass the opaque workspace revision unchanged as '
+          'expectedRevision to apply_patch or delete_file.',
       argumentsSchema: const <String, Object?>{
         'type': 'object',
-        'required': <Object?>['relativePath'],
+        'required': <Object?>['path'],
         'properties': <String, Object?>{
-          'relativePath': <String, Object?>{'type': 'string', 'minLength': 1},
+          'path': <String, Object?>{'type': 'string', 'minLength': 1},
           'startLine': <String, Object?>{'type': 'integer', 'minimum': 1},
           'lineCount': <String, Object?>{'type': 'integer', 'minimum': 1},
         },
@@ -116,17 +116,13 @@ final class _ReadFileExecutable implements ToolExecutable {
   CanonicalToolArguments validateAndNormalize(
     Map<String, Object?> proposedArguments,
   ) {
-    if (proposedArguments.keys.any(
-          (key) => !const <String>{
-            'relativePath',
-            'startLine',
-            'lineCount',
-          }.contains(key),
-        ) ||
-        proposedArguments['relativePath'] is! String ||
-        (proposedArguments['relativePath']! as String).isEmpty) {
+    final path = proposedArguments['path'];
+    if (path is! String ||
+        proposedArguments.keys.any(
+          (key) => !const {'path', 'startLine', 'lineCount'}.contains(key),
+        )) {
       throw const ToolArgumentValidationException(
-        'read_file requires a non-empty relativePath and only optional startLine and lineCount.',
+        'read_file requires a path string and only optional startLine and lineCount.',
       );
     }
     for (final String field in const <String>['startLine', 'lineCount']) {
@@ -139,10 +135,14 @@ final class _ReadFileExecutable implements ToolExecutable {
         }
       }
     }
-    final String relativePath = proposedArguments['relativePath']! as String;
-    _requireWellFormedUnicode('relativePath', relativePath);
+    final EnvironmentFileAddress address;
+    try {
+      address = EnvironmentFileAddress.parse(path);
+    } on FormatException catch (error) {
+      throw ToolArgumentValidationException(error.message);
+    }
     return CanonicalToolArguments(<String, Object?>{
-      'relativePath': _canonicalFilePath(relativePath),
+      'path': address.render(),
       if (proposedArguments.containsKey('startLine'))
         'startLine': proposedArguments['startLine'],
       if (proposedArguments.containsKey('lineCount'))
@@ -156,54 +156,69 @@ final class _ReadFileExecutable implements ToolExecutable {
     ToolExecutionContext context,
   ) async {
     _requireAuthorizedSession(context);
-    final String relativePath = arguments.snapshot['relativePath']! as String;
+    final address = SingleFileReadTool.canonicalAddress(arguments);
     return EffectDescription(
       effects: const <ToolEffect>[ToolEffect.fileRead],
       targets: <EffectTarget>[
-        EffectTarget(
-          uri: Uri(
-            scheme: 'adele-environment',
-            path: '/${_fileSystem.environmentId.value}/$relativePath',
-          ),
-          scope: FileSystemScope.workspace,
-        ),
+        if (address.origin == EnvironmentFileOrigin.workspace)
+          EffectTarget(
+            uri: Uri(
+              scheme: 'adele-environment',
+              path: '/${_fileSystem.environmentId.value}/${address.path}',
+            ),
+            scope: FileSystemScope.workspace,
+          )
+        else
+          EffectTarget.externalFile(_fileSystem.environmentId, address),
       ],
-      summary: 'Read Environment file $relativePath.',
+      summary: 'Read Environment file ${address.render()}.',
     );
   }
 
   @override
-  void validateBinding() {
-    try {
-      _fileSystem.validateBinding();
-    } on AuthorizedEnvironmentBindingStale catch (error) {
-      throw StaleToolBindingException(
-        error.message,
-        cause: error.cause ?? error,
-      );
-    } on AuthorizedEnvironmentBindingUnavailable catch (error) {
-      throw ToolBindingUnavailableException(
-        error.message,
-        cause: error.cause ?? error,
+  void validateBinding() => _validateToolBinding(_fileSystem);
+
+  Future<_FileContents> _read(
+    EnvironmentFileAddress address,
+    ExternalFileReader? readExternalFile,
+  ) async {
+    if (address.origin == EnvironmentFileOrigin.workspace) {
+      final file = await _fileSystem.readFile(address.path);
+      return (
+        text: file.text,
+        sizeBytes: file.sizeBytes,
+        revision: file.revision,
       );
     }
+    if (readExternalFile == null) {
+      throw StateError('External read requires an authorized reader.');
+    }
+    final request = EnvironmentExternalFileReadRequest(address: address);
+    final file = request.validateResult(await readExternalFile());
+    return (
+      text: file.text,
+      sizeBytes: file.sizeBytes,
+      revision: file.revision,
+    );
   }
 
   @override
   Stream<ToolExecutionEvent> execute(
     CanonicalToolArguments arguments,
-    ToolExecutionContext context,
-  ) async* {
-    final String relativePath = arguments.snapshot['relativePath']! as String;
+    ToolExecutionContext context, {
+    ExternalFileReader? readExternalFile,
+  }) async* {
+    final address = SingleFileReadTool.canonicalAddress(arguments);
+    final path = address.render();
     try {
       _requireAuthorizedSession(context);
-      final EnvironmentTextFile file = await _fileSystem.readFile(relativePath);
+      final file = await _read(address, readExternalFile);
       if (arguments.snapshot.containsKey('startLine') ||
           arguments.snapshot.containsKey('lineCount')) {
         yield ToolExecutionTerminal(
           _rangedOutcome(
             file,
-            relativePath,
+            path,
             arguments.snapshot['startLine'] as int? ?? 1,
             arguments.snapshot['lineCount'] as int?,
           ),
@@ -215,12 +230,12 @@ final class _ReadFileExecutable implements ToolExecutable {
           disposition: ToolOutcomeDisposition.success,
           effectCertainty: EffectCertainty.knownOccurred,
           modelContent:
-              'File: ${jsonEncode(relativePath)}\n'
+              'File: ${jsonEncode(path)}\n'
               'Revision: ${jsonEncode(file.revision)}\n\n'
               '${file.text}',
           hostData: <String, Object?>{
             'environmentId': _fileSystem.environmentId.value,
-            'relativePath': relativePath,
+            'path': path,
             'sizeBytes': file.sizeBytes,
             'revision': file.revision,
             'text': file.text,
@@ -233,6 +248,7 @@ final class _ReadFileExecutable implements ToolExecutable {
           'The authorized Environment binding is stale.',
           ToolFailureKind.staleBinding,
           error,
+          hostData: {'path': path},
           certainty: EffectCertainty.knownNotOccurred,
         ),
       );
@@ -242,6 +258,7 @@ final class _ReadFileExecutable implements ToolExecutable {
           'The authorized Environment provider is unavailable.',
           ToolFailureKind.infrastructure,
           error,
+          hostData: {'path': path},
           certainty: EffectCertainty.knownNotOccurred,
         ),
       );
@@ -254,7 +271,7 @@ final class _ReadFileExecutable implements ToolExecutable {
           modelContent: 'Environment read failed: ${error.message}',
           hostData: <String, Object?>{
             'environmentId': _fileSystem.environmentId.value,
-            'relativePath': relativePath,
+            'path': path,
             'code': error.code,
             'details': error.details,
           },
@@ -268,6 +285,7 @@ final class _ReadFileExecutable implements ToolExecutable {
           'The Read File tool is not authorized for this Session.',
           ToolFailureKind.infrastructure,
           error,
+          hostData: {'path': path},
           certainty: EffectCertainty.knownNotOccurred,
         ),
       );
@@ -277,14 +295,15 @@ final class _ReadFileExecutable implements ToolExecutable {
           'Environment file read failed.',
           ToolFailureKind.infrastructure,
           error,
+          hostData: {'path': path},
         ),
       );
     }
   }
 
   ToolOutcome _rangedOutcome(
-    EnvironmentTextFile file,
-    String relativePath,
+    _FileContents file,
+    String path,
     int startLine,
     int? lineCount,
   ) {
@@ -327,17 +346,17 @@ final class _ReadFileExecutable implements ToolExecutable {
         : 'Lines: $startLine-${startLine + returnedLineCount - 1} of $totalLines';
     final String continuation = nextStartLine == null
         ? ''
-        : '\nNext read: ${jsonEncode(<String, Object?>{'relativePath': relativePath, 'startLine': nextStartLine, 'lineCount': lineCount})}';
+        : '\nNext read: ${jsonEncode(<String, Object?>{'path': path, 'startLine': nextStartLine, 'lineCount': lineCount})}';
     return ToolOutcome(
       disposition: ToolOutcomeDisposition.success,
       effectCertainty: EffectCertainty.knownOccurred,
       modelContent:
-          'File: ${jsonEncode(relativePath)}\n'
+          'File: ${jsonEncode(path)}\n'
           'Revision: ${jsonEncode(file.revision)}\n'
           '$lines$continuation\n\n$text',
       hostData: <String, Object?>{
         'environmentId': _fileSystem.environmentId.value,
-        'relativePath': relativePath,
+        'path': path,
         'sizeBytes': file.sizeBytes,
         'revision': file.revision,
         'text': text,
@@ -1162,12 +1181,14 @@ ToolOutcome _failure(
   String modelContent,
   ToolFailureKind kind,
   Object cause, {
+  Map<String, Object?> hostData = const {},
   EffectCertainty certainty = EffectCertainty.uncertain,
 }) => ToolOutcome(
   disposition: ToolOutcomeDisposition.failure,
   failureKind: kind,
   effectCertainty: certainty,
   modelContent: modelContent,
+  hostData: hostData,
   hostDiagnostic: cause.toString(),
   cause: cause,
 );

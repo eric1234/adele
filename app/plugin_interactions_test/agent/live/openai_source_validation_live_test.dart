@@ -21,7 +21,8 @@ const String _validationPrompt =
     'If validation succeeds, report that the source change was made and that '
     'git diff --check passed.';
 const String _validationInstructions =
-    'You must inspect the exact requested file with read_file before editing. '
+    'Before editing, call read_file with `path` set to the requested '
+    'workspace-relative file path. '
     'Do not invent, infer, transform, hash, or derive the revision. Copy the '
     'exact opaque Revision visible in the read_file result into apply_patch as '
     'expectedRevision. Use apply_patch with relativePath, expectedRevision, '
@@ -248,7 +249,7 @@ _ValidationEvidence _expectSuccessfulValidationRun({
             read.terminalRecord.sequence <
                 successfulPatch.preparedRecord.sequence &&
             read.outcome.disposition == ToolOutcomeDisposition.success &&
-            read.prepared.invocation.canonicalArguments['relativePath'] ==
+            read.prepared.invocation.canonicalArguments['path'] ==
                 sourceCodingSettingsPath,
       ),
       isNotEmpty,
@@ -283,7 +284,7 @@ _ValidationEvidence _expectSuccessfulValidationRun({
   final SourceCodingToolAttempt relevantRead = expectRelevantSourceRead(
     reads: reads,
     beforeSequence: successfulPatch.preparedRecord.sequence,
-    relativePath: sourceCodingSettingsPath,
+    path: sourceCodingSettingsPath,
     revision: readRevision,
     originalFragment: _originalFragment,
   );
@@ -297,15 +298,11 @@ _ValidationEvidence _expectSuccessfulValidationRun({
     relevantRead.outcome.hostData['environmentId'],
     authority.environmentId.value,
   );
-  expect(
-    relevantRead.outcome.hostData['relativePath'],
-    sourceCodingSettingsPath,
-  );
   expectSourceReadEvidence(
     arguments: relevantRead.prepared.invocation.canonicalArguments,
     outcome: relevantRead.outcome,
     originalText: originalText,
-    relativePath: sourceCodingSettingsPath,
+    path: sourceCodingSettingsPath,
     revision: readRevision,
   );
   expect(

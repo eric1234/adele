@@ -489,7 +489,7 @@ void main() {
                   'call_id': 'call_read',
                   'name': 'read_file',
                   'arguments': jsonEncode(<String, Object?>{
-                    'relativePath': discoveredPath,
+                    'path': discoveredPath,
                   }),
                   'status': 'completed',
                 }),
@@ -516,7 +516,7 @@ void main() {
                 jsonDecode(
                   (input[5]! as Map<String, Object?>)['arguments']! as String,
                 ),
-                <String, Object?>{'relativePath': discoveredPath},
+                <String, Object?>{'path': discoveredPath},
               );
               expect(
                 (input[6]! as Map<String, Object?>)['call_id'],
@@ -621,7 +621,8 @@ void main() {
           );
       final ChatSessionState session = chat.sessions.obtain(sessionId)
         ..instructions =
-            'Use search to locate the requested declaration, then use read_file with the returned relative path before answering.'
+            'Use search to locate the requested declaration, then call read_file '
+            'with `path` set to the returned workspace-relative path before answering.'
         ..appendUserMessage(
           'Find where $sourceCodingSettingId is declared, inspect the source, and report its path and default value.',
         );
@@ -721,10 +722,7 @@ void main() {
         completed[1].outcome.hostData['environmentId'],
         authority.environmentId.value,
       );
-      expect(
-        completed[1].outcome.hostData['relativePath'],
-        sourceCodingSettingsPath,
-      );
+      expect(completed[1].outcome.hostData['path'], sourceCodingSettingsPath);
     },
     skip: stockSearchSkipReason,
     timeout: const Timeout(Duration(minutes: 4)),
