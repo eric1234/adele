@@ -16,6 +16,105 @@ void main() {
   });
   tearDown(() => dispatcher.close());
 
+  group('external file read', () {
+    late _ExternalRead service;
+    late AuthorizedEnvironmentExternalFileReadServiceDispatcher dispatcher;
+    late AuthorizedEnvironmentExternalFileReadServiceClient client;
+    const method =
+        authorizedEnvironmentExternalFileReadServiceReadExternalFileId;
+
+    setUp(() {
+      service = _ExternalRead();
+      dispatcher = AuthorizedEnvironmentExternalFileReadServiceDispatcher(
+        service,
+      );
+      addTearDown(dispatcher.close);
+      channel = _Channel(dispatcher);
+      client = AuthorizedEnvironmentExternalFileReadServiceClient(channel);
+    });
+
+    test('sends no selectors and preserves the exact external value', () async {
+      final file = await client.readExternalFile();
+      expect(
+        channel.method,
+        'authorizedEnvironmentExternalFileRead.readExternalFile',
+      );
+      expect(channel.payload, isEmpty);
+      expect(file, isNot(same(service.file)));
+      expect(file.address.render(), '~/literal%2F/\u96ea');
+      expect(file.text, '\ufeff\u96ea\r\n');
+      expect(file.sizeBytes, 8);
+      expect(file.revision, 'opaque:42');
+      expect(service.calls, 1);
+      await expectLater(
+        AuthorizedEnvironmentExternalFileReadServiceClient(
+          _ResponseChannel({
+            ...channel.response!['payload']! as Map,
+            'sizeBytes': 1,
+          }),
+        ).readExternalFile(),
+        throwsA(isA<AdeleProtocolException>()),
+      );
+    });
+
+    test('rejects other methods and nonempty payloads before use', () async {
+      for (final field in [
+        'path',
+        'address',
+        'origin',
+        'sessionId',
+        'environmentId',
+        'providerId',
+        'hostInvocationContext',
+      ]) {
+        final response = await dispatcher.dispatch(
+          _request(method, {field: 'forged'}),
+        );
+        expect((response['error']! as Map)['code'], 'invalid_request');
+      }
+      for (final other in [
+        authorizedEnvironmentReadServiceAuthorityId,
+        authorizedEnvironmentReadServiceReadFileId,
+        authorizedEnvironmentReadServiceReadDirectoryId,
+        environmentProviderServiceReadExternalFileId,
+      ]) {
+        final response = await dispatcher.dispatch(_request(other, {}));
+        expect((response['error']! as Map)['code'], 'unknown_method');
+      }
+      expect(service.calls, 0);
+    });
+
+    test('preserves declared failures and contains private errors', () async {
+      service.failure = const EnvironmentFailure(
+        code: environmentExternalFileReadUnavailableCode,
+        message: 'Unavailable.',
+        details: {'reason': 'unsupported'},
+      );
+      await expectLater(
+        client.readExternalFile(),
+        throwsA(
+          isA<EnvironmentFailure>()
+              .having(
+                (e) => e.code,
+                'code',
+                environmentExternalFileReadUnavailableCode,
+              )
+              .having((e) => e.message, 'message', 'Unavailable.')
+              .having((e) => e.details, 'details', {'reason': 'unsupported'}),
+        ),
+      );
+      service.failure = StateError('private detail');
+      await expectLater(
+        client.readExternalFile(),
+        throwsA(
+          isA<AdeleRemoteFailure>()
+              .having((e) => e.code, 'code', 'internal_error')
+              .having((e) => e.message, 'message', isNot(contains('private'))),
+        ),
+      );
+    });
+  });
+
   test(
     'authority returns validated captured product IDs without arguments',
     () async {
@@ -169,6 +268,7 @@ void main() {
         );
       }
       for (final String method in <String>[
+        authorizedEnvironmentExternalFileReadServiceReadExternalFileId,
         environmentProviderServiceReadFileId,
         environmentProviderServiceReadExternalFileId,
         environmentProviderServiceRunBufferedProcessId,
@@ -268,6 +368,25 @@ Map<Object?, Object?> _request(String method, Map<String, Object?> payload) =>
       'method': method,
       'payload': payload,
     };
+
+final class _ExternalRead
+    implements AuthorizedEnvironmentExternalFileReadService {
+  final file = EnvironmentExternalTextFile(
+    address: EnvironmentFileAddress.parse('~/literal%2F/\u96ea'),
+    text: '\ufeff\u96ea\r\n',
+    sizeBytes: 8,
+    revision: 'opaque:42',
+  );
+  int calls = 0;
+  Object? failure;
+
+  @override
+  Future<EnvironmentExternalTextFile> readExternalFile() async {
+    calls++;
+    if (failure case final Object error) throw error;
+    return file;
+  }
+}
 
 final class _ReadService implements AuthorizedEnvironmentReadService {
   final identity = AuthorizedEnvironmentIdentity(

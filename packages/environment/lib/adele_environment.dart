@@ -1393,6 +1393,13 @@ abstract interface class AuthorizedEnvironmentReadService {
   Future<EnvironmentDirectoryListing> readDirectory(String relativePath);
 }
 
+/// One attempt at the external file already authorized for this execution.
+@AdeleService('authorizedEnvironmentExternalFileRead')
+abstract interface class AuthorizedEnvironmentExternalFileReadService {
+  @AdeleMethod('readExternalFile')
+  Future<EnvironmentExternalTextFile> readExternalFile();
+}
+
 /// Bounded source reads on the invocation's captured Environment. The expected
 /// profile is a precondition, not a selector or a grant of process authority.
 @AdeleService('authorizedEnvironmentSearch')

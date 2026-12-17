@@ -8,9 +8,12 @@ import 'dart:io';
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/model_tool_host.dart';
+import 'package:adele_desktop/core/orchestration_host.dart';
 import 'package:adele_desktop/core/remote_inference_context_host.dart';
+import 'package:adele_desktop/core/tool_authorization_policy_composer.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
+import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart'
@@ -18,16 +21,24 @@ import 'package:agent_kernel/agent_kernel.dart'
         AgentRun,
         InvalidRunOperation,
         MaterializedToolSet,
+        ModelEvent,
+        ModelInvocationSettledEvent,
+        ModelOutputItemCompleted,
+        ModelPort,
         ModelToolComposer,
         ProviderToolProposal,
         RejectedToolProposal,
         ResolvedToolProposal,
         RunInterruptionId,
         RunState,
+        SemanticModelRequest,
+        ToolApprovalInterruption,
         ToolApprovalRequired,
         ToolApprovalResolution,
+        ToolCatalog,
         ToolEffectDescriptionFailed,
         ToolExecutionAllowed,
+        ToolExecutionStarted,
         ToolInvocationId,
         ToolInvocationResolver,
         ToolMaterializationException,
@@ -46,6 +57,7 @@ import '../support/fixed_tool_policy.dart';
 import '../support/model_tool_host_fixture.dart';
 import '../support/remote_tool_authority_fixture.dart';
 
+part 'remote_model_tool_external_read_cases.dart';
 part 'remote_model_tool_search_cases.dart';
 
 const _probeId = 'dev.adele.test.remote-model-tool';
@@ -120,6 +132,7 @@ void main() {
     String pluginId = _probeId,
     String extensionId = _extensionId,
     Map<String, Object?> options = const {},
+    ExtensionRegistry? registry,
   }) async {
     final connection = await host.startPlugin(
       pluginId: pluginId,
@@ -130,7 +143,7 @@ void main() {
     final activation = await PluginBackendActivation.registerAdvertised(
       connection: connection,
       capabilities: capabilities,
-      extensions: extensions,
+      extensions: registry ?? extensions,
       adapters: createRemoteExtensionAdapters(),
     );
     addTearDown(activation.close);
@@ -149,6 +162,7 @@ void main() {
       (await ModelToolComposer(extensions).materialize(context)).materialize();
 
   group('remote search', () => _searchCases(start, () => extensions));
+  group('remote single-file read', () => _externalReadCases(start));
 
   for (final count in [0, 1, 3]) {
     test('generated remote contribution materializes $count tools without '
@@ -336,6 +350,16 @@ void main() {
     'unsupported service': {
       'metadata': {
         'hostServices': ['unknownHostService'],
+      },
+    },
+    'external without workspace read': {'external': true, 'read': false},
+    'duplicate external service': {
+      'metadata': {
+        'hostServices': [
+          authorizedEnvironmentReadServiceId,
+          authorizedEnvironmentExternalFileReadServiceId,
+          authorizedEnvironmentExternalFileReadServiceId,
+        ],
       },
     },
     'wrong service route': {'serviceId': 'notModelTools'},
@@ -551,6 +575,30 @@ void main() {
     'undeclared': {
       'wireServices': [authorizedEnvironmentMutationServiceId],
     },
+    'undeclared external': {
+      'wireServices': [authorizedEnvironmentReadServiceId, _externalService],
+    },
+    'external alone': {
+      'external': true,
+      'wireServices': [_externalService],
+    },
+    'external with mutation instead of read': {
+      'external': true,
+      'mutation': true,
+      'wireServices': [
+        _externalService,
+        authorizedEnvironmentMutationServiceId,
+      ],
+    },
+    'duplicate external': {
+      'external': true,
+      'wireServices': [
+        authorizedEnvironmentReadServiceId,
+        _externalService,
+        _externalService,
+      ],
+    },
+    'extra execution service': {'external': true, 'mutation': true},
   }.entries) {
     test(
       'rejects ${invalid.key} descriptor execution services without invoking '
