@@ -1110,7 +1110,7 @@ void main() {
       expect(result.hostData['environmentId'], created.environment.id.value);
       expect(result.hostData['matches'], [
         {
-          'relativePath': 'src/fixture.txt',
+          'path': 'src/fixture.txt',
           'lineNumber': 2,
           'snippet': 'needle.* authorized Task source',
         },
@@ -1162,7 +1162,7 @@ void main() {
         'pattern': 'src/**',
       }, alias: 'glob');
       expect((await executeResolvedSearch(glob)).hostData['matches'], [
-        {'relativePath': 'src/fixture.txt', 'kind': 'file'},
+        {'path': 'src/fixture.txt', 'kind': 'file'},
       ]);
       expectRetired(toolsB);
       expectRetired(toolsA);

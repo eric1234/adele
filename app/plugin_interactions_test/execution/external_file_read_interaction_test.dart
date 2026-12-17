@@ -24,48 +24,89 @@ const _homeText = '\ufeffhome \u96ea\r\nsecond\r';
 void main() {
   const policy = RemoteToolBackend.conservativePolicy;
   final remote = RemoteToolFixture([
+    RemoteToolBackend.search,
     RemoteToolBackend.filesystem,
     policy,
   ], repository: Directory.current.parent);
   setUpAll(remote.prepare);
 
+  late _Files provider;
+  late ModelToolHostFixture fixture;
+  setUp(() async {
+    provider = _Files();
+    fixture = await createModelToolHostFixture(selectedProvider: provider);
+    addTearDown(fixture.lifecycle.close);
+    await remote.startHost();
+    remote.extensions = fixture.extensions;
+    await remote.start(RemoteToolBackend.filesystem);
+    await remote.start(policy, settings: {'${policy.pluginId}.enabled': true});
+  });
+
+  Future<SessionOrchestrationRun> createRun(ModelPort model) async {
+    final runId = RunId('known-file');
+    final execution = await createSessionOrchestrationRun(
+      lifecycle: fixture.lifecycle,
+      sessionId: fixture.sessionId,
+      runId: runId,
+      maxModelInvocations: 5,
+      contextComposer: InferenceContextComposer(fixture.extensions),
+      model: model,
+      toolCatalog: await buildModelToolCatalogForSession(
+        sessionId: fixture.sessionId,
+        environmentRuntime: fixture.runtime,
+        extensions: fixture.extensions,
+      ),
+      policy: ToolAuthorizationPolicyComposer(
+        extensions: fixture.extensions,
+        lifecycle: fixture.lifecycle,
+        session: fixture.runtime.store.session(fixture.sessionId)!,
+        runId: runId,
+      ),
+    );
+    addTearDown(execution.close);
+    return execution;
+  }
+
+  for (final alias in ['search', 'glob']) {
+    test(
+      'stock $alias leads read_file to workspace ~/notes, not home',
+      () async {
+        await remote.start(RemoteToolBackend.search);
+        final execution = await createRun(_DiscoverThenRead(alias));
+        await execution.start();
+        final run = execution.run;
+        expect(run.state, RunState.completed, reason: run.failure?.toString());
+        final events = run.journal.records.map((record) => record.event);
+        final invocations = events.whereType<ToolInvocationPrepared>().map(
+          (event) => event.invocation,
+        );
+        expect(invocations.map((call) => call.tool.modelDefinition.alias), [
+          alias,
+          'read_file',
+        ]);
+        expect(invocations.last.proposal.arguments, {'path': './~/notes'});
+        expect(
+          events.whereType<ToolPolicyEvaluated>().map(
+            (event) => (event.decision, event.effects.targets.single.scope),
+          ),
+          List.filled(2, (ToolPolicyDecision.allow, FileSystemScope.workspace)),
+        );
+        expect(provider.workspace, ['~/notes']);
+        expect(provider.fileEnvironmentIds, [fixture.environmentId]);
+        expect(provider.external, isEmpty);
+        expect(
+          execution.lastToolOutcome!.modelContent,
+          'File: "./~/notes"\nRevision: "fixture-revision"\n\nworkspace',
+        );
+      },
+    );
+  }
+
   test(
     'stock read_file and Conservative gate each known file and continuation',
     () async {
-      final provider = _Files();
-      final fixture = await createModelToolHostFixture(
-        selectedProvider: provider,
-      );
-      addTearDown(fixture.lifecycle.close);
-      await remote.startHost();
-      remote.extensions = fixture.extensions;
-      await remote.start(RemoteToolBackend.filesystem);
-      await remote.start(
-        policy,
-        settings: {'${policy.pluginId}.enabled': true},
-      );
       final model = _ReadModel();
-      final runId = RunId('known-file');
-      final execution = await createSessionOrchestrationRun(
-        lifecycle: fixture.lifecycle,
-        sessionId: fixture.sessionId,
-        runId: runId,
-        maxModelInvocations: 5,
-        contextComposer: InferenceContextComposer(fixture.extensions),
-        model: model,
-        toolCatalog: await buildModelToolCatalogForSession(
-          sessionId: fixture.sessionId,
-          environmentRuntime: fixture.runtime,
-          extensions: fixture.extensions,
-        ),
-        policy: ToolAuthorizationPolicyComposer(
-          extensions: fixture.extensions,
-          lifecycle: fixture.lifecycle,
-          session: fixture.runtime.store.session(fixture.sessionId)!,
-          runId: runId,
-        ),
-      );
-      addTearDown(execution.close);
+      final execution = await createRun(model);
       final run = execution.run;
 
       ToolApprovalInterruption pending(String path) {
@@ -165,7 +206,7 @@ void main() {
 }
 
 final class _Files extends ModelToolHostProvider
-    implements EnvironmentExternalFileReadProvider {
+    implements EnvironmentExternalFileReadProvider, EnvironmentSearchProvider {
   _Files()
     : super(
         ProviderId('dev.adele.environment.host-test'),
@@ -174,6 +215,45 @@ final class _Files extends ModelToolHostProvider
 
   final workspace = <String>[];
   final external = <(EnvironmentId, String)>[];
+
+  @override
+  Future<EnvironmentSearchProfile> describeSearch(
+    EnvironmentId environmentId,
+  ) async => EnvironmentSearchProfile(
+    profileId: 'first',
+    engine: 'fixture',
+    version: '1',
+  );
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
+    EnvironmentId environmentId,
+    EnvironmentFileDiscoveryRequest request,
+  ) => Stream.value(
+    EnvironmentFileDiscoveryResult(
+      paths: ['~/notes'],
+      coverage: EnvironmentFileDiscoveryCoverage.complete,
+      limit: request.limit,
+    ),
+  );
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchContent(
+    EnvironmentId environmentId,
+    EnvironmentContentSearchRequest request,
+  ) => Stream.value(
+    EnvironmentContentSearchResult(
+      matches: [
+        EnvironmentContentMatch(
+          path: '~/notes',
+          lineNumber: 1,
+          snippet: sourceText,
+        ),
+      ],
+      coverage: EnvironmentContentSearchCoverage.complete,
+      limit: request.limit,
+    ),
+  );
 
   @override
   Future<EnvironmentTextFile> readFile(
@@ -196,6 +276,47 @@ final class _Files extends ModelToolHostProvider
       sizeBytes: utf8.encode(_homeText).length,
       revision: 'home-revision',
     );
+  }
+}
+
+final class _DiscoverThenRead implements ModelPort {
+  _DiscoverThenRead(this.alias);
+  final String alias;
+
+  @override
+  Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
+    final outcomes = request.input.whereType<SemanticToolOutcomeInput>();
+    final ProviderToolProposal? proposal;
+    if (outcomes.isEmpty) {
+      proposal = ProviderToolProposal(
+        providerCallId: 'discover',
+        alias: alias,
+        arguments: alias == 'search'
+            ? {'pattern': 'workspace', 'path': '~/notes'}
+            : {'pattern': '**'},
+      );
+    } else if (outcomes.length == 1) {
+      final lines = outcomes.single.outcome.modelContent.split('\n');
+      final encoded = alias == 'search'
+          ? lines
+                .singleWhere((line) => line.startsWith('Scope: '))
+                .substring('Scope: '.length)
+          : lines.singleWhere((line) => line.startsWith('"'));
+      proposal = ProviderToolProposal(
+        providerCallId: 'read',
+        alias: 'read_file',
+        arguments: {'path': jsonDecode(encoded) as String},
+      );
+    } else {
+      proposal = null;
+    }
+    yield ModelOutputItemCompleted(
+      invocationId: request.invocationId,
+      item: proposal == null
+          ? ModelTextOutput('Done')
+          : ModelToolProposalOutput(proposal),
+    );
+    yield ModelInvocationSettledEvent(invocationId: request.invocationId);
   }
 }
 

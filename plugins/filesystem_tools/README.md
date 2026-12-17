@@ -9,12 +9,16 @@ Give `read_file` one known `path`, not `relativePath`. The
 [address syntax](../../packages/environment/README.md#provider-file-addresses)
 determines the scope of its single `fileRead` target:
 
-- `workspace`: `lib/retry.dart` or `./lib/retry.dart`. For a [search result](../search_tools/README.md#search-semantics)
-  like `~/notes`, use `./~/notes` to keep the `~` directory literal.
+- `workspace`: `lib/retry.dart`, `./lib/retry.dart` or `./~/notes` for a file
+  under a literal `~` directory.
 - `external`: `~/notes` starts at the Environment's home and `/opt/sdk/api.dart`
   at its filesystem root. Both require provider support; there is no host
   fallback. [Stock Git](../git/README.md#filesystem-operations) requires a
   regular file with no symlinks in the path.
+
+Pass file paths from [`search` or `glob`](../search_tools/README.md#read-a-discovered-file)
+unchanged as `path`. Discovery does not guarantee the file is readable UTF-8
+or within the provider's read limit.
 
 The optional [Conservative policy](../conservative_tool_policy/README.md#decisions)
 votes Allow for workspace reads and Ask for external reads. Whether to prompt

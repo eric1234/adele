@@ -69,6 +69,15 @@ const _ignorePolicy =
     'includeIgnored: true disables them. Hidden paths are eligible unless '
     'ignored. Git metadata stays excluded. No fixed dependency or build exclusions.';
 
+const _readGuidance =
+    'Pass returned file paths unchanged to read_file.path; UTF-8 and size limits still apply.';
+
+// A leading ~/ in a provider path is a literal workspace directory, not home.
+String _renderWorkspacePath(String providerPath) => EnvironmentFileAddress(
+  origin: EnvironmentFileOrigin.workspace,
+  path: providerPath,
+).render();
+
 final class SearchExecutable extends _SearchTool {
   SearchExecutable(
     AuthorizedEnvironmentSearchFacet super.search,
@@ -90,10 +99,10 @@ final class SearchExecutable extends _SearchTool {
           '(stock: standard ripgrep regex syntax), case-sensitive and line-oriented by default. '
           'For targeted lookups, prefer distinctive names or phrases. '
           'Even in one file, adding a common term with | can crowd out relevant matches. '
-          'Prefer a narrow literal Environment-relative file or directory path. '
+          'Prefer a narrow literal workspace-relative file or directory path. '
           'If the location is unknown, omit path or use empty or dot for root. '
           'Returns paths, line numbers and bounded display snippets; read relevant '
-          'source before editing. Limit counts matching lines globally. '
+          'source before editing. $_readGuidance Limit counts matching lines globally. '
           '$_limitGuidance $_ignorePolicy',
       argumentsSchema: _schema(_maximum, withScope: true),
     ),
@@ -136,7 +145,7 @@ final class SearchExecutable extends _SearchTool {
             matches: [
               for (final match in result.matches)
                 {
-                  'relativePath': match.path,
+                  'path': _renderWorkspacePath(match.path),
                   'lineNumber': match.lineNumber,
                   'snippet': match.snippet,
                 },
@@ -153,7 +162,7 @@ final class SearchExecutable extends _SearchTool {
     String? previousPath;
     for (final match in matches) {
       if (!fileScope && match.path != previousPath) {
-        yield 'File: ${_resultString(match.path)}';
+        yield 'File: ${_resultString(_renderWorkspacePath(match.path))}';
       }
       yield '${match.lineNumber}: ${_resultString(match.snippet)}';
       previousPath = match.path;
@@ -175,11 +184,11 @@ final class GlobExecutable extends _SearchTool {
     modelDefinition: ModelToolDefinition(
       alias: 'glob',
       description:
-          'Discover regular files by Environment-relative, case-sensitive POSIX '
+          'Discover regular files by workspace-relative, case-sensitive POSIX '
           'pathname glob. * matches root files; ** recurses. **/ requires a '
           'directory level: **/*.dart omits root files; use {*.dart,**/*.dart} '
           'for both. Limit counts file paths globally; no contents, directories '
-          'or symbolic links. $_limitGuidance $_ignorePolicy',
+          'or symbolic links. $_readGuidance $_limitGuidance $_ignorePolicy',
       argumentsSchema: _schema(_maximum, withScope: false),
     ),
     executable: this,
@@ -217,11 +226,12 @@ final class GlobExecutable extends _SearchTool {
             truncated: result.truncated,
             matchLines: [
               'Files:',
-              for (final path in result.paths) _resultString(path),
+              for (final path in result.paths)
+                _resultString(_renderWorkspacePath(path)),
             ],
             matches: [
               for (final path in result.paths)
-                {'relativePath': path, 'kind': 'file'},
+                {'path': _renderWorkspacePath(path), 'kind': 'file'},
             ],
           ),
         );
@@ -437,7 +447,7 @@ sealed class _SearchTool implements ToolExecutable {
           'Pattern: ${_resultString(args['pattern'])}',
         ] else ...[
           'Search results:',
-          'Scope: ${path.isEmpty ? 'root' : _resultString(path)}',
+          'Scope: ${path.isEmpty ? 'root' : _resultString(_renderWorkspacePath(path))}',
         ],
         'Project ignores: ${args['includeIgnored'] == true ? 'disabled' : 'applied'}.',
         if (matches.isEmpty) 'No matches.' else ...matchLines,

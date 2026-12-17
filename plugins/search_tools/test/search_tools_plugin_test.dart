@@ -72,6 +72,7 @@ void main() {
           'limit: 1',
           '100',
           'case-sensitive',
+          'read_file.path',
         ]) {
           expect(model.description, contains(term));
         }
@@ -250,7 +251,7 @@ void main() {
       );
       expect(outcome.hostData['matches'], [
         for (final (path, line, snippet) in matches)
-          {'relativePath': path, 'lineNumber': line, 'snippet': snippet},
+          {'path': path, 'lineNumber': line, 'snippet': snippet},
       ]);
       expect(outcome.modelContent.split('\n'), [
         'Search results:',
@@ -267,6 +268,70 @@ void main() {
     },
   );
 
+  test(
+    'literal tilde scopes identify the file even without a heading',
+    () async {
+      const directory = '~/~';
+      const path = '$directory/$_path';
+      final tool = (await materialize()).first.executable;
+      for (final scope in [directory, path]) {
+        for (final lines in [
+          <int>[],
+          [2, 7],
+        ]) {
+          context.search.lines = () => Stream.value(
+            EnvironmentContentSearchResult(
+              matches: [
+                for (final line in lines)
+                  EnvironmentContentMatch(
+                    path: path,
+                    lineNumber: line,
+                    snippet: 'needle',
+                  ),
+              ],
+              coverage: EnvironmentContentSearchCoverage.complete,
+              limit: 100,
+            ),
+          );
+          final outcome = await _run(tool, path: './$scope');
+          expect(context.search.calls.last, (
+            'first',
+            'needle',
+            scope,
+            false,
+            100,
+          ));
+          expect(outcome.hostData['path'], scope);
+          expect(outcome.hostData['matches'], [
+            for (final line in lines)
+              {'path': './$path', 'lineNumber': line, 'snippet': 'needle'},
+          ]);
+          final records = outcome.modelContent.split('\n');
+          expect(records, [
+            'Search results:',
+            if (scope == path)
+              'Scope: "./$directory/$_escapedPath"'
+            else
+              'Scope: "./$directory"',
+            'Project ignores: applied.',
+            if (lines.isEmpty)
+              'No matches.'
+            else if (scope != path)
+              'File: "./$directory/$_escapedPath"',
+            for (final line in lines) '$line: "needle"',
+            'Complete.',
+          ]);
+          final visible =
+              jsonDecode(records[1].substring('Scope: '.length)) as String;
+          expect(visible, './$scope');
+          final address = EnvironmentFileAddress.parse(visible);
+          expect(address.origin, EnvironmentFileOrigin.workspace);
+          expect(address.path, scope);
+        }
+      }
+    },
+  );
+
   for (final content in [true, false]) {
     group(content ? 'search' : 'glob', () {
       late ToolExecutable tool;
@@ -279,6 +344,74 @@ void main() {
         facet = context.search;
         arguments = await tool.validateAndNormalize({'pattern': 'needle'});
       });
+
+      test(
+        'limited results round-trip in provider order, not rendered order',
+        () async {
+          const paths = {
+            'a b/%2F/\u96ea.dart': 'a b/%2F/\u96ea.dart',
+            'lib/main.dart': 'lib/main.dart',
+            'pkg/~/source.dart': 'pkg/~/source.dart',
+            '~': '~',
+            '~/notes': './~/notes',
+            '~/$_path': './~/$_path',
+            '~/~/source.dart': './~/~/source.dart',
+          };
+          final limit = paths.length;
+          facet.files = () => Stream.value(
+            EnvironmentFileDiscoveryResult(
+              paths: paths.keys.toList(),
+              coverage: EnvironmentFileDiscoveryCoverage.matchLimit,
+              limit: limit,
+            ),
+          );
+          facet.lines = () => Stream.value(
+            EnvironmentContentSearchResult(
+              matches: [
+                for (final path in paths.keys)
+                  EnvironmentContentMatch(
+                    path: path,
+                    lineNumber: 2,
+                    snippet: 'needle',
+                  ),
+              ],
+              coverage: EnvironmentContentSearchCoverage.matchLimit,
+              limit: limit,
+            ),
+          );
+          final outcome = await _run(
+            tool,
+            pattern: content ? 'needle' : '**',
+            limit: limit,
+          );
+          final records = outcome.modelContent.split('\n');
+          expect(records, contains(content ? 'Scope: root' : 'Files:'));
+          expect(
+            records.last,
+            startsWith('Results truncated: match limit ($limit).'),
+          );
+          final prefix = content ? 'File: ' : '';
+          expect(records, contains('$prefix"./~/$_escapedPath"'));
+          final decoded = [
+            for (final record in records)
+              if (record.startsWith('$prefix"'))
+                jsonDecode(record.substring(prefix.length)) as String,
+          ];
+          expect(decoded, paths.values);
+          expect(outcome.hostData['matches'], [
+            for (final path in decoded)
+              if (content)
+                {'path': path, 'lineNumber': 2, 'snippet': 'needle'}
+              else
+                {'path': path, 'kind': 'file'},
+          ]);
+          for (final (i, path) in decoded.indexed) {
+            final address = EnvironmentFileAddress.parse(path);
+            expect(address.origin, EnvironmentFileOrigin.workspace);
+            expect(address.path, paths.keys.elementAt(i));
+          }
+        },
+      );
 
       test(
         'validates structure without authority or native syntax evaluation',
@@ -488,7 +621,7 @@ void main() {
             final matches = [
               for (final path in paths)
                 {
-                  'relativePath': path,
+                  'path': path,
                   if (content) ...{
                     'lineNumber': 7,
                     'snippet': '"\\\u2028\u2029',

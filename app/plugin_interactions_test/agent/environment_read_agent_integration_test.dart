@@ -227,7 +227,7 @@ void main() {
       final globOutcome = await discover('glob-fixture/*');
       expect(globOutcome.disposition, ToolOutcomeDisposition.success);
       expect(globOutcome.hostData['matches'], [
-        {'relativePath': 'glob-fixture/source.dart', 'kind': 'file'},
+        {'path': 'glob-fixture/source.dart', 'kind': 'file'},
       ]);
       expect(globOutcome.hostData['coverage'], 'complete');
       expect(
@@ -250,8 +250,8 @@ void main() {
       }
       final recursive = await discover('glob-fixture/**');
       expect(recursive.hostData['matches'], [
-        {'relativePath': 'glob-fixture/nested/child.dart', 'kind': 'file'},
-        {'relativePath': 'glob-fixture/source.dart', 'kind': 'file'},
+        {'path': 'glob-fixture/nested/child.dart', 'kind': 'file'},
+        {'path': 'glob-fixture/source.dart', 'kind': 'file'},
       ]);
       final limited = await discover('glob-fixture/**', limit: 1);
       expect(limited.hostData['limit'], 1);
@@ -261,7 +261,7 @@ void main() {
       const ignored = 'glob-fixture/dependencies/0.txt';
       final override = await discover(ignored, includeIgnored: true);
       expect(override.hostData['matches'], [
-        {'relativePath': ignored, 'kind': 'file'},
+        {'path': ignored, 'kind': 'file'},
       ]);
       final ignoredContent = await _executeSearch(
         tools.byAlias('search')!,
@@ -271,7 +271,7 @@ void main() {
       );
       expect(ignoredContent.hostData['matches'], [
         {
-          'relativePath': ignored,
+          'path': ignored,
           'lineNumber': 1,
           'snippet': '$sourceCodingSettingId dependency',
         },
@@ -304,10 +304,9 @@ void main() {
             'Inspect source through the authorized Environment.',
         model: model,
       );
-      expect(
-        result.run.state,
-        RunState.completed,
-        reason: result.run.failure?.toString(),
+      expectSuccessfulSourceCodingRun(
+        result: result,
+        authority: topology.authority,
       );
       expect(result.session.entries, hasLength(2));
       final search = sourceCodingToolAttempts(
@@ -677,7 +676,7 @@ void main() {
       );
       expect(matchingLine, isNonNegative);
       final Map<String, Object?> expectedMatch = <String, Object?>{
-        'relativePath': _sourceRelativePath,
+        'path': _sourceRelativePath,
         'lineNumber': matchingLine + 1,
         'snippet': sourceLines[matchingLine],
       };
@@ -704,7 +703,7 @@ void main() {
         restoredSearch.hostData['matches'],
         contains(
           equals(<String, Object?>{
-            'relativePath': siblingPath,
+            'path': siblingPath,
             'lineNumber': 1,
             'snippet': '$sourceCodingSettingId decoy',
           }),
@@ -723,8 +722,8 @@ void main() {
         restoredSearch.hostData['matches'],
         contains(
           isA<Map<String, Object?>>().having(
-            (match) => match['relativePath'],
-            'relativePath',
+            (match) => match['path'],
+            'path',
             _sourceRelativePath,
           ),
         ),
