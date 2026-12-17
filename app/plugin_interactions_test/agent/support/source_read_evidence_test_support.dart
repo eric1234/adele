@@ -22,10 +22,12 @@ void expectSourceReadEvidence({
   required Map<String, Object?> arguments,
   required ToolOutcome outcome,
   required String originalText,
-  required String relativePath,
+  required String path,
   required String revision,
 }) {
   expect(revision, isNotEmpty);
+  expect(arguments['path'], path);
+  expect(outcome.hostData['path'], path);
   expect(outcome.hostData['revision'], revision);
   expect(outcome.hostData['sizeBytes'], utf8.encode(originalText).length);
   String selectedText = originalText;
@@ -76,7 +78,7 @@ void expectSourceReadEvidence({
         : 'Lines: $start-${start + selected.length - 1} of ${lines.length}\n';
     if (next != null) {
       metadata +=
-          'Next read: ${jsonEncode(<String, Object?>{'relativePath': relativePath, 'startLine': next, 'lineCount': count})}\n';
+          'Next read: ${jsonEncode(<String, Object?>{'path': path, 'startLine': next, 'lineCount': count})}\n';
     }
   } else {
     for (final String key in rangeKeys) {
@@ -86,7 +88,7 @@ void expectSourceReadEvidence({
   expect(outcome.hostData['text'], selectedText);
   expect(
     outcome.modelContent,
-    'File: ${jsonEncode(relativePath)}\n'
+    'File: ${jsonEncode(path)}\n'
     'Revision: ${jsonEncode(revision)}\n'
     '$metadata\n$selectedText',
   );

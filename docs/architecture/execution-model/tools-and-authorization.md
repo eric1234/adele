@@ -67,15 +67,16 @@ whether anything happened. Description failure stops preflight before policy.
 The Environment supplies the Task's filesystem and execution context. Its
 provider determines isolation. The workspace is the default working directory
 within that Environment. An `external` [file target](../../../packages/model_tool/README.md#effect-targets)
-is outside the workspace **in the same Environment**. It neither selects another
-Environment nor implies access to the ADELE application's host. Scope describes
-the proposed operation for policy, approval and history; it does not resolve
-paths or widen execution grants. Stock file operations still target `workspace`.
+is addressed independently of the workspace **in the same Environment**. It
+neither selects another Environment nor implies access to the ADELE application's
+host. Scope describes the proposed operation for policy, approval and history;
+it does not resolve paths or widen execution grants.
 
 Only a [single-file opt-in](../../../packages/model_tool/README.md#native-single-file-reads)
-gives the host a `path` convention. Before policy it checks the canonical
-address, one certain `fileRead` and one scoped target. For external requests
-the target must match the URI constructed from the captured Environment ID,
+gives the host a `path` convention. [Home and filesystem-root addresses](../../../packages/environment/README.md#provider-file-addresses)
+are external even if the file is physically inside the workspace. Before policy
+the host checks the canonical address, one certain `fileRead` and one scoped
+target. An external target must match the URI built from the captured Environment ID,
 origin and path. A mismatch fails description, even with no policy contributors.
 The host never derives a path from a summary or URI, expands home or compares
 physical files. Other tools retain the general effect and target rules.

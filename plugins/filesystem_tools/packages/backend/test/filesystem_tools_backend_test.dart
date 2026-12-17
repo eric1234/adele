@@ -53,7 +53,10 @@ void main() {
         );
       }
       expect(descriptors.map((tool) => tool.executionHostServices), [
-        [authorizedEnvironmentReadServiceId],
+        [
+          authorizedEnvironmentReadServiceId,
+          authorizedEnvironmentExternalFileReadServiceId,
+        ],
         [
           authorizedEnvironmentReadServiceId,
           authorizedEnvironmentMutationServiceId,
@@ -168,6 +171,63 @@ void main() {
     },
   );
 
+  test('external ranges issue one empty request and never fall back', () async {
+    const service = authorizedEnvironmentExternalFileReadServiceId;
+    const method =
+        authorizedEnvironmentExternalFileReadServiceReadExternalFileId;
+    for (final code in [
+      null,
+      'not_found',
+      'path_alias_unsupported',
+      'file_too_large',
+    ]) {
+      final token = 'external-$code';
+      final files = fixture.bind(
+        token,
+        read: false,
+        mutation: false,
+        external: true,
+      );
+      if (code != null) {
+        files.failures[method] = EnvironmentFailure(
+          code: code,
+          message: 'Cannot read.',
+          details: const {'file': 'requested'},
+        );
+      }
+      fixture.requests.clear();
+      final outcome = await fixture.execute(
+        'read_file',
+        token: token,
+        proposed: {'path': '/sdk//source.dart', 'lineCount': 1},
+      );
+      final request = fixture.requests.single;
+      expect(request['hostContext'], token);
+      expect(request['serviceId'], service);
+      expect(request['method'], method);
+      expect(request['payload'], isEmpty);
+      expect(outcome.hostData['path'], '/sdk/source.dart');
+      if (code == null) {
+        expect(outcome.hostData['text'], 'old\n');
+        expect(outcome.hostData['nextStartLine'], 2);
+      } else {
+        expect(outcome.failureKind, RemoteToolFailureKind.domain);
+        expect(outcome.hostData['code'], code);
+        expect(outcome.hostData['details'], {'file': 'requested'});
+      }
+    }
+    fixture.bind('workspace-only', mutation: false);
+    fixture.requests.clear();
+    final denied = await fixture.execute(
+      'read_file',
+      token: 'workspace-only',
+      proposed: {'path': '~/source.dart'},
+    );
+    expect(denied.failureKind, RemoteToolFailureKind.infrastructure);
+    expect(denied.hostData['path'], '~/source.dart');
+    expect(fixture.requests.single['serviceId'], service);
+  });
+
   test('each route maps exact generated calls and terminal evidence', () async {
     for (final alias in _routes.keys) {
       final token = 'invocation-$alias';
@@ -182,7 +242,10 @@ void main() {
       expect(outcome.effectCertainty, RemoteEffectCertainty.knownOccurred);
       expect(outcome.toLocal().cause, isNull);
       expect(outcome.hostData['environmentId'], 'environment-data');
-      expect(outcome.hostData['relativePath'], 'dir/source.dart');
+      expect(
+        outcome.hostData[alias == 'read_file' ? 'path' : 'relativePath'],
+        'dir/source.dart',
+      );
       final calls = [
         for (final request in fixture.requests)
           [request['serviceId'], request['method'], request['payload']],
@@ -553,8 +616,11 @@ Map<String, Object?> _arguments(
   String alias, {
   String path = 'dir/source.dart',
 }) => {
-  'relativePath': path,
-  if (alias == 'read_file') 'lineCount': 1,
+  if (alias == 'read_file') ...{
+    'path': path,
+    'lineCount': 1,
+  } else
+    'relativePath': path,
   if (alias == 'apply_patch' || alias == 'delete_file')
     'expectedRevision': 'R1',
   if (alias == 'apply_patch')
@@ -603,9 +669,17 @@ final class _Fixture {
   late final forward = RemoteModelToolServiceDispatcher(backend);
   late final client = RemoteModelToolServiceClient(_Channel(forward));
 
-  _Files bind(String token, {bool read = true, bool mutation = true}) {
+  _Files bind(
+    String token, {
+    bool read = true,
+    bool mutation = true,
+    bool external = false,
+  }) {
     final files = _Files();
     final bound = <String, AdeleBackendDispatcher>{
+      if (external)
+        authorizedEnvironmentExternalFileReadServiceId:
+            AuthorizedEnvironmentExternalFileReadServiceDispatcher(files),
       if (read)
         authorizedEnvironmentReadServiceId:
             AuthorizedEnvironmentReadServiceDispatcher(files),
@@ -682,6 +756,7 @@ final class _Fixture {
 
 final class _Files
     implements
+        AuthorizedEnvironmentExternalFileReadService,
         AuthorizedEnvironmentReadService,
         AuthorizedEnvironmentMutationService {
   String text = 'old\nkeep\n';
@@ -698,6 +773,17 @@ final class _Files
   @override
   Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
       throw StateError('Filesystem tools do not traverse.');
+
+  @override
+  Future<EnvironmentExternalTextFile> readExternalFile() async {
+    _fail(authorizedEnvironmentExternalFileReadServiceReadExternalFileId);
+    return EnvironmentExternalTextFile(
+      address: EnvironmentFileAddress.parse('/sdk/source.dart'),
+      text: text,
+      sizeBytes: utf8.encode(text).length,
+      revision: 'external',
+    );
+  }
 
   @override
   Future<EnvironmentTextFile> readFile(String relativePath) async {

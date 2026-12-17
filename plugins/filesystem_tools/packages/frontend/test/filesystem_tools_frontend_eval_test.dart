@@ -472,7 +472,7 @@ void main() {
       final source = _Source(
         _activity(
           readFile: true,
-          arguments: {'relativePath': 'lib/main.dart', ...range},
+          arguments: {'path': '~/lib/main.dart', ...range},
         ),
       );
       await tester.pumpWidget(
@@ -482,10 +482,11 @@ void main() {
           ? 'whole file'
           : 'start ${range['startLine'] ?? 1}, ${range['lineCount'] == null ? 'through EOF' : 'count 5'}';
       expect(find.text('Read File'), findsOneWidget);
+      expect(find.text('Path: "~/lib/main.dart"'), findsOneWidget);
       expect(find.text('Requested scope: $scope'), findsOneWidget);
       expect(
         find.text(
-          'Read File: "lib/main.dart"${range.isEmpty ? '' : ' / $scope'}',
+          'Read File: "~/lib/main.dart"${range.isEmpty ? '' : ' / $scope'}',
         ),
         findsOneWidget,
       );
@@ -498,7 +499,7 @@ void main() {
       ]) {
         source.value = _activity(
           readFile: true,
-          arguments: {'relativePath': 'lib/main.dart', ...range},
+          arguments: {'path': '~/lib/main.dart', ...range},
           kind: stage.$1,
         );
         source.notifyListeners();
@@ -511,10 +512,11 @@ void main() {
       final sizeBytes = totalLines == 0 ? 0 : 4;
       source.value = _activity(
         readFile: true,
-        arguments: {'relativePath': 'lib/main.dart', ...range},
+        arguments: {'path': '~/lib/main.dart', ...range},
         kind: ToolActivityKind.completed,
         disposition: ToolOutcomeDisposition.success,
         data: {
+          'path': '~/lib/main.dart',
           'text': '',
           'returnedLineCount': 0,
           'totalLines': totalLines,
@@ -550,7 +552,7 @@ void main() {
     final source = _Source(
       _activity(
         readFile: true,
-        arguments: {'relativePath': unsafe, 'lineCount': 5},
+        arguments: {'path': unsafe, 'lineCount': 5},
         kind: ToolActivityKind.completed,
         disposition: ToolOutcomeDisposition.success,
         data: {
@@ -637,7 +639,7 @@ void main() {
       _activity(
         readFile: true,
         arguments: {
-          'relativePath': 'a\u202E${'x' * 5000}',
+          'path': '/a\u202E${'x' * 5000}',
           'startLine': 10,
           'lineCount': 20,
         },
@@ -1021,7 +1023,10 @@ ToolInvocationActivity _activity({
   canonicalArguments:
       arguments ??
       {
-        'relativePath': 'lib/main.dart',
+        if (readFile)
+          'path': 'lib/main.dart'
+        else
+          'relativePath': 'lib/main.dart',
         if (createFile) 'content': 'Requested file content.',
         if (!createFile && !readFile) ...{
           'expectedRevision': 'revision-1',

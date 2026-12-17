@@ -4,10 +4,15 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:adele_capabilities/adele_capabilities.dart';
+import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/fixed_tool_policy.dart';
+import '../support/model_tool_host_fixture.dart';
 import '../support/remote_search_fixture.dart';
 import '../support/remote_tool_authority_fixture.dart';
 import '../support/remote_tool_fixture.dart';
@@ -191,13 +196,23 @@ void main() {
   // recheck the captured binding at settlement, including after a terminal item.
   group('read_file', () {
     late RemoteToolFiles files;
-    late RemoteToolContext context;
+    late ModelToolHostFixture fixture;
     late MaterializedToolSet tools;
+    Future<MaterializedToolSet> catalog() async =>
+        (await buildModelToolCatalogForSession(
+          sessionId: fixture.sessionId,
+          environmentRuntime: fixture.runtime,
+          extensions: remote.extensions,
+        )).materialize();
+
     setUp(() async {
       await remote.start(RemoteToolBackend.filesystem);
       files = RemoteToolFiles();
-      context = RemoteToolContext(files, RemoteToolFiles());
-      tools = await compose(context);
+      fixture = await createModelToolHostFixture(
+        selectedProvider: _ReadProvider(files),
+      );
+      addTearDown(fixture.lifecycle.close);
+      tools = await catalog();
     });
 
     Future<Stream<ToolExecutionEvent>> read(MaterializedToolSet catalog) async {
@@ -206,17 +221,23 @@ void main() {
         proposal: ProviderToolProposal(
           providerCallId: 'read-call',
           alias: 'read_file',
-          arguments: {'relativePath': 'src/a.txt'},
+          arguments: {'path': 'src/a.txt'},
         ),
         tools: catalog,
-        sessionId: context.sessionId,
+        sessionId: fixture.sessionId,
         runId: RunId('read-run'),
       );
       final invocation = (resolved as ResolvedToolProposal).invocation;
-      return invocation.tool.executable.execute(
-        invocation.arguments,
-        invocation.context,
+      final allowed = await const ToolPolicyGate().evaluate(
+        invocation: invocation,
+        policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+        interruptionId: RunInterruptionId('unused'),
       );
+      final run = AgentRun(
+        id: invocation.context.runId,
+        sessionId: fixture.sessionId,
+      )..start();
+      return run.startToolExecution(allowed as ToolExecutionAllowed).events();
     }
 
     test(
@@ -225,7 +246,6 @@ void main() {
         files.release = Completer<void>();
         addTearDown(files.unblock);
         final replacement = RemoteToolFiles()..text = 'replacement';
-        context.files = replacement;
         final failed = expectLater(
           (await read(
             tools,
@@ -233,14 +253,20 @@ void main() {
           throwsA(isA<StaleToolBindingException>()),
         );
         await files.entered.future.timeout(remoteToolBound);
-        files.bindingFailure = const AuthorizedEnvironmentBindingStale(
-          'Provider retired.',
+        await fixture.registration.close();
+        addTearDown(
+          fixture.registry
+              .register(
+                provider: fixture.registration.binding.provider,
+                endpoint: ModelToolHostEndpoint(_ReadProvider(replacement)),
+              )
+              .close,
         );
         files.unblock();
         await failed;
         expect(files.reads, ['file:src/a.txt']);
         expect(replacement.reads, isEmpty);
-        final fresh = await compose(context);
+        final fresh = await catalog();
         final next = await collectToolExecution(
           await read(fresh),
         ).timeout(remoteToolBound);
@@ -259,9 +285,7 @@ void main() {
         final events = (await read(tools)).map((event) {
           received.add(event);
           if (event is ToolExecutionTerminal) {
-            files.bindingFailure = const AuthorizedEnvironmentBindingStale(
-              'Retired before done.',
-            );
+            unawaited(fixture.registration.close());
           }
           return event;
         });
@@ -297,4 +321,17 @@ void main() {
       },
     );
   });
+}
+
+final class _ReadProvider extends ModelToolHostProvider {
+  _ReadProvider(this.files)
+    : super(ProviderId('dev.adele.environment.host-test'));
+
+  final RemoteToolFiles files;
+
+  @override
+  Future<EnvironmentTextFile> readFile(
+    EnvironmentId environmentId,
+    String relativePath,
+  ) => files.readFile(relativePath);
 }

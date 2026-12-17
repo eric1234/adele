@@ -31,14 +31,14 @@ const String sourceCodingSettingId = 'dev.adele.source-editor.enable-folding';
 const String sourceCodingPrompt =
     'Locate the maintained ADELE file that declares '
     'the $sourceCodingSettingId setting. '
-    'Use search to locate it, then use '
-    'read_file on the returned relative path. Report the exact relative '
+    'Use search to locate it, then pass the returned workspace-relative '
+    'path to read_file as `path`. Report the exact relative '
     'path and the declared default value. You must inspect the '
     'source rather than answer from memory.';
 const String sourceCodingInstructions =
     'You must call search for "$sourceCodingSettingId", '
-    'then call read_file with the relative path returned by search before '
-    'answering.';
+    'then call read_file with `path` set to the workspace-relative path '
+    'returned by search before answering.';
 const _recordId = 'agent-test';
 final agentTestProviderId = ProviderId('$openaiRecordType.$_recordId');
 
@@ -417,7 +417,7 @@ List<SourceCodingToolAttempt> sourceCodingToolAttempts(
 SourceCodingToolAttempt expectRelevantSourceRead({
   required Iterable<SourceCodingToolAttempt> reads,
   required int beforeSequence,
-  required String relativePath,
+  required String path,
   required String revision,
   required String originalFragment,
 }) {
@@ -427,8 +427,8 @@ SourceCodingToolAttempt expectRelevantSourceRead({
         final Object? text = attempt.outcome.hostData['text'];
         return attempt.terminalRecord.sequence < beforeSequence &&
             attempt.outcome.disposition == ToolOutcomeDisposition.success &&
-            attempt.prepared.invocation.canonicalArguments['relativePath'] ==
-                relativePath &&
+            attempt.prepared.invocation.canonicalArguments['path'] == path &&
+            attempt.outcome.hostData['path'] == path &&
             attempt.outcome.hostData['revision'] == revision &&
             text is String &&
             text.contains(originalFragment);
@@ -438,7 +438,7 @@ SourceCodingToolAttempt expectRelevantSourceRead({
     relevantReads,
     isNotEmpty,
     reason:
-        'A successful pre-patch read of $relativePath at the expected revision '
+        'A successful pre-patch read of $path at the expected revision '
         'must expose the original source fragment to the model.',
   );
   return relevantReads.last;
@@ -520,7 +520,7 @@ void expectSuccessfulSourceCodingRun({
     }
     if (event is ToolInvocationPrepared &&
         event.invocation.tool.modelDefinition.alias == 'read_file') {
-      final Object? path = event.invocation.canonicalArguments['relativePath'];
+      final Object? path = event.invocation.canonicalArguments['path'];
       if (path is String) {
         final int? discoveryIndex = discoveredAt[path];
         if (discoveryIndex != null && discoveryIndex < index) {
@@ -533,7 +533,11 @@ void expectSuccessfulSourceCodingRun({
   expect(discoveredPaths, contains(sourceCodingSettingsPath));
   expect(causallyReadPaths, contains(sourceCodingSettingsPath));
   expect(
-    completed.map((event) => event.outcome.hostData['relativePath']),
+    completed
+        .where(
+          (event) => aliasesByInvocation[event.invocationId] == 'read_file',
+        )
+        .map((event) => event.outcome.hostData['path']),
     contains(sourceCodingSettingsPath),
   );
 

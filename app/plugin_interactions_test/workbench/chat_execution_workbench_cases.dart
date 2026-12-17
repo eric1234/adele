@@ -82,7 +82,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         final workflowCall = responseFunctionCall(
           'workflow-read',
           'read_file',
-          {'relativePath': 'workflow.md'},
+          {'path': 'workflow.md'},
         );
         void expectSameJson(String label, Object? previous, Object? next) {
           final previousJson = jsonEncode(previous);
@@ -234,7 +234,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                 writeResponseOutput(
                   request.response,
                   responseFunctionCall('read', 'read_file', {
-                    'relativePath': sourcePath,
+                    'path': sourcePath,
                   }),
                 );
               case 4:
@@ -1200,10 +1200,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
       const earlierNarration = 'I will also check the review checklist.';
       const privateMetadata = {'fixture': 'f3g-private-metadata-interrupted'};
       final workflowCall = responseFunctionCall('workflow', 'read_file', {
-        'relativePath': 'workflow.md',
+        'path': 'workflow.md',
       });
       final checklistCall = responseFunctionCall('checklist', 'read_file', {
-        'relativePath': 'checklist.md',
+        'path': 'checklist.md',
       });
       // Interleave narration with proposals so grouping by item type or
       // replying immediately after each call changes the wire order.
@@ -1254,9 +1254,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
               );
               writeResponseOutput(
                 request.response,
-                responseFunctionCall('read', 'read_file', {
-                  'relativePath': sourcePath,
-                }),
+                responseFunctionCall('read', 'read_file', {'path': sourcePath}),
               );
               writeResponseOutput(
                 request.response,
@@ -1269,7 +1267,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
               writeResponseOutput(
                 request.response,
                 responseFunctionCall('unprocessed', 'read_file', {
-                  'relativePath': 'AGENTS.md',
+                  'path': 'AGENTS.md',
                 }),
               );
             case 3:
@@ -1417,6 +1415,8 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         expect(prefix.tools[0].outcome!.modelContent, workflowResult);
         expect(prefix.tools[1].outcome!.modelContent, checklistResult);
         final sourceRead = prefix.tools[2];
+        expect(sourceRead.canonicalArguments, {'path': sourcePath});
+        expect(sourceRead.outcome!.hostData['path'], sourcePath);
         expect(sourceRead.outcome!.modelContent, contains(taskText));
         expect(prefix.tools.last.outcome, isNull);
         expect(
@@ -1769,7 +1769,7 @@ void _expectInterruptedObservations(
       {
         'alias': 'read_file',
         'providerCallId': 'unprocessed',
-        'arguments': {'relativePath': 'AGENTS.md'},
+        'arguments': {'path': 'AGENTS.md'},
       },
     ],
   );

@@ -51,7 +51,7 @@ void main() {
       arguments: {'startLine': 2, 'lineCount': 2},
       text: '  café\nthird\r',
       metadata:
-          'Lines: 2-3 of 4\nNext read: {"relativePath":"source.dart","startLine":4,"lineCount":2}\n',
+          'Lines: 2-3 of 4\nNext read: {"path":"source.dart","startLine":4,"lineCount":2}\n',
       range: {
         'startLine': 2,
         'requestedLineCount': 2,
@@ -66,7 +66,7 @@ void main() {
       arguments: {'startLine': 1, 'lineCount': 1},
       text: 'first\r\n',
       metadata:
-          'Lines: 1-1 of 4\nNext read: {"relativePath":"source.dart","startLine":2,"lineCount":1}\n',
+          'Lines: 1-1 of 4\nNext read: {"path":"source.dart","startLine":2,"lineCount":1}\n',
       range: {
         'startLine': 1,
         'requestedLineCount': 1,
@@ -102,7 +102,7 @@ void main() {
           modelContent ??
           'File: "source.dart"\nRevision: "opaque whole-file revision"\n${selection.metadata}\n${selection.text}',
       hostData: {
-        'relativePath': _path,
+        'path': _path,
         'revision': _revision,
         'sizeBytes': utf8.encode(_source).length,
         'text': selection.text,
@@ -111,16 +111,16 @@ void main() {
       },
     );
     void check(ToolOutcome value) => expectSourceReadEvidence(
-      arguments: {'relativePath': _path, ...selection.arguments},
+      arguments: {'path': _path, ...selection.arguments},
       outcome: value,
       originalText: _source,
-      relativePath: _path,
+      path: _path,
       revision: _revision,
     );
     late final SourceCodingToolAttempt read;
     setUpAll(() async {
       read = await _readAttempt(
-        arguments: {'relativePath': _path, ...selection.arguments},
+        arguments: {'path': _path, ...selection.arguments},
         outcome: outcome(),
         sequence: reads.length * 2,
       );
@@ -133,7 +133,7 @@ void main() {
       SourceCodingToolAttempt relevantRead() => expectRelevantSourceRead(
         reads: [read],
         beforeSequence: 20,
-        relativePath: _path,
+        path: _path,
         revision: _revision,
         originalFragment: _fragment,
       );
@@ -145,6 +145,7 @@ void main() {
     });
     test('rejects corrupt ${selection.name} evidence', () {
       for (final bad in <Map<String, Object?>>[
+        {'path': 'other.dart'},
         {'revision': 'other revision'},
         {'sizeBytes': 1},
         {'text': 'wrong'},
@@ -175,7 +176,7 @@ void main() {
             reads['out-of-range empty selection']!,
           ],
           beforeSequence: 20,
-          relativePath: _path,
+          path: _path,
           revision: _revision,
           originalFragment: _fragment,
         ),
@@ -195,7 +196,7 @@ void main() {
         () => expectRelevantSourceRead(
           reads: [read],
           beforeSequence: criteria.before,
-          relativePath: criteria.path,
+          path: criteria.path,
           revision: criteria.revision,
           originalFragment: _fragment,
         ),
@@ -219,7 +220,7 @@ void main() {
       () => expectRelevantSourceRead(
         reads: [failed],
         beforeSequence: 20,
-        relativePath: _path,
+        path: _path,
         revision: _revision,
         originalFragment: _fragment,
       ),

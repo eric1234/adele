@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adele_capabilities/adele_capabilities.dart' show ProviderId;
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
@@ -22,6 +23,7 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 import '../../test/support/fixed_tool_policy.dart';
 import '../../test/support/git_worktree_fixture.dart';
+import '../../test/support/model_tool_host_fixture.dart';
 import '../../test/support/prepared_git_search.dart';
 import '../../test/support/remote_command_fixture.dart';
 import '../../test/support/remote_search_fixture.dart';
@@ -846,7 +848,11 @@ void main() {
 
   test('real Filesystem AOT describes four routes, preserves '
       'conditional mutations, and retires independently of Search', () async {
-    final authority = _FilesystemAuthority();
+    final authority = _FilesystemProvider();
+    final fixture = await createModelToolHostFixture(
+      selectedProvider: authority,
+    );
+    addTearDown(fixture.lifecycle.close);
     final activation = await remote.start(RemoteToolBackend.filesystem);
     expect(activation.connection.capabilityExposures, isEmpty);
     final exposure = activation.connection.extensionExposures.single;
@@ -858,12 +864,15 @@ void main() {
     expect(exposure.metadata, {
       'hostServices': [
         authorizedEnvironmentReadServiceId,
+        authorizedEnvironmentExternalFileReadServiceId,
         authorizedEnvironmentMutationServiceId,
       ],
     });
-    final tools = (await ModelToolComposer(
-      remote.extensions,
-    ).materialize(authority)).materialize();
+    final tools = (await buildModelToolCatalogForSession(
+      sessionId: fixture.sessionId,
+      environmentRuntime: fixture.runtime,
+      extensions: remote.extensions,
+    )).materialize();
     expect(tools.tools.map((tool) => tool.modelDefinition.alias), [
       'read_file',
       'apply_patch',
@@ -885,27 +894,31 @@ void main() {
         ),
         tools: tools,
         runId: runId,
-        sessionId: authority.sessionId,
+        sessionId: fixture.sessionId,
       );
       expect(resolved, isA<ResolvedToolProposal>());
       final invocation = (resolved as ResolvedToolProposal).invocation;
-      final execution = invocation.context;
       final before = authority.calls.toList();
-      final effects = await invocation.tool.executable.describe(
-        invocation.arguments,
-        execution,
+      final allowed = await const ToolPolicyGate().evaluate(
+        invocation: invocation,
+        policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+        interruptionId: RunInterruptionId('unused'),
       );
       expect(authority.calls, before);
+      final effects = allowed.effects;
+      expect(effects.targets.single.scope, FileSystemScope.workspace);
+      final pathKey = alias == 'read_file' ? 'path' : 'relativePath';
       expect(
         effects.targets.single.uri.toString(),
-        'adele-environment:/filesystem-environment/${invocation.canonicalArguments['relativePath']}',
+        'adele-environment:/${fixture.environmentId.value}/${invocation.canonicalArguments[pathKey]}',
       );
       expect(effects.effects, {
         alias == 'read_file' ? ToolEffect.fileRead : ToolEffect.fileMutation,
       });
       expect(effects.uncertainty, EffectUncertainty.none);
+      final run = AgentRun(id: runId, sessionId: fixture.sessionId)..start();
       return (await collectToolExecution(
-        invocation.tool.executable.execute(invocation.arguments, execution),
+        run.startToolExecution(allowed as ToolExecutionAllowed).events(),
       )).outcome;
     }
 
@@ -918,14 +931,15 @@ void main() {
       ),
       tools: tools,
       runId: runId,
-      sessionId: authority.sessionId,
+      sessionId: fixture.sessionId,
     );
     expect(
       (invalid as RejectedToolProposal).failure.kind,
       ToolProposalFailureKind.invalidArguments,
     );
     expect(authority.calls, isEmpty);
-    final read = await invoke('read_file', {'relativePath': './source.txt'});
+    final read = await invoke('read_file', {'path': './source.txt'});
+    expect(read.hostData['path'], 'source.txt');
     expect(read.hostData['revision'], 'R1');
     final patch = {
       'relativePath': 'source.txt',
@@ -964,7 +978,7 @@ void main() {
       'content': 'new file\n',
     });
     expect(created.disposition, ToolOutcomeDisposition.success);
-    final observed = await invoke('read_file', {'relativePath': 'new.txt'});
+    final observed = await invoke('read_file', {'path': 'new.txt'});
     expect(observed.hostData['revision'], created.hostData['revision']);
     final deleting = {
       'relativePath': 'new.txt',
@@ -1212,15 +1226,9 @@ Future<void> _expectProcessesGone(List<int> pids) async {
   }
 }
 
-final class _FilesystemAuthority
-    implements
-        ModelToolHostContext,
-        AuthorizedEnvironmentFileReadFacet,
-        AuthorizedEnvironmentFileMutationFacet {
-  @override
-  final sessionId = SessionId('filesystem-session');
-  @override
-  final environmentId = EnvironmentId('filesystem-environment');
+final class _FilesystemProvider extends ModelToolHostProvider {
+  _FilesystemProvider() : super(ProviderId('dev.adele.environment.host-test'));
+
   final text = <String, String>{'source.txt': 'old\n'};
   final revisions = <String, String>{'source.txt': 'R1'};
   final calls = <String>[];
@@ -1228,19 +1236,10 @@ final class _FilesystemAuthority
   int nextRevision = 2;
 
   @override
-  Future<T> requireHostService<T extends Object>() async {
-    if (T == AuthorizedEnvironmentFileReadFacet ||
-        T == AuthorizedEnvironmentFileMutationFacet) {
-      return this as T;
-    }
-    throw StateError('Unsupported authority $T.');
-  }
-
-  @override
-  void validateBinding() {}
-
-  @override
-  Future<EnvironmentTextFile> readFile(String relativePath) async {
+  Future<EnvironmentTextFile> readFile(
+    EnvironmentId environmentId,
+    String relativePath,
+  ) async {
     calls.add('read:$relativePath');
     return EnvironmentTextFile(
       relativePath: relativePath,
@@ -1251,11 +1250,14 @@ final class _FilesystemAuthority
   }
 
   @override
-  Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
-      throw StateError('Filesystem tools must not traverse.');
+  Future<EnvironmentDirectoryListing> readDirectory(
+    EnvironmentId environmentId,
+    String relativePath,
+  ) => throw StateError('Filesystem tools must not traverse.');
 
   @override
   Future<EnvironmentTextFileCreation> createTextFile(
+    EnvironmentId environmentId,
     String relativePath,
     String content,
   ) async {
@@ -1284,6 +1286,7 @@ final class _FilesystemAuthority
 
   @override
   Future<EnvironmentTextFileReplacement> replaceExistingTextFile(
+    EnvironmentId environmentId,
     String relativePath,
     String replacementText,
     String expectedRevision,
@@ -1297,6 +1300,7 @@ final class _FilesystemAuthority
 
   @override
   Future<void> deleteExistingTextFile(
+    EnvironmentId environmentId,
     String relativePath,
     String expectedRevision,
   ) async {

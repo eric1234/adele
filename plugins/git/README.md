@@ -14,7 +14,7 @@ comments or editor buffers.
 | Why Task comparison is unavailable | [Persisted Task anchors](change-inspection.md#task-comparison-anchors), not Worktree restoration |
 | Whether a comment still describes this line | [Comment comparison identity](change-inspection.md#comment-comparison-identity), not an index mutation revision |
 | `ReviewApprovalHandler`: stage or unstage a displayed selection | [Hunk, file and complete-layer review](review-approval.md), including [stale or unconfirmed approval](review-approval.md#stale-or-unconfirmed-approval) |
-| Read or change files | [Filesystem operations](#filesystem-operations) and provider-only external reads |
+| Read or change files | [Filesystem operations](#filesystem-operations) and [stock `read_file` usage](../filesystem_tools/README.md#read-a-file) |
 | Execute or clean up commands | [Direct foreground](processes.md#direct-foreground-execution), [noninteractive shell](processes.md#noninteractive-shell-commands), [buffered binary](processes.md#buffered-binary-processes) or [interactive PTY](processes.md#interactive-terminals) |
 | Choose a proof | [Focused validation](#focused-validation); [historical inspection measurements](../../docs/experiments/portable-git-measurements.md) are diagnostics, not gates |
 
@@ -102,8 +102,7 @@ regular UTF-8 file up to 1 MiB. Git checks the path for links before opening and
 after reading, including the home directory's ancestors. This excludes symlinked
 SDK paths even when they point inside the workspace; it does not guard against
 arbitrary concurrent filesystem changes. [Provider tests](packages/backend/test/external_file_read_test.dart)
-cover these limits. Session file access remains workspace-only; `readFile` still
-treats `~/` literally.
+cover these limits. The workspace method `readFile` treats `~/` literally.
 
 Create, replace and delete serialize against each other **per live Environment**.
 Create is new-file-only under an existing direct parent. Replace and delete

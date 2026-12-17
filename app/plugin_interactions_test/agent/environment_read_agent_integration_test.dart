@@ -993,7 +993,7 @@ void main() {
         arguments: prepared.first.invocation.canonicalArguments,
         outcome: completed.first.outcome,
         originalText: originalSource,
-        relativePath: _sourceRelativePath,
+        path: _sourceRelativePath,
         revision: model.expectedRevision!,
       );
       expect(
@@ -1337,6 +1337,10 @@ void main() {
         completed.first.outcome.hostData['revision'],
         model.createdRevision,
       );
+      expect(
+        completed[1].outcome.hostData['path'],
+        _transientSourceRelativePath,
+      );
       expect(completed[1].outcome.hostData['revision'], model.readRevision);
       expect(completed[1].outcome.hostData['text'], _transientSourceContent);
 
@@ -1422,7 +1426,7 @@ final class _SearchReadModel implements ModelPort {
           searchProperties.length != 4 ||
           readProperties is! Map<String, Object?> ||
           readProperties.keys.toSet().difference(<String>{
-            'relativePath',
+            'path',
             'startLine',
             'lineCount',
           }).isNotEmpty ||
@@ -1455,7 +1459,7 @@ final class _SearchReadModel implements ModelPort {
           ProviderToolProposal(
             providerCallId: 'read-call-1',
             alias: 'read_file',
-            arguments: <String, Object?>{'relativePath': discoveredPath},
+            arguments: <String, Object?>{'path': discoveredPath},
           ),
         ),
       );
@@ -1507,11 +1511,7 @@ final class _ReadPatchCommandModel implements ModelPort {
       final MaterializedTool applyPatch = request.tools.byAlias('apply_patch')!;
       _requireModelSchema(
         readFile,
-        expectedProperties: const <String>{
-          'relativePath',
-          'startLine',
-          'lineCount',
-        },
+        expectedProperties: const <String>{'path', 'startLine', 'lineCount'},
       );
       expect(
         applyPatch.modelDefinition.argumentsSchema,
@@ -1555,7 +1555,7 @@ final class _ReadPatchCommandModel implements ModelPort {
             providerCallId: 'read-call-mutation',
             alias: 'read_file',
             arguments: const <String, Object?>{
-              'relativePath': _sourceRelativePath,
+              'path': _sourceRelativePath,
               'startLine': 2,
             },
           ),
@@ -1563,7 +1563,7 @@ final class _ReadPatchCommandModel implements ModelPort {
       );
     } else if (modelVisibleOutcomes.length == 1) {
       final _VisibleFile file = _parseVisibleFile(modelVisibleOutcomes.single);
-      observedPath = file.relativePath;
+      observedPath = file.path;
       observedSource = file.text;
       expectedRevision = file.revision;
       final List<String> candidateLines = file.text
@@ -1597,7 +1597,7 @@ final class _ReadPatchCommandModel implements ModelPort {
             providerCallId: 'patch-call-mutation',
             alias: 'apply_patch',
             arguments: <String, Object?>{
-              'relativePath': file.relativePath,
+              'relativePath': file.path,
               'expectedRevision': file.revision,
               'edits': edits,
             },
@@ -1686,11 +1686,7 @@ final class _CreateReadDeleteModel implements ModelPort {
       );
       _requireModelSchema(
         request.tools.byAlias('read_file')!,
-        expectedProperties: const <String>{
-          'relativePath',
-          'startLine',
-          'lineCount',
-        },
+        expectedProperties: const <String>{'path', 'startLine', 'lineCount'},
       );
       _requireModelSchema(
         request.tools.byAlias('delete_file')!,
@@ -1724,13 +1720,13 @@ final class _CreateReadDeleteModel implements ModelPort {
           ProviderToolProposal(
             providerCallId: 'read-call-d1',
             alias: 'read_file',
-            arguments: <String, Object?>{'relativePath': createdPath},
+            arguments: <String, Object?>{'path': createdPath},
           ),
         ),
       );
     } else if (modelVisibleOutcomes.length == 2) {
       final _VisibleFile file = _parseVisibleFile(modelVisibleOutcomes.last);
-      readPath = file.relativePath;
+      readPath = file.path;
       readRevision = file.revision;
       observedContent = file.text;
       if (readPath != createdPath ||
@@ -1749,7 +1745,7 @@ final class _CreateReadDeleteModel implements ModelPort {
             providerCallId: 'delete-call-d1',
             alias: 'delete_file',
             arguments: <String, Object?>{
-              'relativePath': file.relativePath,
+              'relativePath': file.path,
               'expectedRevision': file.revision,
             },
           ),
@@ -1806,12 +1802,12 @@ void _requireModelSchema(
 
 final class _VisibleFile {
   const _VisibleFile({
-    required this.relativePath,
+    required this.path,
     required this.revision,
     required this.text,
   });
 
-  final String relativePath;
+  final String path;
   final String revision;
   final String text;
 }
@@ -1836,17 +1832,15 @@ _VisibleFile _parseVisibleFile(String modelContent) {
       !revisionLine.startsWith(revisionPrefix)) {
     throw StateError('Read File omitted model-visible file metadata.');
   }
-  final Object? relativePath = jsonDecode(
-    fileLine.substring(filePrefix.length),
-  );
+  final Object? path = jsonDecode(fileLine.substring(filePrefix.length));
   final Object? revision = jsonDecode(
     revisionLine.substring(revisionPrefix.length),
   );
-  if (relativePath is! String || revision is! String) {
+  if (path is! String || revision is! String) {
     throw StateError('Read File metadata was not encoded as strings.');
   }
   return _VisibleFile(
-    relativePath: relativePath,
+    path: path,
     revision: revision,
     text: modelContent.substring(sourceSeparator + 2),
   );

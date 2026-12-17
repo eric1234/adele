@@ -49,6 +49,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
           metadata: const <String, Object?>{
             'hostServices': [
               authorizedEnvironmentReadServiceId,
+              authorizedEnvironmentExternalFileReadServiceId,
               authorizedEnvironmentMutationServiceId,
             ],
           },

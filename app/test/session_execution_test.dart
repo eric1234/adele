@@ -2578,7 +2578,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
         call.propose(
           'read',
           alias: 'read_file',
-          arguments: {'relativePath': _EnvironmentChannel.sourcePath},
+          arguments: {'path': _EnvironmentChannel.sourcePath},
         );
         call.propose(
           'patch',
@@ -2645,7 +2645,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
           call.propose(
             callId,
             alias: 'read_file',
-            arguments: {'relativePath': './lib//example.dart'},
+            arguments: {'path': './lib//example.dart'},
           );
         }
         call.settle();
@@ -2671,7 +2671,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
         );
         expect(request.toolInvocationId, prepared.invocation.id);
         expect(request.canonicalArguments, {
-          'relativePath': _EnvironmentChannel.sourcePath,
+          'path': _EnvironmentChannel.sourcePath,
         });
         expect(
           request.canonicalArguments,
@@ -2756,7 +2756,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
           call.propose(
             'read',
             alias: 'read_file',
-            arguments: {'relativePath': _EnvironmentChannel.sourcePath},
+            arguments: {'path': _EnvironmentChannel.sourcePath},
           );
           call.settle();
           final request = await entered.future;
@@ -2918,7 +2918,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
         first.propose(
           'first',
           alias: 'read_file',
-          arguments: {'relativePath': _EnvironmentChannel.sourcePath},
+          arguments: {'path': _EnvironmentChannel.sourcePath},
         );
         first.settle();
         await entered.future;
@@ -2933,7 +2933,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
         second.propose(
           'second',
           alias: 'read_file',
-          arguments: {'relativePath': _EnvironmentChannel.sourcePath},
+          arguments: {'path': _EnvironmentChannel.sourcePath},
         );
         second.settle();
         final continuation = await fixture.model.callAt(2);
@@ -2971,7 +2971,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
           first.propose(
             'first',
             alias: 'read_file',
-            arguments: {'relativePath': _EnvironmentChannel.sourcePath},
+            arguments: {'path': _EnvironmentChannel.sourcePath},
           );
           first.settle();
           await advancing;
@@ -2995,7 +2995,7 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
           second.propose(
             'second',
             alias: 'read_file',
-            arguments: {'relativePath': _EnvironmentChannel.sourcePath},
+            arguments: {'path': _EnvironmentChannel.sourcePath},
           );
           second.settle();
           final continuation = await fixture.model.callAt(2);
