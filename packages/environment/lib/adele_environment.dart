@@ -26,6 +26,12 @@ const String environmentTerminalUnavailableCode = 'terminal_unavailable';
 /// Failure code when the selected Environment has no usable search support.
 const String environmentSearchUnavailableCode = 'search_unavailable';
 
+/// The provider supports baseline search but not the requested extension.
+const String environmentScopedFileDiscoveryUnavailableCode =
+    'scoped_file_discovery_unavailable';
+const String environmentExternalContentSearchUnavailableCode =
+    'external_content_search_unavailable';
+
 const String environmentSearchProfileChangedCode = 'search_profile_changed';
 const int environmentFileDiscoveryLimit = 100;
 const int environmentDiscoveryPathByteLimit = 4096;
@@ -365,6 +371,34 @@ final RegExp _initialParameterName = RegExp(r'^[:@$][A-Za-z_][A-Za-z0-9_]*$');
 /// a statement about where the file physically resides.
 enum EnvironmentFileOrigin { workspace, filesystemRoot, home }
 
+// Classify the input, not the normalized components: ./~/x is in the workspace.
+(EnvironmentFileOrigin, String) _parseFilePath(String input) {
+  final (origin, rest) = switch (input) {
+    _ when input.startsWith('/') => (
+      EnvironmentFileOrigin.filesystemRoot,
+      input.substring(1),
+    ),
+    _ when input.startsWith('~/') => (
+      EnvironmentFileOrigin.home,
+      input.substring(2),
+    ),
+    _ => (EnvironmentFileOrigin.workspace, input),
+  };
+  final path = rest
+      .split('/')
+      .where((part) => part.isNotEmpty && part != '.')
+      .join('/');
+  return (origin, path);
+}
+
+String _renderFilePath(EnvironmentFileOrigin origin, String path) =>
+    switch (origin) {
+      EnvironmentFileOrigin.workspace =>
+        path.startsWith('~/') ? './$path' : path,
+      EnvironmentFileOrigin.filesystemRoot => '/$path',
+      EnvironmentFileOrigin.home => '~/$path',
+    };
+
 @AdeleValue('environment.fileAddress')
 final class EnvironmentFileAddress {
   EnvironmentFileAddress({required this.origin, required this.path}) {
@@ -383,35 +417,63 @@ final class EnvironmentFileAddress {
   final String path;
 
   static EnvironmentFileAddress parse(String input) {
-    final (origin, rest) = switch (input) {
-      _ when input.startsWith('/') => (
-        EnvironmentFileOrigin.filesystemRoot,
-        input.substring(1),
-      ),
-      _ when input.startsWith('~/') => (
-        EnvironmentFileOrigin.home,
-        input.substring(2),
-      ),
-      _ => (EnvironmentFileOrigin.workspace, input),
-    };
-    return EnvironmentFileAddress(
-      origin: origin,
-      path: rest
-          .split('/')
-          .where((part) => part.isNotEmpty && part != '.')
-          .join('/'),
-    );
+    final (origin, path) = _parseFilePath(input);
+    return EnvironmentFileAddress(origin: origin, path: path);
   }
 
-  String render() => switch (origin) {
-    EnvironmentFileOrigin.workspace => path.startsWith('~/') ? './$path' : path,
-    EnvironmentFileOrigin.filesystemRoot => '/$path',
-    EnvironmentFileOrigin.home => '~/$path',
-  };
+  String render() => _renderFilePath(origin, path);
 
   void _requireExternal() {
     if (origin == EnvironmentFileOrigin.workspace) {
       throw const FormatException('Workspace files require readFile.');
+    }
+  }
+}
+
+/// A literal search target, not a pattern or a host filesystem mapping.
+/// Unlike [EnvironmentFileAddress], an empty [path] names the origin itself.
+@AdeleValue('environment.searchScope')
+final class EnvironmentSearchScope {
+  EnvironmentSearchScope({required this.origin, required this.path}) {
+    if (path.isNotEmpty) validateEnvironmentDiscoveryPath(path);
+  }
+
+  final EnvironmentFileOrigin origin;
+
+  /// Canonical components only. The byte limit excludes rendering prefixes.
+  final String path;
+
+  /// An omitted caller scope means workspace root. Both fields are required
+  /// on the wire, even for a root.
+  static EnvironmentSearchScope parse([String input = '']) {
+    final (origin, path) = _parseFilePath(input);
+    return EnvironmentSearchScope(origin: origin, path: path);
+  }
+
+  String render() => _renderFilePath(origin, path);
+
+  /// Use the origin-relative result path as-is, including the scope prefix.
+  /// A leading `~` here is a literal filename, never an origin selector.
+  EnvironmentFileAddress fileAddress(String filePath) {
+    validateEnvironmentDiscoveryPath(filePath);
+    if (filePath != path && !_isDescendant(filePath)) {
+      throw const FormatException('File outside search scope.');
+    }
+    return EnvironmentFileAddress(origin: origin, path: filePath);
+  }
+
+  bool _isDescendant(String filePath) =>
+      path.isEmpty || filePath.startsWith('$path/');
+
+  void _requireExternal() {
+    if (origin == EnvironmentFileOrigin.workspace) {
+      throw const FormatException('Workspace scopes require searchContent.');
+    }
+  }
+
+  void _validateEcho(EnvironmentSearchScope echo) {
+    if (origin != echo.origin || path != echo.path) {
+      throw const AdeleProtocolException('Search scope mismatch.');
     }
   }
 }
@@ -588,6 +650,10 @@ final class EnvironmentFileDiscoveryRequest {
     this.includeIgnored = false,
     this.limit = environmentFileDiscoveryLimit,
   }) {
+    _validate(expectedProfileId, pattern, limit);
+  }
+
+  static void _validate(String expectedProfileId, String pattern, int limit) {
     _requireProfileId('Search', expectedProfileId);
     _requireSearchLimit(limit, environmentFileDiscoveryLimit);
     if (pattern.isEmpty ||
@@ -655,6 +721,57 @@ extension EnvironmentFileDiscoveryStatus on EnvironmentFileDiscoveryResult {
   bool get complete => coverage == EnvironmentFileDiscoveryCoverage.complete;
 }
 
+/// Evaluate [pattern] against paths relative to the literal directory [scope],
+/// using the same case-sensitive POSIX glob as [EnvironmentFileDiscoveryRequest].
+@AdeleValue('environment.scopedFileDiscoveryRequest')
+final class EnvironmentScopedFileDiscoveryRequest {
+  EnvironmentScopedFileDiscoveryRequest({
+    required this.expectedProfileId,
+    required this.scope,
+    required this.pattern,
+    required this.includeIgnored,
+    required this.limit,
+  }) {
+    EnvironmentFileDiscoveryRequest._validate(
+      expectedProfileId,
+      pattern,
+      limit,
+    );
+  }
+
+  final String expectedProfileId;
+  final EnvironmentSearchScope scope;
+  final String pattern;
+  final bool includeIgnored;
+  final int limit;
+
+  EnvironmentScopedFileDiscoveryResult validateResult(
+    EnvironmentScopedFileDiscoveryResult result,
+  ) {
+    scope._validateEcho(result.scope);
+    if (result.files.limit != limit) {
+      throw const AdeleProtocolException('File discovery limit mismatch.');
+    }
+    return result;
+  }
+}
+
+/// Unlike the glob input, returned paths are relative to the scope's origin.
+@AdeleValue('environment.scopedFileDiscoveryResult')
+final class EnvironmentScopedFileDiscoveryResult {
+  EnvironmentScopedFileDiscoveryResult({
+    required this.scope,
+    required this.files,
+  }) {
+    if (!files.paths.every(scope._isDescendant)) {
+      throw const FormatException('Expected files below the scoped directory.');
+    }
+  }
+
+  final EnvironmentSearchScope scope;
+  final EnvironmentFileDiscoveryResult files;
+}
+
 void validateEnvironmentDiscoveryPath(String path) {
   if (path.length > environmentDiscoveryPathByteLimit ||
       convert.utf8.encode(path).length > environmentDiscoveryPathByteLimit ||
@@ -678,6 +795,10 @@ final class EnvironmentContentSearchRequest {
     this.includeIgnored = false,
     this.limit = environmentContentSearchLimit,
   }) : relativePath = _scope(relativePath) {
+    _validate(expectedProfileId, pattern, limit);
+  }
+
+  static void _validate(String expectedProfileId, String pattern, int limit) {
     _requireProfileId('Search', expectedProfileId);
     _requireSearchLimit(limit, environmentContentSearchLimit);
     if (pattern.isEmpty ||
@@ -792,6 +913,65 @@ final class EnvironmentContentSearchResult {
 extension EnvironmentContentSearchStatus on EnvironmentContentSearchResult {
   bool get truncated => coverage == EnvironmentContentSearchCoverage.matchLimit;
   bool get complete => coverage == EnvironmentContentSearchCoverage.complete;
+}
+
+/// Same single-line regex as [EnvironmentContentSearchRequest], restricted
+/// to one existing home or filesystem-root file or directory.
+@AdeleValue('environment.externalContentSearchRequest')
+final class EnvironmentExternalContentSearchRequest {
+  EnvironmentExternalContentSearchRequest({
+    required this.expectedProfileId,
+    required this.scope,
+    required this.pattern,
+    required this.includeIgnored,
+    required this.limit,
+  }) {
+    scope._requireExternal();
+    EnvironmentContentSearchRequest._validate(
+      expectedProfileId,
+      pattern,
+      limit,
+    );
+  }
+
+  final String expectedProfileId;
+  final EnvironmentSearchScope scope;
+  final String pattern;
+  final bool includeIgnored;
+  final int limit;
+
+  EnvironmentExternalContentSearchResult validateResult(
+    EnvironmentExternalContentSearchResult result,
+  ) {
+    scope._validateEcho(result.scope);
+    if (result.content.limit != limit) {
+      throw const AdeleProtocolException('Content search limit mismatch.');
+    }
+    return result;
+  }
+}
+
+/// Origin-relative matches name either the file itself or descendants of
+/// the directory, never both. An empty result implies neither file type.
+@AdeleValue('environment.externalContentSearchResult')
+final class EnvironmentExternalContentSearchResult {
+  EnvironmentExternalContentSearchResult({
+    required this.scope,
+    required this.content,
+  }) {
+    scope._requireExternal();
+    final matches = content.matches;
+    if (matches.isEmpty) return;
+    final exact = matches.first.path == scope.path;
+    for (final match in matches) {
+      if (exact ? match.path != scope.path : !scope._isDescendant(match.path)) {
+        throw const FormatException('Inconsistent content search scope.');
+      }
+    }
+  }
+
+  final EnvironmentSearchScope scope;
+  final EnvironmentContentSearchResult content;
 }
 
 /// Execution information scoped to one Environment and provider generation.
@@ -1165,7 +1345,7 @@ abstract interface class AuthorizedEnvironmentSearchDescriptionFacet
   Future<EnvironmentSearchProfile> describeSearch();
 }
 
-/// Bounded source reads, not arbitrary file or command access. The provider
+/// Bounded workspace source reads, not external search or command access. The provider
 /// checks the expected profile in each request. Each single-subscription stream
 /// starts on listen and publishes one result only after clean provider EOF.
 abstract interface class AuthorizedEnvironmentSearchFacet
@@ -1337,6 +1517,18 @@ abstract interface class EnvironmentProviderService {
     int limit,
   );
 
+  @AdeleMethod('discoverScopedFiles')
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    String environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  );
+
+  @AdeleMethod('searchExternalContent')
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    String environmentId,
+    EnvironmentExternalContentSearchRequest request,
+  );
+
   @AdeleMethod('describeShell')
   Future<EnvironmentShellProfile> describeShell(String environmentId);
 
@@ -1400,7 +1592,7 @@ abstract interface class AuthorizedEnvironmentExternalFileReadService {
   Future<EnvironmentExternalTextFile> readExternalFile();
 }
 
-/// Bounded source reads on the invocation's captured Environment. The expected
+/// Workspace-only searches on the invocation's captured Environment. The expected
 /// profile is a precondition, not a selector or a grant of process authority.
 @AdeleService('authorizedEnvironmentSearch')
 abstract interface class AuthorizedEnvironmentSearchService {
@@ -1590,7 +1782,8 @@ final class GeneratedEnvironmentProvider
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
         EnvironmentBufferedProcessProvider,
-        EnvironmentSearchProvider,
+        EnvironmentScopedFileDiscoveryProvider,
+        EnvironmentExternalContentSearchProvider,
         EnvironmentShellProvider,
         EnvironmentTerminalProvider {
   const GeneratedEnvironmentProvider({
@@ -1728,6 +1921,26 @@ final class GeneratedEnvironmentProvider
           request.includeIgnored,
           request.limit,
         )
+        .map(request.validateResult),
+  );
+
+  @override
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    product.EnvironmentId environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  ) => _singleSearchResult(
+    _service
+        .discoverScopedFiles(environmentId.value, request)
+        .map(request.validateResult),
+  );
+
+  @override
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    product.EnvironmentId environmentId,
+    EnvironmentExternalContentSearchRequest request,
+  ) => _singleSearchResult(
+    _service
+        .searchExternalContent(environmentId.value, request)
         .map(request.validateResult),
   );
 
@@ -1991,6 +2204,43 @@ final class EnvironmentProviderServiceAdapter
     );
   }
 
+  @override
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    String environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  ) async* {
+    final provider = _search;
+    if (provider is! EnvironmentScopedFileDiscoveryProvider) {
+      throw const EnvironmentFailure(
+        code: environmentScopedFileDiscoveryUnavailableCode,
+        message:
+            'This Environment provider does not support scoped file discovery.',
+        details: {},
+      );
+    }
+    yield* provider.discoverScopedFiles(_environmentId(environmentId), request);
+  }
+
+  @override
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    String environmentId,
+    EnvironmentExternalContentSearchRequest request,
+  ) async* {
+    final provider = _search;
+    if (provider is! EnvironmentExternalContentSearchProvider) {
+      throw const EnvironmentFailure(
+        code: environmentExternalContentSearchUnavailableCode,
+        message:
+            'This Environment provider does not support external content search.',
+        details: {},
+      );
+    }
+    yield* provider.searchExternalContent(
+      _environmentId(environmentId),
+      request,
+    );
+  }
+
   EnvironmentShellProvider get _shell {
     final provider = _provider;
     if (provider is EnvironmentShellProvider) {
@@ -2099,6 +2349,13 @@ abstract interface class EnvironmentBufferedProcessProvider {
 }
 
 /// Optional source reads on the selected Environment provider. No command grant.
+/// For every search, including optional extensions, verify the live Environment
+/// binding and exact expected profile before execution. Never rediscover or
+/// retry on [environmentSearchProfileChangedCode]. Resolve origins only in that
+/// Environment. Reject missing, unsafe, symlinked or unsupported scopes rather
+/// than widening them. Search eligible regular files without following symlinks;
+/// explicit scopes do not override ignores. Only `includeIgnored` relaxes ignore
+/// processing, not other exclusions. Fail rather than returning partial results.
 abstract interface class EnvironmentSearchProvider {
   /// Describes current support for this live Environment. Only
   /// [environmentSearchUnavailableCode] means no compatible implementation;
@@ -2121,6 +2378,29 @@ abstract interface class EnvironmentSearchProvider {
   Stream<EnvironmentContentSearchResult> searchContent(
     product.EnvironmentId environmentId,
     EnvironmentContentSearchRequest request,
+  );
+}
+
+/// Optional provider-only extension. Match paths relative to the existing
+/// directory, never using the glob to select an origin or traversal root.
+/// Echo the scope and return origin-relative paths. Same profile, eligibility,
+/// termination and cancellation as [EnvironmentSearchProvider.discoverFiles].
+abstract interface class EnvironmentScopedFileDiscoveryProvider
+    implements EnvironmentSearchProvider {
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    product.EnvironmentId environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  );
+}
+
+/// Independently optional provider-only search of an external regular file or
+/// directory. Echo the scope and return origin-relative paths. Same profile,
+/// eligibility, termination and cancellation as [EnvironmentSearchProvider.searchContent].
+abstract interface class EnvironmentExternalContentSearchProvider
+    implements EnvironmentSearchProvider {
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    product.EnvironmentId environmentId,
+    EnvironmentExternalContentSearchRequest request,
   );
 }
 
