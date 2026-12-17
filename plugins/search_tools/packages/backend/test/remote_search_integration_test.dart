@@ -335,8 +335,8 @@ void main() {
       test(description, () async {
         await remote.start(RemoteToolBackend.search);
         final tools = await compose();
-        const scope = 'build/ [literal] ';
-        final pattern = content ? r' \bneedle\b ' : 'build/**/*.txt';
+        const scope = '~/build/ [literal] ';
+        final pattern = content ? r' \bneedle\b ' : '~/build/**/*.txt';
         final proposed = <String, Object?>{
           'pattern': pattern,
           if (content) 'path': './$scope//./',
@@ -398,7 +398,7 @@ void main() {
         );
         final events = run.startToolExecution(approved).events();
         expect(provider.requests, isEmpty);
-        final directory = content ? scope : 'build/src';
+        final directory = content ? scope : '~/build/src';
         final paths = [
           '$directory/a"\n.txt',
           if (truncated)
@@ -419,7 +419,7 @@ void main() {
           'matches': [
             for (final path in paths)
               {
-                'relativePath': path,
+                'path': './$path',
                 if (content) ...{
                   'lineNumber': 7,
                   'snippet': snippet,
@@ -435,7 +435,7 @@ void main() {
         expect(outcome.modelContent.split('\n'), [
           if (content) ...[
             'Search results:',
-            'Scope: ${jsonEncode(scope)}',
+            'Scope: ${jsonEncode('./$scope')}',
           ] else ...[
             'Glob results:',
             'Pattern: ${jsonEncode(pattern)}',
@@ -444,10 +444,10 @@ void main() {
           if (!content) 'Files:',
           for (final path in paths)
             if (content) ...[
-              'File: ${jsonEncode(path)}',
+              'File: ${jsonEncode('./$path')}',
               '7: ${jsonEncode(snippet)}',
             ] else
-              jsonEncode(path),
+              jsonEncode('./$path'),
           if (truncated)
             'Results truncated: match limit ($effective). '
                 'Raise the limit or narrow the ${content ? 'scope or pattern' : 'pattern'}.'

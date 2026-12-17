@@ -119,7 +119,7 @@ void main() {
         expect(data, isNot(contains('limit')));
         expect(data['matches'], [
           {
-            'relativePath': 'build/file.txt',
+            'path': 'build/file.txt',
             if (content) ...{
               'lineNumber': 2,
               'snippet': 'needle',

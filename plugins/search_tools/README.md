@@ -28,7 +28,7 @@ directory. Omit it or use `""` or `"."` for root. Only `/` separates components;
 spaces and glob characters are literal. A missing or unsafe scope fails rather
 than broadening to root.
 
-Each matching line gives a relative path, one-based line number and bounded
+Each matching line gives a file path, one-based line number and bounded
 display snippet. Snippets can be clipped or lossy. Use
 [`read_file`](../filesystem_tools/README.md#read-a-file) for exact source and a
 revision before editing.
@@ -41,6 +41,20 @@ below `plugins`. `*` matches root files; `**` recurses. In the pinned matcher
 `**/` requires a directory level, so use `{*.dart,**/*.dart}` to include both
 root and nested Dart files. Results identify regular files only, not contents,
 directories or symbolic links.
+
+## Read a discovered file
+
+Pass the decoded file path from either tool unchanged as
+[`read_file.path`](../filesystem_tools/README.md#read-a-file). For `search`,
+use the `File` heading or, for an explicit file with no heading, `Scope`.
+For `glob`, use a file record under `Files`. Both tools return the same
+string in each structured match's `path`. For example, `notes` in a literal
+workspace directory named `~` appears as `./~/notes`, not the home address
+`~/notes`. The top-level search `path` still records the canonical
+workspace-relative query.
+
+A read is a separate policy decision. Discovery does not guarantee readable
+UTF-8 text or a file within the provider's read limit.
 
 ## What did the results cover?
 
@@ -72,4 +86,5 @@ From the repository root, run `dart tools/adele.dart test --target NAME` with:
 - `search_tools_backend` for [generated search calls](packages/backend/test/remote_search_integration_test.dart)
   and the [profile route](packages/backend/lib/search_tools_backend.dart).
 - `adele_desktop` for [invocation and retirement tests](../../app/test/core/remote_model_tool_integration_test.dart).
-- `adele_plugin_interactions` for [stock search followed by an authorized read](../../app/plugin_interactions_test/agent/environment_read_agent_integration_test.dart).
+- `adele_plugin_interactions` for [stock search followed by an authorized read](../../app/plugin_interactions_test/agent/environment_read_agent_integration_test.dart)
+  and [workspace versus home reads after discovery](../../app/plugin_interactions_test/execution/external_file_read_interaction_test.dart).

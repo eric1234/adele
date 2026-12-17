@@ -512,7 +512,7 @@ void expectSuccessfulSourceCodingRun({
       if (matches is List<Object?>) {
         for (final Map<String, Object?> match
             in matches.whereType<Map<String, Object?>>()) {
-          if (match['relativePath'] case final String path) {
+          if (match['path'] case final String path) {
             discoveredAt.putIfAbsent(path, () => index);
           }
         }
