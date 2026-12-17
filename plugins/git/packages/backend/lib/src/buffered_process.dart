@@ -87,11 +87,12 @@ final class GitBufferedProcessSupervisor {
     required WorktreeEnvironment environment,
     required int Function() requireBinding,
     required EnvironmentFileDiscoveryRequest request,
+    EnvironmentSearchScope? scope,
   }) => _search(
     environmentId,
     environment,
     requireBinding,
-    _PathRecords(request),
+    _PathRecords(request, scope),
   );
 
   Stream<EnvironmentContentSearchResult> searchContent({
@@ -269,13 +270,10 @@ final class _BufferedProcessExecution {
           );
         }
         _requireLive();
-        arguments = switch (discovery.records) {
-          final _PathRecords files => files.arguments,
-          final _ContentRecords content => await content.arguments(
-            environment,
-            _requireLive,
-          ),
-        };
+        arguments = await discovery.records.arguments(
+          environment,
+          _requireLive,
+        );
         _requireLive();
         await discovery.prepare();
         _requireLive();
@@ -313,6 +311,7 @@ final class _BufferedProcessExecution {
         request.stdinBase64,
         maximumBytes: environmentBufferedProcessStdinLimit,
       );
+      var childDirectory = revalidated.path;
       if (search != null) {
         if (revalidated.path != environment.root.path) {
           throw _error(
@@ -322,6 +321,11 @@ final class _BufferedProcessExecution {
         }
         await environment.validateGitCheckout();
         await search.validate(launcher);
+        if (discovery == null) {
+          childDirectory = '/';
+        } else if (discovery.records case final _PathRecords files) {
+          childDirectory = await files.validateScope(environment, _requireLive);
+        }
         search.requireBinding();
       }
       _requireLive();
@@ -331,9 +335,7 @@ final class _BufferedProcessExecution {
         process = await owner._startProcess(
           launcher,
           ['--', executable, ...arguments],
-          workingDirectory: search != null && discovery == null
-              ? '/'
-              : revalidated.path,
+          workingDirectory: childDirectory,
           environment: childEnvironment,
         );
       } on ProcessException {
@@ -391,21 +393,25 @@ final class _BufferedProcessExecution {
       if (discovery != null) {
         for (final path in discovery.paths) {
           _requireLive();
-          await environment.validateDiscoveredFile(path);
+          await environment.validateDiscoveredFile(
+            path,
+            discovery.records.scope,
+          );
         }
         // The hit proving truncation must also be a confined regular file.
         // Keep its identity out of both the result and failure details.
         if (discovery.extraPath case final path?) {
           _requireLive();
           try {
-            await environment.validateDiscoveredFile(path);
+            await environment.validateDiscoveredFile(
+              path,
+              discovery.records.scope,
+            );
           } on EnvironmentFailure {
             throw _error('search_invalid_output', 'Invalid search output.');
           }
         }
-        if (discovery.records case final _ContentRecords content) {
-          await content.validateScope(environment, _requireLive);
-        }
+        await discovery.records.validateScope(environment, _requireLive);
         await environment.validateGitCheckout();
       }
       if (search != null) {

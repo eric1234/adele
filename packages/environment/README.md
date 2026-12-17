@@ -143,7 +143,8 @@ the call. Cancel the subscription to abandon the operation. See the
 
 Two independent extensions of `EnvironmentSearchProvider` use the same live
 binding and profile. Neither adds a Session grant, an authorized service method
-or a stock tool argument. The Git provider does not implement them.
+or a stock tool argument. The Git provider implements scoped file discovery,
+not external content search.
 
 | Extension | Literal target and pattern | Unsupported extension |
 | --- | --- | --- |
@@ -162,6 +163,11 @@ and verifies the target. Reject missing, unsafe, symlinked or unsupported scopes
 Never follow symlinks during traversal. Only eligible regular files count;
 `includeIgnored` relaxes ignore processing, not other exclusions. Do not widen
 the search or retry through a read, command, desktop path or another provider.
+
+For [Git discovery](../../plugins/git/processes.md#search-discovery), workspace
+scopes retain workspace-root ignores. A home or absolute directory starts its
+own ignore walk, even inside the workspace. For example, `~/pkg/lib` starts at
+that directory, not at home; `*.dart` sees `a.dart`, not `pkg/lib/a.dart`.
 
 Echo the scope even for no matches. Wrap the usual bounded `files` or `content`
 result, with the directory prefix already present **once** in each path. Discovery

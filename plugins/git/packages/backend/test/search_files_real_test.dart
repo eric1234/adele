@@ -31,6 +31,7 @@ Future<void> main() async {
   late Directory gitDirectory;
   late String marker;
   late Directory root;
+  late Directory home;
   late GitWorktreeEnvironmentProvider provider;
   late EnvironmentSearchProfile profile;
 
@@ -74,6 +75,7 @@ Future<void> main() async {
     final parent = await checkout.createTemp('project ');
     addTearDown(() => parent.delete(recursive: true));
     root = await Directory('${parent.path}/scope').create();
+    home = await Directory('${parent.path}/home').create();
     provider = GitWorktreeEnvironmentProvider(
       searchInstallationDirectories: [installation],
     );
@@ -82,6 +84,7 @@ Future<void> main() async {
       id,
       WorktreeEnvironment(
         root,
+        fileEnvironment: {'HOME': home.path},
         projectRepositoryRoot: repository,
         gitCheckout: (
           root: checkout,
@@ -125,6 +128,31 @@ Future<void> main() async {
     expect(result.paths, [...paths]..sort(), reason: pattern);
     expect(result.truncated, truncated, reason: pattern);
     expect(result.complete, !truncated, reason: pattern);
+  }
+
+  Future<EnvironmentScopedFileDiscoveryResult> scoped(
+    String directory,
+    String pattern, {
+    int limit = environmentFileDiscoveryLimit,
+    bool includeIgnored = false,
+  }) async {
+    final scope = EnvironmentSearchScope.parse(directory);
+    final result = await provider
+        .discoverScopedFiles(
+          id,
+          EnvironmentScopedFileDiscoveryRequest(
+            expectedProfileId: profile.profileId,
+            scope: scope,
+            pattern: pattern,
+            includeIgnored: includeIgnored,
+            limit: limit,
+          ),
+        )
+        .single;
+    expect(result.scope.origin, scope.origin);
+    expect(result.scope.path, scope.path);
+    expect(result.files.limit, limit);
+    return result;
   }
 
   Future<EnvironmentContentSearchResult> search(
@@ -243,6 +271,190 @@ Future<void> main() async {
     await check(pattern, [...visible, ...ignored], includeIgnored: true);
     await checkNeedles(visible);
     await checkNeedles([...visible, ...ignored], includeIgnored: true);
+    for (final all in [false, true]) {
+      for (final limit in [1, 100]) {
+        final legacy = await discover(
+          pattern,
+          limit: limit,
+          includeIgnored: all,
+        );
+        final result = await scoped(
+          '.',
+          pattern,
+          limit: limit,
+          includeIgnored: all,
+        );
+        expect(result.files.paths, legacy.paths);
+        expect(result.files.coverage, legacy.coverage);
+      }
+    }
+  });
+
+  test('workspace prefixes are literal and not part of the glob', () async {
+    const dir = r'~/--sdk [*]?{a,b}\%2Fé';
+    const direct = ['.hidden.dart', 'a.dart'];
+    const nested = ['src/a.dart', '~/.nested.dart'];
+    for (final name in [...direct, ...nested, 'b.DART']) {
+      put('$dir/$name');
+    }
+    put('0/before.dart');
+    put('~/--first.dart');
+    put('${dir}2/sibling.dart');
+    for (final (pattern, expected) in [
+      ('*.dart', direct),
+      ('**/*.dart', nested),
+      ('{*.dart,**/*.dart}', [...direct, ...nested]),
+    ]) {
+      final result = await scoped('./$dir//.', pattern, limit: expected.length);
+      expect(result.files.complete, isTrue);
+      expect(result.files.paths, [for (final name in expected) '$dir/$name']);
+      for (final path in result.files.paths) {
+        expect(result.scope.fileAddress(path).render(), './$path');
+      }
+    }
+  });
+
+  test(
+    'workspace discovery prunes siblings but keeps ancestor ignores',
+    () async {
+      put('.gitignore', 'blocked/\n*.gen.dart\n');
+      put('pkg/.ignore', 'above.dart\n!local.gen.dart\n');
+      put('pkg/lib/.rgignore', 'drop.dart\n');
+      put('a/.ignore', '{unclosed\n'); // Entering this sibling would fail.
+      put('pkg/earlier/first.dart');
+      put('pkg/lib2/sibling.dart');
+      put('pkg/blocked/hidden.dart');
+      const visible = ['pkg/lib/local.gen.dart'];
+      const ignored = [
+        'pkg/lib/above.dart',
+        'pkg/lib/drop.dart',
+        'pkg/lib/other.gen.dart',
+      ];
+      for (final name in [...visible, ...ignored]) {
+        put(name);
+      }
+      for (final all in [false, true]) {
+        final expected = [...visible, if (all) ...ignored]..sort();
+        final result = await scoped(
+          'pkg/lib',
+          '*.dart',
+          limit: expected.length,
+          includeIgnored: all,
+        );
+        expect(result.files.paths, expected);
+        expect(result.files.complete, isTrue);
+        final blocked = await scoped(
+          'pkg/blocked',
+          '*.dart',
+          includeIgnored: all,
+        );
+        expect(blocked.files.paths, [if (all) 'pkg/blocked/hidden.dart']);
+        expect(blocked.files.complete, isTrue);
+      }
+    },
+  );
+
+  test(
+    'external traversal applies only local and nested ignore rules',
+    () async {
+      put('.rgignore', '*.dart\n');
+      put('pkg/lib/workspace.dart');
+      const dir = r'pkg/--lib [*]{a,b}\%2Fé';
+      for (final (parent, origin, name) in [
+        (home, '~', 'home.dart'),
+        (
+          Directory('${root.parent.path}/absolute'),
+          '${root.parent.path}/absolute',
+          'absolute.dart',
+        ),
+      ]) {
+        final target = Directory('${parent.path}/$dir')
+          ..createSync(recursive: true);
+        File('${parent.path}/.ignore').writeAsStringSync('pkg/\n*.dart\n');
+        File('${target.parent.path}/.rgignore').writeAsStringSync('*.dart\n');
+        File('${target.path}/.gitignore').writeAsStringSync('*.gen.dart\n');
+        File(
+          '${target.path}/.ignore',
+        ).writeAsStringSync('*.tmp.dart\n!keep.gen.dart\n');
+        File(
+          '${target.path}/.rgignore',
+        ).writeAsStringSync('!keep.tmp.dart\nrg.dart\n');
+        final visible = [
+          name,
+          '.hidden.dart',
+          'keep.gen.dart',
+          'keep.tmp.dart',
+          'src/keep.gen.dart',
+          '~/literal.dart',
+        ];
+        const ignored = [
+          'drop.gen.dart',
+          'drop.tmp.dart',
+          'rg.dart',
+          'src/nested.dart',
+        ];
+        for (final child in [...visible, ...ignored, '.GiT/secret.dart']) {
+          File('${target.path}/$child')
+            ..createSync(recursive: true)
+            ..writeAsBytesSync([0xff]);
+        }
+        File('${target.path}/src/.ignore').writeAsStringSync('/nested.dart\n');
+        Link('${target.path}/link.dart').createSync(name);
+        Link('${target.path}/alias').createSync('src');
+        for (final all in [false, true]) {
+          final result = await scoped(
+            '$origin/$dir',
+            '{*.dart,**/*.dart}',
+            includeIgnored: all,
+          );
+          final expected = [...visible, if (all) ...ignored]..sort();
+          expect(result.files.complete, isTrue);
+          expect(result.files.paths, [
+            for (final file in expected) '${result.scope.path}/$file',
+          ]);
+          expect(
+            result.files.paths.map(
+              (path) => result.scope.fileAddress(path).render(),
+            ),
+            [for (final file in expected) '$origin/$dir/$file'],
+          );
+        }
+      }
+      File('${home.path}/direct.dart').createSync();
+      await File('${home.path}/.ignore').delete();
+      final atHome = await scoped('~/', '*.dart');
+      expect(atHome.files.paths, ['direct.dart']);
+      expect(
+        atHome.scope.fileAddress(atHome.files.paths.single).render(),
+        '~/direct.dart',
+      );
+    },
+  );
+
+  test('the same physical directory retains the requested origin', () async {
+    put('.gitignore', 'lib/\n');
+    put('lib/flutter_eval.dart');
+    provider.liveObjects.unbind(id);
+    provider.liveObjects.bind(
+      id,
+      WorktreeEnvironment(
+        root,
+        fileEnvironment: {'HOME': root.path},
+        projectRepositoryRoot: repository,
+        gitCheckout: (
+          root: checkout,
+          gitDirectory: gitDirectory,
+          marker: marker,
+        ),
+      ),
+    );
+    profile = await provider.describeSearch(id);
+    expect((await scoped('lib', '*.dart')).files.paths, isEmpty);
+    for (final directory in ['~/lib', '${root.path}/lib']) {
+      final result = await scoped(directory, '*.dart');
+      final address = result.scope.fileAddress(result.files.paths.single);
+      expect(address.render(), '$directory/flutter_eval.dart');
+    }
   });
 
   test('both modes exclude Git metadata, links and nonregular files', () async {
@@ -527,12 +739,17 @@ Future<void> main() async {
     'unrepresentable and over-budget exclusions cannot broaden the walk',
     () async {
       put('wanted', 'needle');
+      put('dir/wanted');
       final raw = File.fromRawPath(
         Uint8List.fromList([...utf8.encode('${root.path}/bad'), 0xff]),
       );
       raw.createSync();
       await expectLater(
         search('needle', scope: 'wanted'),
+        failure('search_traversal_failed'),
+      );
+      await expectLater(
+        scoped('dir', '**'),
         failure('search_traversal_failed'),
       );
       raw.deleteSync();
@@ -543,6 +760,7 @@ Future<void> main() async {
         search('needle', scope: 'wanted'),
         failure('search_scope_overflow'),
       );
+      await expectLater(scoped('dir', '**'), failure('search_scope_overflow'));
     },
   );
 

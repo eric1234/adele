@@ -14,7 +14,7 @@ static int read_mode(const char *path) {
 }
 
 // Flush records before waiting so a bounded consumer must stop a live process.
-static int enumerate(const char *name) {
+static int enumerate(const char *name, const char *cwd) {
   FILE *records = fopen(name, "rb");
   if (!records) return 12;
   int action = read_mode("mode");
@@ -39,7 +39,7 @@ static int enumerate(const char *name) {
     fclose(ready);
     action = '1';
   }
-  if (action == 'd') fputs("traversal warning\n", stderr);
+  if (action == 'd') fprintf(stderr, "traversal warning: %s\n", cwd);
   if (action == 'e') {
     for (int i = 0; i < 8193; i++) fputc('x', stderr);
   }
@@ -65,7 +65,11 @@ int main(int argc, char **argv, char **envp) {
   if (files) {
     if (++n == argc || strcmp(argv[n++], "--null")) return 11;
   }
-  int probe = files && n < argc;
+  int probe = files && n < argc && !strcmp(argv[n], "--json");
+  if (files && !probe) {
+    while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) ++n;
+    if (n != argc) return 11;
+  }
   if (!files || probe) {
     if (argc - n < 3 || strcmp(argv[n++], "--json") ||
         strcmp(argv[n++], "--line-number") || strcmp(argv[n++], "--case-sensitive")) return 11;
@@ -80,16 +84,24 @@ int main(int argc, char **argv, char **envp) {
     }
   }
   char cwd[PATH_MAX];
-  if (!getcwd(cwd, sizeof(cwd)) || strcmp(cwd, probe ? "/" : ROOT) ||
+  char expected_cwd[PATH_MAX] = ROOT;
+  FILE *directory = fopen(FIXTURE "/cwd", "r");
+  if (directory) {
+    if (!fgets(expected_cwd, sizeof(expected_cwd), directory)) return 11;
+    fclose(directory);
+  }
+  if (!getcwd(cwd, sizeof(cwd)) || strcmp(cwd, probe ? "/" : expected_cwd) ||
       !envp[0] || strcmp(envp[0], "LC_ALL=C") || envp[1] || getchar() != EOF)
     return 11;
 
+  // Only observe the traversal cwd (even for /). Keep all controls in the fixture.
+  if (!probe && chdir(ROOT)) return 11;
   FILE *started = fopen(probe ? FIXTURE "/started" : "started", "w");
   if (!started) return 10;
   fprintf(started, "%d\n", getpid());
   fclose(started);
   if (!probe) return enumerate(files ? (all ? "all" : "files") :
-                                      (all ? "content-all" : "content"));
+                                       (all ? "content-all" : "content"), cwd);
 
   while (access(FIXTURE "/hold", F_OK) == 0) usleep(10000);
   int action = read_mode(FIXTURE "/mode");

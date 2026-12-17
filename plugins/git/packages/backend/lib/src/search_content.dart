@@ -5,11 +5,18 @@ part of 'foreground_process.dart';
 /// or the total stream. Never skip an oversized line and claim completeness.
 final class _ContentRecords
     extends _SearchRecords<EnvironmentContentSearchResult> {
-  _ContentRecords(this.request);
+  _ContentRecords(this.request)
+    : super(
+        request.relativePath.isEmpty
+            ? null
+            : EnvironmentSearchScope(
+                origin: EnvironmentFileOrigin.workspace,
+                path: request.relativePath,
+              ),
+      );
 
   static const _recordLimit = 2 * 1024 * 1024;
   final EnvironmentContentSearchRequest request;
-  FileStat? _scope;
   final _matches = <EnvironmentContentMatch>[];
   late final _record = Uint8List(_recordLimit);
   int _length = 0;
@@ -22,92 +29,8 @@ final class _ContentRecords
   @override
   String get expectedProfileId => request.expectedProfileId;
 
-  Future<List<String>> arguments(
-    WorktreeEnvironment environment,
-    void Function() requireLive,
-  ) async {
-    await validateScope(environment, requireLive);
-    return [
-      ..._searchFlags,
-      if (request.includeIgnored) '--no-ignore',
-      ..._contentFlags,
-      if (request.relativePath.isNotEmpty)
-        ...await _exclusions(environment.root, requireLive),
-      '-e',
-      request.pattern,
-      '--',
-      '.',
-    ];
-  }
-
-  // Explicit paths and positive globs can override ignores. Walk from the root
-  // and exclude only immediate siblings along the literal scope instead.
-  Future<List<String>> _exclusions(
-    Directory root,
-    void Function() requireLive,
-  ) async {
-    final special = RegExp(r'[\\*?\[\]{},]');
-    final filters = <String>[];
-    var bytes = 0;
-    var parent = root;
-    for (final component in request.relativePath.split('/')) {
-      requireLive();
-      await for (final entry in parent.list(followLinks: false)) {
-        requireLive();
-        final name = p.basename(entry.path);
-        if (name == component) continue;
-        // Directory.list replaces malformed UTF-8. A literal U+FFFD in an
-        // existing name is valid, but don't make a glob from a lossy path.
-        if (name.contains('\ufffd') &&
-            await FileSystemEntity.type(entry.path, followLinks: false) ==
-                FileSystemEntityType.notFound) {
-          throw const EnvironmentFailure(
-            code: 'search_traversal_failed',
-            message: 'A scope exclusion cannot be represented literally.',
-            details: {},
-          );
-        }
-        final path = p.relative(entry.path, from: root.path);
-        final literal = path.replaceAllMapped(special, (m) => '\\${m[0]}');
-        // A single brace alternative protects trailing whitespace from trimming.
-        final filter = '--glob=!/{$literal}';
-        bytes += utf8.encode(filter).length + 1;
-        if (filters.length >= 2048 || bytes > 64 * 1024) {
-          throw const EnvironmentFailure(
-            code: 'search_scope_overflow',
-            message:
-                'The required scope exclusions exceeded the argument budget.',
-            details: {},
-          );
-        }
-        filters.add(filter);
-      }
-      parent = Directory(p.join(parent.path, component));
-    }
-    return filters;
-  }
-
-  Future<void> validateScope(
-    WorktreeEnvironment environment,
-    void Function() requireLive,
-  ) async {
-    if (request.relativePath.isEmpty) return;
-    final current = await environment.inspectSearchScope(
-      request.relativePath,
-      requireLive,
-    );
-    final observed = _scope;
-    if (observed != null &&
-        (current.type != observed.type ||
-            current.changed != observed.changed)) {
-      throw const EnvironmentFailure(
-        code: 'search_scope_changed',
-        message: 'The search scope changed during search.',
-        details: {},
-      );
-    }
-    _scope = current;
-  }
+  @override
+  bool get includeIgnored => request.includeIgnored;
 
   static bool invalidPattern(List<int> stderr) {
     final diagnostic = utf8.decode(stderr, allowMalformed: true);
@@ -159,7 +82,7 @@ final class _ContentRecords
     _validateSearchPath(path);
     final scope = request.relativePath;
     if (scope.isNotEmpty &&
-        (_scope!.type == FileSystemEntityType.file
+        (_observed!.type == FileSystemEntityType.file
             ? path != scope
             : !path.startsWith('$scope/'))) {
       throw const FormatException('Unexpected path outside the search scope.');

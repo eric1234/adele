@@ -17,6 +17,7 @@ void main() {
   late Directory temp;
   late Directory repository;
   late Directory checkout;
+  late Directory home;
   late WorktreeEnvironment environment;
   late Directory installation;
   late File rg;
@@ -40,6 +41,7 @@ void main() {
     addTearDown(() => temp.delete(recursive: true));
     repository = await Directory('${temp.path}/repository').create();
     checkout = await Directory('${repository.path}/task').create();
+    home = await Directory('${temp.path}/private home').create();
     final root = await Directory('${checkout.path}/nested').create();
     final gitDirectory = await Directory(
       '${repository.path}/metadata',
@@ -48,6 +50,7 @@ void main() {
     marker = await File('${checkout.path}/.git').writeAsString(contents);
     environment = WorktreeEnvironment(
       root,
+      fileEnvironment: {'HOME': home.path},
       projectRepositoryRoot: repository,
       gitCheckout: (
         root: checkout,
@@ -730,40 +733,324 @@ void main() {
         )
         .single;
 
-    test(
-      'generated stream cancellation reaps a held native enumeration',
-      () async {
-        await pause.create();
-        final dispatcher = EnvironmentProviderServiceDispatcher(
-          EnvironmentProviderServiceAdapter(provider),
-        );
-        addTearDown(dispatcher.close);
-        final frames = <String>[];
-        Future<void> send(
-          String kind, [
-          Map<String, Object?> args = const {},
-        ]) => dispatcher.handle({
-          'kind': kind,
-          'requestId': 1,
-          ...args,
-        }, (frame) => frames.add(frame['kind']! as String));
-        await send('streamOpen', {
-          'method': 'environment.discoverFiles',
-          'payload': {
-            'environmentId': id.value,
+    for (final scoped in [false, true]) {
+      test(
+        'generated cancellation reaps a held enumeration (scoped: $scoped)',
+        () async {
+          await pause.create();
+          if (scoped) {
+            await File('${temp.path}/cwd').writeAsString(home.path);
+            await File('${home.path}/ok').create();
+          }
+          final dispatcher = EnvironmentProviderServiceDispatcher(
+            EnvironmentProviderServiceAdapter(provider),
+          );
+          addTearDown(dispatcher.close);
+          final frames = <String>[];
+          Future<void> send(
+            String kind, [
+            Map<String, Object?> args = const {},
+          ]) => dispatcher.handle({
+            'kind': kind,
+            'requestId': 1,
+            ...args,
+          }, (frame) => frames.add(frame['kind']! as String));
+          final fields = {
             'expectedProfileId': profile.profileId,
             'pattern': '**',
             'limit': 1,
             'includeIgnored': false,
-          },
-        });
-        await send('streamCredit', {'credit': 1});
-        final pid = await waitForStart(enumerating);
-        await send('streamCancel');
-        expect(frames, ['streamCancelled']);
-        expect(await Directory('/proc/$pid').exists(), isFalse);
-      },
-    );
+          };
+          await send('streamOpen', {
+            'method': scoped
+                ? 'environment.discoverScopedFiles'
+                : 'environment.discoverFiles',
+            'payload': {
+              'environmentId': id.value,
+              if (scoped)
+                'request': {
+                  ...fields,
+                  'scope': {'origin': 'home', 'path': ''},
+                }
+              else
+                ...fields,
+            },
+          });
+          await send('streamCredit', {'credit': 1});
+          final pid = await waitForStart(enumerating);
+          await send('streamCancel');
+          expect(frames, ['streamCancelled']);
+          expect(await Directory('/proc/$pid').exists(), isFalse);
+        },
+      );
+    }
+
+    group('scoped', () {
+      late Directory lib;
+      late File cwd;
+      setUp(() async {
+        lib = await Directory('${home.path}/pkg/lib').create(recursive: true);
+        cwd = await File('${temp.path}/cwd').writeAsString(lib.path);
+        await File('${lib.path}/ok').create();
+      });
+
+      Stream<EnvironmentScopedFileDiscoveryResult> scoped({
+        String directory = '~/pkg/lib',
+        String pattern = '**',
+        int limit = 1,
+        bool all = false,
+      }) => provider.discoverScopedFiles(
+        id,
+        EnvironmentScopedFileDiscoveryRequest(
+          expectedProfileId: profile.profileId,
+          scope: EnvironmentSearchScope.parse(directory),
+          pattern: pattern,
+          includeIgnored: all,
+          limit: limit,
+        ),
+      );
+
+      test('fixed launch from each traversal root, never the glob', () async {
+        final absolute = await Directory('${temp.path}/-absolute').create();
+        await File('${absolute.path}/ok').create();
+        await File('${home.path}/ok').create();
+        await rootFile('lib/ok').create(recursive: true);
+        for (final (directory, expected, native, rendered) in [
+          ('lib', environment.root.path, 'lib/ok', 'lib/ok'),
+          ('~/pkg/lib', lib.path, 'ok', '~/pkg/lib/ok'),
+          ('~/', home.path, 'ok', '~/ok'),
+          (absolute.path, absolute.path, 'ok', '${absolute.path}/ok'),
+          // The fixture only reports a synthetic record; it never walks /.
+          ('/', '/', '${lib.path.substring(1)}/ok', '${lib.path}/ok'),
+        ]) {
+          await cwd.writeAsString(expected);
+          await rootFile('all').writeAsString('$native\x00');
+          final result = await scoped(
+            directory: directory,
+            pattern: '**ok',
+            all: true,
+          ).single;
+          expect(
+            result.scope.fileAddress(result.files.paths.single).render(),
+            rendered,
+          );
+          expect(result.files.complete, isTrue);
+        }
+      });
+
+      test(
+        'invalid direct scopes fail before enumeration without leaking HOME',
+        () async {
+          await Link('${home.path}/alias').create('pkg');
+          await Link('${lib.parent.path}/link').create('lib');
+          await Directory('${lib.path}/.GiT/log').create(recursive: true);
+          expect(
+            (await Process.run('mkfifo', ['${lib.path}/pipe'])).exitCode,
+            0,
+          );
+          for (final (path, code) in [
+            ('ok', 'search_invalid_scope'),
+            ('~/pkg/lib/ok', 'search_invalid_scope'),
+            ('~/pkg/lib/pipe', 'search_invalid_scope'),
+            ('~/pkg/lib/.GiT/log', 'search_git_metadata'),
+            ('~/pkg/missing', 'not_found'),
+            ('~/alias/lib', 'path_alias_unsupported'),
+            ('${lib.parent.path}/link', 'path_alias_unsupported'),
+          ]) {
+            await expectLater(
+              scoped(directory: path, all: true).single,
+              throwsA(
+                _failure(code).having(
+                  (e) => '${e.message} ${e.details}',
+                  'diagnostic',
+                  isNot(contains(home.path)),
+                ),
+              ),
+            );
+          }
+          await expectLater(
+            scoped(pattern: '[').single,
+            throwsA(_failure('search_invalid_pattern')),
+          );
+          expect(await enumerating.exists(), isFalse);
+        },
+      );
+
+      test('unavailable HOME only prevents home discovery', () async {
+        final alias = await Link('${temp.path}/link').create(home.path);
+        for (final value in [null, 'relative', alias.path, '${lib.path}/ok']) {
+          provider.liveObjects.unbind(id);
+          provider.liveObjects.bind(
+            id,
+            WorktreeEnvironment(
+              environment.root,
+              gitCheckout: environment.gitCheckout,
+              projectRepositoryRoot: repository,
+              fileEnvironment: {'HOME': ?value},
+            ),
+          );
+          profile = await provider.describeSearch(id);
+          await expectLater(
+            scoped().single,
+            throwsA(_failure('home_unavailable')),
+          );
+        }
+        expect(await enumerating.exists(), isFalse);
+        expect((await scoped(directory: lib.path).single).files.paths, [
+          '${lib.path.substring(1)}/ok',
+        ]);
+        await cwd.writeAsString(environment.root.path);
+        expect((await scoped(directory: '').single).files.paths, ['ok']);
+      });
+
+      test(
+        'rejects non-descendants and malformed records even before filtering',
+        () async {
+          final invalid = throwsA(_failure('search_invalid_output'));
+          await cwd.writeAsString(environment.root.path);
+          await rootFile('lib/ok').create(recursive: true);
+          for (final bad in [
+            'lib',
+            'lib2/ok',
+            'lib//ok',
+            'lib/../ok',
+            '/lib/ok',
+          ]) {
+            await records.writeAsString('$bad\x00');
+            await expectLater(
+              scoped(directory: 'lib', pattern: '*.dart').single,
+              invalid,
+            );
+          }
+          await cwd.writeAsString(lib.path);
+          for (final bad in [
+            '../ok\x00',
+            '/ok\x00',
+            './ok\x00',
+            '.git/x\x00',
+            'ok\x00ok\x00',
+            'ok\x00partial',
+          ]) {
+            await records.writeAsString(bad);
+            await expectLater(scoped().single, invalid);
+          }
+          await records.writeAsBytes([0xff, 0]);
+          await expectLater(scoped().single, invalid);
+        },
+      );
+
+      test(
+        'bounds the full origin-relative UTF-8 name, not just the record',
+        () async {
+          final dir = await Directory('${home.path}/é').create();
+          await cwd.writeAsString(dir.path);
+          final record = 'a' * (environmentDiscoveryPathByteLimit - 2);
+          await records.writeAsString('$record\x00');
+          await expectLater(
+            scoped(directory: '~/é', pattern: '*.dart').single,
+            throwsA(_failure('search_path_overflow')),
+          );
+        },
+      );
+
+      test(
+        'sorts only retained hits and validates the private extra hit',
+        () async {
+          const first = '\ufeffz.dart';
+          for (final name in [first, 'b.dart', 'a.dart']) {
+            await File('${lib.path}/$name').create();
+          }
+          const exact = '$first\x00ok\x00b.dart\x00';
+          await records.writeAsString(exact);
+          await action.writeAsString('s');
+          final result = await scoped(pattern: '*.dart', limit: 2).single;
+          expect(result.files.paths, ['pkg/lib/b.dart', 'pkg/lib/$first']);
+          expect(result.files.complete, isTrue);
+          await records.writeAsString('${exact}a.dart\x00');
+          await pause.create();
+          final capped = await afterCleanup(
+            scoped(pattern: '*.dart', limit: 2),
+          );
+          expect(capped.files.paths, result.files.paths);
+          expect(capped.files.truncated, isTrue);
+          await pause.delete();
+          await Link('${lib.path}/private.dart').create('a.dart');
+          await records.writeAsString('${exact}private.dart\x00');
+          await expectLater(
+            scoped(pattern: '*.dart', limit: 2).single,
+            invalidExtraHit,
+          );
+          await records.writeAsString('private.dart\x00');
+          await expectLater(
+            scoped().single,
+            throwsA(_failure('path_alias_unsupported')),
+          );
+        },
+      );
+
+      test('rechecks an empty direct directory through settlement', () async {
+        await records.writeAsString('');
+        await rootFile('empty').create();
+        await pause.create();
+        final result = scoped().single;
+        await waitForStart(rootFile('ready'));
+        await lib.rename('${lib.path}-old');
+        await lib.create();
+        final rejected = expectLater(
+          result,
+          throwsA(_failure('search_scope_changed')),
+        );
+        await pause.delete();
+        await rejected;
+      });
+
+      test(
+        'home results and diagnostics never expose the native cwd',
+        () async {
+          final empty = await scoped(pattern: '*.dart').single;
+          expect(empty.scope.render(), '~/pkg/lib');
+          expect(empty.files.paths, isEmpty);
+          await action.writeAsString('d');
+          await expectLater(
+            scoped(),
+            emitsInOrder([
+              emitsError(
+                _failure('search_traversal_failed').having(
+                  (e) => '${e.message} ${e.details}',
+                  'diagnostic',
+                  isNot(contains(home.path)),
+                ),
+              ),
+              emitsDone,
+            ]),
+          );
+        },
+      );
+
+      test('lazy re-probe rejects stale profiles before traversal', () async {
+        await started.delete();
+        final stream = scoped();
+        await mode.writeAsString('v');
+        expect(await started.exists(), isFalse);
+        await expectLater(stream.single, throwsA(stale));
+        expect(await started.exists(), isTrue);
+        expect(await enumerating.exists(), isFalse);
+      });
+
+      test('binding retirement invalidates held external results', () async {
+        await pause.create();
+        final result = scoped().single;
+        await waitForStart(enumerating);
+        provider.liveObjects.unbind(id);
+        provider.liveObjects.bind(id, environment);
+        final rejected = expectLater(
+          result,
+          throwsA(_failure('environment_not_live')),
+        );
+        await pause.delete();
+        await rejected;
+      });
+    });
 
     test('invalid globs never start enumeration', () async {
       for (final pattern in ['[', '{,src/}*.dart']) {
