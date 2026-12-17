@@ -12,7 +12,7 @@ const int _maximumInitialReadBufferBytes = 64 * 1024;
 
 final class WorktreeEnvironment {
   /// [fileEnvironment] replaces the provider process environment for controlled
-  /// file-read tests only. Only HOME is retained, never supplied by a request.
+  /// file access tests only. Only HOME is retained, never supplied by a request.
   WorktreeEnvironment(
     Directory root, {
     this.gitCheckout,
@@ -128,17 +128,23 @@ final class WorktreeEnvironment {
     }
   }
 
-  // Inspect the entire path, including the provider's HOME, before opening
-  // and again after reading. These path checks are not an atomic OS operation.
-  Future<File> _directExternalFile(EnvironmentFileAddress address) async {
+  // Inspect the entire path, including the provider's HOME, before and after
+  // a read or walk. These path checks are not an atomic OS operation.
+  Future<String> _directExternalPath(
+    EnvironmentFileOrigin origin,
+    String path, {
+    void Function()? requireLive,
+  }) async {
+    assert(origin != EnvironmentFileOrigin.workspace);
     var candidate = '';
-    if (address.origin == EnvironmentFileOrigin.home) {
+    if (origin == EnvironmentFileOrigin.home) {
       final home = _home;
       if (home == null || !home.startsWith('/') || home.contains('\x00')) {
         throw _homeUnavailable;
       }
       try {
         for (final part in home.split('/')) {
+          requireLive?.call();
           if (part.isEmpty || part == '.') continue;
           if (part == '..') throw _homeUnavailable;
           candidate = '$candidate/$part';
@@ -151,22 +157,28 @@ final class WorktreeEnvironment {
         throw _homeUnavailable;
       }
     }
-    for (final part in address.path.split('/')) {
+    for (final part in path.split('/')) {
+      requireLive?.call();
+      if (part.isEmpty) continue; // The origin itself.
       candidate = '$candidate/$part';
       final type = await FileSystemEntity.type(candidate, followLinks: false);
       if (type == FileSystemEntityType.link) throw _pathAliasUnsupported();
       if (type == FileSystemEntityType.notFound) {
-        throw _failure('not_found', 'The requested file does not exist.');
+        throw _failure('not_found', 'The requested path does not exist.');
       }
     }
-    final file = File(candidate);
-    if (await file.resolveSymbolicLinks() != candidate) {
+    if (candidate.isEmpty) candidate = '/';
+    if (await File(candidate).resolveSymbolicLinks() != candidate) {
       throw _pathAliasUnsupported();
     }
+    return candidate;
+  }
+
+  Future<File> _directExternalFile(EnvironmentFileAddress address) async {
+    final file = File(await _directExternalPath(address.origin, address.path));
     final stat = await file.stat();
     // Check POSIX S_IFREG as well: devices must never be opened as files.
-    if (stat.type != FileSystemEntityType.file ||
-        stat.mode & 0xf000 != 0x8000) {
+    if (!_isRegularFile(stat)) {
       throw _failure(
         'not_regular_file',
         'The requested path is not a regular file.',
@@ -506,41 +518,67 @@ final class WorktreeEnvironment {
     }
   }
 
-  Future<void> validateDiscoveredFile(String relativePath) async {
+  Future<void> validateDiscoveredFile(
+    String relativePath,
+    EnvironmentSearchScope? scope,
+  ) async {
+    if (scope != null && scope.origin != EnvironmentFileOrigin.workspace) {
+      await _directExternalFile(scope.fileAddress(relativePath));
+      return;
+    }
     validateEnvironmentDiscoveryPath(relativePath);
-    await _resolveRegularFile(relativePath);
+    final file = await _resolveRegularFile(relativePath);
+    if (!_isRegularFile(await file.stat())) {
+      throw _failure('not_regular_file', 'Expected a regular file.');
+    }
   }
 
   /// Direct paths only, including directories. Do not read source bytes or
   /// impose the text reader's size/encoding limits to identify a search scope.
-  Future<FileStat> inspectSearchScope(
-    String relativePath,
+  Future<({String path, FileStat stat})> inspectSearchScope(
+    EnvironmentSearchScope scope,
     void Function() requireLive,
   ) async {
-    validateEnvironmentDiscoveryPath(relativePath);
-    if (relativePath.split('/').any((part) => part.toLowerCase() == '.git')) {
+    final relativePath = scope.path;
+    bool containsGit(String path) =>
+        path.split('/').any((part) => part.toLowerCase() == '.git');
+    if (containsGit(relativePath) ||
+        (scope.origin == EnvironmentFileOrigin.home &&
+            containsGit(_home ?? ''))) {
       throw _failure(
         'search_git_metadata',
         'Git metadata cannot be searched.',
         relativePath: relativePath,
       );
     }
-    final candidate = _candidate(relativePath);
-    await _rejectSymbolicLinkComponents(relativePath, requireLive: requireLive);
-    await _requireExisting(candidate, relativePath, 'search scope');
-    if (await _resolve(candidate, relativePath, 'search scope') != candidate) {
-      throw _pathAliasUnsupported(relativePath);
+    final String candidate;
+    if (scope.origin == EnvironmentFileOrigin.workspace) {
+      candidate = _candidate(relativePath);
+      await _rejectSymbolicLinkComponents(
+        relativePath,
+        requireLive: requireLive,
+      );
+      await _requireExisting(candidate, relativePath, 'search scope');
+      if (await _resolve(candidate, relativePath, 'search scope') !=
+          candidate) {
+        throw _pathAliasUnsupported(relativePath);
+      }
+    } else {
+      candidate = await _directExternalPath(
+        scope.origin,
+        relativePath,
+        requireLive: requireLive,
+      );
     }
     final stat = await FileStat.stat(candidate);
-    if (stat.type != FileSystemEntityType.file &&
-        stat.type != FileSystemEntityType.directory) {
+    if (stat.type != FileSystemEntityType.directory && !_isRegularFile(stat)) {
       throw _failure(
         'search_invalid_scope',
         'Search requires a regular file or directory.',
         relativePath: relativePath,
       );
     }
-    return stat;
+    return (path: candidate, stat: stat);
   }
 
   Future<File> _resolveRegularFile(String relativePath) async {
@@ -874,6 +912,9 @@ final class WorktreeEnvironment {
     return path == root.path || path.startsWith(rootPrefix);
   }
 }
+
+bool _isRegularFile(FileStat stat) =>
+    stat.type == FileSystemEntityType.file && stat.mode & 0xf000 == 0x8000;
 
 const _homeUnavailable = EnvironmentFailure(
   code: 'home_unavailable',

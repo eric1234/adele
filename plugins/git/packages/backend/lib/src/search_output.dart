@@ -8,13 +8,75 @@ void _validateSearchPath(String path) {
 }
 
 sealed class _SearchRecords<T extends Object> {
+  _SearchRecords(this.scope);
+
+  final EnvironmentSearchScope? scope;
+  FileStat? _observed;
   String get expectedProfileId;
+  bool get includeIgnored;
   String? extraPath;
   bool get capped => extraPath != null;
   bool sawHit = false;
   void prepare() {}
   bool consume(List<int> bytes);
   T finish();
+
+  Future<List<String>> arguments(
+    WorktreeEnvironment environment,
+    void Function() requireLive,
+  ) async {
+    await validateScope(environment, requireLive);
+    final target = scope;
+    return [
+      ..._searchFlags,
+      if (includeIgnored) '--no-ignore',
+      if (this is _PathRecords) ..._fileFlags else ..._contentFlags,
+      if (target != null &&
+          target.origin == EnvironmentFileOrigin.workspace &&
+          target.path.isNotEmpty)
+        ...await _exclusions(environment.root, target.path, requireLive),
+      if (this case final _ContentRecords content) ...[
+        '-e',
+        content.request.pattern,
+        '--',
+        '.',
+      ],
+    ];
+  }
+
+  /// Only external discovery changes the native cwd. Never send the resolved
+  /// directory to the matcher or use it to construct returned filenames.
+  Future<String> validateScope(
+    WorktreeEnvironment environment,
+    void Function() requireLive,
+  ) async {
+    final target = scope;
+    if (target == null) return environment.root.path;
+    final (:path, :stat) = await environment.inspectSearchScope(
+      target,
+      requireLive,
+    );
+    final observed = _observed;
+    if (observed != null &&
+        (stat.type != observed.type || stat.changed != observed.changed)) {
+      throw const EnvironmentFailure(
+        code: 'search_scope_changed',
+        message: 'The search scope changed during search.',
+        details: {},
+      );
+    }
+    if (this is _PathRecords && stat.type != FileSystemEntityType.directory) {
+      throw const EnvironmentFailure(
+        code: 'search_invalid_scope',
+        message: 'File discovery requires a directory.',
+        details: {},
+      );
+    }
+    _observed = stat;
+    return target.origin == EnvironmentFileOrigin.workspace
+        ? environment.root.path
+        : path;
+  }
 }
 
 /// Keep both backtracking glob matching and potentially expensive JSON decoding

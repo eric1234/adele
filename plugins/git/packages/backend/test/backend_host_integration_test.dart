@@ -1253,12 +1253,13 @@ void main() {
       const source = 'library sample; // \u00e9\r\n';
       await outside.writeAsString(source);
       final bytes = utf8.encode(source);
-      for (final path in ['~/.pub-cache/package.dart', outside.path]) {
+      Future<void> checkExternal(
+        EnvironmentFileAddress address,
+        String path,
+      ) async {
         final file = await providerA.readExternalFile(
           durable.id,
-          EnvironmentExternalFileReadRequest(
-            address: EnvironmentFileAddress.parse(path),
-          ),
+          EnvironmentExternalFileReadRequest(address: address),
         );
         expect(file.address.render(), path);
         expect(file.text, source);
@@ -1267,6 +1268,10 @@ void main() {
           file.revision,
           sha256.convert(bytes).toString().substring(0, 16),
         );
+      }
+
+      for (final path in ['~/.pub-cache/package.dart', outside.path]) {
+        await checkExternal(EnvironmentFileAddress.parse(path), path);
       }
       await expectLater(
         providerA.readFile(durable.id, outside.path),
@@ -1281,12 +1286,58 @@ void main() {
       } on EnvironmentFailure catch (error) {
         expect(error.code, environmentSearchUnavailableCode);
       }
+      // CI can require a fixture installation unavailable to the stock plugin.
+      if (Abi.current() == Abi.linuxX64 &&
+          Platform.environment['ADELE_REQUIRE_RIPGREP'] == '1' &&
+          Platform.environment['ADELE_TEST_RIPGREP_DIR'] == null) {
+        expect(profile, isNotNull, reason: 'Required system ripgrep');
+      }
       if (profile != null) {
         final found = await providerA
             .discoverFiles(durable.id, readme(profile.profileId))
             .single;
         expect(found.paths, ['README.md']);
         expect(found.complete, isTrue);
+        for (final directory in ['~/.pub-cache', outside.parent.path]) {
+          final scope = EnvironmentSearchScope.parse(directory);
+          final discovered = await providerA
+              .discoverScopedFiles(
+                durable.id,
+                EnvironmentScopedFileDiscoveryRequest(
+                  expectedProfileId: profile.profileId,
+                  scope: scope,
+                  pattern: '*.dart',
+                  includeIgnored: false,
+                  limit: 1,
+                ),
+              )
+              .single;
+          expect(discovered.scope.render(), directory);
+          expect(discovered.files.complete, isTrue);
+          expect(discovered.files.paths, ['${scope.path}/package.dart']);
+          final address = discovered.scope.fileAddress(
+            discovered.files.paths.single,
+          );
+          expect(address.render(), '$directory/package.dart');
+          await checkExternal(address, '$directory/package.dart');
+        }
+        await expectLater(
+          providerA
+              .searchExternalContent(
+                durable.id,
+                EnvironmentExternalContentSearchRequest(
+                  expectedProfileId: profile.profileId,
+                  scope: EnvironmentSearchScope.parse('~/.pub-cache'),
+                  pattern: 'library',
+                  includeIgnored: false,
+                  limit: 1,
+                ),
+              )
+              .single,
+          throwsA(
+            _failureWithCode(environmentExternalContentSearchUnavailableCode),
+          ),
+        );
         final result = await providerA
             .searchContent(durable.id, content(profile.profileId))
             .single;

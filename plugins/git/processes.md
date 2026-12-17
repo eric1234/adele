@@ -65,26 +65,42 @@ excludes Project paths, symlinks and script wrappers. The [buffered supervisor](
 launches ripgrep directly through `setsid` with provider-built arguments and only
 `LC_ALL=C` in the environment. The [bounded probe](packages/backend/test/search_discovery_test.dart)
 checks enumeration, exclusion and JSON flags with `--version` from `/`.
-`discoverFiles` and `searchContent` repeat it against the exact live binding and
-reject a stale profile. The 30-second deadline covers revalidation through
-result settlement. Neither operation needs the PTY helper.
+`discoverFiles`, `discoverScopedFiles` and `searchContent` repeat it against
+the exact live binding and reject a stale profile. The 30-second deadline covers
+revalidation through result settlement. No search operation needs the PTY helper.
 
-Ripgrep walks from the Environment root, including hidden files but excluding
-`.git`. It owns `.gitignore`, `.ignore` and `.rgignore` precedence. The
+Ripgrep includes hidden files but excludes `.git` in any case and does not
+follow links. It owns `.gitignore`, `.ignore` and `.rgignore` precedence. The
 [pathname matcher](packages/backend/lib/src/search_files.dart) narrows its NUL-delimited
 output. Content search uses ripgrep's standard case-sensitive, line-oriented
 regex engine and native binary detection. The [JSON reader](packages/backend/lib/src/search_content.dart)
 keeps one snippet per matching line. Invalid UTF-8 in display text is replaced;
 unrepresentable paths, diagnostics and events over 2 MiB fail the call. This is
-not a file-size limit. Both operations retain the first eligible hits in traversal
+not a file-size limit. Searches retain the first eligible hits in traversal
 order up to the requested limit, stop on the next eligible hit and sort only
 the retained hits.
 
-For a literal content scope Git excludes immediate siblings along the path with
-anchored, escaped negative globs. Explicit paths and positive globs could override
+Workspace discovery and content search walk from the Environment root. For a
+literal scope Git excludes immediate siblings along the path with anchored,
+escaped negative globs. This preserves ancestor exclusions, including an ignored
+scope itself. Explicit paths and positive globs could override
 ignores or change binary handling. Unrepresentable filters or more than 2,048
 exclusions or 64 KiB of generated arguments fail rather than widening the search.
-Git rejects symlink components, `.git` scopes and out-of-scope results.
+
+[Scoped discovery](../../packages/environment/README.md#provider-only-scoped-searches)
+matches only the path below the requested directory. For home and absolute
+addresses, that directory is also the traversal and ignore root, even inside a
+checkout. `~/pkg/lib` starts there, not at the backend's captured `HOME`; only
+`~/` and `/` start at those respective roots. The version probe still runs in
+`/`. These working directories are private to search, not available to public
+commands. Returned paths include the directory prefix relative to the requested
+origin, never an expanded home prefix.
+
+Git rejects symlink components, `.git` scopes and out-of-scope results. It
+rechecks the direct scope even on an empty result and checks retained files
+and the extra hit as direct regular files without reading their contents.
+Path and metadata checks are not atomic with spawn or traversal: concurrent
+replacement can escape detection, and a directory change can invalidate a walk.
 
 Scope limits matching, [not OS access](../../docs/architecture/product-model.md#environment).
 Ripgrep may open ignore metadata outside the scope even with `--no-ignore-parent`.

@@ -20,7 +20,7 @@ final class GitWorktreeEnvironmentProvider
         EnvironmentExternalFileReadProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
-        EnvironmentSearchProvider,
+        EnvironmentScopedFileDiscoveryProvider,
         EnvironmentShellProvider {
   /// [terminalEnvironment] replaces the terminal's inherited environment source
   /// for controlled tests. It is snapshotted and allowlisted, not passed verbatim;
@@ -392,6 +392,33 @@ final class GitWorktreeEnvironmentProvider
       requireBinding: _bindingGuard(environmentId),
       request: request,
     );
+  }
+
+  @override
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    EnvironmentId environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  ) async* {
+    final environment = _resolve(environmentId);
+    yield* _bufferedProcesses
+        .discoverFiles(
+          environmentId: environmentId,
+          environment: environment,
+          requireBinding: _bindingGuard(environmentId),
+          scope: request.scope,
+          request: EnvironmentFileDiscoveryRequest(
+            expectedProfileId: request.expectedProfileId,
+            pattern: request.pattern,
+            includeIgnored: request.includeIgnored,
+            limit: request.limit,
+          ),
+        )
+        .map(
+          (files) => EnvironmentScopedFileDiscoveryResult(
+            scope: request.scope,
+            files: files,
+          ),
+        );
   }
 
   @override

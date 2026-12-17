@@ -15,6 +15,54 @@ const _searchFlags = [
 const _fileFlags = ['--files', '--null'];
 const _contentFlags = ['--json', '--line-number', '--case-sensitive'];
 
+// Explicit paths and positive globs can override ignores. Walk from the root
+// and exclude only immediate siblings along the literal workspace scope instead.
+Future<List<String>> _exclusions(
+  Directory root,
+  String relativePath,
+  void Function() requireLive,
+) async {
+  final special = RegExp(r'[\\*?\[\]{},]');
+  final filters = <String>[];
+  var bytes = 0;
+  var parent = root;
+  for (final component in relativePath.split('/')) {
+    requireLive();
+    await for (final entry in parent.list(followLinks: false)) {
+      requireLive();
+      final name = p.basename(entry.path);
+      if (name == component) continue;
+      // Directory.list replaces malformed UTF-8. A literal U+FFFD in an
+      // existing name is valid, but don't make a glob from a lossy path.
+      if (name.contains('\ufffd') &&
+          await FileSystemEntity.type(entry.path, followLinks: false) ==
+              FileSystemEntityType.notFound) {
+        throw const EnvironmentFailure(
+          code: 'search_traversal_failed',
+          message: 'A scope exclusion cannot be represented literally.',
+          details: {},
+        );
+      }
+      final path = p.relative(entry.path, from: root.path);
+      final literal = path.replaceAllMapped(special, (m) => '\\${m[0]}');
+      // A single brace alternative protects trailing whitespace from trimming.
+      final filter = '--glob=!/{$literal}';
+      bytes += utf8.encode(filter).length + 1;
+      if (filters.length >= 2048 || bytes > 64 * 1024) {
+        throw const EnvironmentFailure(
+          code: 'search_scope_overflow',
+          message:
+              'The required scope exclusions exceeded the argument budget.',
+          details: {},
+        );
+      }
+      filters.add(filter);
+    }
+    parent = Directory(p.join(parent.path, component));
+  }
+  return filters;
+}
+
 const _searchUnavailable = EnvironmentFailure(
   code: environmentSearchUnavailableCode,
   message: 'This Environment has no supported search installation.',
