@@ -1205,6 +1205,158 @@ void main() {
     });
   });
 
+  group('generated authorized single searches', () {
+    late _SingleSearch service;
+    late _Channel discovery;
+    late _Channel content;
+    late AuthorizedEnvironmentSingleFileDiscoveryServiceClient files;
+    late AuthorizedEnvironmentSingleContentSearchServiceClient lines;
+
+    setUp(() {
+      service = _SingleSearch();
+      discovery = _Channel(
+        AuthorizedEnvironmentSingleFileDiscoveryServiceDispatcher(service),
+      );
+      content = _Channel(
+        AuthorizedEnvironmentSingleContentSearchServiceDispatcher(service),
+      );
+      addTearDown(discovery.dispatcher.close);
+      addTearDown(content.dispatcher.close);
+      files = AuthorizedEnvironmentSingleFileDiscoveryServiceClient(discovery);
+      lines = AuthorizedEnvironmentSingleContentSearchServiceClient(content);
+    });
+
+    test(
+      'empty discovery open preserves origin-relative paths and cap',
+      () async {
+        final found = result(
+          ['pkg/a b.dart', 'pkg/é.dart'],
+          limit: 2,
+          capped: true,
+        );
+        service.files = Stream.value(found);
+        final stream = files.discoverAuthorizedFiles();
+        expect(discovery.payload, isNull);
+        final received = await stream.single;
+        expect(
+          discovery.method,
+          'authorizedEnvironmentSingleFileDiscovery.discoverAuthorizedFiles',
+        );
+        expect(discovery.payload, isEmpty);
+        expect(service.calls, 1);
+        expect(received, isNot(same(found)));
+        expect(received.paths, found.paths);
+        expect(received.limit, 2);
+        expect(received.coverage, EnvironmentFileDiscoveryCoverage.matchLimit);
+        expect(() => received.paths.clear(), throwsUnsupportedError);
+      },
+    );
+
+    test('empty content open preserves matching lines and coverage', () async {
+      final found = hits([line(7, snippet: '  café\t')], limit: 1);
+      service.content = Stream.value(found);
+      final stream = lines.searchAuthorizedContent();
+      expect(content.payload, isNull);
+      final received = await stream.single;
+      expect(
+        content.method,
+        'authorizedEnvironmentSingleContentSearch.searchAuthorizedContent',
+      );
+      expect(content.payload, isEmpty);
+      expect(service.calls, 1);
+      expect(received, isNot(same(found)));
+      expect(received.limit, 1);
+      expect(received.coverage, EnvironmentContentSearchCoverage.complete);
+      final match = received.matches.single;
+      expect(match, isNot(same(found.matches.single)));
+      expect(
+        (match.path, match.lineNumber, match.snippet),
+        ('a b/\né', 7, '  café\t'),
+      );
+      expect(() => received.matches.clear(), throwsUnsupportedError);
+    });
+
+    test('rejects extra fields and other methods before use', () async {
+      const discover =
+          authorizedEnvironmentSingleFileDiscoveryServiceDiscoverAuthorizedFilesId;
+      const search =
+          authorizedEnvironmentSingleContentSearchServiceSearchAuthorizedContentId;
+      for (final (channel, method, other) in [
+        (discovery, discover, search),
+        (content, search, discover),
+      ]) {
+        Future<void> reject(
+          String name,
+          Map<String, Object?> payload,
+          String code,
+        ) => expectLater(
+          channel.stream(name, payload).toList(),
+          throwsA(
+            isA<AdeleRemoteFailure>().having((e) => e.code, 'code', code),
+          ),
+          reason: '$name $payload',
+        );
+
+        for (final payload in [
+          {'request': <String, Object?>{}},
+          {
+            'scope': {'origin': 'home', 'path': 'pkg'},
+          },
+          {'origin': 'home'},
+          {'path': 'pkg'},
+          {'relativePath': 'pkg'},
+          {'pattern': '*'},
+          {'expectedProfileId': 'other'},
+          {'includeIgnored': true},
+          {'limit': 1},
+          {'sessionId': 'other'},
+          {'environmentId': 'other'},
+          {'providerId': 'other'},
+          {'hostInvocationContext': 'other'},
+          {'extra': null},
+        ]) {
+          await reject(method, payload, 'invalid_request');
+        }
+        for (final wrong in [
+          other,
+          authorizedEnvironmentSearchServiceDiscoverFilesId,
+          authorizedEnvironmentSearchServiceSearchContentId,
+          environmentProviderServiceDiscoverScopedFilesId,
+          environmentProviderServiceSearchExternalContentId,
+          authorizedEnvironmentExternalFileReadServiceReadExternalFileId,
+        ]) {
+          await reject(wrong, {}, 'unknown_method');
+        }
+      }
+      expect(service.calls, 0);
+    });
+
+    test('both streams reconstruct declared EnvironmentFailure', () async {
+      const failure = EnvironmentFailure(
+        code: environmentSearchProfileChangedCode,
+        message: 'Profile changed.',
+        details: {'expectedProfileId': 'captured:1'},
+      );
+      final declared = emitsInOrder([
+        emitsError(
+          allOf(
+            isNot(same(failure)),
+            isA<EnvironmentFailure>()
+                .having((e) => e.code, 'code', failure.code)
+                .having((e) => e.message, 'message', failure.message)
+                .having((e) => e.details, 'details', failure.details),
+          ),
+        ),
+        emitsDone,
+      ]);
+      service.files = Stream.error(failure);
+      await expectLater(files.discoverAuthorizedFiles(), declared);
+      service.content = Stream.error(failure);
+      await expectLater(lines.searchAuthorizedContent(), declared);
+      expect(service.calls, 2);
+    });
+  });
+
   test('profile contains only bounded immutable tokens', () {
     final profile = _profile(
       id: 'a' * 256,
@@ -1426,6 +1578,27 @@ final class _AuthorizedSearch implements AuthorizedEnvironmentSearchService {
     int limit,
   ) {
     query = (expectedProfileId, pattern, relativePath, includeIgnored, limit);
+    return content;
+  }
+}
+
+final class _SingleSearch
+    implements
+        AuthorizedEnvironmentSingleFileDiscoveryService,
+        AuthorizedEnvironmentSingleContentSearchService {
+  int calls = 0;
+  late Stream<EnvironmentFileDiscoveryResult> files;
+  late Stream<EnvironmentContentSearchResult> content;
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverAuthorizedFiles() {
+    calls++;
+    return files;
+  }
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchAuthorizedContent() {
+    calls++;
     return content;
   }
 }

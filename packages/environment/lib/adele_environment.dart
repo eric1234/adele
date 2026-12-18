@@ -1592,6 +1592,20 @@ abstract interface class AuthorizedEnvironmentExternalFileReadService {
   Future<EnvironmentExternalTextFile> readExternalFile();
 }
 
+/// One discovery attempt. Paths are relative to the authorized scope's origin.
+@AdeleService('authorizedEnvironmentSingleFileDiscovery')
+abstract interface class AuthorizedEnvironmentSingleFileDiscoveryService {
+  @AdeleMethod('discoverAuthorizedFiles')
+  Stream<EnvironmentFileDiscoveryResult> discoverAuthorizedFiles();
+}
+
+/// One content search attempt. The invocation already fixes the entire query.
+@AdeleService('authorizedEnvironmentSingleContentSearch')
+abstract interface class AuthorizedEnvironmentSingleContentSearchService {
+  @AdeleMethod('searchAuthorizedContent')
+  Stream<EnvironmentContentSearchResult> searchAuthorizedContent();
+}
+
 /// Workspace-only searches on the invocation's captured Environment. The expected
 /// profile is a precondition, not a selector or a grant of process authority.
 @AdeleService('authorizedEnvironmentSearch')

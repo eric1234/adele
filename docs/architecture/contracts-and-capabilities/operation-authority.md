@@ -140,11 +140,11 @@ bridges remain workspace-only.
 ## Native single searches
 
 The [Session catalog](../../../app/lib/core/model_tool_host.dart) lazily observes
-one search profile for participating [native tools](../../../packages/model_tool/README.md#native-single-searches)
-and their host bindings. Each binding retains its operation, that observation,
-the exact tool registration and the same Session Environment materialization
+one search profile for participating [native tools](../../../packages/model_tool/README.md#native-single-searches),
+remote single-search exposures and their host bindings. Each binding retains
+its operation, that observation, the exact tool registration and the same Session Environment materialization
 as the other facets. A later description or catalog cannot change an approval.
-The profile is not a grant. Ordinary search facets and reverse services remain
+The profile is not a grant. Parameterized search facets and reverse services remain
 workspace-only.
 
 Only [authorized dispatch](../execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty)
@@ -202,8 +202,26 @@ profile; an old catalog never refreshes it. Shell-provider retirement revokes ev
 execution. See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
 and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
 
-**Search.** Declaring `AuthorizedEnvironmentSearchService` captures separate
-Session description and execution facets. Materialization describes search once;
+**Single searches.** The exposure may declare either or both single-search
+services alongside dependencies for other tools. Exactly one such service,
+alone in `executionHostServices`, fixes the operation of a `SingleSearchTool`.
+Even a workspace-root query gets only that service. The [remote adapter](../../../app/lib/core/remote_model_tool_host.dart)
+uses the Session search facet for identity and retirement, not to grant its methods.
+The exposure receives the catalog's shared `searchProfile`, including when it
+also declares ordinary search. No search descriptor can bind without that profile.
+
+The [same Session binding](#native-single-searches) validates the proposal and
+effects and supplies the callback only at authorized dispatch. A fresh invocation
+forwards it through `AuthorizedEnvironmentSingleFileDiscoveryService.discoverAuthorizedFiles()`
+or `AuthorizedEnvironmentSingleContentSearchService.searchAuthorizedContent()`.
+The empty request cannot change the query, switch operations or read a match.
+Concurrent admission lets a competing open reach the same one-use guard while
+the first is pending. Cancelling the reverse stream spends the attempt; outer
+revocation cancels even abandoned work. See the [compiled Session cases](../../../app/test/core/remote_model_tool_single_search_cases.dart).
+
+**Parameterized workspace search.** An exposure declaring `AuthorizedEnvironmentSearchService`
+without single searches captures separate Session description and execution
+facets. Materialization describes search once;
 only `search_unavailable` means absence. The contribution decides which tools to
 omit. The host rejects a search descriptor without a profile or with services
 beyond search and separately declared file reads. Before policy it requires

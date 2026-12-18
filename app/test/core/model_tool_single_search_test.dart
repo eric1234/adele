@@ -28,7 +28,7 @@ const _failure = EnvironmentFailure(
 
 void main() {
   late ModelToolHostFixture host;
-  late _Provider provider;
+  late ModelToolScopedSearchProvider provider;
   late _Probe files;
   late _Probe content;
   late ExtensionRegistration registration;
@@ -53,7 +53,7 @@ void main() {
 
   Future<void> prepare({ModelToolHostProvider? selected, _Probe? probe}) async {
     decisions.clear();
-    provider = _Provider();
+    provider = ModelToolScopedSearchProvider();
     host = await createModelToolHostFixture(
       selectedProvider: selected ?? provider,
     );
@@ -369,7 +369,9 @@ void main() {
             host.registry
                 .register(
                   provider: host.registration.binding.provider,
-                  endpoint: ModelToolHostEndpoint(_Provider()),
+                  endpoint: ModelToolHostEndpoint(
+                    ModelToolScopedSearchProvider(),
+                  ),
                 )
                 .close,
           );
@@ -766,7 +768,9 @@ void main() {
                 host.registry
                     .register(
                       provider: host.registration.binding.provider,
-                      endpoint: ModelToolHostEndpoint(_Provider()),
+                      endpoint: ModelToolHostEndpoint(
+                        ModelToolScopedSearchProvider(),
+                      ),
                     )
                     .close,
               );
@@ -943,42 +947,6 @@ EnvironmentExternalContentSearchResult _external({
     scope: scope,
     content: _lines([scope.path], limit),
   );
-}
-
-final class _Provider extends ModelToolSearchProvider
-    implements
-        EnvironmentScopedFileDiscoveryProvider,
-        EnvironmentExternalContentSearchProvider {
-  late Stream<EnvironmentScopedFileDiscoveryResult> scoped;
-  late Stream<EnvironmentExternalContentSearchResult> external;
-
-  @override
-  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
-    EnvironmentId id,
-    EnvironmentScopedFileDiscoveryRequest request,
-  ) {
-    environments.add(id);
-    requests.add(request);
-    if (request.expectedProfileId != profile.profileId) {
-      throw ModelToolSearchProvider.changed;
-    }
-    beforeReturn?.call();
-    return scoped;
-  }
-
-  @override
-  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
-    EnvironmentId id,
-    EnvironmentExternalContentSearchRequest request,
-  ) {
-    environments.add(id);
-    requests.add(request);
-    if (request.expectedProfileId != profile.profileId) {
-      throw ModelToolSearchProvider.changed;
-    }
-    beforeReturn?.call();
-    return external;
-  }
 }
 
 ToolExecutionTerminal _terminal() => ToolExecutionTerminal(

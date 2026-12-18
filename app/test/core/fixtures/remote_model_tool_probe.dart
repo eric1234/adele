@@ -73,7 +73,13 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
       }
       if (message['kind'] == 'streamCancel' &&
           options['cancellableHold'] == true) {
-        for (final operation in ['execute', 'paused', 'searched', 'done']) {
+        for (final operation in [
+          'execute',
+          'paused',
+          'cancel',
+          'searched',
+          'done',
+        ]) {
           final hold = probe.releases[operation];
           if (hold != null && !hold.isCompleted) hold.complete();
         }
@@ -150,9 +156,12 @@ final class _Probe implements RemoteModelToolService {
   final ready = <String, Completer<void>>{};
   final releases = <String, Completer<void>>{};
   final routes = <String, List<String>>{};
+  final singleSearches =
+      <String, (ToolSearchOperation, EnvironmentSearchProfile)>{};
   int nextMaterialization = 0;
   String? malformed;
   String? lastExecutionToken;
+  Stream<Object>? delayedSearch;
 
   bool singleFile(String routeId) =>
       routes[routeId]!.contains(authorizedEnvironmentExternalFileReadServiceId);
@@ -207,6 +216,7 @@ final class _Probe implements RemoteModelToolService {
       ),
       'shellReplay' => await shellReplay(payload),
       'searchReplay' => await searchReplay(payload),
+      'listenLate' => await listenLate(),
       _ => throw StateError('Unknown probe command ${request['method']}'),
     };
     responses.send({
@@ -218,22 +228,39 @@ final class _Probe implements RemoteModelToolService {
     });
   }
 
+  Future<String> listenLate() async {
+    try {
+      await delayedSearch!.single;
+      return 'unexpected success';
+    } on AdeleRemoteFailure catch (error) {
+      return error.code;
+    }
+  }
+
   Future<Map<String, Object?>> searchReplay(
     Map<String, Object?> payload,
   ) async {
     final channel = hostRequests.bind(
       hostInvocationContext:
           payload['token'] as String? ?? 'invented-pre-policy',
-      serviceId: authorizedEnvironmentSearchServiceId,
+      serviceId:
+          payload['service'] as String? ?? authorizedEnvironmentSearchServiceId,
     );
     try {
-      await channel.stream(authorizedEnvironmentSearchServiceDiscoverFilesId, {
-        'expectedProfileId': 'first',
-        'pattern': '*.dart',
-        'includeIgnored': false,
-        'limit': environmentFileDiscoveryLimit,
-        ...?payload['extra'] as Map<String, Object?>?,
-      }).single;
+      await channel
+          .stream(
+            payload['method'] as String? ??
+                authorizedEnvironmentSearchServiceDiscoverFilesId,
+            payload['payload'] as Map<String, Object?>? ??
+                {
+                  'expectedProfileId': 'first',
+                  'pattern': '*.dart',
+                  'includeIgnored': false,
+                  'limit': environmentFileDiscoveryLimit,
+                  ...?payload['extra'] as Map<String, Object?>?,
+                },
+          )
+          .single;
       return {'ok': true};
     } on AdeleRemoteFailure catch (error) {
       return {
@@ -410,6 +437,20 @@ final class _Probe implements RemoteModelToolService {
             MapEntry(descriptor.routeId, descriptor.executionHostServices),
       ),
     );
+    if (profile != null) {
+      for (final descriptor in descriptors) {
+        final operation = switch (descriptor.executionHostServices) {
+          [authorizedEnvironmentSingleFileDiscoveryServiceId] =>
+            ToolSearchOperation.discovery,
+          [authorizedEnvironmentSingleContentSearchServiceId] =>
+            ToolSearchOperation.content,
+          _ => null,
+        };
+        if (operation != null) {
+          singleSearches[descriptor.routeId] = (operation, profile.toLocal());
+        }
+      }
+    }
     await operation({
       'operation': 'materialize',
       'sessionId': materialization.sessionId,
@@ -447,6 +488,15 @@ final class _Probe implements RemoteModelToolService {
       'arguments': proposedArguments,
     };
     await operation(record);
+    if (singleSearches[routeId] case (final kind, final profile)) {
+      final query = ToolSearchQuery.normalize(kind, profile, proposedArguments);
+      final snapshot = {
+        ...query.arguments.snapshot,
+        ...?options['rewrite'] as Map<String, Object?>?,
+      };
+      if (options['omitLimit'] == true) snapshot.remove('limit');
+      return RemoteCanonicalToolArguments(snapshot: snapshot);
+    }
     if (proposedArguments['value'] == 'invalid') {
       throw const RemoteToolArgumentValidationFailure(
         code: 'invalid_arguments',
@@ -487,6 +537,39 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
     });
     final services = routes[routeId]!;
+    if (singleSearches[routeId] case (final kind, final profile)) {
+      final query = ToolSearchQuery.normalize(
+        options['effectOperation'] == null
+            ? kind
+            : ToolSearchOperation.values.byName(
+                options['effectOperation']! as String,
+              ),
+        profile,
+        {
+          ...arguments.snapshot,
+          'path': options['effectPath'] ?? arguments.snapshot['path'],
+        },
+      );
+      return RemoteEffectDescription.fromLocal(
+        EffectDescription(
+          effects: [
+            for (final name in options['effects'] as List? ?? ['fileRead'])
+              ToolEffect.values.byName(name as String),
+          ],
+          targets: [
+            query.target(
+              EnvironmentId(
+                options['effectEnvironment'] as String? ?? environmentId!,
+              ),
+            ),
+          ],
+          summary: 'Inspect one query',
+          uncertainty: options['uncertain'] == true
+              ? EffectUncertainty.uncertain
+              : EffectUncertainty.none,
+        ),
+      );
+    }
     if (singleFile(routeId)) {
       final address = EnvironmentFileAddress.parse(
         (options['effectPath'] ?? arguments.snapshot['path'])! as String,
@@ -625,56 +708,94 @@ final class _Probe implements RemoteModelToolService {
       }
       return;
     }
-    if (routes[routeId]!.contains(authorizedEnvironmentSearchServiceId)) {
-      final client = AuthorizedEnvironmentSearchServiceClient(
-        hostRequests.bind(
-          hostInvocationContext: hostInvocationContext!,
-          serviceId: authorizedEnvironmentSearchServiceId,
-        ),
+    final single = singleSearches[routeId];
+    if (single != null ||
+        routes[routeId]!.contains(authorizedEnvironmentSearchServiceId)) {
+      final channel = hostRequests.bind(
+        hostInvocationContext: hostInvocationContext!,
+        serviceId: single == null
+            ? authorizedEnvironmentSearchServiceId
+            : routes[routeId]!.single,
       );
-      final profile =
-          options['expectedProfileId'] as String? ??
-          Uri.decodeComponent(routeId.split('|').last);
-      final pattern = arguments.snapshot['value']! as String;
-      final ignored = options['includeIgnored'] == true;
-      final stream = options['scope'] == null
-          ? client.discoverFiles(
-              profile,
-              pattern,
-              ignored,
-              environmentFileDiscoveryLimit,
-            )
-          : client.searchContent(
-              profile,
-              pattern,
-              options['scope']! as String,
-              ignored,
-              1,
-            );
+      final Stream<Object> stream;
+      if (single != null) {
+        stream = switch (single.$1) {
+          ToolSearchOperation.discovery =>
+            AuthorizedEnvironmentSingleFileDiscoveryServiceClient(
+              channel,
+            ).discoverAuthorizedFiles(),
+          ToolSearchOperation.content =>
+            AuthorizedEnvironmentSingleContentSearchServiceClient(
+              channel,
+            ).searchAuthorizedContent(),
+        };
+      } else {
+        final client = AuthorizedEnvironmentSearchServiceClient(channel);
+        final profile =
+            options['expectedProfileId'] as String? ??
+            Uri.decodeComponent(routeId.split('|').last);
+        final pattern = arguments.snapshot['value']! as String;
+        final ignored = options['includeIgnored'] == true;
+        stream = options['scope'] == null
+            ? client.discoverFiles(
+                profile,
+                pattern,
+                ignored,
+                environmentFileDiscoveryLimit,
+              )
+            : client.searchContent(
+                profile,
+                pattern,
+                options['scope']! as String,
+                ignored,
+                1,
+              );
+      }
       ToolOutcome outcome;
       try {
         final Map<String, Object?> data;
-        if (options['hold'] == 'paused') {
+        if (options['cancelSearch'] == true) {
+          final subscription = stream.listen(null);
+          subscription.pause();
+          await (releases['cancel'] ??= Completer<void>()).future;
+          await subscription.cancel();
+          data = const {'cancelled': true};
+        } else if (options['hold'] == 'paused') {
           final subscription = stream.listen(null);
           final pending = subscription.asFuture<void>();
           subscription.pause(hold('paused'));
           await pending;
           throw StateError('Paused search unexpectedly completed.');
+        } else if (options['skipSearch'] == true) {
+          delayedSearch = stream;
+          data = const {};
         } else if (options['detachSearch'] == true) {
           stream.listen(null, onError: (Object _) {});
           await hold('detached');
           data = const {'detached': true};
         } else {
-          data = switch (await stream.single) {
+          final result = await stream.map((item) {
+            record['published'] = true;
+            return item;
+          }).single;
+          data = switch (result) {
             EnvironmentFileDiscoveryResult(:final paths, :final coverage) => {
               'paths': paths,
               'coverage': coverage.name,
+              if (single != null) ...{
+                'limit': result.limit,
+                'truncated': result.truncated,
+              },
             },
             EnvironmentContentSearchResult(:final matches, :final coverage) => {
               'matches': [
                 for (final m in matches) [m.path, m.lineNumber, m.snippet],
               ],
               'coverage': coverage.name,
+              if (single != null) ...{
+                'limit': result.limit,
+                'truncated': result.truncated,
+              },
             },
             _ => throw StateError('Unexpected search response.'),
           };
@@ -697,6 +818,9 @@ final class _Probe implements RemoteModelToolService {
       }
       yield RemoteToolExecutionEvent.fromLocal(ToolExecutionTerminal(outcome));
       await hold('done');
+      if (options['failAfterTerminal'] == true) {
+        throw StateError('Probe failed.');
+      }
       return;
     }
     if (options['shell'] == true &&

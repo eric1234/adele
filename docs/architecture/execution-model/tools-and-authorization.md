@@ -85,7 +85,9 @@ the host checks one certain `fileRead` and one scoped target:
   and literal scope, including at a root or within the workspace. The frozen
   arguments retain the rendered scope, verbatim pattern, ignore choice and any
   explicit limit. A glob never selects an origin. A tool cannot silently rewrite
-  the proposal or accept extra selectors.
+  the proposal or accept extra selectors. For a [remote single search](../contracts-and-capabilities/operation-authority.md#remote-model-tools),
+  the descriptor's sole service fixes the operation. The host applies the same
+  checks to the backend's normalization and description before policy.
 
 A target mismatch fails description, even with no policy contributors.
 The host never derives a path from a summary or URI, expands home or compares
@@ -164,8 +166,10 @@ single `events()` call can dispatch an [external reader](../contracts-and-capabi
 or [one search](../contracts-and-capabilities/operation-authority.md#native-single-searches)
 on listen, without repeating description or policy. For remote execution
 only the authorized descriptor's needed services are granted, for the enclosing
-operation. Receiving a terminal tool item alone does not end that grant. Neither
-Allow nor approval is a general Environment permission or OS sandbox.
+operation. A single-search service forwards that callback once, not permission
+to submit a new query or open a matching file. Receiving a terminal tool item
+alone does not end that grant. Neither Allow nor approval is a general
+Environment permission or OS sandbox.
 
 One started execution emits zero or more typed progress observations (status,
 stdout or stderr), then exactly one terminal `ToolOutcome` on the same stream.

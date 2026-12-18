@@ -95,13 +95,30 @@ silent null profile or fallback interpreter.
 Use `RemoteEnvironmentShellProfile.fromLocal` / `toLocal` to preserve the
 provider's exact [Environment shell profile](../environment/lib/adele_environment.dart).
 
-Declaring `authorizedEnvironmentSearchServiceId` requests one search observation.
+Declaring any search service requests one search observation.
 Only `search_unavailable` yields a null profile for that dependency. Omit search
 descriptors in that case; unrelated tools may remain. Otherwise retain the
 `RemoteEnvironmentSearchProfile` with the exact executable route, not as shared
-backend state. A descriptor requesting search must describe only a certain
-`fileRead` and may additionally request independently declared file reads.
+backend state. A descriptor requesting the parameterized, workspace-only
+`authorizedEnvironmentSearchServiceId` must describe only a certain `fileRead`
+and may additionally request independently declared file reads.
 See the [remote probe](../../app/test/core/fixtures/remote_model_tool_probe.dart).
+
+For **one fixed search**, declare the generated service ID in `hostServices`
+and list it alone in that descriptor's `executionHostServices`:
+
+| Operation | Service ID | Generated client method |
+| --- | --- | --- |
+| `discovery` | `authorizedEnvironmentSingleFileDiscoveryServiceId` | `discoverAuthorizedFiles()` |
+| `content` | `authorizedEnvironmentSingleContentSearchServiceId` | `searchAuthorizedContent()` |
+
+The exposure shares the [catalog observation and query rules](#native-single-searches)
+with the host, even with both operations and ordinary search among its tools.
+Use `searchProfile.toLocal()` for normalization and description. During execution
+bind the matching client with `AdeleHostRequestMultiplexer.bind` and listen once.
+The same empty request applies at every origin. The stream returns the validated
+`EnvironmentFileDiscoveryResult` or `EnvironmentContentSearchResult`; use the
+canonical scope to render paths. Failure or cancellation does not permit replay.
 
 Materialization, argument validation and effect description receive no invocation
 authority. Only execution can receive the host-issued operation context; an empty
