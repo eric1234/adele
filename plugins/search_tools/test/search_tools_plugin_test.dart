@@ -24,17 +24,39 @@ void main() {
   Future<List<ToolRegistration>> materialize() async =>
       (await binding.value.materialize(context)).toList();
 
+  Future<ToolOutcome> run(
+    ToolExecutable tool, {
+    String session = 'session',
+    String pattern = 'needle',
+    String? path,
+    int? limit,
+  }) async {
+    final args = await tool.validateAndNormalize({
+      'pattern': pattern,
+      'path': ?path,
+      'limit': ?limit,
+    });
+    final terminal = await context.execute(tool, args, session: session).single;
+    return (terminal as ToolExecutionTerminal).outcome;
+  }
+
   test(
-    'materialization captures only search, with both original identities',
+    'materialization needs only identity, liveness and one observation',
     () async {
       expect(context.requests, isEmpty);
       final tools = await materialize();
       expect(context.requests, [
-        AuthorizedEnvironmentSearchDescriptionFacet,
-        AuthorizedEnvironmentSearchFacet,
+        AuthorizedEnvironmentAuthority,
+        EnvironmentSearchProfile,
       ]);
-      expect(context.description.probes, 1);
-      expect(context.search.calls, isEmpty);
+      expect(context.probes, 1);
+      expect(context.calls, isEmpty);
+      expect(
+        tools.map(
+          (tool) => (tool.executable as SingleSearchTool).searchOperation,
+        ),
+        [ToolSearchOperation.content, ToolSearchOperation.discovery],
+      );
       expect(tools.map((tool) => tool.definition.id), [
         searchToolId,
         globToolId,
@@ -50,8 +72,7 @@ void main() {
           'required': ['pattern'],
           'properties': {
             'pattern': {'type': 'string', 'minLength': 1, 'maxLength': 512},
-            if (model.alias == 'search')
-              'path': {'type': 'string', 'maxLength': 4096},
+            'path': {'type': 'string', 'maxLength': 4098},
             'includeIgnored': {'type': 'boolean', 'default': false},
             'limit': {
               'type': 'integer',
@@ -73,6 +94,10 @@ void main() {
           '100',
           'case-sensitive',
           'read_file.path',
+          'literal',
+          'Environment home',
+          'filesystem root',
+          'external directory',
         ]) {
           expect(model.description, contains(term));
         }
@@ -102,60 +127,49 @@ void main() {
   );
 
   test('only declared absence omits both tools', () async {
-    context.description.discoveryFailure = _domain(
-      environmentSearchUnavailableCode,
-    );
+    context.discoveryFailure = _domain(environmentSearchUnavailableCode);
     expect(await materialize(), isEmpty);
     for (final error in [
       _domain('search_probe_failed'),
       StateError('lost endpoint'),
       const FormatException('bad transport'),
     ]) {
-      context.description.discoveryFailure = error;
+      context.discoveryFailure = error;
       await expectLater(materialize(), throwsA(same(error)));
     }
-    expect(context.search.calls, isEmpty);
+    expect(context.calls, isEmpty);
   });
 
-  for (final description in [true, false]) {
-    test(
-      'rejects incoherent ${description ? 'description' : 'execution'} before discovery',
-      () async {
-        final facet = description ? context.description : context.search;
-        facet.sessionId = SessionId('other');
-        await expectLater(materialize(), throwsStateError);
-        facet.sessionId = context.sessionId;
-        facet.environmentId = EnvironmentId('other');
-        await expectLater(materialize(), throwsStateError);
-        facet.environmentId = EnvironmentId('environment');
-        facet.bindingFailure = _stale;
-        await expectLater(materialize(), throwsA(same(_stale)));
-        expect(context.description.probes, 0);
-      },
-    );
+  test('rejects cross-Session or stale authority before discovery', () async {
+    context.authority.sessionId = SessionId('other');
+    await expectLater(materialize(), throwsStateError);
+    context.authority.sessionId = context.sessionId;
+    context.authority.bindingFailure = _stale;
+    await expectLater(materialize(), throwsA(same(_stale)));
+    expect(context.probes, 0);
+  });
 
-    test(
-      'retirement fences both supported and unsupported discoveries ($description)',
-      () async {
-        final facet = description ? context.description : context.search;
-        context.description.duringProbe = () => facet.bindingFailure = _stale;
-        for (final error in [null, _domain(environmentSearchUnavailableCode)]) {
-          facet.bindingFailure = null;
-          context.description.discoveryFailure = error;
-          await expectLater(materialize(), throwsA(same(_stale)));
-        }
-        expect(context.description.probes, 2);
-      },
-    );
-  }
+  test('retirement fences success, absence and discovery failure', () async {
+    context.duringProbe = () => context.authority.bindingFailure = _stale;
+    for (final error in [
+      null,
+      _domain(environmentSearchUnavailableCode),
+      StateError('lost'),
+    ]) {
+      context.authority.bindingFailure = null;
+      context.discoveryFailure = error;
+      await expectLater(materialize(), throwsA(same(_stale)));
+    }
+    expect(context.probes, 3);
+  });
 
   test(
-    'earlier tools retain their exact facet and profile, without re-probing',
+    'earlier tools retain their exact authority and profile, without re-probing',
     () async {
       final first = await materialize();
-      final original = context.search;
-      context.search = _Facet();
-      context.description.profile = EnvironmentSearchProfile(
+      final original = context.authority;
+      context.authority = _Authority();
+      context.profile = EnvironmentSearchProfile(
         profileId: 'second',
         engine: 'other',
         version: '2',
@@ -163,22 +177,24 @@ void main() {
       final second = await materialize();
       for (final tools in [second, first]) {
         for (final tool in tools) {
-          final outcome = await _run(tool.executable);
+          final outcome = await run(tool.executable);
           expect(
             outcome.hostData['engine'],
             tools == first ? 'example' : 'other',
           );
         }
       }
-      expect(original.calls, [
-        ('first', 'needle', '', false, 100),
-        ('first', 'needle', null, false, 100),
-      ]);
-      expect(context.search.calls, [
-        ('second', 'needle', '', false, 100),
-        ('second', 'needle', null, false, 100),
-      ]);
-      expect(context.description.probes, 2);
+      original.bindingFailure = _stale;
+      for (final tool in first) {
+        expect(
+          tool.executable.validateBinding,
+          throwsA(isA<StaleToolBindingException>()),
+        );
+      }
+      for (final tool in second) {
+        tool.executable.validateBinding();
+      }
+      expect(context.probes, 2);
     },
   );
 
@@ -195,7 +211,7 @@ void main() {
             snippet: '    expect(value, $i);',
           ),
       ];
-      context.search.lines = () => Stream.value(
+      context.lines = () => Stream.value(
         EnvironmentContentSearchResult(
           matches: matches,
           coverage: EnvironmentContentSearchCoverage.matchLimit,
@@ -204,7 +220,7 @@ void main() {
       );
       final tool = (await materialize()).first.executable;
       for (final scope in ['', directory, path]) {
-        final outcome = await _run(tool, path: './$scope//.');
+        final outcome = await run(tool, path: './$scope//.');
         expect(outcome.hostData['path'], scope);
         expect(outcome.modelContent.split('\n'), [
           'Search results:',
@@ -231,7 +247,7 @@ void main() {
         (second, 1, 'File: "decoy"\u202812: "wrong"\u2029Complete.'),
         (second, 9, '${controls}Results truncated: match limit (100).'),
       ];
-      context.search.lines = () => Stream.value(
+      context.lines = () => Stream.value(
         EnvironmentContentSearchResult(
           matches: [
             for (final (path, line, snippet) in matches)
@@ -245,7 +261,7 @@ void main() {
           limit: 100,
         ),
       );
-      final outcome = await _run(
+      final outcome = await run(
         (await materialize()).first.executable,
         path: 'lib',
       );
@@ -279,7 +295,7 @@ void main() {
           <int>[],
           [2, 7],
         ]) {
-          context.search.lines = () => Stream.value(
+          context.lines = () => Stream.value(
             EnvironmentContentSearchResult(
               matches: [
                 for (final line in lines)
@@ -293,15 +309,8 @@ void main() {
               limit: 100,
             ),
           );
-          final outcome = await _run(tool, path: './$scope');
-          expect(context.search.calls.last, (
-            'first',
-            'needle',
-            scope,
-            false,
-            100,
-          ));
-          expect(outcome.hostData['path'], scope);
+          final outcome = await run(tool, path: './$scope');
+          expect(outcome.hostData['path'], './$scope');
           expect(outcome.hostData['matches'], [
             for (final line in lines)
               {'path': './$path', 'lineNumber': line, 'snippet': 'needle'},
@@ -334,14 +343,16 @@ void main() {
 
   for (final content in [true, false]) {
     group(content ? 'search' : 'glob', () {
-      late ToolExecutable tool;
-      late _Facet facet;
+      late SingleSearchTool tool;
+      final operation = content
+          ? ToolSearchOperation.content
+          : ToolSearchOperation.discovery;
       late CanonicalToolArguments arguments;
 
       setUp(() async {
         final tools = await materialize();
-        tool = (content ? tools.first : tools.last).executable;
-        facet = context.search;
+        tool =
+            (content ? tools.first : tools.last).executable as SingleSearchTool;
         arguments = await tool.validateAndNormalize({'pattern': 'needle'});
       });
 
@@ -358,14 +369,14 @@ void main() {
             '~/~/source.dart': './~/~/source.dart',
           };
           final limit = paths.length;
-          facet.files = () => Stream.value(
+          context.files = () => Stream.value(
             EnvironmentFileDiscoveryResult(
               paths: paths.keys.toList(),
               coverage: EnvironmentFileDiscoveryCoverage.matchLimit,
               limit: limit,
             ),
           );
-          facet.lines = () => Stream.value(
+          context.lines = () => Stream.value(
             EnvironmentContentSearchResult(
               matches: [
                 for (final path in paths.keys)
@@ -379,7 +390,7 @@ void main() {
               limit: limit,
             ),
           );
-          final outcome = await _run(
+          final outcome = await run(
             tool,
             pattern: content ? 'needle' : '**',
             limit: limit,
@@ -416,7 +427,7 @@ void main() {
       test(
         'validates structure without authority or native syntax evaluation',
         () async {
-          final profile = context.description.profile;
+          final profile = context.profile;
           final ToolExecutable unbound = content
               ? SearchExecutable.unbound(profile)
               : GlobExecutable.unbound(profile);
@@ -472,11 +483,13 @@ void main() {
               '\ud800',
               '\udc00',
               '\u0000',
-              '/absolute',
+              '/a/../b',
+              '~/..',
               'a/../b',
               'x' * 4097,
               '\u00e9' * 2049,
-              if (!content) 'file',
+              '~/${'x' * 4097}',
+              '/${'\u00e9' * 2049}',
             ])
               {'pattern': '*', 'path': path},
           ]) {
@@ -491,31 +504,37 @@ void main() {
               (await unbound.validateAndNormalize({
                 'pattern': pattern,
               })).snapshot,
-              {
-                'pattern': pattern,
-                if (content) 'path': '',
-                'includeIgnored': false,
-              },
+              {'pattern': pattern, 'path': '', 'includeIgnored': false},
             );
           }
-          expect(facet.calls, isEmpty);
+          for (final path in [
+            '~/${'x' * 4096}',
+            './~/${'x' * 4094}',
+            '/${'\u00e9' * 2048}',
+          ]) {
+            expect(
+              (await unbound.validateAndNormalize({
+                'pattern': 'x',
+                'path': path,
+              })).snapshot['path'],
+              path,
+            );
+          }
+          expect(context.calls, isEmpty);
         },
       );
 
       test(
         'root defaults and explicit override describe only certain file reads',
         () async {
-          for (final path in [
-            null,
-            if (content) ...['', '.', '././/'],
-          ]) {
+          for (final path in [null, '', '.', '././/']) {
             final args = await tool.validateAndNormalize({
               'pattern': 'needle',
               'path': ?path,
             });
             expect(args.snapshot, {
               'pattern': 'needle',
-              if (content) 'path': '',
+              'path': '',
               'includeIgnored': false,
             });
             final effect = await tool.describe(args, _execution());
@@ -524,12 +543,12 @@ void main() {
             expect(effect.targets.single.scope, FileSystemScope.workspace);
             expect(
               effect.targets.single.uri.toString(),
-              'adele-environment:/environment${content ? '/' : ''}',
+              'adele-search:/environment:environment/${operation.name}/workspace/',
             );
           }
           final scoped = await tool.validateAndNormalize({
             'pattern': ' needle ',
-            if (content) 'path': './build//./ $_path/',
+            'path': './build//./ $_path/',
             'includeIgnored': true,
           });
           final effect = await tool.describe(scoped, _execution());
@@ -537,18 +556,21 @@ void main() {
           expect(effect.uncertainty, EffectUncertainty.none);
           expect(effect.targets.single.scope, FileSystemScope.workspace);
           expect(effect.targets.single.uri.pathSegments, [
-            'environment',
-            if (content) ...['build', ' $_path'],
+            'environment:environment',
+            operation.name,
+            'workspace',
+            'build',
+            ' $_path',
           ]);
           expect(effect.summary, contains('ignores disabled'));
-          expect(facet.calls, isEmpty);
-          final stream = tool.execute(scoped, _execution());
-          expect(facet.calls, isEmpty);
+          expect(effect.summary, contains('"build/ $_escapedPath"'));
+          expect(effect.summary, contains('" needle "'));
+          expect(context.calls, isEmpty);
+          final stream = context.execute(tool, scoped);
+          expect(context.calls, isEmpty);
           final outcome =
               (await stream.single as ToolExecutionTerminal).outcome;
-          expect(facet.calls, [
-            ('first', ' needle ', content ? 'build/ $_path' : null, true, 100),
-          ]);
+          expect(context.calls, [operation]);
           expect(outcome.hostData, {
             ...scoped.snapshot,
             'environmentId': 'environment',
@@ -564,9 +586,177 @@ void main() {
             content
                 ? 'Search results:\nScope: "build/ $_escapedPath"\n'
                       'Project ignores: disabled.\nNo matches.\nComplete.'
-                : 'Glob results:\nPattern: " needle "\n'
+                : 'Glob results:\nScope: "build/ $_escapedPath"\nPattern: " needle "\n'
                       'Project ignores: disabled.\nNo matches.\nComplete.',
           );
+        },
+      );
+
+      test('empty results and approvals distinguish each root', () async {
+        for (final (path, origin, label) in [
+          ('', 'workspace', 'workspace root'),
+          ('~/', 'home', 'Environment home "~/"'),
+          ('/', 'filesystemRoot', 'Environment filesystem root "/"'),
+        ]) {
+          const pattern = 'x"\u0085\u202e\u2028';
+          final args = await tool.validateAndNormalize({
+            'path': path,
+            'pattern': pattern,
+          });
+          final effects = await tool.describe(args, _execution());
+          expect(effects.summary, contains(label));
+          expect(
+            effects.summary,
+            contains(content ? 'Search content' : 'Discover files'),
+          );
+          expect(effects.summary, contains(r'"x\"\u0085\u202e\u2028"'));
+          final target = effects.targets.single;
+          expect(
+            target.scope,
+            path.isEmpty ? FileSystemScope.workspace : FileSystemScope.external,
+          );
+          expect(target.uri.pathSegments, [
+            'environment:environment',
+            operation.name,
+            origin,
+            '',
+          ]);
+          final outcome = await run(tool, path: path, pattern: pattern);
+          expect(outcome.hostData['path'], path);
+          expect(outcome.hostData['pattern'], pattern);
+          expect(
+            outcome.modelContent.split('\n')[1],
+            'Scope: ${path.isEmpty ? 'root' : jsonEncode(path)}',
+          );
+          expect(outcome.modelContent, endsWith('No matches.\nComplete.'));
+        }
+      });
+
+      test(
+        'decoded paths preserve external origins and literal components exactly once',
+        () async {
+          const paths = ['sdk/lib/a b/%2F/\u96ea.dart', 'sdk/lib/~/$_path'];
+          context.files = () => Stream.value(
+            EnvironmentFileDiscoveryResult(
+              paths: paths,
+              coverage: EnvironmentFileDiscoveryCoverage.matchLimit,
+              limit: 2,
+            ),
+          );
+          context.lines = () => Stream.value(
+            EnvironmentContentSearchResult(
+              matches: [
+                for (final path in paths)
+                  EnvironmentContentMatch(
+                    path: path,
+                    lineNumber: 1,
+                    snippet: 'needle',
+                  ),
+              ],
+              coverage: EnvironmentContentSearchCoverage.matchLimit,
+              limit: 2,
+            ),
+          );
+          for (final origin in ['~/', '/']) {
+            final outcome = await run(
+              tool,
+              path: '${origin}sdk//lib/.',
+              pattern: content ? 'needle' : '**',
+              limit: 2,
+            );
+            expect(outcome.hostData['path'], '${origin}sdk/lib');
+            expect(outcome.hostData['truncated'], isTrue);
+            final prefix = content ? 'File: ' : '';
+            final decoded = [
+              for (final line in outcome.modelContent.split('\n'))
+                if (line.startsWith('$prefix"'))
+                  jsonDecode(line.substring(prefix.length)),
+            ];
+            expect(decoded, [for (final path in paths) '$origin$path']);
+            expect(
+              (outcome.hostData['matches']! as List<Object?>)
+                  .cast<Map<String, Object?>>()
+                  .map((m) => m['path']),
+              decoded,
+            );
+          }
+        },
+      );
+
+      test(
+        'rejects direct, wrong-operation, excess and noncanonical grants',
+        () async {
+          for (final events in [
+            tool.execute(arguments, _execution()),
+            tool.execute(
+              arguments,
+              _execution(),
+              discoverFiles: content ? context.discoverFiles : null,
+              searchContent: content ? null : context.searchContent,
+            ),
+            tool.execute(
+              arguments,
+              _execution(),
+              discoverFiles: context.discoverFiles,
+              searchContent: context.searchContent,
+            ),
+            context.execute(
+              tool,
+              CanonicalToolArguments({...arguments.snapshot, 'path': '.'}),
+            ),
+            context.execute(
+              tool,
+              CanonicalToolArguments({
+                ...arguments.snapshot,
+                'coverage': 'complete',
+                'matches': [],
+              }),
+            ),
+          ]) {
+            final outcome =
+                (await events.single as ToolExecutionTerminal).outcome;
+            expect(outcome.failureKind, ToolFailureKind.infrastructure);
+            expect(outcome.effectCertainty, EffectCertainty.knownNotOccurred);
+            expect(outcome.hostData, isNot(contains('coverage')));
+            expect(outcome.hostData, isNot(contains('matches')));
+          }
+          expect(context.calls, isEmpty);
+        },
+      );
+
+      test(
+        'out-of-scope and mixed replies invalidate the whole result',
+        () async {
+          for (final paths in [
+            ['sdk/a', 'sdk2/b'],
+            ['sdk', 'sdk/a'],
+          ]) {
+            context.files = () => Stream.value(
+              EnvironmentFileDiscoveryResult(
+                paths: paths,
+                coverage: EnvironmentFileDiscoveryCoverage.complete,
+                limit: 100,
+              ),
+            );
+            context.lines = () => Stream.value(
+              EnvironmentContentSearchResult(
+                matches: [
+                  for (final path in paths)
+                    EnvironmentContentMatch(
+                      path: path,
+                      lineNumber: 1,
+                      snippet: 'needle',
+                    ),
+                ],
+                coverage: EnvironmentContentSearchCoverage.complete,
+                limit: 100,
+              ),
+            );
+            final outcome = await run(tool, path: '~/sdk');
+            expect(outcome.failureKind, ToolFailureKind.infrastructure);
+            expect(outcome.hostData, isNot(contains('coverage')));
+            expect(outcome.hostData, isNot(contains('matches')));
+          }
         },
       );
 
@@ -579,7 +769,7 @@ void main() {
               for (var i = 0; i < effective; i++) i.toString().padLeft(2, '0'),
             ];
             final paths = [for (final prefix in prefixes) '$prefix/$_path'];
-            facet.files = () => Stream.value(
+            context.files = () => Stream.value(
               EnvironmentFileDiscoveryResult(
                 paths: paths,
                 coverage: truncated
@@ -588,7 +778,7 @@ void main() {
                 limit: effective,
               ),
             );
-            facet.lines = () => Stream.value(
+            context.lines = () => Stream.value(
               EnvironmentContentSearchResult(
                 matches: [
                   for (final path in paths)
@@ -608,16 +798,14 @@ void main() {
             final proposed = {'pattern': pattern, 'limit': ?limit};
             final canonical = {
               ...proposed,
-              if (content) 'path': '',
+              'path': '',
               'includeIgnored': false,
             };
             final args = await tool.validateAndNormalize(proposed);
             expect(args.snapshot, canonical);
-            final terminal = await tool.execute(args, _execution()).single;
+            final terminal = await context.execute(tool, args).single;
             final outcome = (terminal as ToolExecutionTerminal).outcome;
-            expect(facet.calls, [
-              ('first', pattern, content ? '' : null, false, effective),
-            ]);
+            expect(context.calls, [operation]);
             final matches = [
               for (final path in paths)
                 {
@@ -647,6 +835,7 @@ void main() {
                 'Scope: root',
               ] else ...[
                 'Glob results:',
+                'Scope: root',
                 'Pattern: "*/$_escapedPath"',
               ],
               'Project ignores: applied.',
@@ -677,11 +866,11 @@ void main() {
           throwsStateError,
         );
         expect(
-          (await _run(tool, session: 'other')).effectCertainty,
+          (await run(tool, session: 'other')).effectCertainty,
           EffectCertainty.knownNotOccurred,
         );
         for (final error in [_stale, _unavailable]) {
-          facet.bindingFailure = error;
+          context.authority.bindingFailure = error;
           expect(
             tool.validateBinding,
             throwsA(
@@ -690,7 +879,7 @@ void main() {
                   : isA<ToolBindingUnavailableException>(),
             ),
           );
-          final outcome = await _run(tool);
+          final outcome = await run(tool);
           expect(outcome.effectCertainty, EffectCertainty.knownNotOccurred);
           expect(
             outcome.failureKind,
@@ -699,7 +888,7 @@ void main() {
                 : ToolFailureKind.infrastructure,
           );
         }
-        expect(facet.calls, isEmpty);
+        expect(context.calls, isEmpty);
       });
 
       test(
@@ -714,12 +903,12 @@ void main() {
             environmentSearchProfileChangedCode,
             environmentSearchUnavailableCode,
           ]) {
-            facet.lines = () => Stream.error(_domain(code));
-            facet.files = () => Stream.error(_domain(code));
-            final count = facet.calls.length;
-            final outcome = await _run(tool, pattern: '[');
-            expect(facet.calls, hasLength(count + 1));
-            expect(context.description.probes, 1);
+            context.lines = () => Stream.error(_domain(code));
+            context.files = () => Stream.error(_domain(code));
+            final count = context.calls.length;
+            final outcome = await run(tool, pattern: '[');
+            expect(context.calls, hasLength(count + 1));
+            expect(context.probes, 1);
             expect(outcome.failureKind, ToolFailureKind.domain);
             expect(outcome.effectCertainty, EffectCertainty.uncertain);
             expect(outcome.hostData['code'], code);
@@ -732,14 +921,14 @@ void main() {
       );
 
       test('a valid result for a different limit is not coverage', () async {
-        facet.lines = () => Stream.value(
+        context.lines = () => Stream.value(
           EnvironmentContentSearchResult(
             matches: [],
             coverage: EnvironmentContentSearchCoverage.complete,
             limit: 2,
           ),
         );
-        facet.files = () => Stream.value(
+        context.files = () => Stream.value(
           EnvironmentFileDiscoveryResult(
             paths: [],
             coverage: EnvironmentFileDiscoveryCoverage.complete,
@@ -747,20 +936,14 @@ void main() {
           ),
         );
         for (final limit in <int?>[null, 100, 1]) {
-          final outcome = await _run(tool, limit: limit);
-          expect(facet.calls.last, (
-            'first',
-            'needle',
-            content ? '' : null,
-            false,
-            limit ?? 100,
-          ));
+          final outcome = await run(tool, limit: limit);
+          expect(context.calls.last, operation);
           expect(outcome.disposition, ToolOutcomeDisposition.failure);
           expect(outcome.failureKind, ToolFailureKind.infrastructure);
           expect(outcome.effectCertainty, EffectCertainty.uncertain);
           expect(outcome.hostData, {
             'pattern': 'needle',
-            if (content) 'path': '',
+            'path': '',
             'includeIgnored': false,
             'limit': ?limit,
             'environmentId': 'environment',
@@ -785,9 +968,9 @@ void main() {
               yield result;
             }
 
-            facet.lines = () => broken(_emptyLines);
-            facet.files = () => broken(_emptyFiles);
-            final outcome = await _run(tool);
+            context.lines = () => broken(_emptyLines);
+            context.files = () => broken(_emptyFiles);
+            final outcome = await run(tool);
             expect(outcome.disposition, ToolOutcomeDisposition.failure);
             expect(
               outcome.failureKind,
@@ -798,14 +981,34 @@ void main() {
             expect(outcome.effectCertainty, EffectCertainty.uncertain);
             expect(outcome.modelContent, isNot(contains('private detail')));
           }
-          facet.lines = () => const Stream.empty();
-          facet.files = () => const Stream.empty();
-          expect(
-            (await _run(tool)).failureKind,
-            ToolFailureKind.infrastructure,
-          );
+          context.lines = () => const Stream.empty();
+          context.files = () => const Stream.empty();
+          expect((await run(tool)).failureKind, ToolFailureKind.infrastructure);
         },
       );
+
+      test('pause and resume reach the same callback subscription', () async {
+        final listening = Completer<void>();
+        final paused = Completer<void>();
+        final resumed = Completer<void>();
+        Stream<T> idle<T>() => StreamController<T>(
+          onListen: listening.complete,
+          onPause: paused.complete,
+          onResume: resumed.complete,
+        ).stream;
+        context.lines = idle;
+        context.files = idle;
+        final subscription = context
+            .execute(tool, arguments)
+            .listen(expectAsync1((_) {}, count: 0));
+        addTearDown(subscription.cancel);
+        await listening.future;
+        subscription.pause();
+        await paused.future;
+        subscription.resume();
+        await resumed.future;
+        expect(context.calls, [operation]);
+      });
 
       for (final paused in [false, true]) {
         test(
@@ -817,10 +1020,10 @@ void main() {
               onListen: listened.complete,
               onCancel: cancelled.complete,
             ).stream;
-            facet.lines = idle;
-            facet.files = idle;
-            final subscription = tool
-                .execute(arguments, _execution())
+            context.lines = idle;
+            context.files = idle;
+            final subscription = context
+                .execute(tool, arguments)
                 .listen(expectAsync1((_) {}, count: 0));
             await listened.future;
             if (paused) subscription.pause();
@@ -828,7 +1031,7 @@ void main() {
               subscription.cancel(),
               cancelled.future,
             ]).timeout(const Duration(seconds: 2));
-            expect(facet.calls, hasLength(1));
+            expect(context.calls, [operation]);
           },
         );
       }
@@ -864,106 +1067,77 @@ ToolExecutionContext _execution([String session = 'session']) =>
       toolInvocationId: 'invocation',
     );
 
-Future<ToolOutcome> _run(
-  ToolExecutable tool, {
-  String session = 'session',
-  String pattern = 'needle',
-  String? path,
-  int? limit,
-}) async {
-  final args = await tool.validateAndNormalize({
-    'pattern': pattern,
-    'path': ?path,
-    'limit': ?limit,
-  });
-  return (await tool.execute(args, _execution(session)).single
-          as ToolExecutionTerminal)
-      .outcome;
+final class _Authority implements AuthorizedEnvironmentAuthority {
+  @override
+  SessionId sessionId = SessionId('session');
+  @override
+  final environmentId = EnvironmentId('environment');
+  Object? bindingFailure;
+
+  @override
+  void validateBinding() {
+    if (bindingFailure != null) throw bindingFailure!;
+  }
 }
 
 final class _Context implements ModelToolHostContext {
   @override
   final sessionId = SessionId('session');
   final requests = <Type>[];
-  final description = _Facet();
-  var search = _Facet();
+  var authority = _Authority();
 
   @override
   Future<T> requireHostService<T extends Object>() async {
     requests.add(T);
-    if (T == AuthorizedEnvironmentSearchDescriptionFacet) {
-      return description as T;
+    if (T == AuthorizedEnvironmentAuthority) return authority as T;
+    if (T == EnvironmentSearchProfile) {
+      probes++;
+      duringProbe?.call();
+      if (discoveryFailure != null) throw discoveryFailure!;
+      return profile as T;
     }
-    if (T == AuthorizedEnvironmentSearchFacet) return search as T;
     throw StateError('Unexpected authority $T.');
   }
-}
 
-final class _Facet
-    implements
-        AuthorizedEnvironmentSearchDescriptionFacet,
-        AuthorizedEnvironmentSearchFacet {
-  @override
-  SessionId sessionId = SessionId('session');
-  @override
-  EnvironmentId environmentId = EnvironmentId('environment');
   var profile = EnvironmentSearchProfile(
     profileId: 'first',
     engine: 'example',
     version: '1.2',
   );
-  final calls = <(String, String, String?, bool, int)>[];
+  final calls = <ToolSearchOperation>[];
   var probes = 0;
   Object? discoveryFailure;
-  Object? bindingFailure;
   void Function()? duringProbe;
   Stream<EnvironmentFileDiscoveryResult> Function() files = () =>
       Stream.value(_emptyFiles);
   Stream<EnvironmentContentSearchResult> Function() lines = () =>
       Stream.value(_emptyLines);
 
-  @override
-  void validateBinding() {
-    if (bindingFailure != null) throw bindingFailure!;
-  }
-
-  @override
-  Future<EnvironmentSearchProfile> describeSearch() async {
-    probes++;
-    duringProbe?.call();
-    if (discoveryFailure != null) throw discoveryFailure!;
-    return profile;
-  }
-
-  @override
-  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
-    EnvironmentFileDiscoveryRequest request,
-  ) {
-    calls.add((
-      request.expectedProfileId,
-      request.pattern,
-      null,
-      request.includeIgnored,
-      request.limit,
-    ));
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles() {
+    calls.add(ToolSearchOperation.discovery);
     return files();
   }
 
-  @override
-  Stream<EnvironmentContentSearchResult> searchContent(
-    EnvironmentContentSearchRequest request,
-  ) {
-    calls.add((
-      request.expectedProfileId,
-      request.pattern,
-      request.relativePath,
-      request.includeIgnored,
-      request.limit,
-    ));
+  Stream<EnvironmentContentSearchResult> searchContent() {
+    calls.add(ToolSearchOperation.content);
     return lines();
   }
 
-  @override
-  void Function() onRetire(void Function() observer) =>
-      throw UnsupportedError('Provider retirement belongs to the host.');
+  Stream<ToolExecutionEvent> execute(
+    ToolExecutable executable,
+    CanonicalToolArguments arguments, {
+    String session = 'session',
+  }) {
+    final tool = executable as SingleSearchTool;
+    return tool.execute(
+      arguments,
+      _execution(session),
+      discoverFiles: tool.searchOperation == ToolSearchOperation.discovery
+          ? discoverFiles
+          : null,
+      searchContent: tool.searchOperation == ToolSearchOperation.content
+          ? searchContent
+          : null,
+    );
+  }
 }

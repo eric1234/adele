@@ -25,11 +25,6 @@ void main() {
   setUpAll(remote.prepare);
   setUp(remote.startHost);
 
-  Future<MaterializedToolSet> compose(ModelToolHostContext context) async =>
-      (await ModelToolComposer(
-        remote.extensions,
-      ).materialize(context)).materialize();
-
   final lines = EnvironmentContentSearchResult(
     limit: 1,
     matches: [
@@ -48,10 +43,9 @@ void main() {
       await remote.start(RemoteToolBackend.search);
       final context = await SearchContext.create();
       final other = await SearchContext.create(identity: 2);
-      final tools = await compose(context);
-      context.authority = other.authority;
-      await expectLater(compose(context), throwsStateError);
-      expect(other.provider.descriptions, isEmpty);
+      final tools = await context.compose(remote.extensions);
+      await other.compose(remote.extensions);
+      expect(other.provider.descriptions, [other.fixture.environmentId]);
 
       final invocation = await resolveSearch(tools, context.sessionId, {
         'pattern': 'needle.*',
@@ -68,13 +62,15 @@ void main() {
         () => executable.describe(invocation.arguments, wrongSession),
         throwsStateError,
       );
-      await expectLater(
-        executable
-            .execute(invocation.arguments, wrongSession)
-            .toList()
-            .timeout(remoteToolBound),
-        throwsStateError,
-      );
+      for (final direct in [wrongSession, invocation.context]) {
+        await expectLater(
+          executable
+              .execute(invocation.arguments, direct)
+              .toList()
+              .timeout(remoteToolBound),
+          throwsStateError,
+        );
+      }
       expect(context.provider.requests, isEmpty);
       final environment = context.fixture.environmentId;
       final effects = await executable.describe(
@@ -83,7 +79,7 @@ void main() {
       );
       expect(
         effects.targets.single.uri.toString(),
-        'adele-environment:/${environment.value}/src/a.txt',
+        'adele-search:/environment:${environment.value}/content/workspace/src/a.txt',
       );
       context.provider.content = Stream.value(lines);
       final outcome = await executeResolvedSearch(invocation);
@@ -111,11 +107,13 @@ void main() {
         () async {
           final activation = await remote.start(RemoteToolBackend.search);
           final context = await SearchContext.create();
-          final tools = await compose(context);
-          final invocation = await resolveSearch(tools, context.sessionId, {
-            'pattern': pattern,
-            'limit': 1,
-          }, alias: alias);
+          final tools = await context.compose(remote.extensions);
+          Future<ToolInvocation> resolve() => resolveSearch(
+            tools,
+            context.sessionId,
+            {'pattern': pattern, 'limit': 1},
+            alias: alias,
+          );
           final started = Completer<void>();
           final cancelled = Completer<void>();
           final producer = StreamController<T>(
@@ -126,10 +124,7 @@ void main() {
           respond(context, producer.stream);
           final done = Completer<void>();
           final errors = <Object>[];
-          final events = invocation.tool.executable.execute(
-            invocation.arguments,
-            invocation.context,
-          );
+          final events = await startResolvedSearch(await resolve());
           expect(context.provider.requests, isEmpty);
           final subscription = events.listen(
             (_) => fail('Unexpected $alias result'),
@@ -152,7 +147,7 @@ void main() {
           expect(context.provider.requests, hasLength(1));
           if (stop == 'cancel') {
             respond(context, Stream.value(result));
-            final next = await executeResolvedSearch(invocation);
+            final next = await executeResolvedSearch(await resolve());
             expect(next.disposition, ToolOutcomeDisposition.success);
             expect(next.hostData['matches'], hasLength(1));
             expect(errors, isEmpty);

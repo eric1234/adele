@@ -5,34 +5,39 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_desktop/core/model_tool_host.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/remote_model_tool.dart';
+import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:agent_kernel/agent_kernel.dart';
+import 'package:search_tools_plugin/search_tools_plugin.dart';
 import 'package:test/test.dart';
 
 import '../../../../../app/test/support/fixed_tool_policy.dart';
+import '../../../../../app/test/support/model_tool_host_fixture.dart';
 import '../../../../../app/test/support/remote_search_fixture.dart';
 import '../../../../../app/test/support/remote_tool_fixture.dart';
 
 void main() {
-  final remote = RemoteToolFixture([
-    RemoteToolBackend.search,
-  ], repository: Directory.current.parent.parent.parent.parent);
-  setUpAll(remote.prepare);
-  late SearchContext context;
-  setUp(() async {
-    await remote.startHost();
-    context = await SearchContext.create();
+  group('native', _sessionCases);
+  group('generated', () {
+    final remote = RemoteToolFixture([
+      RemoteToolBackend.search,
+    ], repository: Directory.current.parent.parent.parent.parent);
+    setUpAll(remote.prepare);
+    setUp(remote.startHost);
+    _backendCases(remote);
+    group('Session', () => _sessionCases(remote));
   });
+}
 
-  Future<MaterializedToolSet> compose([SearchContext? capture]) async =>
-      (await ModelToolComposer(
-        remote.extensions,
-      ).materialize(capture ?? context)).materialize();
-
+void _backendCases(RemoteToolFixture remote) {
   test(
     'readiness is independent of search availability; only declared absence omits both tools',
     () async {
+      final context = await SearchContext.create();
+      Future<MaterializedToolSet> compose() =>
+          context.compose(remote.extensions);
       expect((await compose()).tools, isEmpty);
       final activation = await remote.start(RemoteToolBackend.search);
       expect(activation.connection.pluginId, RemoteToolBackend.search.pluginId);
@@ -45,9 +50,11 @@ void main() {
       );
       expect(exposure.serviceId, remoteModelToolServiceId);
       expect(exposure.metadata, {
-        'hostServices': [authorizedEnvironmentSearchServiceId],
+        'hostServices': [
+          authorizedEnvironmentSingleFileDiscoveryServiceId,
+          authorizedEnvironmentSingleContentSearchServiceId,
+        ],
       });
-      expect(context.requested, isEmpty);
       final provider = context.provider;
       expect(provider.descriptions, isEmpty);
       provider.description = Future.error(
@@ -58,10 +65,7 @@ void main() {
         ),
       )..ignore();
       expect((await compose()).tools, isEmpty);
-      expect(context.requested, [
-        AuthorizedEnvironmentSearchDescriptionFacet,
-        AuthorizedEnvironmentSearchFacet,
-      ]);
+      expect(provider.descriptions, [context.fixture.environmentId]);
       expect(activation.connection.isClosed, isFalse);
       final error = StateError('discovery lost');
       provider.description = Future.error(error)..ignore();
@@ -83,11 +87,7 @@ void main() {
           'required': ['pattern'],
           'properties': {
             'pattern': {'type': 'string', 'minLength': 1, 'maxLength': 512},
-            if (alias == 'search')
-              'path': {
-                'type': 'string',
-                'maxLength': environmentDiscoveryPathByteLimit,
-              },
+            'path': {'type': 'string', 'maxLength': 4098},
             'includeIgnored': {'type': 'boolean', 'default': false},
             'limit': {
               'type': 'integer',
@@ -110,6 +110,7 @@ void main() {
   test(
     'a route and profile are not execution authority on the prepared backend',
     () async {
+      final context = await SearchContext.create();
       final activation = await remote.start(RemoteToolBackend.search);
       final client = RemoteModelToolServiceClient(
         activation.connection.channelFor(
@@ -130,8 +131,11 @@ void main() {
       expect(descriptors, hasLength(2));
       for (final descriptor in descriptors) {
         final route = descriptor.routeId;
+        final content = descriptor.modelAlias == 'search';
         expect(descriptor.executionHostServices, [
-          authorizedEnvironmentSearchServiceId,
+          content
+              ? authorizedEnvironmentSingleContentSearchServiceId
+              : authorizedEnvironmentSingleFileDiscoveryServiceId,
         ]);
         final args = await client.validateAndNormalize(route, {
           'pattern': 'needle',
@@ -150,7 +154,7 @@ void main() {
         expect(description.targets.single.scope, 'workspace');
         expect(
           description.targets.single.uri.toString(),
-          'adele-environment:/$environmentId${descriptor.modelAlias == 'search' ? '/' : ''}',
+          'adele-search:/environment:$environmentId/${content ? 'content' : 'discovery'}/workspace/',
         );
         await expectLater(
           client.validateAndNormalize('$route!', {'pattern': 'needle'}),
@@ -184,10 +188,27 @@ void main() {
         );
         expect(expired.outcome!.hostData, isNot(contains('coverage')));
       }
-      expect(context.requested, isEmpty);
+      expect(context.provider.descriptions, isEmpty);
       expect(context.provider.requests, isEmpty);
     },
   );
+}
+
+void _sessionCases([RemoteToolFixture? remote]) {
+  late ExtensionRegistry extensions;
+  late SearchContext context;
+  setUp(() async {
+    context = await SearchContext.create();
+    extensions = remote?.extensions ?? context.fixture.extensions;
+    if (remote == null) {
+      addTearDown(const SearchToolsPlugin().activate(extensions).close);
+    } else {
+      await remote.start(RemoteToolBackend.search);
+    }
+  });
+
+  Future<MaterializedToolSet> compose([SearchContext? capture]) =>
+      (capture ?? context).compose(extensions);
 
   for (final alias in ['search', 'glob']) {
     final content = alias == 'search';
@@ -198,7 +219,6 @@ void main() {
     test(
       '$alias rejects structural errors and authority fields but leaves syntax to the provider',
       () async {
-        await remote.start(RemoteToolBackend.search);
         final tools = await compose();
         for (final invalid in <Map<String, Object?>>[
           {},
@@ -211,16 +231,11 @@ void main() {
             {'pattern': 'needle', 'limit': limit},
           {'pattern': 'needle', 'query': 'needle'},
           {'pattern': 'needle', 'scope': 'external'},
-          if (content) ...[
-            {'pattern': 'a\nb'},
-            {'pattern': 'needle', 'path': '/outside'},
-            {'pattern': 'needle', 'path': 'src/../outside'},
-            {'pattern': 'needle', 'path': 'bad\ud800'},
-            {'pattern': 'needle', 'path': null},
-          ] else ...[
-            {'pattern': '../outside'},
-            {'pattern': '*', 'path': ''},
-          ],
+          {'pattern': 'needle', 'path': 'src/../outside'},
+          {'pattern': 'needle', 'path': '~/../outside'},
+          {'pattern': 'needle', 'path': 'bad\ud800'},
+          {'pattern': 'needle', 'path': null},
+          if (content) {'pattern': 'a\nb'} else {'pattern': '../outside'},
           for (final key in [
             'sessionId',
             'runId',
@@ -240,7 +255,7 @@ void main() {
           expect(result, isA<RejectedToolProposal>(), reason: '$invalid');
           final failure = (result as RejectedToolProposal).failure;
           expect(failure.kind, ToolProposalFailureKind.invalidArguments);
-          expect(failure.cause, isA<ToolArgumentValidationException>());
+          expect(failure.cause, isFormatException);
           expect(failure.message, isNotEmpty);
         }
         expect(context.provider.requests, isEmpty);
@@ -256,7 +271,7 @@ void main() {
           }, alias: alias);
           expect(invocation.canonicalArguments, {
             'pattern': '[',
-            if (content) 'path': '',
+            'path': '',
             'includeIgnored': false,
             'limit': ?limit,
           });
@@ -277,7 +292,7 @@ void main() {
             'code': invalid.code,
             'details': invalid.details,
           });
-          expect(failure.cause, isNull);
+          expect(failure.cause, remote == null ? same(invalid) : isNull);
         }
         expect(context.provider.requests.map(requestLimit), [100, 100, 3]);
       },
@@ -286,85 +301,97 @@ void main() {
     const snippet = 'prefix \t"needle"';
     void respond(
       List<String> paths, {
+      required EnvironmentSearchScope scope,
       required int limit,
       bool truncated = false,
     }) {
+      final provider = context.provider;
       if (content) {
-        context.provider.content = Stream.value(
-          EnvironmentContentSearchResult(
-            matches: [
-              for (final path in paths)
-                EnvironmentContentMatch(
-                  path: path,
-                  lineNumber: 7,
-                  snippet: snippet,
-                ),
-            ],
-            coverage: truncated
-                ? EnvironmentContentSearchCoverage.matchLimit
-                : EnvironmentContentSearchCoverage.complete,
-            limit: limit,
-          ),
+        final lines = EnvironmentContentSearchResult(
+          matches: [
+            for (final path in paths)
+              EnvironmentContentMatch(
+                path: path,
+                lineNumber: 7,
+                snippet: snippet,
+              ),
+          ],
+          coverage: truncated
+              ? EnvironmentContentSearchCoverage.matchLimit
+              : EnvironmentContentSearchCoverage.complete,
+          limit: limit,
         );
+        if (scope.origin == EnvironmentFileOrigin.workspace) {
+          provider.content = Stream.value(lines);
+        } else {
+          provider.external = Stream.value(
+            EnvironmentExternalContentSearchResult(
+              scope: scope,
+              content: lines,
+            ),
+          );
+        }
       } else {
-        context.provider.files = Stream.value(
-          EnvironmentFileDiscoveryResult(
-            paths: paths,
-            coverage: truncated
-                ? EnvironmentFileDiscoveryCoverage.matchLimit
-                : EnvironmentFileDiscoveryCoverage.complete,
-            limit: limit,
-          ),
+        final files = EnvironmentFileDiscoveryResult(
+          paths: paths,
+          coverage: truncated
+              ? EnvironmentFileDiscoveryCoverage.matchLimit
+              : EnvironmentFileDiscoveryCoverage.complete,
+          limit: limit,
         );
+        if (scope.render().isEmpty) {
+          provider.files = Stream.value(files);
+        } else {
+          provider.scoped = Stream.value(
+            EnvironmentScopedFileDiscoveryResult(scope: scope, files: files),
+          );
+        }
       }
     }
 
-    for (final (limit, truncated) in [
-      (null, false),
-      (100, false),
-      (1, false),
-      (1, true),
-      (3, false),
-      (3, true),
+    for (final (path, limit, truncated) in [
+      ('', null, false),
+      ('./~/build/ [literal] ', 100, false),
+      ('~/build/ [literal] ', 1, false),
+      ('/build/ [literal] ', 1, true),
+      ('~/', 3, false),
+      ('/', 3, true),
     ]) {
+      final scope = EnvironmentSearchScope.parse(path);
+      final workspace = scope.origin == EnvironmentFileOrigin.workspace;
       final effective = limit ?? 100;
       final coverage = truncated ? 'matchLimit' : 'complete';
       final description = limit == null
           ? '$alias needs only a certain file read; denial and pending approval start nothing'
-          : '$alias preserves explicit limit $limit through approval ($coverage)';
+          : '$alias preserves $path and limit $limit through approval ($coverage)';
       test(description, () async {
-        await remote.start(RemoteToolBackend.search);
         final tools = await compose();
-        const scope = '~/build/ [literal] ';
-        final pattern = content ? r' \bneedle\b ' : '~/build/**/*.txt';
+        final pattern = content ? r' \bneedle\b ' : '*.txt';
         final proposed = <String, Object?>{
           'pattern': pattern,
-          if (content) 'path': './$scope//./',
+          if (path.isNotEmpty) 'path': '$path//./',
           'includeIgnored': true,
           'limit': ?limit,
         };
-        final invocation = await resolveSearch(
-          tools,
-          context.sessionId,
-          proposed,
-          alias: alias,
-        );
-        final canonical = {...proposed, if (content) 'path': scope};
+        Future<ToolInvocation> resolve() =>
+            resolveSearch(tools, context.sessionId, proposed, alias: alias);
+        const gate = ToolPolicyGate();
+        final deny =
+            await gate.evaluate(
+                  invocation: await resolve(),
+                  policy: const FixedToolPolicy(ToolPolicyDecision.deny),
+                  interruptionId: RunInterruptionId('deny'),
+                )
+                as ToolExecutionDenied;
+        expect(deny.outcome.disposition, ToolOutcomeDisposition.policyDenied);
+        final invocation = await resolve();
+        final canonical = {...proposed, 'path': path};
         expect(invocation.canonicalArguments, canonical);
         expect(invocation.proposal.arguments, proposed);
         expect(
           () => invocation.canonicalArguments.clear(),
           throwsUnsupportedError,
         );
-        const gate = ToolPolicyGate();
-        final deny =
-            await gate.evaluate(
-                  invocation: invocation,
-                  policy: const FixedToolPolicy(ToolPolicyDecision.deny),
-                  interruptionId: RunInterruptionId('deny'),
-                )
-                as ToolExecutionDenied;
-        expect(deny.outcome.disposition, ToolOutcomeDisposition.policyDenied);
         final ask =
             await gate.evaluate(
                   invocation: invocation,
@@ -374,12 +401,20 @@ void main() {
                 as ToolApprovalRequired;
         expect(ask.effects.effects, {ToolEffect.fileRead});
         expect(ask.effects.uncertainty, EffectUncertainty.none);
-        expect(ask.effects.targets.single.scope, FileSystemScope.workspace);
-        expect(ask.effects.targets.single.uri.pathSegments, [
-          context.fixture.environmentId.value,
-          if (content) ...scope.split('/'),
+        final target = ask.effects.targets.single;
+        expect(
+          target.scope,
+          workspace ? FileSystemScope.workspace : FileSystemScope.external,
+        );
+        expect(target.uri.scheme, 'adele-search');
+        expect(target.uri.pathSegments, [
+          'environment:${context.fixture.environmentId.value}',
+          content ? 'content' : 'discovery',
+          scope.origin.name,
+          ...scope.path.split('/'),
         ]);
-        expect(ask.effects.summary, contains('project ignores disabled'));
+        expect(ask.interruption.canonicalArguments, canonical);
+        expect(ask.effects.summary, contains('ignores disabled'));
         final run =
             AgentRun(id: invocation.context.runId, sessionId: context.sessionId)
               ..start()
@@ -398,13 +433,20 @@ void main() {
         );
         final events = run.startToolExecution(approved).events();
         expect(provider.requests, isEmpty);
-        final directory = content ? scope : '~/build/src';
-        final paths = [
-          '$directory/a"\n.txt',
+        final names = [
+          'a"\n.txt',
           if (truncated)
-            for (var i = 1; i < effective; i++) '$directory/b$i.txt',
+            for (var i = 1; i < effective; i++) 'b$i.txt',
         ];
-        respond(paths, limit: effective, truncated: truncated);
+        final prefix = scope.path.isEmpty ? '' : '${scope.path}/';
+        respond(
+          [for (final name in names) '$prefix$name'],
+          scope: scope,
+          limit: effective,
+          truncated: truncated,
+        );
+        final rendered = path.isEmpty || path.endsWith('/') ? path : '$path/';
+        final paths = [for (final name in names) '$rendered$name'];
         final terminal =
             await events.single.timeout(remoteToolBound)
                 as ToolExecutionTerminal;
@@ -417,9 +459,9 @@ void main() {
           'engine': provider.profile.engine,
           'version': provider.profile.version,
           'matches': [
-            for (final path in paths)
+            for (final file in paths)
               {
-                'path': './$path',
+                'path': file,
                 if (content) ...{
                   'lineNumber': 7,
                   'snippet': snippet,
@@ -433,21 +475,17 @@ void main() {
         });
         expect(() => outcome.hostData.clear(), throwsUnsupportedError);
         expect(outcome.modelContent.split('\n'), [
-          if (content) ...[
-            'Search results:',
-            'Scope: ${jsonEncode('./$scope')}',
-          ] else ...[
-            'Glob results:',
-            'Pattern: ${jsonEncode(pattern)}',
-          ],
-          'Project ignores: disabled.',
+          content ? 'Search results:' : 'Glob results:',
+          'Scope: ${path.isEmpty ? 'root' : jsonEncode(path)}',
+          if (!content) 'Pattern: ${jsonEncode(pattern)}',
+          workspace ? 'Project ignores: disabled.' : 'Local ignores: disabled.',
           if (!content) 'Files:',
-          for (final path in paths)
+          for (final file in paths)
             if (content) ...[
-              'File: ${jsonEncode('./$path')}',
+              'File: ${jsonEncode(file)}',
               '7: ${jsonEncode(snippet)}',
             ] else
-              jsonEncode('./$path'),
+              jsonEncode(file),
           if (truncated)
             'Results truncated: match limit ($effective). '
                 'Raise the limit or narrow the ${content ? 'scope or pattern' : 'pattern'}.'
@@ -456,34 +494,89 @@ void main() {
         ]);
         expect(provider.descriptions, [context.fixture.environmentId]);
         expect(provider.environments, [context.fixture.environmentId]);
-        if (content) {
-          final request =
-              provider.requests.single as EnvironmentContentSearchRequest;
-          expect(request.expectedProfileId, provider.profile.profileId);
-          expect(request.pattern, pattern);
-          expect(request.relativePath, scope);
-          expect(request.includeIgnored, isTrue);
-          expect(request.limit, effective);
+        final request = provider.requests.single;
+        final query = (provider.profile.profileId, pattern, true, effective);
+        if (content && workspace) {
+          final r = request as EnvironmentContentSearchRequest;
+          expect(r.relativePath, scope.path);
+          expect((
+            r.expectedProfileId,
+            r.pattern,
+            r.includeIgnored,
+            r.limit,
+          ), query);
+        } else if (content) {
+          final r = request as EnvironmentExternalContentSearchRequest;
+          expect(r.scope.render(), path);
+          expect((
+            r.expectedProfileId,
+            r.pattern,
+            r.includeIgnored,
+            r.limit,
+          ), query);
+        } else if (path.isEmpty) {
+          final r = request as EnvironmentFileDiscoveryRequest;
+          expect((
+            r.expectedProfileId,
+            r.pattern,
+            r.includeIgnored,
+            r.limit,
+          ), query);
         } else {
-          final request =
-              provider.requests.single as EnvironmentFileDiscoveryRequest;
-          expect(request.expectedProfileId, provider.profile.profileId);
-          expect(request.pattern, pattern);
-          expect(request.includeIgnored, isTrue);
-          expect(request.limit, effective);
+          final r = request as EnvironmentScopedFileDiscoveryRequest;
+          expect(r.scope.render(), path);
+          expect((
+            r.expectedProfileId,
+            r.pattern,
+            r.includeIgnored,
+            r.limit,
+          ), query);
         }
-        expect(context.requested, [
-          AuthorizedEnvironmentSearchDescriptionFacet,
-          AuthorizedEnvironmentSearchFacet,
-        ]);
         expect(provider.fileEnvironmentIds, isEmpty);
         expect(provider.directoryEnvironmentIds, isEmpty);
         expect(provider.processEnvironmentIds, isEmpty);
       });
     }
 
+    test(
+      content
+          ? 'exact external file uses Scope alone'
+          : 'a literal ~/ in a glob never selects home',
+      () async {
+        const file = '~/build/\u96ea %2F.txt';
+        final path = content ? '~/sdk/$file' : '';
+        final pattern = content ? 'needle' : '~/build/**';
+        final scope = EnvironmentSearchScope.parse(path);
+        final invocation = await resolveSearch(
+          await compose(),
+          context.sessionId,
+          {'pattern': pattern, if (content) 'path': path},
+          alias: alias,
+        );
+        respond([content ? scope.path : file], scope: scope, limit: 100);
+        final outcome = await executeResolvedSearch(invocation);
+        expect(outcome.hostData['path'], path);
+        final records = outcome.modelContent.split('\n');
+        expect(records, isNot(contains(startsWith('File: '))));
+        final visible = content
+            ? records[1].substring('Scope: '.length)
+            : records[records.indexOf('Files:') + 1];
+        final decoded = jsonDecode(visible) as String;
+        expect(decoded, content ? path : './$file');
+        expect(outcome.hostData['matches'], [containsPair('path', decoded)]);
+        final request = context.provider.requests.single;
+        if (content) {
+          expect(
+            (request as EnvironmentExternalContentSearchRequest).scope.render(),
+            path,
+          );
+        } else {
+          expect((request as EnvironmentFileDiscoveryRequest).pattern, pattern);
+        }
+      },
+    );
+
     test('$alias rejects a valid response for a different limit', () async {
-      await remote.start(RemoteToolBackend.search);
       final invocation = await resolveSearch(
         await compose(),
         context.sessionId,
@@ -491,7 +584,7 @@ void main() {
         alias: alias,
       );
       final provider = context.provider;
-      respond(['needle'], limit: 2);
+      respond(['needle'], scope: EnvironmentSearchScope.parse(), limit: 2);
       final failure = await executeResolvedSearch(invocation);
       expect(requestLimit(provider.requests.single), 1);
       expect(failure.disposition, ToolOutcomeDisposition.failure);
@@ -506,10 +599,42 @@ void main() {
     });
   }
 
+  test('missing scoped routes never fall back to workspace search', () async {
+    final baseline = ModelToolSearchProvider();
+    final fixture = await createModelToolHostFixture(
+      selectedProvider: baseline,
+    );
+    addTearDown(fixture.lifecycle.close);
+    final tools = (await buildModelToolCatalogForSession(
+      sessionId: fixture.sessionId,
+      environmentRuntime: fixture.runtime,
+      extensions: extensions,
+    )).materialize();
+    for (final (alias, path, code) in [
+      ('glob', 'src', environmentScopedFileDiscoveryUnavailableCode),
+      ('glob', '~/src', environmentScopedFileDiscoveryUnavailableCode),
+      ('search', '/src', environmentExternalContentSearchUnavailableCode),
+    ]) {
+      final invocation = await resolveSearch(tools, fixture.sessionId, {
+        'pattern': 'needle',
+        'path': path,
+      }, alias: alias);
+      final failure = await executeResolvedSearch(invocation);
+      expect(failure.failureKind, ToolFailureKind.domain);
+      expect(failure.hostData['code'], code);
+      expect(failure.hostData['path'], path);
+      expect(failure.hostData, isNot(contains('coverage')));
+    }
+    expect(baseline.descriptions, [fixture.environmentId]);
+    expect(baseline.requests, isEmpty);
+    expect(baseline.fileEnvironmentIds, isEmpty);
+    expect(baseline.directoryEnvironmentIds, isEmpty);
+    expect(baseline.processEnvironmentIds, isEmpty);
+  });
+
   test(
-    'one backend retains independent Sessions and catalogs without retrying obsolete profiles',
+    'later Sessions and catalogs cannot refresh or retry authorized searches',
     () async {
-      await remote.start(RemoteToolBackend.search);
       final other = await SearchContext.create(identity: 2);
       other.provider.profile = EnvironmentSearchProfile(
         profileId: 'second',
@@ -517,6 +642,15 @@ void main() {
         version: '2',
       );
       final old = await compose();
+      final authorized = [
+        for (final alias in ['search', 'glob'])
+          await startResolvedSearch(
+            await resolveSearch(old, context.sessionId, {
+              'pattern': 'needle',
+              'path': '~/src',
+            }, alias: alias),
+          ),
+      ];
       final sibling = await compose(other);
       final provider = context.provider;
       provider.profile = EnvironmentSearchProfile(
@@ -526,16 +660,30 @@ void main() {
       );
       final fresh = await compose();
 
-      final changed = await executeSearch(old, context.sessionId);
-      expect(changed.failureKind, ToolFailureKind.domain);
-      expect(changed.hostData['code'], environmentSearchProfileChangedCode);
-      expect(changed.hostData['engine'], 'fixture');
-      expect(changed.hostData['version'], '1');
-      expect(changed.hostData, isNot(contains('coverage')));
+      expect(provider.requests, isEmpty);
+      for (final events in authorized) {
+        final changed = (await collectToolExecution(
+          events,
+        ).timeout(remoteToolBound)).outcome;
+        expect(changed.failureKind, ToolFailureKind.domain);
+        expect(changed.hostData['code'], environmentSearchProfileChangedCode);
+        expect(changed.hostData['engine'], 'fixture');
+        expect(changed.hostData['version'], '1');
+        expect(changed.hostData['path'], '~/src');
+        expect(changed.hostData, isNot(contains('coverage')));
+      }
+      expect(provider.requests, hasLength(2));
+      final content =
+          provider.requests.first as EnvironmentExternalContentSearchRequest;
+      final files =
+          provider.requests.last as EnvironmentScopedFileDiscoveryRequest;
       expect(
-        (provider.requests.single as EnvironmentContentSearchRequest)
-            .expectedProfileId,
-        'first',
+        (content.expectedProfileId, content.scope.render()),
+        ('first', '~/src'),
+      );
+      expect(
+        (files.expectedProfileId, files.scope.render()),
+        ('first', '~/src'),
       );
 
       other.provider.files = Stream.value(
@@ -586,11 +734,11 @@ void main() {
         empty.modelContent,
         contains('Project ignores: applied.\nNo matches.\nComplete.'),
       );
+      expect(provider.requests, hasLength(3));
       expect(
-        provider.requests.cast<EnvironmentContentSearchRequest>().map(
-          (r) => r.expectedProfileId,
-        ),
-        ['first', 'replacement'],
+        (provider.requests.last as EnvironmentContentSearchRequest)
+            .expectedProfileId,
+        'replacement',
       );
       expect(
         provider.descriptions,

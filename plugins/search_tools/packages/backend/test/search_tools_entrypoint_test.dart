@@ -8,6 +8,9 @@ import 'package:test/test.dart';
 
 import '../bin/search_tools_backend.dart' as entrypoint;
 
+const _discovery = authorizedEnvironmentSingleFileDiscoveryServiceId;
+const _content = authorizedEnvironmentSingleContentSearchServiceId;
+
 void main() {
   late _RunningBackend backend;
   setUp(() async {
@@ -30,7 +33,7 @@ void main() {
           'serviceId': remoteModelToolServiceId,
           'configurationContext': 'configured-default',
           'metadata': {
-            'hostServices': [authorizedEnvironmentSearchServiceId],
+            'hostServices': [_discovery, _content],
           },
         },
       ]);
@@ -39,7 +42,7 @@ void main() {
       expect(descriptors.map((d) => d['modelAlias']), ['search', 'glob']);
       for (final descriptor in descriptors) {
         expect(descriptor['executionHostServices'], [
-          authorizedEnvironmentSearchServiceId,
+          descriptor['modelAlias'] == 'search' ? _content : _discovery,
         ]);
         expect(descriptor.keys.toSet(), {
           'toolId',
@@ -57,7 +60,7 @@ void main() {
 
   for (final alias in ['search', 'glob']) {
     final content = alias == 'search';
-    final pattern = content ? 'needle' : 'build/**';
+    final pattern = content ? 'needle' : '*.txt';
     final result = {
       if (content)
         'matches': [
@@ -69,8 +72,8 @@ void main() {
       'limit': 100,
     };
 
-    Future<int> open({int credit = 2}) async {
-      final operation = await backend.operation(alias, pattern);
+    Future<int> open({int credit = 2, bool root = false}) async {
+      final operation = await backend.operation(alias, pattern, root: root);
       backend.execute(operation, credit: credit);
       final request = await backend.next();
       expect(request, {
@@ -78,17 +81,11 @@ void main() {
         'requestId': isA<int>(),
         'hostContextKind': 'invocation',
         'hostContext': 'opaque-operation-token',
-        'serviceId': authorizedEnvironmentSearchServiceId,
+        'serviceId': content ? _content : _discovery,
         'method': content
-            ? authorizedEnvironmentSearchServiceSearchContentId
-            : authorizedEnvironmentSearchServiceDiscoverFilesId,
-        'payload': {
-          'expectedProfileId': 'opaque:installation',
-          'pattern': pattern,
-          if (content) 'relativePath': 'build',
-          'includeIgnored': false,
-          'limit': 100,
-        },
+            ? authorizedEnvironmentSingleContentSearchServiceSearchAuthorizedContentId
+            : authorizedEnvironmentSingleFileDiscoveryServiceDiscoverAuthorizedFilesId,
+        'payload': <String, Object?>{},
       });
       final id = request['requestId']! as int;
       await backend.expectCredit(id);
@@ -116,10 +113,11 @@ void main() {
         expect(outcome['effectCertainty'], 'knownOccurred');
         final data = outcome['hostData']! as Map;
         expect(data['environmentId'], 'captured-environment');
+        expect(data['path'], '~/build');
         expect(data, isNot(contains('limit')));
         expect(data['matches'], [
           {
-            'path': 'build/file.txt',
+            'path': '~/build/file.txt',
             if (content) ...{
               'lineNumber': 2,
               'snippet': 'needle',
@@ -138,28 +136,47 @@ void main() {
       },
     );
 
-    test('$alias rejects a reverse result for another limit', () async {
-      final id = await open();
-      backend.commands.send({
-        'kind': 'hostStreamItem',
-        'requestId': id,
-        'payload': {...result, 'limit': 1},
+    for (final (reason, invalid) in [
+      ('limit', {...result, 'limit': 1}),
+      (
+        'scope',
+        {
+          ...result,
+          if (content)
+            'matches': [
+              {'path': 'build2/file.txt', 'lineNumber': 2, 'snippet': 'needle'},
+            ]
+          else
+            'paths': ['build2/file.txt'],
+        },
+      ),
+    ]) {
+      test('$alias rejects a reverse result for another $reason', () async {
+        final id = await open();
+        backend.commands.send({
+          'kind': 'hostStreamItem',
+          'requestId': id,
+          'payload': invalid,
+        });
+        final outcome = await backend.terminal();
+        expect(outcome['disposition'], 'failure');
+        expect(outcome['failureKind'], 'infrastructure');
+        final data = outcome['hostData']! as Map;
+        expect(data, isNot(contains('matches')));
+        expect(data, isNot(contains('coverage')));
+        expect(await backend.next(), {
+          'kind': 'hostStreamCancel',
+          'requestId': id,
+        });
+        backend.commands.send({'kind': 'hostStreamCancelled', 'requestId': id});
+        expect(await backend.next(), {
+          'kind': 'hostStreamAck',
+          'requestId': id,
+        });
+        expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
+        await backend.shutdown();
       });
-      final outcome = await backend.terminal();
-      expect(outcome['disposition'], 'failure');
-      expect(outcome['failureKind'], 'infrastructure');
-      final data = outcome['hostData']! as Map;
-      expect(data, isNot(contains('matches')));
-      expect(data, isNot(contains('coverage')));
-      expect(await backend.next(), {
-        'kind': 'hostStreamCancel',
-        'requestId': id,
-      });
-      backend.commands.send({'kind': 'hostStreamCancelled', 'requestId': id});
-      expect(await backend.next(), {'kind': 'hostStreamAck', 'requestId': id});
-      expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
-      await backend.shutdown();
-    });
+    }
 
     test(
       '$alias cannot publish a provisional item when the reverse stream fails',
@@ -201,9 +218,9 @@ void main() {
     );
 
     test(
-      'cancelling $alias directly cancels the idle reverse stream',
+      'cancelling workspace root $alias directly cancels the idle reverse stream',
       () async {
-        final id = await open();
+        final id = await open(root: true);
         // No host-side grant revocation, provider item or EOF to unblock it.
         backend.commands.send({'kind': 'streamCancel', 'requestId': 7});
         expect(await backend.next(), {
@@ -329,7 +346,11 @@ final class _RunningBackend {
     return (result! as List).cast<Map<Object?, Object?>>();
   }
 
-  Future<Map<String, Object?>> operation(String alias, String pattern) async {
+  Future<Map<String, Object?>> operation(
+    String alias,
+    String pattern, {
+    bool root = false,
+  }) async {
     final content = alias == 'search';
     final descriptor = (await materialize()).singleWhere(
       (d) => d['modelAlias'] == alias,
@@ -341,14 +362,14 @@ final class _RunningBackend {
         'routeId': route,
         'proposedArguments': {
           'pattern': pattern,
-          if (content) 'path': './build//.',
+          if (!root) 'path': '~/./build//.',
         },
       },
     );
     expect(arguments, {
       'snapshot': {
         'pattern': pattern,
-        if (content) 'path': 'build',
+        'path': root ? '' : '~/build',
         'includeIgnored': false,
       },
     });
@@ -367,8 +388,10 @@ final class _RunningBackend {
       'targets': [
         {
           'uri':
-              'adele-environment:/captured-environment${content ? '/build' : ''}',
-          'scope': 'workspace',
+              'adele-search:/environment:captured-environment/'
+              '${content ? 'content' : 'discovery'}/'
+              '${root ? 'workspace/' : 'home/build'}',
+          'scope': root ? 'workspace' : 'external',
         },
       ],
       'summary': isNotEmpty,

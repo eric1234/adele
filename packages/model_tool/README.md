@@ -62,9 +62,11 @@ per registration: `discovery` (filename glob) or `content` (line regex). Do not
 combine it with `SingleFileReadTool`. Both operations accept workspace, home and
 filesystem-root scopes. During materialization, get the catalog's observation
 with `context.requireHostService<EnvironmentSearchProfile>()`. This is immutable
-data shared with the host binding, not an execution service. The description
-facet supplies the Environment ID; calling its `describeSearch()` separately
-requests a fresh observation. Only `search_unavailable` means absent support.
+data shared with the host binding, not an execution service. Use
+`AuthorizedEnvironmentAuthority` for identity and liveness as in
+[stock Search Tools](../../plugins/search_tools/lib/search_tools_plugin.dart).
+Calling the description facet's `describeSearch()` separately requests a fresh
+observation. Only `search_unavailable` means absent support.
 
 - Return `ToolSearchQuery.normalize(operation, profile, proposed).arguments`.
   Supply a verbatim string `pattern`, optional literal string `path` (default

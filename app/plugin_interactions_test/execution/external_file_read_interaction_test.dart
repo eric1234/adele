@@ -20,6 +20,7 @@ import '../../test/support/remote_tool_fixture.dart';
 
 const _homePath = '~/notes';
 const _homeText = '\ufeffhome \u96ea\r\nsecond\r';
+const _regionText = 'class SelectableRegion {\n  final active = true;\n}\n';
 
 void main() {
   const policy = RemoteToolBackend.conservativePolicy;
@@ -67,13 +68,25 @@ void main() {
     return execution;
   }
 
+  Future<SessionOrchestrationRun> startSearch(_DiscoverThenRead model) async {
+    await remote.start(RemoteToolBackend.search);
+    final execution = await createRun(model);
+    await execution.start();
+    return execution;
+  }
+
   for (final alias in ['search', 'glob']) {
     test(
       'stock $alias leads read_file to workspace ~/notes, not home',
       () async {
-        await remote.start(RemoteToolBackend.search);
-        final execution = await createRun(_DiscoverThenRead(alias));
-        await execution.start();
+        final execution = await startSearch(
+          _DiscoverThenRead(
+            alias,
+            alias == 'search'
+                ? {'pattern': 'workspace', 'path': './~/notes'}
+                : {'pattern': '**'},
+          ),
+        );
         final run = execution.run;
         expect(run.state, RunState.completed, reason: run.failure?.toString());
         final events = run.journal.records.map((record) => record.event);
@@ -84,6 +97,11 @@ void main() {
           alias,
           'read_file',
         ]);
+        expect(invocations.first.canonicalArguments, {
+          'path': alias == 'search' ? './~/notes' : '',
+          'pattern': alias == 'search' ? 'workspace' : '**',
+          'includeIgnored': false,
+        });
         expect(invocations.last.proposal.arguments, {'path': './~/notes'});
         expect(
           events.whereType<ToolPolicyEvaluated>().map(
@@ -91,9 +109,15 @@ void main() {
           ),
           List.filled(2, (ToolPolicyDecision.allow, FileSystemScope.workspace)),
         );
+        expect(provider.descriptions, [fixture.environmentId]);
+        expect(provider.workspaceQueries, [
+          (fixture.environmentId, alias, alias == 'search' ? '~/notes' : ''),
+        ]);
+        expect(provider.externalQueries, isEmpty);
         expect(provider.workspace, ['~/notes']);
         expect(provider.fileEnvironmentIds, [fixture.environmentId]);
         expect(provider.external, isEmpty);
+        expect(provider.processEnvironmentIds, isEmpty);
         expect(
           execution.lastToolOutcome!.modelContent,
           'File: "./~/notes"\nRevision: "fixture-revision"\n\nworkspace',
@@ -101,6 +125,158 @@ void main() {
       },
     );
   }
+
+  Future<void> checkExternal({
+    String? directory,
+    required String file,
+    required String pattern,
+    required String text,
+    String? reject,
+  }) async {
+    final proposals = [
+      if (directory != null)
+        ('glob', {'path': directory, 'pattern': '*region.dart', 'limit': 5}),
+      ('search', {'path': file, 'pattern': pattern, 'limit': 5}),
+      ('read_file', {'path': file}),
+    ];
+    final execution = await startSearch(
+      _DiscoverThenRead(
+        proposals.first.$1,
+        proposals.first.$2,
+        searchFor: directory == null ? null : pattern,
+      ),
+    );
+    final run = execution.run;
+    final interruptions = <RunInterruptionId>{};
+    final invocations = <ToolInvocationId>{};
+    final approved = <ToolInvocationId>[];
+    final queries = <Map<String, Object?>>[];
+    final reads = <(EnvironmentId, String)>[];
+
+    void checkOperations() {
+      expect(provider.descriptions, [fixture.environmentId]);
+      expect(provider.externalQueries, queries);
+      expect(provider.external, reads);
+      expect(provider.workspaceQueries, isEmpty);
+      expect(provider.workspace, isEmpty);
+      expect(provider.directoryEnvironmentIds, isEmpty);
+      expect(provider.processEnvironmentIds, isEmpty);
+      expect(
+        run.journal.records
+            .map((record) => record.event)
+            .whereType<ToolExecutionStarted>()
+            .map((event) => event.invocationId),
+        approved,
+      );
+    }
+
+    for (final (alias, arguments) in proposals) {
+      expect(run.state, RunState.waiting, reason: run.failure?.toString());
+      final approval =
+          run.interruptions.values.single as ToolApprovalInterruption;
+      expect(interruptions.add(approval.id), isTrue);
+      expect(invocations.add(approval.toolInvocationId), isTrue);
+      expect(approval.invocation.proposal.alias, alias);
+      expect(approval.invocation.proposal.arguments, arguments);
+      final read = alias == 'read_file';
+      final canonical = {...arguments, if (!read) 'includeIgnored': false};
+      expect(approval.canonicalArguments, canonical);
+      final target = read
+          ? EffectTarget.externalFile(
+              fixture.environmentId,
+              EnvironmentFileAddress.parse(file),
+            )
+          : ToolSearchQuery.normalize(
+              alias == 'glob'
+                  ? ToolSearchOperation.discovery
+                  : ToolSearchOperation.content,
+              provider.profile,
+              arguments,
+            ).target(fixture.environmentId);
+      expect(approval.effects.effects, {ToolEffect.fileRead});
+      expect(approval.effects.uncertainty, EffectUncertainty.none);
+      expect(approval.effects.targets.single.scope, FileSystemScope.external);
+      expect(approval.effects.targets.single.uri, target.uri);
+      checkOperations();
+
+      await execution.resolveApproval(
+        ToolApprovalResolution(
+          interruptionId: approval.id,
+          toolInvocationId: approval.toolInvocationId,
+          approved: alias != reject,
+        ),
+      );
+      final outcome = execution.lastToolOutcome!;
+      if (alias == reject) {
+        expect(outcome.disposition, ToolOutcomeDisposition.userRejected);
+        expect(outcome.effectCertainty, EffectCertainty.knownNotOccurred);
+        break;
+      }
+      approved.add(approval.toolInvocationId);
+      expect(outcome.disposition, ToolOutcomeDisposition.success);
+      expect(outcome.hostData['path'], arguments['path']);
+      if (read) {
+        reads.add((fixture.environmentId, file));
+        expect(outcome.modelContent, startsWith('File: ${jsonEncode(file)}\n'));
+        expect(outcome.hostData['text'], text);
+      } else {
+        queries.add({
+          'environmentId': fixture.environmentId,
+          'profile': 'first',
+          'operation': alias,
+          ...canonical,
+        });
+        expect(outcome.hostData['matches'], [containsPair('path', file)]);
+        expect(
+          outcome.modelContent,
+          contains('Scope: ${jsonEncode(arguments['path'])}\n'),
+        );
+        if (alias == 'search') {
+          expect(
+            outcome.modelContent,
+            contains(RegExp('\n1: .*${RegExp.escape(pattern)}')),
+          );
+          expect(outcome.modelContent, isNot(contains('\nFile: ')));
+        }
+      }
+    }
+    expect(run.state, RunState.completed, reason: run.failure?.toString());
+    checkOperations();
+    final events = run.journal.records.map((record) => record.event);
+    expect(
+      events.whereType<ToolPolicyEvaluated>().map(
+        (event) => (event.invocationId, event.decision),
+      ),
+      [for (final id in invocations) (id, ToolPolicyDecision.ask)],
+    );
+    if (reject == null) {
+      final answer = events.whereType<ModelOutputObserved>().last.item;
+      expect((answer as ModelTextOutput).content, text);
+    }
+  }
+
+  for (final (directory, reject) in [
+    ('~/sdk/lib', null),
+    ('/opt/flutter/lib', null),
+    for (final alias in ['glob', 'search', 'read_file']) ('~/sdk/lib', alias),
+  ]) {
+    test(
+      'stock glob, search and read_file at $directory: '
+      '${reject == null ? 'three independent approvals' : 'reject $reject'}',
+      () => checkExternal(
+        directory: directory,
+        file: '$directory/selectable_region.dart',
+        pattern: 'class SelectableRegion',
+        text: _regionText,
+        reject: reject,
+      ),
+    );
+  }
+
+  test(
+    'stock search and read_file require separate approvals for home ~/notes',
+    () => checkExternal(file: _homePath, pattern: 'home', text: _homeText),
+  );
 
   test(
     'stock read_file and Conservative gate each known file and continuation',
@@ -206,7 +382,11 @@ void main() {
 }
 
 final class _Files extends ModelToolHostProvider
-    implements EnvironmentExternalFileReadProvider, EnvironmentSearchProvider {
+    implements
+        EnvironmentExternalFileReadProvider,
+        EnvironmentSearchProvider,
+        EnvironmentScopedFileDiscoveryProvider,
+        EnvironmentExternalContentSearchProvider {
   _Files()
     : super(
         ProviderId('dev.adele.environment.host-test'),
@@ -215,44 +395,110 @@ final class _Files extends ModelToolHostProvider
 
   final workspace = <String>[];
   final external = <(EnvironmentId, String)>[];
-
-  @override
-  Future<EnvironmentSearchProfile> describeSearch(
-    EnvironmentId environmentId,
-  ) async => EnvironmentSearchProfile(
+  final descriptions = <EnvironmentId>[];
+  final workspaceQueries = <(EnvironmentId, String, String)>[];
+  final externalQueries = <Map<String, Object?>>[];
+  final profile = EnvironmentSearchProfile(
     profileId: 'first',
     engine: 'fixture',
     version: '1',
   );
 
   @override
+  Future<EnvironmentSearchProfile> describeSearch(
+    EnvironmentId environmentId,
+  ) async {
+    descriptions.add(environmentId);
+    return profile;
+  }
+
+  @override
   Stream<EnvironmentFileDiscoveryResult> discoverFiles(
     EnvironmentId environmentId,
     EnvironmentFileDiscoveryRequest request,
-  ) => Stream.value(
-    EnvironmentFileDiscoveryResult(
-      paths: ['~/notes'],
-      coverage: EnvironmentFileDiscoveryCoverage.complete,
-      limit: request.limit,
-    ),
-  );
+  ) {
+    workspaceQueries.add((environmentId, 'glob', ''));
+    return Stream.value(
+      EnvironmentFileDiscoveryResult(
+        paths: ['~/notes'],
+        coverage: EnvironmentFileDiscoveryCoverage.complete,
+        limit: request.limit,
+      ),
+    );
+  }
 
   @override
   Stream<EnvironmentContentSearchResult> searchContent(
     EnvironmentId environmentId,
     EnvironmentContentSearchRequest request,
-  ) => Stream.value(
-    EnvironmentContentSearchResult(
-      matches: [
-        EnvironmentContentMatch(
-          path: '~/notes',
-          lineNumber: 1,
-          snippet: sourceText,
+  ) {
+    workspaceQueries.add((environmentId, 'search', request.relativePath));
+    return Stream.value(_match('~/notes', sourceText, request.limit));
+  }
+
+  @override
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    EnvironmentId environmentId,
+    EnvironmentScopedFileDiscoveryRequest request,
+  ) {
+    externalQueries.add({
+      'environmentId': environmentId,
+      'profile': request.expectedProfileId,
+      'operation': 'glob',
+      'path': request.scope.render(),
+      'pattern': request.pattern,
+      'includeIgnored': request.includeIgnored,
+      'limit': request.limit,
+    });
+    return Stream.value(
+      EnvironmentScopedFileDiscoveryResult(
+        scope: request.scope,
+        files: EnvironmentFileDiscoveryResult(
+          paths: ['${request.scope.path}/selectable_region.dart'],
+          coverage: EnvironmentFileDiscoveryCoverage.complete,
+          limit: request.limit,
         ),
-      ],
-      coverage: EnvironmentContentSearchCoverage.complete,
-      limit: request.limit,
-    ),
+      ),
+    );
+  }
+
+  @override
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    EnvironmentId environmentId,
+    EnvironmentExternalContentSearchRequest request,
+  ) {
+    externalQueries.add({
+      'environmentId': environmentId,
+      'profile': request.expectedProfileId,
+      'operation': 'search',
+      'path': request.scope.render(),
+      'pattern': request.pattern,
+      'includeIgnored': request.includeIgnored,
+      'limit': request.limit,
+    });
+    final text = request.scope.render() == _homePath ? _homeText : _regionText;
+    return Stream.value(
+      EnvironmentExternalContentSearchResult(
+        scope: request.scope,
+        content: _match(
+          request.scope.path,
+          text.split('\n').first.trimRight(),
+          request.limit,
+        ),
+      ),
+    );
+  }
+
+  EnvironmentContentSearchResult _match(
+    String path,
+    String snippet,
+    int limit,
+  ) => EnvironmentContentSearchResult(
+    matches: [
+      EnvironmentContentMatch(path: path, lineNumber: 1, snippet: snippet),
+    ],
+    coverage: EnvironmentContentSearchCoverage.complete,
+    limit: limit,
   );
 
   @override
@@ -270,51 +516,62 @@ final class _Files extends ModelToolHostProvider
     EnvironmentExternalFileReadRequest request,
   ) async {
     external.add((environmentId, request.address.render()));
+    final notes = request.address.render() == _homePath;
+    final text = notes ? _homeText : _regionText;
     return EnvironmentExternalTextFile(
       address: request.address,
-      text: _homeText,
-      sizeBytes: utf8.encode(_homeText).length,
-      revision: 'home-revision',
+      text: text,
+      sizeBytes: utf8.encode(text).length,
+      revision: notes ? 'home-revision' : 'sdk-revision',
     );
   }
 }
 
 final class _DiscoverThenRead implements ModelPort {
-  _DiscoverThenRead(this.alias);
+  _DiscoverThenRead(this.alias, this.arguments, {this.searchFor});
   final String alias;
+  final Map<String, Object?> arguments;
+  final String? searchFor;
+
+  ModelToolProposalOutput _call(String alias, Map<String, Object?> arguments) =>
+      ModelToolProposalOutput(
+        ProviderToolProposal(
+          providerCallId: alias,
+          alias: alias,
+          arguments: arguments,
+        ),
+      );
 
   @override
   Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
-    final outcomes = request.input.whereType<SemanticToolOutcomeInput>();
-    final ProviderToolProposal? proposal;
-    if (outcomes.isEmpty) {
-      proposal = ProviderToolProposal(
-        providerCallId: 'discover',
-        alias: alias,
-        arguments: alias == 'search'
-            ? {'pattern': 'workspace', 'path': '~/notes'}
-            : {'pattern': '**'},
-      );
-    } else if (outcomes.length == 1) {
-      final lines = outcomes.single.outcome.modelContent.split('\n');
-      final encoded = alias == 'search'
-          ? lines
-                .singleWhere((line) => line.startsWith('Scope: '))
-                .substring('Scope: '.length)
-          : lines.singleWhere((line) => line.startsWith('"'));
-      proposal = ProviderToolProposal(
-        providerCallId: 'read',
-        alias: 'read_file',
-        arguments: {'path': jsonDecode(encoded) as String},
-      );
+    final result = request.input
+        .whereType<SemanticToolOutcomeInput>()
+        .lastOrNull;
+    final ModelOutputItem item;
+    if (result == null) {
+      item = _call(alias, arguments);
+    } else if (result.outcome.disposition != ToolOutcomeDisposition.success) {
+      item = ModelTextOutput(result.outcome.modelContent);
+    } else if (result.providerCallId == 'read_file') {
+      final content = result.outcome.modelContent;
+      item = ModelTextOutput(content.substring(content.indexOf('\n\n') + 2));
     } else {
-      proposal = null;
+      // Only the visible Files record or exact-file Scope supplies the next path.
+      final lines = result.outcome.modelContent.split('\n');
+      final glob = result.providerCallId == 'glob';
+      final encoded = glob
+          ? lines[lines.indexOf('Files:') + 1]
+          : lines
+                .singleWhere((line) => line.startsWith('Scope: '))
+                .substring('Scope: '.length);
+      final path = jsonDecode(encoded) as String;
+      item = glob && searchFor != null
+          ? _call('search', {'path': path, 'pattern': searchFor, 'limit': 5})
+          : _call('read_file', {'path': path});
     }
     yield ModelOutputItemCompleted(
       invocationId: request.invocationId,
-      item: proposal == null
-          ? ModelTextOutput('Done')
-          : ModelToolProposalOutput(proposal),
+      item: item,
     );
     yield ModelInvocationSettledEvent(invocationId: request.invocationId);
   }

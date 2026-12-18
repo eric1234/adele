@@ -153,7 +153,7 @@ reconstructs the request from the retained arguments, effects and binding, not
 from a plugin request or target URI. Discovery uses `discoverFiles` only at the
 workspace root, otherwise `discoverScopedFiles`. Content uses `searchContent`
 with literal workspace components (including `~/sdk` for `./~/sdk`), otherwise
-`searchExternalContent`. Only the provider resolves [the literal scope](../../../packages/environment/README.md#provider-only-scoped-searches).
+`searchExternalContent`. Only the provider resolves [the literal scope](../../../packages/environment/README.md#scoped-searches).
 No missing extension, changed profile or failed attempt permits fallback.
 
 Calling reserves the attempt before I/O. Listening checks both bindings and

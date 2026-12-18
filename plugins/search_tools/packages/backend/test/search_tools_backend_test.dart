@@ -46,7 +46,7 @@ void main() {
   );
 
   test(
-    'only a profile publishes the two semantic descriptors with search-only grants',
+    'only a profile publishes both descriptors, each with its own single search',
     () async {
       expect(await materialize(null), isEmpty);
       final descriptors = await materialize(profile);
@@ -71,7 +71,9 @@ void main() {
           local[i].modelDefinition.argumentsSchema,
         );
         expect(descriptor.executionHostServices, [
-          authorizedEnvironmentSearchServiceId,
+          descriptor.modelAlias == 'search'
+              ? authorizedEnvironmentSingleContentSearchServiceId
+              : authorizedEnvironmentSingleFileDiscoveryServiceId,
         ]);
       }
       expect(await materialize(null), isEmpty);
@@ -97,7 +99,12 @@ void main() {
         {'pattern': 1},
         {'pattern': 'needle', 'includeIgnored': null},
         {'pattern': 'needle', 'expectedProfileId': 'install:two'},
-        {'pattern': 'needle', 'path': '/absolute'},
+        {'pattern': 'needle', 'path': '/src/../outside'},
+        {'pattern': 'needle', 'path': null},
+        {'pattern': 'needle', 'path': '~/${'x' * 4097}'},
+        {'pattern': 'needle', 'path': 'a\u0000b'},
+        for (final limit in [0, 101, 1.0])
+          {'pattern': 'needle', 'limit': limit},
       ]) {
         await expectLater(
           client.validateAndNormalize(route, proposed),
@@ -119,11 +126,11 @@ void main() {
       final content = descriptor.toolId == searchToolId.value;
       final arguments = await client.validateAndNormalize(route, {
         'pattern': ' [ ',
-        if (content) 'path': './src//./',
+        'path': './~/src//./',
       });
       expect(arguments.snapshot, {
         'pattern': ' [ ',
-        if (content) 'path': 'src',
+        'path': './~/src',
         'includeIgnored': false,
       });
       final effects = await client.describe(
@@ -139,9 +146,7 @@ void main() {
       expect(effects.targets.single.scope, 'workspace');
       expect(
         effects.targets.single.uri.toString(),
-        content
-            ? 'adele-environment:/captured/src'
-            : 'adele-environment:/captured',
+        'adele-search:/environment:captured/${content ? 'content' : 'discovery'}/workspace/~/src',
       );
     }
     for (final payload in <Map<String, Object?>>[
