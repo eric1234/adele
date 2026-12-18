@@ -72,12 +72,22 @@ neither selects another Environment nor implies access to the ADELE application'
 host. Scope describes the proposed operation for policy, approval and history;
 it does not resolve paths or widen execution grants.
 
-Only a [single-file opt-in](../../../packages/model_tool/README.md#native-single-file-reads)
-gives the host a `path` convention. [Home and filesystem-root addresses](../../../packages/environment/README.md#provider-file-addresses)
+Explicit file-read opt-ins give the host a `path` convention.
+[Home and filesystem-root addresses](../../../packages/environment/README.md#provider-file-addresses)
 are external even if the file is physically inside the workspace. Before policy
-the host checks the canonical address, one certain `fileRead` and one scoped
-target. An external target must match the URI built from the captured Environment ID,
-origin and path. A mismatch fails description, even with no policy contributors.
+the host checks one certain `fileRead` and one scoped target:
+
+- For a [single file](../../../packages/model_tool/README.md#native-single-file-reads),
+  an external target must match the URI built from the captured Environment ID,
+  origin and canonical file path.
+- For a [single search](../../../packages/model_tool/README.md#native-single-searches),
+  the target URI must match the captured Environment, fixed operation, origin
+  and literal scope, including at a root or within the workspace. The frozen
+  arguments retain the rendered scope, verbatim pattern, ignore choice and any
+  explicit limit. A glob never selects an origin. A tool cannot silently rewrite
+  the proposal or accept extra selectors.
+
+A target mismatch fails description, even with no policy contributors.
 The host never derives a path from a summary or URI, expands home or compares
 physical files. Other tools retain the general effect and target rules.
 
@@ -150,7 +160,8 @@ the required [execution-start checkpoint](evidence.md#checkpoint-and-dispatch)
 **before** calling the executable, even if `execute()` could act synchronously.
 Checkpoint failure fences the Run without creating a tool outcome. `ToolExecutionStart`
 retains the original invocation and effects for both Allow and approved Ask. Its
-single `events()` call can dispatch an [execution-only external reader](../contracts-and-capabilities/operation-authority.md#native-single-file-reads)
+single `events()` call can dispatch an [external reader](../contracts-and-capabilities/operation-authority.md#native-single-file-reads)
+or [one search](../contracts-and-capabilities/operation-authority.md#native-single-searches)
 on listen, without repeating description or policy. For remote execution
 only the authorized descriptor's needed services are granted, for the enclosing
 operation. Receiving a terminal tool item alone does not end that grant. Neither

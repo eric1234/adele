@@ -47,7 +47,7 @@ final class ToolCatalog {
 
 /// Host-only dependency captured alongside a participating contribution. Never
 /// exposed through the plugin's materialization or invocation context.
-abstract interface class SingleFileReadBinding {
+abstract interface class ToolFileReadBinding {
   void validateBinding();
   void validateDescription(
     CanonicalToolArguments arguments,
@@ -60,6 +60,12 @@ abstract interface class SingleFileReadBinding {
   );
 }
 
+abstract interface class ToolSearchBinding implements ToolFileReadBinding {
+  Future<CanonicalToolArguments> validateAndNormalize(
+    Map<String, Object?> proposed,
+  );
+}
+
 /// Generic adapter from public plugin contributions to kernel registrations.
 final class ModelToolComposer {
   const ModelToolComposer(this.registry);
@@ -68,11 +74,16 @@ final class ModelToolComposer {
 
   Future<ToolCatalog> materialize(
     ModelToolHostContext context, {
-    Future<SingleFileReadBinding> Function(
+    Future<ToolFileReadBinding> Function(
       ExtensionBinding<ModelToolContribution>,
       SingleFileReadTool,
     )?
     bindSingleFileRead,
+    Future<ToolSearchBinding> Function(
+      ExtensionBinding<ModelToolContribution>,
+      SingleSearchTool,
+    )?
+    bindSearch,
   }) async {
     final ToolCatalog catalog = ToolCatalog();
     final Set<ToolId> toolIds = <ToolId>{};
@@ -88,14 +99,25 @@ final class ModelToolComposer {
           );
         }
         final executable = registration.executable;
-        SingleFileReadBinding? fileRead;
+        ToolFileReadBinding? fileRead;
         if (executable is SingleFileReadTool) {
+          if (executable is SingleSearchTool) {
+            throw ToolMaterializationException(
+              'Ambiguous file read operation.',
+            );
+          }
           if (bindSingleFileRead == null) {
             throw ToolMaterializationException(
               'Missing single-file read host.',
             );
           }
           fileRead = await bindSingleFileRead(binding, executable);
+          binding.validate();
+        } else if (executable is SingleSearchTool) {
+          if (bindSearch == null) {
+            throw ToolMaterializationException('Missing search host.');
+          }
+          fileRead = await bindSearch(binding, executable);
           binding.validate();
         }
         catalog.register(
@@ -121,20 +143,23 @@ final class _ExtensionBoundExecutable implements ToolExecutable {
   const _ExtensionBoundExecutable({
     required ExtensionBinding<ModelToolContribution> binding,
     required ToolExecutable delegate,
-    required SingleFileReadBinding? fileRead,
+    required ToolFileReadBinding? fileRead,
   }) : _binding = binding,
        _delegate = delegate,
        _fileRead = fileRead;
 
   final ExtensionBinding<ModelToolContribution> _binding;
   final ToolExecutable _delegate;
-  final SingleFileReadBinding? _fileRead;
+  final ToolFileReadBinding? _fileRead;
 
   @override
   FutureOr<CanonicalToolArguments> validateAndNormalize(
     Map<String, Object?> proposedArguments,
   ) {
     _validateContribution();
+    if (_fileRead case final ToolSearchBinding search) {
+      return search.validateAndNormalize(proposedArguments);
+    }
     return _delegate.validateAndNormalize(proposedArguments);
   }
 
@@ -145,6 +170,7 @@ final class _ExtensionBoundExecutable implements ToolExecutable {
   ) async {
     _validateContribution();
     final effects = await _delegate.describe(arguments, context);
+    if (_fileRead is ToolSearchBinding) validateBinding();
     _fileRead?.validateDescription(arguments, context, effects);
     return effects;
   }

@@ -137,6 +137,33 @@ replies without waiting for the provider or undoing admitted I/O. See the
 Ordinary Session file reads, inference context, frontend and contextual read
 bridges remain workspace-only.
 
+## Native single searches
+
+The [Session catalog](../../../app/lib/core/model_tool_host.dart) lazily observes
+one search profile for participating [native tools](../../../packages/model_tool/README.md#native-single-searches)
+and their host bindings. Each binding retains its operation, that observation,
+the exact tool registration and the same Session Environment materialization
+as the other facets. A later description or catalog cannot change an approval.
+The profile is not a grant. Ordinary search facets and reverse services remain
+workspace-only.
+
+Only [authorized dispatch](../execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty)
+issues a no-argument callback. The [adapter](../../../app/lib/core/model_tool_search.dart)
+reconstructs the request from the retained arguments, effects and binding, not
+from a plugin request or target URI. Discovery uses `discoverFiles` only at the
+workspace root, otherwise `discoverScopedFiles`. Content uses `searchContent`
+with literal workspace components (including `~/sdk` for `./~/sdk`), otherwise
+`searchExternalContent`. Only the provider resolves [the literal scope](../../../packages/environment/README.md#provider-only-scoped-searches).
+No missing extension, changed profile or failed attempt permits fallback.
+
+Calling reserves the attempt before I/O. Listening checks both bindings and
+starts one provider stream. A result stays provisional until scope and limit
+checks, exactly one item, clean EOF and live bindings; failures also require
+live bindings. The [enclosing lifetime](#native-single-file-reads) cancels even
+an idle, paused or abandoned subscription and fences late replies without
+waiting for provider cleanup. A terminal tool item does not end that lifetime.
+See the [Session and cancellation tests](../../../app/test/core/model_tool_single_search_test.dart).
+
 ## Remote model tools
 
 Materialization captures the exact contribution and coherent Session/Environment facets:
