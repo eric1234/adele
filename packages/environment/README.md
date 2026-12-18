@@ -142,9 +142,8 @@ the call. Cancel the subscription to abandon the operation. See the
 ### Provider-only scoped searches
 
 Two independent extensions of `EnvironmentSearchProvider` use the same live
-binding and profile. Neither adds a Session grant, an authorized service method
-or a stock tool argument. The Git provider implements scoped file discovery,
-not external content search.
+binding and profile. The Git provider implements both. Neither adds a Session
+grant, an authorized service method or a stock tool argument.
 
 | Extension | Literal target and pattern | Unsupported extension |
 | --- | --- | --- |
@@ -164,10 +163,12 @@ Never follow symlinks during traversal. Only eligible regular files count;
 `includeIgnored` relaxes ignore processing, not other exclusions. Do not widen
 the search or retry through a read, command, desktop path or another provider.
 
-For [Git discovery](../../plugins/git/processes.md#search-discovery), workspace
+For [Git search](../../plugins/git/processes.md#search-discovery), workspace
 scopes retain workspace-root ignores. A home or absolute directory starts its
 own ignore walk, even inside the workspace. For example, `~/pkg/lib` starts at
-that directory, not at home; `*.dart` sees `a.dart`, not `pkg/lib/a.dart`.
+that directory, not at home; the discovery glob `*.dart` sees `a.dart`, not
+`pkg/lib/a.dart`. Searching `~/pkg/lib/a.dart` starts in the same directory
+but considers only that file. An ignored file can yield a complete empty result.
 
 Echo the scope even for no matches. Wrap the usual bounded `files` or `content`
 result, with the directory prefix already present **once** in each path. Discovery
@@ -178,6 +179,8 @@ The generated provider checks the scope and limit and waits for clean EOF.
 Use `result.scope.fileAddress(path).render()` rather than parsing a provider
 filename: `~/sdk/a.dart` under workspace `./~/sdk` renders as `./~/sdk/a.dart`,
 and `pkg/lib/a.dart` under `~/pkg/lib` renders as `~/pkg/lib/a.dart`.
+Reading that address is a separate operation. A matching line does not imply
+the whole file fits the external text reader's size or encoding limits.
 
 ## Direct foreground execution
 

@@ -12,6 +12,9 @@ sealed class _SearchRecords<T extends Object> {
 
   final EnvironmentSearchScope? scope;
   FileStat? _observed;
+  bool get _isFile => _observed!.type == FileSystemEntityType.file;
+  late final String _addedPrefix;
+
   String get expectedProfileId;
   bool get includeIgnored;
   String? extraPath;
@@ -25,26 +28,38 @@ sealed class _SearchRecords<T extends Object> {
     WorktreeEnvironment environment,
     void Function() requireLive,
   ) async {
-    await validateScope(environment, requireLive);
+    final directory = await validateScope(environment, requireLive);
     final target = scope;
+    // Split the origin-relative scope at the traversal root. Only the part
+    // below it needs exclusions; only the part above it is missing from rg.
+    final String restriction;
+    if (target == null || target.origin == EnvironmentFileOrigin.workspace) {
+      _addedPrefix = '';
+      restriction = target?.path ?? '';
+    } else if (_isFile) {
+      final start = target.path.lastIndexOf('/') + 1;
+      _addedPrefix = target.path.substring(0, start);
+      restriction = target.path.substring(start);
+    } else {
+      _addedPrefix = target.path.isEmpty ? '' : '${target.path}/';
+      restriction = '';
+    }
     return [
       ..._searchFlags,
       if (includeIgnored) '--no-ignore',
       if (this is _PathRecords) ..._fileFlags else ..._contentFlags,
-      if (target != null &&
-          target.origin == EnvironmentFileOrigin.workspace &&
-          target.path.isNotEmpty)
-        ...await _exclusions(environment.root, target.path, requireLive),
+      if (restriction.isNotEmpty)
+        ...await _exclusions(Directory(directory), restriction, requireLive),
       if (this case final _ContentRecords content) ...[
         '-e',
-        content.request.pattern,
+        content.pattern,
         '--',
         '.',
       ],
     ];
   }
 
-  /// Only external discovery changes the native cwd. Never send the resolved
+  /// Only external searches change the native cwd. Never send the resolved
   /// directory to the matcher or use it to construct returned filenames.
   Future<String> validateScope(
     WorktreeEnvironment environment,
@@ -73,9 +88,10 @@ sealed class _SearchRecords<T extends Object> {
       );
     }
     _observed = stat;
-    return target.origin == EnvironmentFileOrigin.workspace
-        ? environment.root.path
-        : path;
+    if (target.origin == EnvironmentFileOrigin.workspace) {
+      return environment.root.path;
+    }
+    return _isFile ? p.dirname(path) : path;
   }
 }
 

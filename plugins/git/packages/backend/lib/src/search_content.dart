@@ -5,8 +5,12 @@ part of 'foreground_process.dart';
 /// or the total stream. Never skip an oversized line and claim completeness.
 final class _ContentRecords
     extends _SearchRecords<EnvironmentContentSearchResult> {
-  _ContentRecords(this.request)
-    : super(
+  _ContentRecords(EnvironmentContentSearchRequest request)
+    : expectedProfileId = request.expectedProfileId,
+      pattern = request.pattern,
+      includeIgnored = request.includeIgnored,
+      limit = request.limit,
+      super(
         request.relativePath.isEmpty
             ? null
             : EnvironmentSearchScope(
@@ -15,8 +19,20 @@ final class _ContentRecords
               ),
       );
 
+  _ContentRecords.external(EnvironmentExternalContentSearchRequest request)
+    : expectedProfileId = request.expectedProfileId,
+      pattern = request.pattern,
+      includeIgnored = request.includeIgnored,
+      limit = request.limit,
+      super(request.scope);
+
   static const _recordLimit = 2 * 1024 * 1024;
-  final EnvironmentContentSearchRequest request;
+  @override
+  final String expectedProfileId;
+  @override
+  final bool includeIgnored;
+  final String pattern;
+  final int limit;
   final _matches = <EnvironmentContentMatch>[];
   late final _record = Uint8List(_recordLimit);
   int _length = 0;
@@ -25,12 +41,6 @@ final class _ContentRecords
   int _lastLine = 0;
   int _nextOffset = 0;
   bool _summary = false;
-
-  @override
-  String get expectedProfileId => request.expectedProfileId;
-
-  @override
-  bool get includeIgnored => request.includeIgnored;
 
   static bool invalidPattern(List<int> stderr) {
     final diagnostic = utf8.decode(stderr, allowMalformed: true);
@@ -78,15 +88,16 @@ final class _ContentRecords
     // Prefix a sentinel so a filename BOM survives strict decoding. Only the
     // explicit root argument's ./ prefix is an engine convention.
     final raw = utf8.decode([0, ..._bytes(data['path'])]).substring(1);
-    final path = raw.startsWith('./') ? raw.substring(2) : raw;
-    _validateSearchPath(path);
-    final scope = request.relativePath;
-    if (scope.isNotEmpty &&
-        (_observed!.type == FileSystemEntityType.file
-            ? path != scope
-            : !path.startsWith('$scope/'))) {
+    final native = raw.startsWith('./') ? raw.substring(2) : raw;
+    _validateSearchPath(native);
+    final path = '$_addedPrefix$native';
+    final target = scope;
+    if (target != null &&
+        target.path.isNotEmpty &&
+        (_isFile ? path != target.path : !path.startsWith('${target.path}/'))) {
       throw const FormatException('Unexpected path outside the search scope.');
     }
+    if (_addedPrefix.isNotEmpty) validateEnvironmentDiscoveryPath(path);
     if (type == 'begin') {
       if (_path != null || _matches.any((m) => m.path == path)) {
         throw const FormatException('Unexpected file start.');
@@ -151,7 +162,7 @@ final class _ContentRecords
     }
     if (first == null) throw const FormatException('Missing submatch.');
     sawHit = true;
-    if (_matches.length == request.limit) {
+    if (_matches.length == limit) {
       extraPath = path;
       return;
     }
@@ -217,7 +228,7 @@ final class _ContentRecords
     );
     return EnvironmentContentSearchResult(
       matches: _matches,
-      limit: request.limit,
+      limit: limit,
       coverage: capped
           ? EnvironmentContentSearchCoverage.matchLimit
           : EnvironmentContentSearchCoverage.complete,

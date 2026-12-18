@@ -21,6 +21,7 @@ final class GitWorktreeEnvironmentProvider
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentScopedFileDiscoveryProvider,
+        EnvironmentExternalContentSearchProvider,
         EnvironmentShellProvider {
   /// [terminalEnvironment] replaces the terminal's inherited environment source
   /// for controlled tests. It is snapshotted and allowlisted, not passed verbatim;
@@ -428,6 +429,20 @@ final class GitWorktreeEnvironmentProvider
   ) async* {
     final environment = _resolve(environmentId);
     yield* _bufferedProcesses.searchContent(
+      environmentId: environmentId,
+      environment: environment,
+      requireBinding: _bindingGuard(environmentId),
+      request: request,
+    );
+  }
+
+  @override
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    EnvironmentId environmentId,
+    EnvironmentExternalContentSearchRequest request,
+  ) async* {
+    final environment = _resolve(environmentId);
+    yield* _bufferedProcesses.searchExternalContent(
       environmentId: environmentId,
       environment: environment,
       requireBinding: _bindingGuard(environmentId),

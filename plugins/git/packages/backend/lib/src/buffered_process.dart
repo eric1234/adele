@@ -107,6 +107,24 @@ final class GitBufferedProcessSupervisor {
     _ContentRecords(request),
   );
 
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent({
+    required EnvironmentId environmentId,
+    required WorktreeEnvironment environment,
+    required int Function() requireBinding,
+    required EnvironmentExternalContentSearchRequest request,
+  }) =>
+      _search(
+        environmentId,
+        environment,
+        requireBinding,
+        _ContentRecords.external(request),
+      ).map(
+        (content) => EnvironmentExternalContentSearchResult(
+          scope: request.scope,
+          content: content,
+        ),
+      );
+
   Stream<T> _search<T extends Object>(
     EnvironmentId environmentId,
     WorktreeEnvironment environment,
@@ -321,11 +339,9 @@ final class _BufferedProcessExecution {
         }
         await environment.validateGitCheckout();
         await search.validate(launcher);
-        if (discovery == null) {
-          childDirectory = '/';
-        } else if (discovery.records case final _PathRecords files) {
-          childDirectory = await files.validateScope(environment, _requireLive);
-        }
+        childDirectory = discovery == null
+            ? '/'
+            : await discovery.records.validateScope(environment, _requireLive);
         search.requireBinding();
       }
       _requireLive();

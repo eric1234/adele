@@ -1250,7 +1250,7 @@ void main() {
       // The backend's HOME is deliberately different from the test client's.
       final outside = File('${shellHome.path}/.pub-cache/package.dart');
       await outside.parent.create();
-      const source = 'library sample; // \u00e9\r\n';
+      const source = '// Package source\r\nlibrary sample; // \u00e9\r\n';
       await outside.writeAsString(source);
       final bytes = utf8.encode(source);
       Future<void> checkExternal(
@@ -1320,24 +1320,32 @@ void main() {
           );
           expect(address.render(), '$directory/package.dart');
           await checkExternal(address, '$directory/package.dart');
+          for (final target in [directory, address.render()]) {
+            final result = await providerA
+                .searchExternalContent(
+                  durable.id,
+                  EnvironmentExternalContentSearchRequest(
+                    expectedProfileId: profile.profileId,
+                    scope: EnvironmentSearchScope.parse(target),
+                    pattern: r'^library\s+sample',
+                    includeIgnored: false,
+                    limit: 1,
+                  ),
+                )
+                .single;
+            expect(result.scope.render(), target);
+            expect(result.content.limit, 1);
+            expect(result.content.complete, isTrue);
+            final hit = result.content.matches.single;
+            expect(hit.path, address.path);
+            expect(hit.lineNumber, 2);
+            expect(hit.snippet, 'library sample; // \u00e9');
+            await checkExternal(
+              result.scope.fileAddress(hit.path),
+              '$directory/package.dart',
+            );
+          }
         }
-        await expectLater(
-          providerA
-              .searchExternalContent(
-                durable.id,
-                EnvironmentExternalContentSearchRequest(
-                  expectedProfileId: profile.profileId,
-                  scope: EnvironmentSearchScope.parse('~/.pub-cache'),
-                  pattern: 'library',
-                  includeIgnored: false,
-                  limit: 1,
-                ),
-              )
-              .single,
-          throwsA(
-            _failureWithCode(environmentExternalContentSearchUnavailableCode),
-          ),
-        );
         final result = await providerA
             .searchContent(durable.id, content(profile.profileId))
             .single;
