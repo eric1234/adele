@@ -7,11 +7,17 @@ import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart'
-    show ModelToolComposer, SingleFileReadBinding, ToolCatalog, ToolInvocation;
+    show
+        ModelToolComposer,
+        ToolFileReadBinding,
+        ToolSearchBinding,
+        ToolCatalog,
+        ToolInvocation;
 
 import 'product_lifecycle.dart';
 
 part 'model_tool_external_read.dart';
+part 'model_tool_search.dart';
 
 Future<ToolCatalog> buildModelToolCatalogForSession({
   required SessionId sessionId,
@@ -26,9 +32,16 @@ Future<ToolCatalog> buildModelToolCatalogForSession({
     context,
     bindSingleFileRead: (binding, tool) async => _SessionSingleFileRead(
       binding,
-      tool,
       (await context._requireEnvironmentFacets()).authority,
+      tool,
     ),
+    bindSearch: (binding, tool) async {
+      final operation = tool.searchOperation;
+      final profile = await context
+          .requireHostService<EnvironmentSearchProfile>();
+      final authority = (await context._requireEnvironmentFacets()).authority;
+      return _SessionSearch(binding, authority, tool, operation, profile);
+    },
   );
 }
 
@@ -62,6 +75,12 @@ final class SessionModelToolHostContext implements ModelToolHostContext {
     }
     if (T == AuthorizedEnvironmentSearchDescriptionFacet) {
       return (await _requireEnvironmentFacets()).searchDescription as T;
+    }
+    if (T == EnvironmentSearchProfile) {
+      final facets = await _requireEnvironmentFacets();
+      final profile = await facets.searchProfile;
+      facets.authority.validateBinding();
+      return profile as T;
     }
     if (T == AuthorizedEnvironmentSearchFacet) {
       return (await _requireEnvironmentFacets()).search as T;
@@ -112,6 +131,9 @@ final class _SessionEnvironmentFacets {
   final AuthorizedEnvironmentFileMutationFacet mutation;
   final AuthorizedEnvironmentProcessFacet process;
   final AuthorizedEnvironmentSearchDescriptionFacet searchDescription;
+  // A shared catalog observation, not a cache on ordinary describeSearch().
+  late final Future<EnvironmentSearchProfile> searchProfile = searchDescription
+      .describeSearch();
   final AuthorizedEnvironmentSearchFacet search;
   final AuthorizedEnvironmentShellDescriptionFacet shellDescription;
   final AuthorizedEnvironmentShellFacet shell;
@@ -316,13 +338,22 @@ final class _SessionEnvironmentAuthority
 
   Stream<T> _performStream<T extends Object>(
     _StreamKind kind,
-    Stream<T> Function() operation,
-  ) {
+    Stream<T> Function() operation, {
+    _FileReadExecution? execution,
+  }) {
+    void validateSearch() {
+      if (execution != null) {
+        execution.validate();
+      } else {
+        validateBinding();
+      }
+    }
+
     Object mapError(Object error) {
       if (kind == _StreamKind.search) {
         // Even a declared search failure must come from the live binding.
         try {
-          validateBinding();
+          validateSearch();
         } on Object catch (bindingError) {
           return bindingError;
         }
@@ -378,10 +409,11 @@ final class _SessionEnvironmentAuthority
     Future<void> cancel() {
       terminated = true;
       detachRetirement?.call();
+      execution?.cancelSearch = null;
       final current = subscription;
       if (current == null) return Future<void>.value();
       final pending = cancellation ??= Future<void>.sync(current.cancel);
-      if (!failed) return pending;
+      if (!failed && execution == null) return pending;
       // cancelOnError must deliver the primary failure even if cleanup stalls.
       unawaited(pending.catchError((Object _) {}));
       return Future<void>.value();
@@ -400,7 +432,10 @@ final class _SessionEnvironmentAuthority
       sync: true,
       onListen: () {
         try {
-          if (kind == _StreamKind.directProcess) {
+          if (execution != null) {
+            execution.validate();
+            execution.cancelSearch = (error) => fail(error, StackTrace.current);
+          } else if (kind == _StreamKind.directProcess) {
             validateBinding();
           } else {
             detachRetirement = onRetire(() {
@@ -419,6 +454,8 @@ final class _SessionEnvironmentAuthority
         try {
           final source = operation();
           // A native provider can retire synchronously while returning its stream.
+          if (terminated) return;
+          execution?.validate();
           if (terminated) return;
           subscription = source.listen(
             (event) {
@@ -444,7 +481,7 @@ final class _SessionEnvironmentAuthority
               // native provider with no generated transport checking cardinality.
               if (kind == _StreamKind.search) {
                 try {
-                  validateBinding();
+                  validateSearch();
                   if (searchResult == null) {
                     throw const AdeleProtocolException(
                       'Missing search result.',
@@ -455,8 +492,10 @@ final class _SessionEnvironmentAuthority
                   return;
                 }
               }
+              if (terminated) return;
               terminated = true;
               detachRetirement?.call();
+              execution?.cancelSearch = null;
               if (searchResult != null) controller.add(searchResult!);
               unawaited(controller.close());
             },

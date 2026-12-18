@@ -7,6 +7,8 @@ import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 
+part 'tool_search.dart';
+
 final ExtensionPoint<ModelToolContribution> modelToolContributions =
     ExtensionPoint<ModelToolContribution>('dev.adele.extension.model-tools');
 

@@ -55,6 +55,31 @@ supplies `execute` with `readExternalFile`. Call it once, without arguments,
 while the execution stream is active. Absence is not permission to use another
 service. See the [stock `read_file` implementation](../../plugins/filesystem_tools/lib/filesystem_tools_plugin.dart).
 
+### Native single searches
+
+Implement [`SingleSearchTool`](lib/tool_search.dart) with one `searchOperation`
+per registration: `discovery` (filename glob) or `content` (line regex). Do not
+combine it with `SingleFileReadTool`. Both operations accept workspace, home and
+filesystem-root scopes. During materialization, get the catalog's observation
+with `context.requireHostService<EnvironmentSearchProfile>()`. This is immutable
+data shared with the host binding, not an execution service. The description
+facet supplies the Environment ID; calling its `describeSearch()` separately
+requests a fresh observation. Only `search_unavailable` means absent support.
+
+- Return `ToolSearchQuery.normalize(operation, profile, proposed).arguments`.
+  Supply a verbatim string `pattern`, optional literal string `path` (default
+  workspace root), optional boolean `includeIgnored` (default false) and optional
+  integer `limit`. Leave an omitted limit out of the snapshot; the request uses
+  the [Environment default and bounds](../environment/README.md#search-discovery).
+- In `describe`, use `ToolSearchQuery.canonical(operation, profile, arguments)`
+  and its `target(environmentId)` as the only target of one certain `fileRead`.
+  The host checks the normalized proposal, snapshot and prediction independently.
+- Only [authorized dispatch](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-searches)
+  supplies `discoverFiles` or `searchContent` to `execute`. Call the matching
+  callback once without arguments and listen once. Use the query's
+  `scope.fileAddress(path).render()` for returned origin-relative paths. A match
+  never authorizes a file read. See the [native probes](../../app/test/core/model_tool_single_search_test.dart).
+
 ## Remote materialization
 
 `RemoteModelToolMaterialization` describes the captured Session and optional

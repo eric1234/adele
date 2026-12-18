@@ -262,7 +262,7 @@ class ModelToolHostProvider implements EnvironmentProvider {
   }
 }
 
-final class ModelToolSearchProvider extends ModelToolHostProvider
+class ModelToolSearchProvider extends ModelToolHostProvider
     implements EnvironmentSearchProvider {
   ModelToolSearchProvider()
     : super(ProviderId('dev.adele.environment.host-test'));
