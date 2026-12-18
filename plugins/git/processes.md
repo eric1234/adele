@@ -84,7 +84,7 @@ Git inspects the literal target before choosing the traversal and ignore root:
 
 - Workspace discovery and content search walk from the Environment root, even
   for a narrower scope. Ancestor rules can exclude the scope itself.
-- [Scoped discovery and external content search](../../packages/environment/README.md#provider-only-scoped-searches)
+- [External discovery and content search](../../packages/environment/README.md#scoped-searches)
   start directly in a home or absolute directory, even inside a checkout.
   `~/pkg/lib` uses local and nested rules, not rules from `~/pkg`. `~/` and `/`
   explicitly select the backend's captured home and filesystem root.

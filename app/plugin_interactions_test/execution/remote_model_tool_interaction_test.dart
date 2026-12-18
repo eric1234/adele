@@ -1004,9 +1004,8 @@ void main() {
         throwsA(isA<StaleToolBindingException>()),
       );
     }
-    final survivingTools = (await ModelToolComposer(
-      remote.extensions,
-    ).materialize(await SearchContext.create())).materialize();
+    final searchContext = await SearchContext.create();
+    final survivingTools = await searchContext.compose(remote.extensions);
     expect(survivingTools.byAlias('search'), isNotNull);
     expect(survivingTools.byAlias('glob'), isNotNull);
     expect(sibling.connection.isClosed, isFalse);
@@ -1014,7 +1013,7 @@ void main() {
   });
 
   test(
-    'real Git lifecycle confines remote Search to the authorized Task worktree; '
+    'real Git searches the Task worktree or a separately approved external scope; '
     'Search and Environment generations retire independently',
     () async {
       final container = await Directory.systemTemp.createTemp(
@@ -1079,6 +1078,9 @@ void main() {
         'Task-only header\nneedle.* authorized Task source\n',
       );
       await sourceFile.writeAsString('needle.* unauthorized Project source\n');
+      await File.fromUri(
+        source.uri.resolve('src/project-only.txt'),
+      ).writeAsString('Project discovery decoy\n');
 
       Future<MaterializedToolSet> sessionTools() async =>
           (await buildModelToolCatalogForSession(
@@ -1116,6 +1118,18 @@ void main() {
         },
       ]);
       expect(result.modelContent, isNot(contains('unauthorized Project')));
+
+      final scopedGlob = await resolveSearch(toolsA, session.id, {
+        'path': './src//',
+        'pattern': '*.txt',
+      }, alias: 'glob');
+      expect(scopedGlob.canonicalArguments['path'], 'src');
+      final discovered = await executeResolvedSearch(scopedGlob);
+      expect(discovered.hostData['path'], 'src');
+      expect(discovered.hostData['matches'], [
+        {'path': 'src/fixture.txt', 'kind': 'file'},
+      ]);
+      await _expectExternalGitSearch(toolsA, authority, container);
 
       await remote.host.stopPlugin(RemoteToolBackend.search.pluginId);
       await searchA.connection.terminated.timeout(remoteToolBound);
@@ -1161,9 +1175,10 @@ void main() {
       final glob = await resolveSearch(toolsC, session.id, {
         'pattern': 'src/**',
       }, alias: 'glob');
-      expect((await executeResolvedSearch(glob)).hostData['matches'], [
-        {'path': 'src/fixture.txt', 'kind': 'file'},
-      ]);
+      expect(
+        (await executeResolvedSearch(glob)).hostData['matches'],
+        discovered.hostData['matches'],
+      );
       expectRetired(toolsB);
       expectRetired(toolsA);
       expect(
@@ -1179,6 +1194,105 @@ void main() {
     },
     skip: stockSearchSkipReason,
   );
+}
+
+Future<void> _expectExternalGitSearch(
+  MaterializedToolSet tools,
+  SessionEnvironmentAuthority authority,
+  Directory container,
+) async {
+  // A sibling of the disposable Project, never its parent or the user's home.
+  final outside = await Directory('${container.path}/external').create();
+  final scope = await outside.resolveSymbolicLinks();
+  final file = '$scope/fixture.txt';
+  await File(file).writeAsString('Header\nneedle external source\n');
+  await Directory('$scope/nested').create();
+  await File('$scope/nested/other.txt').writeAsString('Not a direct child.\n');
+
+  final run = AgentRun(
+    id: RunId('external-git-search'),
+    sessionId: authority.sessionId,
+  )..start();
+  const gate = ToolPolicyGate();
+  Future<ToolOutcome> approved(String alias, String pattern) async {
+    final invocation = await resolveSearch(
+      tools,
+      run.sessionId,
+      {'path': '$scope//./', 'pattern': pattern},
+      alias: alias,
+      runId: run.id,
+    );
+    final pending =
+        await gate.evaluate(
+              invocation: invocation,
+              policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+              interruptionId: RunInterruptionId('approve-$alias'),
+            )
+            as ToolApprovalRequired;
+    final approval = pending.interruption;
+    run.interrupt(approval);
+    expect(run.state, RunState.waiting);
+    expect(approval.canonicalArguments, {
+      'path': scope,
+      'pattern': pattern,
+      'includeIgnored': false,
+    });
+    expect(approval.effects.effects, {ToolEffect.fileRead});
+    expect(approval.effects.uncertainty, EffectUncertainty.none);
+    final target = approval.effects.targets.single;
+    expect(target.scope, FileSystemScope.external);
+    expect(target.uri.scheme, 'adele-search');
+    expect(target.uri.pathSegments, [
+      'environment:${authority.environmentId.value}',
+      alias == 'glob' ? 'discovery' : 'content',
+      'filesystemRoot',
+      ...scope.split('/').skip(1),
+    ]);
+    final allowed = gate.approve(
+      run.resolveInterruption(
+        ToolApprovalResolution(
+          interruptionId: approval.id,
+          toolInvocationId: invocation.id,
+          approved: true,
+        ),
+      ),
+    );
+    final result = await collectToolExecution(
+      run.startToolExecution(allowed).events(),
+    ).timeout(remoteToolBound);
+    final outcome = result.outcome;
+    expect(
+      outcome.disposition,
+      ToolOutcomeDisposition.success,
+      reason: outcome.hostDiagnostic,
+    );
+    expect(outcome.hostData['environmentId'], authority.environmentId.value);
+    expect(outcome.hostData['engine'], 'ripgrep');
+    expect(outcome.hostData['path'], scope);
+    expect(outcome.hostData['pattern'], pattern);
+    expect(outcome.hostData['coverage'], 'complete');
+    return outcome;
+  }
+
+  final glob = await approved('glob', '*.txt');
+  expect(glob.hostData['matches'], [
+    {'path': file, 'kind': 'file'},
+  ]);
+  expect(
+    glob.modelContent,
+    'Glob results:\nScope: ${jsonEncode(scope)}\nPattern: "*.txt"\n'
+    'Local ignores: applied.\nFiles:\n${jsonEncode(file)}\nComplete.',
+  );
+  final search = await approved('search', 'needle.*');
+  expect(search.hostData['matches'], [
+    {'path': file, 'lineNumber': 2, 'snippet': 'needle external source'},
+  ]);
+  expect(
+    search.modelContent,
+    'Search results:\nScope: ${jsonEncode(scope)}\nLocal ignores: applied.\n'
+    'File: ${jsonEncode(file)}\n2: "needle external source"\nComplete.',
+  );
+  run.complete();
 }
 
 Future<MaterializedToolSet> _commandOutputSearchTools(

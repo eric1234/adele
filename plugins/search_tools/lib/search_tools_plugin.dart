@@ -31,60 +31,52 @@ final class _SearchModelTools implements ModelToolContribution {
   Future<Iterable<ToolRegistration>> materialize(
     ModelToolHostContext context,
   ) async {
-    final description = await context
-        .requireHostService<AuthorizedEnvironmentSearchDescriptionFacet>();
-    final search = await context
-        .requireHostService<AuthorizedEnvironmentSearchFacet>();
-    if (description.sessionId != context.sessionId ||
-        search.sessionId != context.sessionId ||
-        description.environmentId != search.environmentId) {
+    final authority = await context
+        .requireHostService<AuthorizedEnvironmentAuthority>();
+    if (authority.sessionId != context.sessionId) {
       throw StateError('Search requires one captured Session Environment.');
     }
 
-    void validateCapture() {
-      description.validateBinding();
-      search.validateBinding();
-    }
-
-    validateCapture();
+    authority.validateBinding();
     final EnvironmentSearchProfile profile;
     try {
-      profile = await description.describeSearch();
+      profile = await context.requireHostService<EnvironmentSearchProfile>();
     } on EnvironmentFailure catch (error) {
       if (error.code != environmentSearchUnavailableCode) rethrow;
       return const [];
     } finally {
       // Retirement also invalidates a report of absent support.
-      validateCapture();
+      authority.validateBinding();
     }
     return [
-      SearchExecutable(search, profile).registration,
-      GlobExecutable(search, profile).registration,
+      SearchExecutable(authority, profile).registration,
+      GlobExecutable(authority, profile).registration,
     ];
   }
 }
 
+const _scopeGuidance =
+    'Omit path or use empty or dot for workspace root. ~/ and / start at '
+    'Environment home and filesystem root; ./~/ is a literal workspace directory.';
+
 const _ignorePolicy =
-    'Project .gitignore, .ignore and .rgignore rules apply by default; '
-    'includeIgnored: true disables them. Hidden paths are eligible unless '
-    'ignored. Git metadata stays excluded. No fixed dependency or build exclusions.';
+    'Git applies .gitignore, .ignore and .rgignore from workspace root or the '
+    'requested external directory (direct parent for a file); includeIgnored: true '
+    'disables them. Hidden paths are eligible; Git metadata stays excluded.';
 
 const _readGuidance =
-    'Pass returned file paths unchanged to read_file.path; UTF-8 and size limits still apply.';
-
-// A leading ~/ in a provider path is a literal workspace directory, not home.
-String _renderWorkspacePath(String providerPath) => EnvironmentFileAddress(
-  origin: EnvironmentFileOrigin.workspace,
-  path: providerPath,
-).render();
+    'Pass decoded file paths unchanged to read_file.path; provider UTF-8 and size limits apply.';
 
 final class SearchExecutable extends _SearchTool {
   SearchExecutable(
-    AuthorizedEnvironmentSearchFacet super.search,
+    AuthorizedEnvironmentAuthority super.authority,
     super.profile,
   );
   SearchExecutable.unbound(EnvironmentSearchProfile profile)
     : super(null, profile);
+
+  @override
+  ToolSearchOperation get searchOperation => ToolSearchOperation.content;
 
   @override
   ToolRegistration get registration => ToolRegistration(
@@ -95,85 +87,26 @@ final class SearchExecutable extends _SearchTool {
     modelDefinition: ModelToolDefinition(
       alias: 'search',
       description:
-          'Search by regular expression using the Environment provider '
-          '(stock: standard ripgrep regex syntax), case-sensitive and line-oriented by default. '
-          'For targeted lookups, prefer distinctive names or phrases. '
-          'Even in one file, adding a common term with | can crowd out relevant matches. '
-          'Prefer a narrow literal workspace-relative file or directory path. '
-          'If the location is unknown, omit path or use empty or dot for root. '
-          'Returns paths, line numbers and bounded display snippets; read relevant '
+          'Search a narrow literal file or directory path by single-line regex '
+          '(stock: standard ripgrep regex), case-sensitive and line-oriented by default. '
+          'For precision, prefer distinctive names or phrases; adding a common term with | '
+          'can crowd out relevant matches. $_scopeGuidance '
+          'Returns paths, line numbers and bounded snippets; read relevant '
           'source before editing. $_readGuidance Limit counts matching lines globally. '
           '$_limitGuidance $_ignorePolicy',
-      argumentsSchema: _schema(_maximum, withScope: true),
+      argumentsSchema: _schema(_maximum),
     ),
     executable: this,
   );
-
-  EnvironmentContentSearchRequest _request(Map<String, Object?> args) =>
-      EnvironmentContentSearchRequest(
-        expectedProfileId: _profile.profileId,
-        pattern: args['pattern']! as String,
-        relativePath: args['path'] as String? ?? '',
-        includeIgnored: args['includeIgnored'] as bool? ?? false,
-        limit: args['limit'] as int? ?? _maximum,
-      );
-
-  @override
-  Map<String, Object?> _normalize(Map<String, Object?> args) {
-    final request = _request(args);
-    return {
-      'pattern': request.pattern,
-      'path': request.relativePath,
-      'includeIgnored': request.includeIgnored,
-      if (args.containsKey('limit')) 'limit': request.limit,
-    };
-  }
-
-  @override
-  Stream<ToolOutcome> _run(Map<String, Object?> args) {
-    final request = _request(args);
-    return _search
-        .searchContent(request)
-        .map(request.validateResult)
-        .map(
-          (result) => _success(
-            args,
-            limit: result.limit,
-            coverage: result.coverage.name,
-            truncated: result.truncated,
-            matchLines: _matchLines(request.relativePath, result.matches),
-            matches: [
-              for (final match in result.matches)
-                {
-                  'path': _renderWorkspacePath(match.path),
-                  'lineNumber': match.lineNumber,
-                  'snippet': match.snippet,
-                },
-            ],
-          ),
-        );
-  }
-
-  Iterable<String> _matchLines(
-    String scope,
-    List<EnvironmentContentMatch> matches,
-  ) sync* {
-    final fileScope = scope.isNotEmpty && matches.every((m) => m.path == scope);
-    String? previousPath;
-    for (final match in matches) {
-      if (!fileScope && match.path != previousPath) {
-        yield 'File: ${_resultString(_renderWorkspacePath(match.path))}';
-      }
-      yield '${match.lineNumber}: ${_resultString(match.snippet)}';
-      previousPath = match.path;
-    }
-  }
 }
 
 final class GlobExecutable extends _SearchTool {
-  GlobExecutable(AuthorizedEnvironmentSearchFacet super.search, super.profile);
+  GlobExecutable(AuthorizedEnvironmentAuthority super.authority, super.profile);
   GlobExecutable.unbound(EnvironmentSearchProfile profile)
     : super(null, profile);
+
+  @override
+  ToolSearchOperation get searchOperation => ToolSearchOperation.discovery;
 
   @override
   ToolRegistration get registration => ToolRegistration(
@@ -184,70 +117,29 @@ final class GlobExecutable extends _SearchTool {
     modelDefinition: ModelToolDefinition(
       alias: 'glob',
       description:
-          'Discover regular files by workspace-relative, case-sensitive POSIX '
-          'pathname glob. * matches root files; ** recurses. **/ requires a '
+          'Discover regular files under a narrow literal directory path. '
+          'Use a separate case-sensitive POSIX glob pattern relative to that directory; '
+          'only path selects the origin. $_scopeGuidance '
+          '* matches direct files; ** recurses. **/ requires a '
           'directory level: **/*.dart omits root files; use {*.dart,**/*.dart} '
           'for both. Limit counts file paths globally; no contents, directories '
           'or symbolic links. $_readGuidance $_limitGuidance $_ignorePolicy',
-      argumentsSchema: _schema(_maximum, withScope: false),
+      argumentsSchema: _schema(_maximum),
     ),
     executable: this,
   );
-
-  EnvironmentFileDiscoveryRequest _request(Map<String, Object?> args) =>
-      EnvironmentFileDiscoveryRequest(
-        expectedProfileId: _profile.profileId,
-        pattern: args['pattern']! as String,
-        includeIgnored: args['includeIgnored'] as bool? ?? false,
-        limit: args['limit'] as int? ?? _maximum,
-      );
-
-  @override
-  Map<String, Object?> _normalize(Map<String, Object?> args) {
-    final request = _request(args);
-    return {
-      'pattern': request.pattern,
-      'includeIgnored': request.includeIgnored,
-      if (args.containsKey('limit')) 'limit': request.limit,
-    };
-  }
-
-  @override
-  Stream<ToolOutcome> _run(Map<String, Object?> args) {
-    final request = _request(args);
-    return _search
-        .discoverFiles(request)
-        .map(request.validateResult)
-        .map(
-          (result) => _success(
-            args,
-            limit: result.limit,
-            coverage: result.coverage.name,
-            truncated: result.truncated,
-            matchLines: [
-              'Files:',
-              for (final path in result.paths)
-                _resultString(_renderWorkspacePath(path)),
-            ],
-            matches: [
-              for (final path in result.paths)
-                {'path': _renderWorkspacePath(path), 'kind': 'file'},
-            ],
-          ),
-        );
-  }
 }
 
-Map<String, Object?> _schema(int maximum, {required bool withScope}) => {
+Map<String, Object?> _schema(int maximum) => {
   'type': 'object',
   'required': ['pattern'],
   'properties': {
     'pattern': {'type': 'string', 'minLength': 1, 'maxLength': 512},
-    if (withScope)
-      'path': {
-        'type': 'string',
-        'maxLength': environmentDiscoveryPathByteLimit,
-      },
+    // The byte bound applies to canonical components, excluding ~/ or ./.
+    'path': {
+      'type': 'string',
+      'maxLength': environmentDiscoveryPathByteLimit + 2,
+    },
     'includeIgnored': {'type': 'boolean', 'default': false},
     'limit': {
       'type': 'integer',
@@ -259,45 +151,31 @@ Map<String, Object?> _schema(int maximum, {required bool withScope}) => {
   'additionalProperties': false,
 };
 
-sealed class _SearchTool implements ToolExecutable {
+sealed class _SearchTool implements SingleSearchTool {
   _SearchTool(this._bound, this._profile);
 
-  final AuthorizedEnvironmentSearchFacet? _bound;
+  final AuthorizedEnvironmentAuthority? _bound;
   final EnvironmentSearchProfile _profile;
-  int get _maximum => this is SearchExecutable
+  int get _maximum => searchOperation == ToolSearchOperation.content
       ? environmentContentSearchLimit
       : environmentFileDiscoveryLimit;
   String get _limitGuidance =>
       'Use limit: 1 to check for a hit, a few for examples, or omit it for '
       'broader coverage up to $_maximum.';
 
-  AuthorizedEnvironmentSearchFacet get _search =>
+  AuthorizedEnvironmentAuthority get _authority =>
       _bound ?? (throw StateError('Search requires a captured Environment.'));
 
   ToolRegistration get registration;
-  Map<String, Object?> _normalize(Map<String, Object?> args);
-  Stream<ToolOutcome> _run(Map<String, Object?> args);
 
   @override
   CanonicalToolArguments validateAndNormalize(Map<String, Object?> args) {
-    if (args['pattern'] is! String ||
-        args.entries.any(
-          (entry) => switch (entry.key) {
-            'pattern' => false,
-            'path' => this is! SearchExecutable || entry.value is! String,
-            'includeIgnored' => entry.value is! bool,
-            'limit' => entry.value is! int,
-            _ => true,
-          },
-        )) {
-      throw ToolArgumentValidationException(
-        this is SearchExecutable
-            ? 'search requires string pattern and accepts optional string path, boolean includeIgnored and integer limit.'
-            : 'glob requires string pattern and accepts optional boolean includeIgnored and integer limit.',
-      );
-    }
     try {
-      return CanonicalToolArguments(_normalize(args));
+      return ToolSearchQuery.normalize(
+        searchOperation,
+        _profile,
+        args,
+      ).arguments;
     } on FormatException catch (error) {
       throw ToolArgumentValidationException(error.message);
     }
@@ -306,7 +184,7 @@ sealed class _SearchTool implements ToolExecutable {
   @override
   void validateBinding() {
     try {
-      _search.validateBinding();
+      _authority.validateBinding();
     } on AuthorizedEnvironmentBindingStale catch (error) {
       throw StaleToolBindingException(
         error.message,
@@ -321,7 +199,7 @@ sealed class _SearchTool implements ToolExecutable {
   }
 
   void _requireSession(ToolExecutionContext context) {
-    if (context.sessionId != _search.sessionId) {
+    if (context.sessionId != _authority.sessionId) {
       throw StateError('Search authority belongs to another Session.');
     }
   }
@@ -332,30 +210,33 @@ sealed class _SearchTool implements ToolExecutable {
     ToolExecutionContext context,
   ) async {
     _requireSession(context);
-    final args = arguments.snapshot;
-    final path = _scope(args);
-    final summary = switch (path) {
-      null => 'Discover Environment files matching ${_json(args['pattern'])}',
-      '' => 'Search the Environment root',
-      _ => 'Search the Environment scope ${_json(path)}',
+    final query = ToolSearchQuery.canonical(
+      searchOperation,
+      _profile,
+      arguments,
+    );
+    final scope = query.scope;
+    final location = switch (scope.origin) {
+      EnvironmentFileOrigin.workspace =>
+        scope.path.isEmpty ? 'workspace root' : 'workspace',
+      EnvironmentFileOrigin.home => 'Environment home',
+      EnvironmentFileOrigin.filesystemRoot => 'Environment filesystem root',
+    };
+    final path = scope.render();
+    final target = path.isEmpty ? location : '$location ${_resultString(path)}';
+    final args = query.arguments.snapshot;
+    final pattern = _resultString(args['pattern']);
+    final summary = switch (searchOperation) {
+      ToolSearchOperation.discovery =>
+        'Discover files in $target matching glob $pattern',
+      ToolSearchOperation.content =>
+        'Search content in $target for regex $pattern',
     };
     return EffectDescription(
       effects: const [ToolEffect.fileRead],
-      targets: [
-        EffectTarget(
-          uri: Uri(
-            scheme: 'adele-environment',
-            pathSegments: [
-              '',
-              _search.environmentId.value,
-              ...?path?.split('/'),
-            ],
-          ),
-          scope: FileSystemScope.workspace,
-        ),
-      ],
+      targets: [query.target(_authority.environmentId)],
       summary: args['includeIgnored'] == true
-          ? '$summary with project ignores disabled.'
+          ? '$summary with ignores disabled.'
           : '$summary.',
     );
   }
@@ -363,25 +244,40 @@ sealed class _SearchTool implements ToolExecutable {
   @override
   Stream<ToolExecutionEvent> execute(
     CanonicalToolArguments arguments,
-    ToolExecutionContext context,
-  ) async* {
+    ToolExecutionContext context, {
+    AuthorizedFileDiscovery? discoverFiles,
+    AuthorizedContentSearch? searchContent,
+  }) async* {
     // Metadata-only executables have no binding, even for outcome diagnostics.
-    final search = _search;
+    final authority = _authority;
     final args = arguments.snapshot;
+    final ToolSearchQuery query;
     try {
       _requireSession(context);
-      search.validateBinding();
+      authority.validateBinding();
+      query = ToolSearchQuery.canonical(searchOperation, _profile, arguments);
+      if ((query is ToolFileDiscovery) != (discoverFiles != null) ||
+          (query is ToolContentSearch) != (searchContent != null)) {
+        throw StateError('Expected only the authorized search operation.');
+      }
     } on Object catch (error) {
       yield _failure(args, error, certainty: EffectCertainty.knownNotOccurred);
       return;
     }
 
-    // The facet settles provider EOF. Wait for the adapter stream (including
+    // The host settles provider EOF. Wait for the callback stream (including
     // reverse transport) to close too, without detaching cancellation via .single.
     ToolOutcome? result;
     try {
-      final source = _run(args);
-      search.validateBinding();
+      final source = switch (query) {
+        final ToolFileDiscovery discovery => discoverFiles!().map(
+          (files) => _files(discovery, files),
+        ),
+        final ToolContentSearch search => searchContent!().map(
+          (content) => _content(search, content),
+        ),
+      };
+      authority.validateBinding();
       yield* source.transform(
         StreamTransformer<ToolOutcome, ToolExecutionEvent>.fromHandlers(
           handleData: (value, sink) {
@@ -398,7 +294,7 @@ sealed class _SearchTool implements ToolExecutable {
           },
           handleDone: (sink) {
             try {
-              search.validateBinding();
+              authority.validateBinding();
               sink.add(
                 ToolExecutionTerminal(
                   result ?? (throw StateError('Missing search result.')),
@@ -416,44 +312,104 @@ sealed class _SearchTool implements ToolExecutable {
     }
   }
 
-  String? _scope(Map<String, Object?> args) =>
-      this is SearchExecutable ? args['path']! as String : null;
+  ToolOutcome _files(
+    ToolFileDiscovery query,
+    EnvironmentFileDiscoveryResult result,
+  ) {
+    final paths = <String>[];
+    for (final path in result.paths) {
+      if (path == query.scope.path) {
+        throw const FormatException('Discovery returned its directory.');
+      }
+      paths.add(query.scope.fileAddress(path).render());
+    }
+    return _success(
+      query,
+      limit: result.limit,
+      coverage: result.coverage.name,
+      truncated: result.truncated,
+      matchLines: ['Files:', ...paths.map(_resultString)],
+      matches: [
+        for (final path in paths) {'path': path, 'kind': 'file'},
+      ],
+    );
+  }
+
+  ToolOutcome _content(
+    ToolContentSearch query,
+    EnvironmentContentSearchResult result,
+  ) {
+    final lines = <String>[];
+    final matches = <Map<String, Object?>>[];
+    final scope = query.scope;
+    final exact =
+        result.matches.isNotEmpty && result.matches.first.path == scope.path;
+    String? previousPath;
+    for (final match in result.matches) {
+      if (exact != (match.path == scope.path)) {
+        throw const FormatException('Mixed file and directory results.');
+      }
+      final path = scope.fileAddress(match.path).render();
+      if (!exact && previousPath != path) {
+        lines.add('File: ${_resultString(path)}');
+      }
+      previousPath = path;
+      lines.add('${match.lineNumber}: ${_resultString(match.snippet)}');
+      matches.add({
+        'path': path,
+        'lineNumber': match.lineNumber,
+        'snippet': match.snippet,
+      });
+    }
+    return _success(
+      query,
+      limit: result.limit,
+      coverage: result.coverage.name,
+      truncated: result.truncated,
+      matchLines: lines,
+      matches: matches,
+    );
+  }
 
   Map<String, Object?> _metadata(Map<String, Object?> args) => {
     'pattern': args['pattern'],
-    'path': ?_scope(args),
+    'path': args['path'],
     'includeIgnored': args['includeIgnored'],
     'limit': ?args['limit'],
-    'environmentId': _search.environmentId.value,
+    'environmentId': _authority.environmentId.value,
     'engine': _profile.engine,
     'version': _profile.version,
   };
 
   ToolOutcome _success(
-    Map<String, Object?> args, {
+    ToolSearchQuery query, {
     required int limit,
     required String coverage,
     required bool truncated,
     required Iterable<String> matchLines,
     required List<Map<String, Object?>> matches,
   }) {
-    final path = _scope(args);
+    final args = query.arguments.snapshot;
+    if (limit != (args['limit'] ?? _maximum)) {
+      throw const FormatException('Search result limit mismatch.');
+    }
+    final path = query.scope.render();
+    final glob = searchOperation == ToolSearchOperation.discovery;
+    final ignoreLabel = query.scope.origin == EnvironmentFileOrigin.workspace
+        ? 'Project ignores'
+        : 'Local ignores';
     return ToolOutcome(
       disposition: ToolOutcomeDisposition.success,
       effectCertainty: EffectCertainty.knownOccurred,
       modelContent: [
-        if (path == null) ...[
-          'Glob results:',
-          'Pattern: ${_resultString(args['pattern'])}',
-        ] else ...[
-          'Search results:',
-          'Scope: ${path.isEmpty ? 'root' : _resultString(_renderWorkspacePath(path))}',
-        ],
-        'Project ignores: ${args['includeIgnored'] == true ? 'disabled' : 'applied'}.',
+        glob ? 'Glob results:' : 'Search results:',
+        'Scope: ${path.isEmpty ? 'root' : _resultString(path)}',
+        if (glob) 'Pattern: ${_resultString(args['pattern'])}',
+        '$ignoreLabel: ${args['includeIgnored'] == true ? 'disabled' : 'applied'}.',
         if (matches.isEmpty) 'No matches.' else ...matchLines,
         if (truncated)
           'Results truncated: match limit ($limit). '
-              '${limit < _maximum ? 'Raise the limit or narrow' : 'Narrow'} the ${path == null ? 'pattern' : 'scope or pattern'}.'
+              '${limit < _maximum ? 'Raise the limit or narrow' : 'Narrow'} the ${glob ? 'pattern' : 'scope or pattern'}.'
         else
           'Complete.',
       ].join('\n'),

@@ -29,7 +29,7 @@ final class SearchToolsBackend implements RemoteModelToolService {
         RemoteToolDescriptor.fromLocal(
           registration,
           routeId: _route(registration.definition.id, profile),
-          executionHostServices: const [authorizedEnvironmentSearchServiceId],
+          executionHostServices: [_serviceId(registration.definition.id)],
         ),
     ];
   }
@@ -63,14 +63,14 @@ final class SearchToolsBackend implements RemoteModelToolService {
     String? environmentId,
   ) async {
     final route = _SearchRoute.parse(routeId);
-    final facet = _OperationSearchFacet(sessionId, environmentId);
+    final authority = _OperationAuthority(sessionId, environmentId);
     return RemoteEffectDescription.fromLocal(
       await route
-          .tool(facet)
+          .tool(authority)
           .describe(
             arguments.toLocal(),
             ToolExecutionContext(
-              sessionId: facet.sessionId,
+              sessionId: authority.sessionId,
               runId: RunId(runId),
               toolInvocationId: toolInvocationId,
             ),
@@ -94,29 +94,38 @@ final class SearchToolsBackend implements RemoteModelToolService {
         'Search requires an authorized host invocation context.',
       );
     }
-    final facet = _OperationSearchFacet(
-      sessionId,
-      environmentId,
-      client: AuthorizedEnvironmentSearchServiceClient(
-        _hostRequests.bind(
-          hostInvocationContext: hostInvocationContext,
-          serviceId: authorizedEnvironmentSearchServiceId,
-        ),
-      ),
+    final authority = _OperationAuthority(sessionId, environmentId);
+    final channel = _hostRequests.bind(
+      hostInvocationContext: hostInvocationContext,
+      serviceId: _serviceId(route.id),
     );
-    yield* route
-        .tool(facet)
+    final tool = route.tool(authority);
+    yield* tool
         .execute(
           arguments.toLocal(),
           ToolExecutionContext(
-            sessionId: facet.sessionId,
+            sessionId: authority.sessionId,
             runId: RunId(runId),
             toolInvocationId: toolInvocationId,
           ),
+          discoverFiles: tool.searchOperation == ToolSearchOperation.discovery
+              ? AuthorizedEnvironmentSingleFileDiscoveryServiceClient(
+                  channel,
+                ).discoverAuthorizedFiles
+              : null,
+          searchContent: tool.searchOperation == ToolSearchOperation.content
+              ? AuthorizedEnvironmentSingleContentSearchServiceClient(
+                  channel,
+                ).searchAuthorizedContent
+              : null,
         )
         .map(RemoteToolExecutionEvent.fromLocal);
   }
 }
+
+String _serviceId(ToolId tool) => tool == globToolId
+    ? authorizedEnvironmentSingleFileDiscoveryServiceId
+    : authorizedEnvironmentSingleContentSearchServiceId;
 
 // One immutable observation per descriptor. No Environment selector or grant:
 // the host checks this precondition against the exact invocation's capture.
@@ -163,33 +172,25 @@ final class _SearchRoute {
   final ToolId id;
   final EnvironmentSearchProfile profile;
 
-  ToolExecutable tool([AuthorizedEnvironmentSearchFacet? facet]) {
+  SingleSearchTool tool([AuthorizedEnvironmentAuthority? authority]) {
     if (id == globToolId) {
-      return facet == null
+      return authority == null
           ? GlobExecutable.unbound(profile)
-          : GlobExecutable(facet, profile);
+          : GlobExecutable(authority, profile);
     }
-    return facet == null
+    return authority == null
         ? SearchExecutable.unbound(profile)
-        : SearchExecutable(facet, profile);
+        : SearchExecutable(authority, profile);
   }
 }
 
-final class _OperationSearchFacet implements AuthorizedEnvironmentSearchFacet {
-  _OperationSearchFacet(
-    String sessionId,
-    String? environmentId, {
-    AuthorizedEnvironmentSearchServiceClient? client,
-  }) : sessionId = SessionId(sessionId),
-       environmentId = EnvironmentId(
-         environmentId ??
-             (throw StateError('Search requires a captured Environment ID.')),
-       ),
-       _client = client;
-
-  final AuthorizedEnvironmentSearchServiceClient? _client;
-  AuthorizedEnvironmentSearchServiceClient get _search =>
-      _client ?? (throw StateError('Description has no search authority.'));
+final class _OperationAuthority implements AuthorizedEnvironmentAuthority {
+  _OperationAuthority(String sessionId, String? environmentId)
+    : sessionId = SessionId(sessionId),
+      environmentId = EnvironmentId(
+        environmentId ??
+            (throw StateError('Search requires a captured Environment ID.')),
+      );
 
   @override
   final SessionId sessionId;
@@ -197,31 +198,7 @@ final class _OperationSearchFacet implements AuthorizedEnvironmentSearchFacet {
   @override
   final EnvironmentId environmentId;
 
-  @override
-  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
-    EnvironmentFileDiscoveryRequest request,
-  ) => _search.discoverFiles(
-    request.expectedProfileId,
-    request.pattern,
-    request.includeIgnored,
-    request.limit,
-  );
-
-  @override
-  Stream<EnvironmentContentSearchResult> searchContent(
-    EnvironmentContentSearchRequest request,
-  ) => _search.searchContent(
-    request.expectedProfileId,
-    request.pattern,
-    request.relativePath,
-    request.includeIgnored,
-    request.limit,
-  );
-
   // The host owns exact binding validation and operation retirement.
   @override
   void validateBinding() {}
-
-  @override
-  void Function() onRetire(void Function() observer) => () {};
 }

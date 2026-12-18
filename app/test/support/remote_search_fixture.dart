@@ -1,8 +1,9 @@
 import 'package:adele_desktop/core/model_tool_host.dart';
-import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:agent_kernel/agent_kernel.dart';
 import 'package:test/test.dart';
 
+import 'fixed_tool_policy.dart';
 import 'model_tool_host_fixture.dart';
 import 'remote_tool_fixture.dart';
 
@@ -59,49 +60,55 @@ Future<ToolOutcome> executeSearch(
   return executeResolvedSearch(invocation);
 }
 
+/// Each dispatch needs a new policy decision, including after cancellation.
+Future<Stream<ToolExecutionEvent>> startResolvedSearch(
+  ToolInvocation invocation,
+) async {
+  final run = AgentRun(
+    id: invocation.context.runId,
+    sessionId: invocation.context.sessionId,
+  )..start();
+  final allowed = await const ToolPolicyGate()
+      .evaluate(
+        invocation: invocation,
+        policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+        interruptionId: RunInterruptionId('unused'),
+      )
+      .timeout(remoteToolBound);
+  return run.startToolExecution(allowed as ToolExecutionAllowed).events();
+}
+
 Future<ToolOutcome> executeResolvedSearch(ToolInvocation invocation) async {
   final observation = await collectToolExecution(
-    invocation.tool.executable.execute(
-      invocation.arguments,
-      invocation.context,
-    ),
+    await startResolvedSearch(invocation),
   ).timeout(remoteToolBound);
   expect(observation.progress, isEmpty);
   return observation.outcome;
 }
 
-/// Real Session facets over a scripted provider, without any wider grants.
-final class SearchContext implements ModelToolHostContext {
-  SearchContext._(this.fixture, this.provider)
-    : authority = SessionModelToolHostContext(
-        sessionId: fixture.sessionId,
-        environmentRuntime: fixture.runtime,
-      );
+/// A real Session catalog over a scripted Environment provider.
+final class SearchContext {
+  SearchContext._(this.fixture, this.provider);
 
   static Future<SearchContext> create({int identity = 1}) async {
-    final provider = ModelToolSearchProvider();
+    final provider = ModelToolScopedSearchProvider();
     final fixture = await createModelToolHostFixture(
       selectedProvider: provider,
       identity: identity,
     );
+    addTearDown(fixture.lifecycle.close);
     return SearchContext._(fixture, provider);
   }
 
   final ModelToolHostFixture fixture;
-  final ModelToolSearchProvider provider;
-  SessionModelToolHostContext authority;
-  final requested = <Type>[];
+  final ModelToolScopedSearchProvider provider;
 
-  @override
   SessionId get sessionId => fixture.sessionId;
 
-  @override
-  Future<T> requireHostService<T extends Object>() {
-    requested.add(T);
-    if (T != AuthorizedEnvironmentSearchDescriptionFacet &&
-        T != AuthorizedEnvironmentSearchFacet) {
-      throw StateError('No authority granted for $T.');
-    }
-    return authority.requireHostService<T>();
-  }
+  Future<MaterializedToolSet> compose(ExtensionRegistry extensions) async =>
+      (await buildModelToolCatalogForSession(
+        sessionId: sessionId,
+        environmentRuntime: fixture.runtime,
+        extensions: extensions,
+      )).materialize();
 }

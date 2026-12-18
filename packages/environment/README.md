@@ -119,14 +119,19 @@ remote searches the host checks it against the exact materialization before
 calling the native facet. For a [single search](../model_tool/README.md#remote-materialization)
 the host supplies it, not the caller. The provider still checks its live selection; `search_profile_changed`
 is a failure, not a request to rediscover and retry. The stock
-[Search Tools](../../plugins/search_tools/README.md) contribution uses only
-parameterized workspace search and omits both tools when support is absent.
+[Search Tools](../../plugins/search_tools/README.md) contribution uses one
+authorized operation per call and omits both tools only for absent baseline
+support. Its `glob` uses `discoverFiles` at workspace root and scoped discovery
+elsewhere. Its `search` uses `searchContent` for all workspace scopes and
+external content search elsewhere. Parameterized Session services stay
+workspace-only.
 
 `discoverFiles` takes a case-sensitive POSIX glob over the workspace root and
 returns regular-file paths. `searchContent` takes a single-line regular expression
 and an optional literal `relativePath`. Omitted, empty or `.` means the workspace
-root; otherwise name an existing direct file or directory. `~/sdk` here is a
-literal workspace path. `/` separates
+root; otherwise name an existing direct file or directory. `~/sdk` in the
+provider's `relativePath` is a literal workspace path (`./~/sdk` in the stock
+tool's `path`). `/` separates
 components, redundant separators and `.` are removed, and `..` is invalid.
 Missing or unsupported scopes fail. Project ignores still apply to explicit
 scopes unless `includeIgnored` is true. An empty result means no eligible match,
@@ -141,11 +146,12 @@ means an additional path or matching line was observed. Other failures invalidat
 the call. Cancel the subscription to abandon the operation. See the
 [generated transport tests](test/environment_search_test.dart) and [Git installation policy](../../plugins/git/processes.md#search-discovery).
 
-### Provider-only scoped searches
+### Scoped searches
 
 Two independent extensions of `EnvironmentSearchProvider` use the same live
-binding and profile. The Git provider implements both. Neither adds a Session
-grant, an authorized service method or a stock tool argument.
+binding and profile. The Git provider implements both. The [Session binding](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-searches)
+selects the provider operation from the retained query. Missing extensions
+fail only the affected calls, never broaden their scope.
 
 | Extension | Literal target and pattern | Unsupported extension |
 | --- | --- | --- |

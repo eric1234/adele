@@ -20,6 +20,7 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 import '../../test/support/fixed_tool_policy.dart';
 import '../../test/support/git_worktree_fixture.dart';
 import '../../test/support/prepared_git_search.dart';
+import '../../test/support/remote_search_fixture.dart';
 import 'support/source_coding_live_test_support.dart';
 import 'support/source_read_evidence_test_support.dart';
 
@@ -204,28 +205,33 @@ void main() {
         bool includeIgnored = false,
         int? limit,
       }) async {
-        final arguments = await glob.executable.validateAndNormalize({
+        final invocation = await resolveSearch(
+          tools,
+          topology.sessionId,
+          {
+            'pattern': pattern,
+            if (includeIgnored) 'includeIgnored': true,
+            'limit': ?limit,
+          },
+          alias: 'glob',
+          runId: RunId('run-glob-${++discoveryInvocation}'),
+        );
+        expect(invocation.canonicalArguments, {
+          'path': '',
           'pattern': pattern,
-          if (includeIgnored) 'includeIgnored': true,
+          'includeIgnored': includeIgnored,
           'limit': ?limit,
         });
-        return (await glob.executable
-                    .execute(
-                      arguments,
-                      ToolExecutionContext(
-                        runId: RunId('run-glob'),
-                        sessionId: topology.sessionId,
-                        toolInvocationId:
-                            'glob-discovery-${++discoveryInvocation}',
-                      ),
-                    )
-                    .single
-                as ToolExecutionTerminal)
-            .outcome;
+        return executeResolvedSearch(invocation);
       }
 
       final globOutcome = await discover('glob-fixture/*');
       expect(globOutcome.disposition, ToolOutcomeDisposition.success);
+      expect(globOutcome.hostData['path'], '');
+      expect(
+        globOutcome.modelContent,
+        startsWith('Glob results:\nScope: root\nPattern: "glob-fixture/*"\n'),
+      );
       expect(globOutcome.hostData['matches'], [
         {'path': 'glob-fixture/source.dart', 'kind': 'file'},
       ]);
@@ -263,9 +269,10 @@ void main() {
       expect(override.hostData['matches'], [
         {'path': ignored, 'kind': 'file'},
       ]);
-      final ignoredContent = await _executeSearch(
-        tools.byAlias('search')!,
+      final ignoredContent = await executeSearch(
+        tools,
         topology.sessionId,
+        pattern: sourceCodingSettingId,
         path: ignored,
         includeIgnored: true,
       );
@@ -580,16 +587,18 @@ void main() {
             environmentRuntime: lifecycle.environmentRuntime,
             extensions: extensions,
           );
-      final MaterializedTool searchB = pluginGenerationBCatalog
-          .materialize()
-          .byAlias('search')!;
+      final pluginGenerationBTools = pluginGenerationBCatalog.materialize();
+      final searchB = pluginGenerationBTools.byAlias('search')!;
       expect(searchB.executable.validateBinding, returnsNormally);
       expect(
         searchA.executable.validateBinding,
         throwsA(isA<StaleToolBindingException>()),
       );
       expect(
-        (await _executeSearch(searchB, sessionId)).hostData['matches'],
+        (await _executeSearch(
+          pluginGenerationBTools,
+          sessionId,
+        )).hostData['matches'],
         isNotEmpty,
       );
 
@@ -624,12 +633,8 @@ void main() {
       final EnvironmentMaterialization materializationB = lifecycle
           .environmentRuntime
           .currentMaterialization(created.environment.id)!;
-      final MaterializedTool readFileB = catalogB.materialize().byAlias(
-        'read_file',
-      )!;
-      final MaterializedTool searchC = catalogB.materialize().byAlias(
-        'search',
-      )!;
+      final restoredTools = catalogB.materialize();
+      final readFileB = restoredTools.byAlias('read_file')!;
       const String siblingPath = 'plugins/source_editor/scope-decoy.txt';
       final String worktreePath = gitWorktreeFixturePath(
         store.project(project.id)!,
@@ -639,7 +644,7 @@ void main() {
         '$worktreePath/$siblingPath',
       ).writeAsString('$sourceCodingSettingId decoy\n');
       final ToolOutcome restoredSearch = await _executeSearch(
-        searchC,
+        restoredTools,
         sessionId,
       );
 
@@ -648,7 +653,7 @@ void main() {
       expect(restoredSearch.disposition, ToolOutcomeDisposition.success);
       expect(restoredSearch.hostData['path'], 'plugins/source_editor');
       final ToolOutcome missingScope = await _executeSearch(
-        searchC,
+        restoredTools,
         sessionId,
         path: 'missing-directory',
       );
@@ -664,7 +669,7 @@ void main() {
       expect(missingScope.hostData, isNot(contains('coverage')));
 
       final ToolOutcome fileScope = await _executeSearch(
-        searchC,
+        restoredTools,
         sessionId,
         path: _sourceRelativePath,
       );
@@ -1930,30 +1935,11 @@ _VisiblePatch _parseVisiblePatch(String modelContent) {
 }
 
 Future<ToolOutcome> _executeSearch(
-  MaterializedTool tool,
+  MaterializedToolSet tools,
   SessionId sessionId, {
   String path = 'plugins/source_editor',
-  bool includeIgnored = false,
-}) async {
-  final CanonicalToolArguments arguments = await tool.executable
-      .validateAndNormalize(<String, Object?>{
-        'pattern': sourceCodingSettingId,
-        'path': path,
-        if (includeIgnored) 'includeIgnored': true,
-      });
-  return (await tool.executable
-              .execute(
-                arguments,
-                ToolExecutionContext(
-                  runId: RunId('run-generation-search'),
-                  sessionId: sessionId,
-                  toolInvocationId: 'search-invocation',
-                ),
-              )
-              .single
-          as ToolExecutionTerminal)
-      .outcome;
-}
+}) =>
+    executeSearch(tools, sessionId, pattern: sourceCodingSettingId, path: path);
 
 Future<PluginCapabilityActivation> _startGeneration({
   required PluginBackendHost host,
