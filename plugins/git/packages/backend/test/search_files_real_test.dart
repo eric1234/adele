@@ -173,6 +173,31 @@ Future<void> main() async {
       )
       .single;
 
+  Future<EnvironmentExternalContentSearchResult> external(
+    String target, {
+    String pattern = 'needle',
+    int limit = environmentContentSearchLimit,
+    bool includeIgnored = false,
+  }) async {
+    final scope = EnvironmentSearchScope.parse(target);
+    final result = await provider
+        .searchExternalContent(
+          id,
+          EnvironmentExternalContentSearchRequest(
+            expectedProfileId: profile.profileId,
+            scope: scope,
+            pattern: pattern,
+            limit: limit,
+            includeIgnored: includeIgnored,
+          ),
+        )
+        .single;
+    expect(result.scope.origin, scope.origin);
+    expect(result.scope.path, scope.path);
+    expect(result.content.limit, limit);
+    return result;
+  }
+
   Future<void> checkContent(
     String pattern,
     List<(String, int, String)> matches, {
@@ -396,7 +421,7 @@ Future<void> main() async {
         for (final child in [...visible, ...ignored, '.GiT/secret.dart']) {
           File('${target.path}/$child')
             ..createSync(recursive: true)
-            ..writeAsBytesSync([0xff]);
+            ..writeAsBytesSync([0xff, ...'needle'.codeUnits]);
         }
         File('${target.path}/src/.ignore').writeAsStringSync('/nested.dart\n');
         Link('${target.path}/link.dart').createSync(name);
@@ -418,6 +443,13 @@ Future<void> main() async {
             ),
             [for (final file in expected) '$origin/$dir/$file'],
           );
+          final found = await external('$origin/$dir', includeIgnored: all);
+          expect(found.content.complete, isTrue);
+          expect(found.content.matches.map((m) => m.path), result.files.paths);
+          expect(
+            found.content.matches.map((m) => m.snippet),
+            everyElement('\ufffdneedle'),
+          );
         }
       }
       File('${home.path}/direct.dart').createSync();
@@ -432,8 +464,9 @@ Future<void> main() async {
   );
 
   test('the same physical directory retains the requested origin', () async {
-    put('.gitignore', 'lib/\n');
-    put('lib/flutter_eval.dart');
+    put('.gitignore', '/lib/\n');
+    put('lib/flutter_eval.dart', 'needle');
+    put('~/lib/literal.dart', 'needle');
     provider.liveObjects.unbind(id);
     provider.liveObjects.bind(
       id,
@@ -450,10 +483,15 @@ Future<void> main() async {
     );
     profile = await provider.describeSearch(id);
     expect((await scoped('lib', '*.dart')).files.paths, isEmpty);
+    await checkNeedles([], scope: 'lib');
+    await checkNeedles(['~/lib/literal.dart'], scope: '~/lib');
     for (final directory in ['~/lib', '${root.path}/lib']) {
       final result = await scoped(directory, '*.dart');
       final address = result.scope.fileAddress(result.files.paths.single);
       expect(address.render(), '$directory/flutter_eval.dart');
+      final found = await external(directory);
+      final path = found.content.matches.single.path;
+      expect(found.scope.fileAddress(path).render(), address.render());
     }
   });
 
@@ -657,6 +695,108 @@ Future<void> main() async {
   Matcher failure(String code) =>
       throwsA(isA<EnvironmentFailure>().having((e) => e.code, 'code', code));
 
+  test('reuse literal directory hits without searching siblings', () async {
+    const dir = 'pkg/~/lib.dart';
+    const file =
+        '\ufeff'
+        r' --[*]?{x,y}\%2Fé ';
+    const line = 'SelectableRegion SelectableRegion';
+    const pattern = r'Selectable(Reg|Sect)ion';
+    final lib = Directory('${home.path}/$dir')..createSync(recursive: true);
+    File('${lib.parent.path}/.ignore').writeAsStringSync('*\n');
+    File(
+      '${lib.path}/$file',
+    ).writeAsStringSync('miss\n$line\r\nSelectableRegion');
+    for (final directory in ['~/$dir', lib.path]) {
+      final result = await external(directory, pattern: pattern, limit: 2);
+      final matches = result.content.matches;
+      expect(result.content.complete, isTrue);
+      expect(matches.map((m) => (m.lineNumber, m.snippet)), [
+        (2, line),
+        (3, 'SelectableRegion'),
+      ]);
+      final address = result.scope.fileAddress(matches.first.path);
+      expect(address.render(), '$directory/$file');
+
+      // A broad search would overflow or spend the limit before reaching file.
+      final huge = File('${lib.path}/0[*] ')
+        ..writeAsStringSync('${'x' * (2 * 1024 * 1024)}SelectableRegion');
+      final dense = File('${lib.path}/$file-more')
+        ..writeAsStringSync('SelectableRegion\n' * 200);
+      await expectLater(
+        external(directory, pattern: pattern),
+        failure('search_record_overflow'),
+      );
+      for (final all in [false, true]) {
+        for (final limit in [1, 2]) {
+          final exact = await external(
+            address.render(),
+            pattern: pattern,
+            includeIgnored: all,
+            limit: limit,
+          );
+          expect(exact.content.truncated, limit == 1);
+          expect(
+            exact.content.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
+            [
+              (address.path, 2, line),
+              if (limit == 2) (address.path, 3, 'SelectableRegion'),
+            ],
+          );
+        }
+      }
+      huge.deleteSync();
+      dense.deleteSync();
+    }
+  });
+
+  test(
+    'external exact files keep parent ignores and binary detection',
+    () async {
+      put('.ignore', 'pkg/\n');
+      put('pkg/lib/.gitignore', '/ignored.dart\n');
+      put('pkg/lib/ignored.dart', 'needle');
+      put('pkg/lib/other.dart', 'needle');
+      File(
+        '${root.path}/pkg/lib/binary',
+      ).writeAsBytesSync([0, ...'needle'.codeUnits]);
+      Directory('${root.path}/pkg/lib/empty').createSync();
+      final lib = '${root.path}/pkg/lib';
+      for (final all in [false, true]) {
+        final ignored = await external(
+          '$lib/ignored.dart',
+          includeIgnored: all,
+        );
+        expect(ignored.content.complete, isTrue);
+        expect(ignored.content.matches.map((m) => m.path), [
+          if (all) '${lib.substring(1)}/ignored.dart',
+        ]);
+        final binary = await external('$lib/binary', includeIgnored: all);
+        expect(binary.content.complete, isTrue);
+        expect(binary.content.matches, isEmpty);
+      }
+      for (final target in ['$lib/ignored.dart', '$lib/empty']) {
+        await expectLater(
+          external(target, pattern: '['),
+          failure('search_invalid_pattern'),
+        );
+      }
+    },
+  );
+
+  test('home root and direct file reach a late match beyond 1 MiB', () async {
+    final line = '${'x' * 1023}\n';
+    File('${home.path}/large').writeAsStringSync('${line * 1025}needle');
+    for (final target in ['~/', '~/large']) {
+      final result = await external(target);
+      expect(result.content.complete, isTrue);
+      final hit = result.content.matches.single;
+      expect(hit.path, 'large');
+      expect(hit.lineNumber, 1026);
+      expect(result.scope.fileAddress(hit.path).render(), '~/large');
+    }
+  });
+
   test(
     'rejects missing, nonregular, Git and linked scopes in both modes',
     () async {
@@ -679,6 +819,11 @@ Future<void> main() async {
         ]) {
           await expectLater(
             search('needle', scope: path, includeIgnored: all),
+            failure(code),
+            reason: path,
+          );
+          await expectLater(
+            external('${root.path}/$path', includeIgnored: all),
             failure(code),
             reason: path,
           );
@@ -752,6 +897,12 @@ Future<void> main() async {
         scoped('dir', '**'),
         failure('search_traversal_failed'),
       );
+      // Even a real sibling with the lossy spelling cannot mask the raw name.
+      put('bad\ufffd');
+      await expectLater(
+        external('${root.path}/wanted'),
+        failure('search_traversal_failed'),
+      );
       raw.deleteSync();
       for (var i = 0; i < 2049; i++) {
         put('$i');
@@ -761,6 +912,10 @@ Future<void> main() async {
         failure('search_scope_overflow'),
       );
       await expectLater(scoped('dir', '**'), failure('search_scope_overflow'));
+      await expectLater(
+        external('${root.path}/wanted'),
+        failure('search_scope_overflow'),
+      );
     },
   );
 
@@ -773,6 +928,10 @@ Future<void> main() async {
       }
       await expectLater(
         search('needle', scope: 'wanted', includeIgnored: true),
+        failure('search_scope_overflow'),
+      );
+      await expectLater(
+        external('${root.path}/wanted', includeIgnored: true),
         failure('search_scope_overflow'),
       );
     },
@@ -854,6 +1013,15 @@ Future<void> main() async {
     await checkContent('hit', retained, limit: 3);
     put('a.txt', 'hit');
     await checkContent('hit', retained, limit: 3, truncated: true);
+    final result = await external(root.path, pattern: 'hit', limit: 3);
+    expect(result.content.truncated, isTrue);
+    expect(
+      result.content.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
+      [
+        for (final (path, line, text) in retained)
+          ('${root.path.substring(1)}/$path', line, text),
+      ],
+    );
   });
 
   test(

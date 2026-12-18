@@ -9,12 +9,7 @@ final class _PathRecords
       super(scope);
 
   final EnvironmentFileDiscoveryRequest request;
-  // Workspace records already include the scope; external records start at
-  // the requested directory. Only origin-relative paths go into the result.
   final String _prefix;
-  late final _addedPrefix = scope?.origin == EnvironmentFileOrigin.workspace
-      ? ''
-      : _prefix;
   late final _nativeLimit =
       environmentDiscoveryPathByteLimit - utf8.encode(_addedPrefix).length;
   late final Glob _glob;

@@ -498,17 +498,14 @@ void main() {
         if (all) await rootFile('content-all').writeAsString(_content(1));
         expect((await search(scope: 'ok', all: all)).matches.single.path, 'ok');
       }
-      String at(String path) => _content(1)
-          .replaceAll('./ok', './$path')
-          .replaceAll('b2s=', base64.encode(utf8.encode(path)));
-      await records.writeAsString(at('ok/child'));
+      await records.writeAsString(_content(1, name: 'ok/child'));
       await expectLater(
         search(scope: 'ok'),
         throwsA(_failure('search_invalid_output')),
       );
       await rootFile('ok').delete();
       await Directory(rootFile('ok').path).create();
-      await records.writeAsString(at('ok-other/file'));
+      await records.writeAsString(_content(1, name: 'ok-other/file'));
       await expectLater(
         search(scope: 'ok'),
         throwsA(_failure('search_invalid_output')),
@@ -531,38 +528,59 @@ void main() {
       await rejected;
     });
 
-    test('generated cancellation reaps a held scoped search', () async {
-      await rootFile('hold').create();
-      final dispatcher = EnvironmentProviderServiceDispatcher(
-        EnvironmentProviderServiceAdapter(provider),
-      );
-      addTearDown(dispatcher.close);
-      final frames = <String>[];
-      Future<void> send(
-        String kind, [
-        Map<String, Object?> fields = const {},
-      ]) => dispatcher.handle({
-        'kind': kind,
-        'requestId': 1,
-        ...fields,
-      }, (frame) => frames.add(frame['kind']! as String));
-      await send('streamOpen', {
-        'method': 'environment.searchContent',
-        'payload': {
-          'environmentId': id.value,
-          'expectedProfileId': profile.profileId,
-          'pattern': '--version',
-          'limit': 1,
-          'includeIgnored': false,
-          'relativePath': 'ok',
+    for (final external in [false, true]) {
+      test(
+        'generated cancellation reaps a held search (external: $external)',
+        () async {
+          if (external) {
+            await File('${temp.path}/cwd').writeAsString(home.path);
+            await File('${home.path}/ok').create();
+          }
+          await rootFile('hold').create();
+          final dispatcher = EnvironmentProviderServiceDispatcher(
+            EnvironmentProviderServiceAdapter(provider),
+          );
+          addTearDown(dispatcher.close);
+          final frames = <String>[];
+          Future<void> send(
+            String kind, [
+            Map<String, Object?> fields = const {},
+          ]) => dispatcher.handle({
+            'kind': kind,
+            'requestId': 1,
+            ...fields,
+          }, (frame) => frames.add(frame['kind']! as String));
+          final fields = {
+            'expectedProfileId': profile.profileId,
+            'pattern': '--version',
+            'limit': 1,
+            'includeIgnored': false,
+          };
+          await send('streamOpen', {
+            'method': external
+                ? 'environment.searchExternalContent'
+                : 'environment.searchContent',
+            'payload': {
+              'environmentId': id.value,
+              if (external)
+                'request': {
+                  ...fields,
+                  'scope': {'origin': 'home', 'path': 'ok'},
+                }
+              else ...{
+                ...fields,
+                'relativePath': 'ok',
+              },
+            },
+          });
+          await send('streamCredit', {'credit': 1});
+          final pid = await waitForStart(searching);
+          await send('streamCancel');
+          expect(frames, ['streamCancelled']);
+          expect(await Directory('/proc/$pid').exists(), isFalse);
         },
-      });
-      await send('streamCredit', {'credit': 1});
-      final pid = await waitForStart(searching);
-      await send('streamCancel');
-      expect(frames, ['streamCancelled']);
-      expect(await Directory('/proc/$pid').exists(), isFalse);
-    });
+      );
+    }
 
     test('split records, encoded bytes and fixed argv', () async {
       await action.writeAsString('s');
@@ -687,9 +705,7 @@ void main() {
     test('a directory cannot prove an extra matching line', () async {
       await Directory(rootFile('other').path).create();
       final first = _content(1).split('\n').take(3);
-      final extra = _content(1, complete: false)
-          .replaceAll('./ok', './other')
-          .replaceAll('b2s=', base64.encode(utf8.encode('other')));
+      final extra = _content(1, complete: false, name: 'other');
       await records.writeAsString('${first.join('\n')}\n$extra');
       await expectLater(search(limit: 1), invalidExtraHit);
     });
@@ -704,6 +720,200 @@ void main() {
         expect(result.truncated, isTrue);
       });
     }
+
+    group('external', () {
+      late Directory lib;
+      late File cwd;
+      late File ok;
+      setUp(() async {
+        lib = await Directory('${home.path}/pkg/lib').create(recursive: true);
+        cwd = await File('${temp.path}/cwd').writeAsString(lib.path);
+        ok = await File('${lib.path}/ok').create();
+      });
+
+      Stream<EnvironmentExternalContentSearchResult> external(
+        String target, {
+        bool all = false,
+      }) => provider.searchExternalContent(
+        id,
+        EnvironmentExternalContentSearchRequest(
+          expectedProfileId: profile.profileId,
+          scope: EnvironmentSearchScope.parse(target),
+          pattern: '--version',
+          includeIgnored: all,
+          limit: 1,
+        ),
+      );
+
+      test(
+        'walks the directory or parent with only literal sibling exclusions',
+        () async {
+          await File('${lib.path}/ok[*] ').create();
+          await rootFile('content-all').writeAsString(_content(2));
+          final exclusions = File('${temp.path}/exclusions');
+          for (final directory in ['~/pkg/lib', lib.path]) {
+            for (final target in [directory, '$directory/ok']) {
+              for (final all in [false, true]) {
+                final result = await external(target, all: all).single;
+                expect(result.scope.render(), target);
+                final hit = result.content.matches.single;
+                expect(
+                  result.scope.fileAddress(hit.path).render(),
+                  '$directory/ok',
+                );
+                expect(result.content.truncated, all);
+                expect(
+                  await exclusions.readAsString(),
+                  target == directory
+                      ? ''
+                      : r'--glob=!/{ok\[\*\] }'
+                            '\x00',
+                );
+              }
+            }
+          }
+          // The fixture observes / but reports only a disposable file.
+          await cwd.writeAsString('/');
+          await records.writeAsString(_content(1, name: ok.path.substring(1)));
+          final result = await external('/').single;
+          expect(result.scope.render(), '/');
+          expect(result.content.matches.single.path, ok.path.substring(1));
+        },
+      );
+
+      test(
+        'rejects wrong files and unsafe raw or overlong prefixed events',
+        () async {
+          await File('${lib.path}/ok-more').create();
+          final invalid = throwsA(_failure('search_invalid_output'));
+          for (final name in ['ok-more', 'ok/child', 'pkg/lib/ok']) {
+            await records.writeAsString(_content(1, name: name));
+            await expectLater(external('~/pkg/lib/ok').single, invalid);
+          }
+          final valid = _content(1);
+          for (final bad in [
+            for (final path in ['/ok', '././ok', '../ok', 'a//b', '.GiT/ok'])
+              valid.replaceFirst('./ok', path),
+            valid.replaceFirst('b2s=', '/w=='),
+            valid.replaceFirst('./ok', r'\ud800'),
+            // Only the prefix pushes this native name over the UTF-8 limit.
+            _content(
+              1,
+              name: 'é' * (environmentDiscoveryPathByteLimit ~/ 2 - 1),
+            ),
+            _content(2).replaceFirst('"line_number":2', '"line_number":1'),
+          ]) {
+            await records.writeAsString(bad);
+            await expectLater(external('~/pkg/lib').single, invalid);
+          }
+        },
+      );
+
+      test('checks retained and extra files at the requested origin', () async {
+        await Link('${lib.path}/private').create('ok');
+        final first = _content(1).split('\n').take(3).join('\n');
+        final extra = _content(1, name: 'private', complete: false);
+        await records.writeAsString('$first\n$extra');
+        await expectLater(external('~/pkg/lib').single, invalidExtraHit);
+        await expectLater(
+          external(ok.path).single,
+          throwsA(_failure('search_invalid_output')),
+        );
+        await records.writeAsString(_content(1, name: 'private'));
+        await expectLater(
+          external(lib.path).single,
+          throwsA(_failure('path_alias_unsupported')),
+        );
+      });
+
+      for (final file in [false, true]) {
+        test('rejects a changed empty scope (file: $file)', () async {
+          await records.writeAsString(_content(0));
+          await rootFile('empty').create();
+          final pause = await rootFile('hold').create();
+          final result = external(file ? '~/pkg/lib/ok' : '~/pkg/lib').single;
+          await waitForStart(rootFile('ready'));
+          if (file) {
+            await ok.delete();
+            await Directory(ok.path).create();
+          } else {
+            await lib.rename('${lib.path}-old');
+            await File(lib.path).create();
+          }
+          final rejected = expectLater(
+            result,
+            throwsA(_failure('search_scope_changed')),
+          );
+          await pause.delete();
+          await rejected;
+        });
+      }
+
+      test(
+        'never exposes the home directory in diagnostics or partial results',
+        () async {
+          await action.writeAsString('d');
+          await expectLater(
+            external('~/pkg/lib/ok'),
+            emitsInOrder([
+              emitsError(
+                _failure('search_traversal_failed').having(
+                  (e) => '${e.message} ${e.details}',
+                  'diagnostic',
+                  isNot(contains(home.path)),
+                ),
+              ),
+              emitsDone,
+            ]),
+          );
+        },
+      );
+
+      test(
+        'only home requires HOME; a stale binding fails before launch',
+        () async {
+          await started.delete();
+          final stream = external('~/pkg/lib');
+          provider.liveObjects.unbind(id);
+          provider.liveObjects.bind(
+            id,
+            WorktreeEnvironment(
+              environment.root,
+              gitCheckout: environment.gitCheckout,
+              projectRepositoryRoot: repository,
+              fileEnvironment: const {},
+            ),
+          );
+          expect(await started.exists(), isFalse);
+          await expectLater(stream.single, throwsA(stale));
+          expect(await started.exists(), isTrue);
+          profile = await provider.describeSearch(id);
+          await expectLater(
+            external('~/pkg/lib').single,
+            throwsA(_failure('home_unavailable')),
+          );
+          expect(await searching.exists(), isFalse);
+          expect(
+            (await external(ok.path).single).content.matches.single.path,
+            ok.path.substring(1),
+          );
+        },
+      );
+
+      test('no late result for a retired binding', () async {
+        final pause = await rootFile('hold').create();
+        final result = external('~/pkg/lib/ok').single;
+        await waitForStart(searching);
+        provider.liveObjects.unbind(id);
+        provider.liveObjects.bind(id, environment);
+        final rejected = expectLater(
+          result,
+          throwsA(_failure('environment_not_live')),
+        );
+        await pause.delete();
+        await rejected;
+      });
+    });
   });
 
   group('file discovery', () {
@@ -1245,17 +1455,17 @@ void main() {
 TypeMatcher<EnvironmentFailure> _failure(String code) =>
     isA<EnvironmentFailure>().having((error) => error.code, 'code', code);
 
-String _content(int count, {bool complete = true}) {
+String _content(int count, {bool complete = true, String name = 'ok'}) {
   final output = StringBuffer();
   void event(String type, Map<String, Object?> data) =>
       output.writeln(jsonEncode({'type': type, 'data': data}));
-  const path = {'text': './ok'};
+  final path = {'text': './$name'};
   final stats = {'matched_lines': count};
   if (count > 0) {
     event('begin', {'path': path});
     for (var i = 0; i < count; i++) {
       event('match', {
-        'path': {'bytes': 'b2s='},
+        'path': {'bytes': base64.encode(utf8.encode(name))},
         'line_number': i + 1,
         'absolute_offset': i * 12,
         'lines': {'bytes': base64.encode(utf8.encode('é--version\n'))},

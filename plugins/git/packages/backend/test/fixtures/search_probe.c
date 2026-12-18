@@ -77,7 +77,12 @@ int main(int argc, char **argv, char **envp) {
       if (!all || argc - n != 2 || strcmp(argv[n++], "--glob=!/{probe}") ||
           strcmp(argv[n], "--version")) return 11;
     } else {
-      while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) ++n;
+      FILE *exclusions = fopen(FIXTURE "/exclusions", "wb");
+      if (!exclusions) return 12;
+      while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) {
+        fprintf(exclusions, "%s%c", argv[n++], 0);
+      }
+      fclose(exclusions);
       if (argc - n != 4 || strcmp(argv[n++], "-e") ||
           strcmp(argv[n++], "--version") || strcmp(argv[n++], "--") ||
           strcmp(argv[n], ".")) return 11;
