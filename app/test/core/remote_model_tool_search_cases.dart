@@ -1,6 +1,12 @@
 part of 'remote_model_tool_host_test.dart';
 
 const _searchService = authorizedEnvironmentSearchServiceId;
+const _singleSearchServices = {
+  authorizedEnvironmentSingleFileDiscoveryServiceId:
+      ToolSearchOperation.discovery,
+  authorizedEnvironmentSingleContentSearchServiceId:
+      ToolSearchOperation.content,
+};
 const _absent = EnvironmentFailure(
   code: environmentSearchUnavailableCode,
   message: 'No compatible search.',
@@ -52,6 +58,14 @@ void _searchCases(
     probe = await start(options: {'read': false, 'search': true, ...options});
   }
 
+  // Inspect the adapter's registrations before the composer binds dispatch.
+  Future<Iterable<ToolRegistration>> raw([_SearchContext? capture]) =>
+      extensions()
+          .discover(modelToolContributions)
+          .single
+          .value
+          .materialize(capture ?? context);
+
   Future<MaterializedToolSet> compose([_SearchContext? capture]) async =>
       (await ModelToolComposer(
         extensions(),
@@ -70,16 +84,18 @@ void _searchCases(
     await _control(probe.connection, 'searchReplay', {'token': value}),
   );
 
+  ToolExecutionContext execution([SessionId? session]) => ToolExecutionContext(
+    sessionId: session ?? fixture.sessionId,
+    runId: RunId('run'),
+    toolInvocationId: 'invocation',
+  );
+
   Stream<ToolExecutionEvent> execute(
     ToolExecutable tool, [
     SessionId? session,
   ]) => tool.execute(
     CanonicalToolArguments({'value': 'alpha'}),
-    ToolExecutionContext(
-      sessionId: session ?? fixture.sessionId,
-      runId: RunId('run'),
-      toolInvocationId: 'invocation',
-    ),
+    execution(session),
   );
 
   Future<ToolOutcome> outcome(
@@ -236,16 +252,28 @@ void _searchCases(
     },
   );
 
-  for (final loss in ['provider', 'endpoint', 'contributor', 'facet']) {
+  final singles = _singleSearchServices.keys.toList();
+  final singleRoutes = [
+    for (final id in singles) [id],
+  ];
+  for (final (loss, single) in [
+    for (final loss in ['provider', 'endpoint', 'contributor', 'facet'])
+      (loss, false),
+    ('contributor', true),
+    ('facet', true),
+  ]) {
+    final lookup = single ? 'single search profile' : 'discovery';
     for (final absent in [false, true]) {
       test(
-        '$loss loss fences discovery ${absent ? 'absence' : 'success'}',
+        '$loss loss fences $lookup ${absent ? 'absence' : 'success'}',
         () async {
-          await launch();
+          await launch({
+            if (single) 'metadata': {'hostServices': singles},
+          });
           final held = Completer<EnvironmentSearchProfile>();
           provider.description = held.future;
           final failed = expectLater(
-            compose(),
+            single ? raw() : compose(),
             throwsA(switch (loss) {
               'contributor' => isA<StaleExtensionBinding>(),
               'endpoint' => isA<AuthorizedEnvironmentBindingUnavailable>(),
@@ -315,6 +343,181 @@ void _searchCases(
       expect(provider.requests, isEmpty);
     });
   }
+
+  group('single search admission', () {
+    const read = authorizedEnvironmentReadServiceId;
+    final siblings = [
+      ...singles,
+      _searchService,
+      read,
+      _externalService,
+      authorizedEnvironmentMutationServiceId,
+      authorizedEnvironmentProcessServiceId,
+      authorizedEnvironmentShellServiceId,
+    ];
+
+    Future<void> expose(
+      List<String> services, {
+      List<List<String>>? routes,
+      bool hold = false,
+    }) => launch({
+      'metadata': {'hostServices': services},
+      'count': routes?.length ?? 2,
+      'executionServices': ?routes,
+      if (hold) 'hold': 'materialize',
+    });
+
+    test(
+      'sibling descriptors keep distinct operations and share one profile',
+      () async {
+        await expose(
+          [...singles, _searchService, read, _externalService],
+          routes: [
+            [read, _externalService],
+            [_searchService, read],
+            [],
+            ...singleRoutes,
+          ],
+        );
+        final tools = (await raw()).map((r) => r.executable);
+        expect(tools.first, isA<SingleFileReadTool>());
+        expect(tools.take(3), everyElement(isNot(isA<SingleSearchTool>())));
+        expect(
+          tools.skip(3).cast<SingleSearchTool>().map((t) => t.searchOperation),
+          _singleSearchServices.values,
+        );
+        expect(context.requested, [
+          AuthorizedEnvironmentFileReadFacet,
+          AuthorizedEnvironmentSearchFacet,
+          EnvironmentSearchProfile,
+        ]);
+        expect(provider.descriptions, [fixture.environmentId]);
+      },
+    );
+
+    for (final service in singles) {
+      final only = [service];
+      for (final (name, declared, route) in [
+        ('undeclared', [...siblings]..remove(service), only),
+        for (final extra in siblings)
+          (
+            'with $extra',
+            siblings,
+            [service, extra, if (extra == _externalService) read],
+          ),
+      ]) {
+        test('rejects $service $name on a descriptor', () async {
+          await expose(declared, routes: [[], route]);
+          await expectLater(raw(), throwsA(isA<ExtensionContractException>()));
+          _expectPrePolicyDenied((await _records(probe.connection)).single);
+          expect(provider.requests, isEmpty);
+        });
+      }
+
+      test('rejects $service without a profile', () async {
+        await expose(only, routes: [only]);
+        provider.description = Future.error(_absent)..ignore();
+        await expectLater(raw(), throwsA(isA<ExtensionContractException>()));
+        final record = (await _records(probe.connection)).single;
+        expect(record['searchProfile'], isNull);
+        expect(record['environmentId'], fixture.environmentId.value);
+      });
+
+      test(
+        '$service rejects missing, wrong or simultaneous callbacks before invocation',
+        () async {
+          await expose(only, routes: [only]);
+          final tool = (await raw()).single.executable as SingleSearchTool;
+          final operation = _singleSearchServices[service]!;
+          expect(tool.searchOperation, operation);
+          expect(context.requested, [
+            AuthorizedEnvironmentSearchFacet,
+            EnvironmentSearchProfile,
+          ]);
+          final args = ToolSearchQuery.normalize(operation, provider.profile, {
+            'pattern': 'alpha',
+          }).arguments;
+          final ctx = execution();
+          Never deny() => fail('Unauthorized search callback');
+          for (final events in [
+            tool.execute(args, ctx),
+            if (operation == ToolSearchOperation.discovery)
+              tool.execute(args, ctx, searchContent: deny)
+            else
+              tool.execute(args, ctx, discoverFiles: deny),
+            tool.execute(args, ctx, discoverFiles: deny, searchContent: deny),
+          ]) {
+            await expectLater(events.toList(), throwsStateError);
+          }
+          expect(context.observerRegistrations, 0);
+          expect(provider.requests, isEmpty);
+          final record = (await _records(probe.connection)).single;
+          expect(record['operation'], 'materialize');
+          expect(record['environmentId'], fixture.environmentId.value);
+          expect(
+            record['searchProfile'],
+            containsPair('profileId', provider.profile.profileId),
+          );
+        },
+      );
+    }
+
+    test(
+      'only declared absence reaches the backend and preserves the unrelated sibling',
+      () async {
+        await expose(singles);
+        for (final failure in [
+          ModelToolSearchProvider.changed,
+          StateError('unexpected'),
+        ]) {
+          provider.description = Future<EnvironmentSearchProfile>.error(failure)
+            ..ignore();
+          await expectLater(
+            raw(_SearchContext(fixture)),
+            throwsA(same(failure)),
+          );
+        }
+        expect(await _records(probe.connection), isEmpty);
+        provider.description = Future.error(_absent)..ignore();
+        expect((await raw()).single.modelDefinition.alias, 'probe_1');
+        final record = (await _records(probe.connection)).single;
+        expect(record['searchProfile'], isNull);
+        expect(record['environmentId'], fixture.environmentId.value);
+        expect(provider.requests, isEmpty);
+      },
+    );
+
+    test('malformed backend descriptors are not search absence', () async {
+      await expose(singles, routes: singleRoutes);
+      await control('malform', 'materialize');
+      await expectLater(raw(), throwsA(isA<AdeleProtocolException>()));
+      _expectPrePolicyDenied((await _records(probe.connection)).single);
+      expect(provider.requests, isEmpty);
+    });
+
+    for (final absent in [false, true]) {
+      test(
+        'facet retirement fences held descriptors after ${absent ? 'absence' : 'success'}',
+        () async {
+          await expose(
+            singles,
+            routes: absent ? null : singleRoutes,
+            hold: true,
+          );
+          if (absent) provider.description = Future.error(_absent)..ignore();
+          final failed = expectLater(
+            raw(),
+            throwsA(isA<StaleToolBindingException>()),
+          );
+          await control('ready', 'materialize');
+          context.invalid = true;
+          await control('release', 'materialize');
+          await failed;
+          expect(provider.requests, isEmpty);
+        },
+      );
+    }
+  });
 
   test(
     'file reads require independent declaration and descriptor opt-in',
@@ -899,6 +1102,7 @@ final class _SearchContext
   bool invalid = false;
   void Function()? beforeListen;
   int observers = 0;
+  int observerRegistrations = 0;
 
   @override
   Future<T> requireHostService<T extends Object>() async {
@@ -927,6 +1131,8 @@ final class _SearchContext
 
   @override
   void Function() onRetire(void Function() observer) {
+    // invokeStream attaches this before openHostInvocation, even if revoked immediately.
+    observerRegistrations++;
     final detach = search.onRetire(observer);
     observers++;
     return () {

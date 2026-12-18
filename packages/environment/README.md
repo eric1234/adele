@@ -91,6 +91,7 @@ remote host services take no authority selectors:
 | External file reader | `AuthorizedEnvironmentExternalFileReadService.readExternalFile()` takes no arguments and returns `EnvironmentExternalTextFile`. One attempt, no workspace access or identity query. |
 | File writer | `AuthorizedEnvironmentFileMutationFacet` / `AuthorizedEnvironmentMutationService`; no read or identity query. |
 | Source search | `AuthorizedEnvironmentSearchDescriptionFacet` describes only. `AuthorizedEnvironmentSearchFacet` / `AuthorizedEnvironmentSearchService` grant bounded workspace searches, not discovery of a profile, external searches, arbitrary file reads or command execution. |
+| One authorized search | `AuthorizedEnvironmentSingleFileDiscoveryService.discoverAuthorizedFiles()` or `AuthorizedEnvironmentSingleContentSearchService.searchAuthorizedContent()`. No arguments; one attempt at the fixed query, no read grant. Paths remain relative to the authorized origin. |
 | Direct command | `AuthorizedEnvironmentProcessFacet` / `AuthorizedEnvironmentProcessService`; no shell, buffered execution or terminal. |
 | Shell command | `AuthorizedEnvironmentShellDescriptionFacet` describes only. `AuthorizedEnvironmentShellFacet` / `AuthorizedEnvironmentShellService` execute; the service cannot discover a profile. |
 | Binary operation | `AuthorizedEnvironmentBufferedProcessService`. Its `capturedIdentity()` checks the live capture without calling the provider or granting reads. |
@@ -113,12 +114,13 @@ on the selected live Environment. The opaque `profileId` is local to that Enviro
 and provider generation. It grants no execution and selects no executable. Only
 `search_unavailable` means no compatible support; preserve other failures.
 
-Pass the observed ID as `expectedProfileId` on every search. For remote tools
-the host checks it against the exact profile retained at materialization before
-calling the native facet. The provider still checks its live selection; `search_profile_changed`
+Pass the observed ID as `expectedProfileId` on every provider search. For ordinary
+remote searches the host checks it against the exact materialization before
+calling the native facet. For a [single search](../model_tool/README.md#remote-materialization)
+the host supplies it, not the caller. The provider still checks its live selection; `search_profile_changed`
 is a failure, not a request to rediscover and retry. The stock
-[Search Tools](../../plugins/search_tools/README.md) contribution uses only this
-search authority and omits both tools when support is absent.
+[Search Tools](../../plugins/search_tools/README.md) contribution uses only
+parameterized workspace search and omits both tools when support is absent.
 
 `discoverFiles` takes a case-sensitive POSIX glob over the workspace root and
 returns regular-file paths. `searchContent` takes a single-line regular expression

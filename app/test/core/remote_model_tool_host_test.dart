@@ -59,6 +59,7 @@ import '../support/remote_tool_authority_fixture.dart';
 
 part 'remote_model_tool_external_read_cases.dart';
 part 'remote_model_tool_search_cases.dart';
+part 'remote_model_tool_single_search_cases.dart';
 
 const _probeId = 'dev.adele.test.remote-model-tool';
 const _extensionId = 'dev.adele.test.remote-model-tool.tools';
@@ -163,6 +164,7 @@ void main() {
 
   group('remote search', () => _searchCases(start, () => extensions));
   group('remote single-file read', () => _externalReadCases(start));
+  group('remote single search', () => _singleSearchCases(start));
 
   for (final count in [0, 1, 3]) {
     test('generated remote contribution materializes $count tools without '
@@ -362,6 +364,12 @@ void main() {
         ],
       },
     },
+    for (final service in _singleSearchServices.keys)
+      'duplicate $service': {
+        'metadata': {
+          'hostServices': [service, _searchService, service],
+        },
+      },
     'wrong service route': {'serviceId': 'notModelTools'},
   }.entries) {
     test('rejects ${invalid.key} before granting authority', () async {

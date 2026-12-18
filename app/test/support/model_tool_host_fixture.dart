@@ -94,9 +94,13 @@ final class ModelToolHostEndpoint implements CapabilityEndpoint {
 
   final ModelToolHostProvider provider;
   bool available = true;
+  void Function()? onValidate;
 
   @override
-  bool get isAvailable => available;
+  bool get isAvailable {
+    onValidate?.call();
+    return available;
+  }
 
   @override
   String get serviceId => environmentProviderServiceId;
@@ -316,6 +320,42 @@ class ModelToolSearchProvider extends ModelToolHostProvider
     if (request.expectedProfileId != profile.profileId) throw changed;
     beforeReturn?.call();
     return content;
+  }
+}
+
+final class ModelToolScopedSearchProvider extends ModelToolSearchProvider
+    implements
+        EnvironmentScopedFileDiscoveryProvider,
+        EnvironmentExternalContentSearchProvider {
+  late Stream<EnvironmentScopedFileDiscoveryResult> scoped;
+  late Stream<EnvironmentExternalContentSearchResult> external;
+
+  @override
+  Stream<EnvironmentScopedFileDiscoveryResult> discoverScopedFiles(
+    EnvironmentId id,
+    EnvironmentScopedFileDiscoveryRequest request,
+  ) {
+    environments.add(id);
+    requests.add(request);
+    if (request.expectedProfileId != profile.profileId) {
+      throw ModelToolSearchProvider.changed;
+    }
+    beforeReturn?.call();
+    return scoped;
+  }
+
+  @override
+  Stream<EnvironmentExternalContentSearchResult> searchExternalContent(
+    EnvironmentId id,
+    EnvironmentExternalContentSearchRequest request,
+  ) {
+    environments.add(id);
+    requests.add(request);
+    if (request.expectedProfileId != profile.profileId) {
+      throw ModelToolSearchProvider.changed;
+    }
+    beforeReturn?.call();
+    return external;
   }
 }
 

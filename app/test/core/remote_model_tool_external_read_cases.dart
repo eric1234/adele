@@ -69,7 +69,7 @@ void _externalReadCases(
       runId: runId,
       maxModelInvocations: 2,
       contextComposer: InferenceContextComposer(fixture.extensions),
-      model: _FileModel(path),
+      model: _ProbeModel(_fileProposal(path, 0)),
       toolCatalog: catalog,
       policy: ToolAuthorizationPolicyComposer(
         extensions: fixture.extensions,
@@ -593,9 +593,9 @@ ProviderToolProposal _fileProposal(String path, int index) =>
       arguments: {'value': path},
     );
 
-final class _FileModel implements ModelPort {
-  _FileModel(this.path);
-  final String path;
+final class _ProbeModel implements ModelPort {
+  _ProbeModel(this.proposal);
+  final ProviderToolProposal proposal;
   bool proposed = false;
 
   @override
@@ -604,7 +604,7 @@ final class _FileModel implements ModelPort {
       invocationId: request.invocationId,
       item: proposed
           ? ModelTextOutput('Done')
-          : ModelToolProposalOutput(_fileProposal(path, 0)),
+          : ModelToolProposalOutput(proposal),
     );
     proposed = true;
     yield ModelInvocationSettledEvent(invocationId: request.invocationId);

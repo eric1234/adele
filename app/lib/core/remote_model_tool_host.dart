@@ -47,7 +47,15 @@ final class RemoteModelToolAdapter
   }
 }
 
-const _knownHostServices = {
+const _singleSearchOperations = {
+  authorizedEnvironmentSingleFileDiscoveryServiceId:
+      ToolSearchOperation.discovery,
+  authorizedEnvironmentSingleContentSearchServiceId:
+      ToolSearchOperation.content,
+};
+
+final _knownHostServices = {
+  ..._singleSearchOperations.keys,
   authorizedEnvironmentReadServiceId,
   authorizedEnvironmentExternalFileReadServiceId,
   authorizedEnvironmentSearchServiceId,
@@ -88,14 +96,16 @@ final class _RemoteModelTools implements ModelToolContribution {
     final shell = wantsShell
         ? await context.requireHostService<AuthorizedEnvironmentShellFacet>()
         : null;
-    final wantsSearch = hostServices.contains(
+    final singleSearch = hostServices.any(_singleSearchOperations.containsKey);
+    final workspaceSearch = hostServices.contains(
       authorizedEnvironmentSearchServiceId,
     );
-    final searchDescription = wantsSearch
+    final searchDescription = workspaceSearch && !singleSearch
         ? await context
               .requireHostService<AuthorizedEnvironmentSearchDescriptionFacet>()
         : null;
-    final search = wantsSearch
+    // Even a single-search-only exposure needs the Session identity and lifetime.
+    final search = workspaceSearch || singleSearch
         ? await context.requireHostService<AuthorizedEnvironmentSearchFacet>()
         : null;
     final authorities = <AuthorizedEnvironmentAuthority>[
@@ -147,10 +157,12 @@ final class _RemoteModelTools implements ModelToolContribution {
             shellDescription.describeShell,
             environmentShellUnavailableCode,
           );
-    final searchProfile = searchDescription == null
+    final searchProfile = search == null
         ? null
         : await discover(
-            searchDescription.describeSearch,
+            singleSearch
+                ? context.requireHostService<EnvironmentSearchProfile>
+                : searchDescription!.describeSearch,
             environmentSearchUnavailableCode,
           );
     final binding = _ModelToolBinding(
@@ -205,29 +217,44 @@ final class _RemoteModelTools implements ModelToolContribution {
           'Single-file tools require only workspace and external reads.',
         );
       }
-      if (services.contains(authorizedEnvironmentSearchServiceId)) {
-        if (searchProfile == null) {
-          throw const ExtensionContractException(
-            'Search execution requires a captured search profile.',
-          );
-        }
-        if (services.any(
-          (service) =>
-              service != authorizedEnvironmentSearchServiceId &&
-              service != authorizedEnvironmentReadServiceId,
-        )) {
-          throw const ExtensionContractException(
-            'Only file reads may accompany search execution.',
-          );
-        }
+      if (services.length > 1 &&
+          services.any(_singleSearchOperations.containsKey)) {
+        throw const ExtensionContractException(
+          'A single search must be the only execution service.',
+        );
+      }
+      final operation = _singleSearchOperations[services.singleOrNull];
+      final ordinarySearch = services.contains(
+        authorizedEnvironmentSearchServiceId,
+      );
+      if ((operation != null || ordinarySearch) && searchProfile == null) {
+        throw const ExtensionContractException(
+          'Search execution requires a captured search profile.',
+        );
+      }
+      if (ordinarySearch &&
+          services.any(
+            (service) =>
+                service != authorizedEnvironmentSearchServiceId &&
+                service != authorizedEnvironmentReadServiceId,
+          )) {
+        throw const ExtensionContractException(
+          'Only file reads may accompany search execution.',
+        );
       }
       registrations.add(
         ToolRegistration(
           definition: descriptor.toToolDefinition(),
           modelDefinition: descriptor.toModelDefinition(),
-          executable: singleFile
-              ? _RemoteSingleFileRead(binding, descriptor)
-              : _RemoteToolExecutable(binding, descriptor),
+          executable: switch (operation) {
+            final operation? => _RemoteSingleSearch(
+              binding,
+              descriptor,
+              operation,
+            ),
+            null when singleFile => _RemoteSingleFileRead(binding, descriptor),
+            null => _RemoteToolExecutable(binding, descriptor),
+          },
         ),
       );
     }
@@ -419,9 +446,16 @@ final class _RemoteToolExecutable implements ToolExecutable {
     ToolExecutionContext context,
     List<String> allowed, {
     ExternalFileReader? reader,
+    AuthorizedFileDiscovery? discoverFiles,
+    AuthorizedContentSearch? searchContent,
   }) {
     binding.validateContext(context);
-    final environment = _ModelToolEnvironmentServices(binding, reader);
+    final environment = _ModelToolEnvironmentServices(
+      binding,
+      reader: reader,
+      discovery: discoverFiles,
+      content: searchContent,
+    );
     return binding.remote
         .invokeStream(
           environment.services(allowed),
@@ -496,19 +530,68 @@ final class _RemoteSingleFileRead extends _RemoteToolExecutable
   }
 }
 
+/// The Session binding supplies the one-shot callback, never a backend query.
+final class _RemoteSingleSearch extends _RemoteToolExecutable
+    implements SingleSearchTool {
+  const _RemoteSingleSearch(
+    super.binding,
+    super.descriptor,
+    this.searchOperation,
+  );
+
+  @override
+  final ToolSearchOperation searchOperation;
+
+  @override
+  Stream<ToolExecutionEvent> execute(
+    CanonicalToolArguments arguments,
+    ToolExecutionContext context, {
+    AuthorizedFileDiscovery? discoverFiles,
+    AuthorizedContentSearch? searchContent,
+  }) {
+    final matches = switch (searchOperation) {
+      ToolSearchOperation.discovery =>
+        discoverFiles != null && searchContent == null,
+      ToolSearchOperation.content =>
+        searchContent != null && discoverFiles == null,
+    };
+    if (!matches) {
+      return Stream.error(
+        StateError('The search and execution grant do not match.'),
+      );
+    }
+    return _execute(
+      arguments,
+      context,
+      descriptor.executionHostServices,
+      discoverFiles: discoverFiles,
+      searchContent: searchContent,
+    );
+  }
+}
+
 /// Separate generated dispatchers expose only the exact execute-route allowlist.
 final class _ModelToolEnvironmentServices
     implements
         AuthorizedEnvironmentReadService,
         AuthorizedEnvironmentExternalFileReadService,
+        AuthorizedEnvironmentSingleFileDiscoveryService,
+        AuthorizedEnvironmentSingleContentSearchService,
         AuthorizedEnvironmentSearchService,
         AuthorizedEnvironmentMutationService,
         AuthorizedEnvironmentProcessService,
         AuthorizedEnvironmentShellService {
-  _ModelToolEnvironmentServices(this.binding, this.reader);
+  _ModelToolEnvironmentServices(
+    this.binding, {
+    this.reader,
+    this.discovery,
+    this.content,
+  });
 
   final _ModelToolBinding binding;
   final ExternalFileReader? reader;
+  final AuthorizedFileDiscovery? discovery;
+  final AuthorizedContentSearch? content;
   PluginHostInvocation? invocation;
 
   Map<String, AdeleBackendDispatcher> services(List<String> allowed) => {
@@ -519,6 +602,18 @@ final class _ModelToolEnvironmentServices
       // Let the one-shot reader reject duplicates even while I/O is pending.
       authorizedEnvironmentExternalFileReadServiceId:
           AuthorizedEnvironmentExternalFileReadServiceDispatcher(
+            this,
+            concurrent: true,
+          ),
+    if (allowed.contains(authorizedEnvironmentSingleFileDiscoveryServiceId))
+      authorizedEnvironmentSingleFileDiscoveryServiceId:
+          AuthorizedEnvironmentSingleFileDiscoveryServiceDispatcher(
+            this,
+            concurrent: true,
+          ),
+    if (allowed.contains(authorizedEnvironmentSingleContentSearchServiceId))
+      authorizedEnvironmentSingleContentSearchServiceId:
+          AuthorizedEnvironmentSingleContentSearchServiceDispatcher(
             this,
             concurrent: true,
           ),
@@ -571,6 +666,14 @@ final class _ModelToolEnvironmentServices
   @override
   Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
       perform(() => binding.files!.readDirectory(relativePath));
+
+  @override
+  Stream<EnvironmentFileDiscoveryResult> discoverAuthorizedFiles() =>
+      _performStream(discovery!);
+
+  @override
+  Stream<EnvironmentContentSearchResult> searchAuthorizedContent() =>
+      _performStream(content!);
 
   String _searchProfileId(String expected) {
     // A search dispatcher cannot be installed without a captured profile.
