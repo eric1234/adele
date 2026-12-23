@@ -63,6 +63,22 @@ void main() {
 
   const dependencyCommands = ['pub-get', 'workspace-list'];
 
+  List<String> toolsAnalysis() => [
+    for (final path in ['tools', 'test/tools'])
+      'analyze|dart|${fixture.root.path}|--fatal-infos|$path',
+  ];
+
+  String packageAnalysis(String name) {
+    final target = tooling.analysisTargets.singleWhere((t) => t.name == name);
+    final runner = target.flutter ? 'flutter' : 'dart';
+    return 'analyze|$runner|${fixture.root.path}/${target.path}|--fatal-infos';
+  }
+
+  List<String> fullAnalysis() => [
+    ...toolsAnalysis(),
+    for (final target in tooling.analysisTargets) packageAnalysis(target.name),
+  ];
+
   void expectNoNativeBuild() {
     // Mock rustup writes its target directory rather than a command log entry.
     expect(
@@ -182,6 +198,27 @@ void main() {
     },
   );
 
+  test('analysis discovery prints only target rows before bootstrap', () async {
+    fixture.removeBootstrapMetadata();
+    fixture.environment['PATH'] = '${fixture.root.path}/no-external-tools';
+    final result = await fixture.invoke(['analyze', '--list']);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(result.stderr, isEmpty);
+    expect(
+      result.stdout,
+      [
+        'adele_tools\tdart\ttools\ttest/tools',
+        for (final package in tooling.analysisTargets)
+          '${package.name}\t${package.flutter ? 'flutter' : 'dart'}\t${package.path}',
+        '',
+      ].join('\n'),
+    );
+    expect(fixture.commands.existsSync(), isFalse);
+    expect(fixture.generatedContract.existsSync(), isFalse);
+    expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+    expect(Directory('${fixture.root.path}/.dart_tool').existsSync(), isFalse);
+  });
+
   test('format check remains available before bootstrap', () async {
     fixture.removeBootstrapMetadata();
     final result = await fixture.invoke(['format', '--check']);
@@ -232,6 +269,9 @@ void main() {
     ['bootstrap', '--invalid'],
     ['resolve-workspace', '--invalid'],
     ['analyze', '--invalid'],
+    ['analyze', '--target', 'adele_contract', '--target=$interactions'],
+    ['analyze', '--target=git', '--list'],
+    ['analyze', '--target', '--ci'],
     ['build', 'linux', '--invalid'],
     ['test', '--jobs', '0'],
     ['test', '--target=$interactions', '--ci', '--shard=4'],
@@ -244,6 +284,11 @@ void main() {
         if (arguments.first == 'resolve-workspace') {
           expect(result.stderr, contains('resolve-workspace takes no options'));
         }
+        if (arguments.first == 'analyze') {
+          expect(result.stderr, contains('analyze --list'));
+          expect(result.stderr, contains(arguments.last.split('=').last));
+          expect(fixture.generatedContract.existsSync(), isFalse);
+        }
         expect(fixture.commands.existsSync(), isFalse);
         expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
       },
@@ -254,6 +299,7 @@ void main() {
     ['bootstrap'],
     ['resolve-workspace'],
     ['analyze'],
+    ['analyze', '--target=adele_contract'],
     ['test', '--target', 'adele_tools'],
     ['build', 'linux'],
     ['run', 'linux'],
@@ -374,13 +420,64 @@ void main() {
       expect(fixture.commands.readAsLinesSync(), [
         ...dependencyCommands,
         'generate|path',
-        'analyze|dart|${fixture.root.path}',
-        'analyze|dart|${fixture.root.path}',
-        for (final target in tooling.analysisTargets)
-          'analyze|${target.flutter ? 'flutter' : 'dart'}|${fixture.root.path}/${target.path}',
+        ...fullAnalysis(),
       ]);
       fixture.expectGenerationArguments();
       expect(fixture.generatedContract.readAsStringSync(), changedContract);
+    },
+  );
+
+  const frontend = 'chat_strategy_frontend';
+  const contract = 'adele_contract';
+  for (final (arguments, names) in [
+    (['--target', frontend], [frontend]),
+    (['--target=adele_tools'], ['adele_tools']),
+    (
+      ['--target', frontend, '--target=$contract', '--target=$frontend'],
+      [frontend, contract],
+    ),
+  ]) {
+    test(
+      'analyze ${arguments.join(' ')} generates once and runs only selected checks',
+      () async {
+        final result = await fixture.invoke(['analyze', ...arguments]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(fixture.commands.readAsLinesSync(), [
+          'generate|path',
+          for (final name in names)
+            if (name == 'adele_tools')
+              ...toolsAnalysis()
+            else
+              packageAnalysis(name),
+        ]);
+        fixture.expectGenerationArguments();
+        expectNoNativeBuild();
+      },
+    );
+  }
+
+  test(
+    'analyzer failure retains diagnostics and exit code and stops later work',
+    () async {
+      final package = tooling.analysisTargets.singleWhere(
+        (t) => t.name == frontend,
+      );
+      fixture.environment['ADELE_TEST_FAIL_ANALYZER'] =
+          '${fixture.root.path}/${package.path}';
+      final result = await fixture.invoke([
+        'analyze',
+        '--target=$contract',
+        '--target=$frontend',
+        '--target=adele_tools',
+      ]);
+      expect(result.exitCode, 42);
+      expect(result.stderr, contains('analyzer diagnostic'));
+      expect(result.stderr, contains('FAILED: $frontend exited with code 42.'));
+      expect(fixture.commands.readAsLinesSync(), [
+        'generate|path',
+        packageAnalysis(contract),
+        packageAnalysis(frontend),
+      ]);
     },
   );
 
@@ -733,6 +830,12 @@ void main() {
           reason: '${result.stdout}\n${result.stderr}',
         );
         expect(result.stdout, contains('==> PASS test: adele_desktop ('));
+        expect(
+          fixture.commands.readAsLinesSync().where(
+            (line) => line.startsWith('analyze|'),
+          ),
+          fullAnalysis(),
+        );
         expect(result.stderr, 'FAILED TEST TARGETS:\n  $name (exit $code)\n');
         expect(fixture.appTestInvocations(), unorderedEquals(wholeAppRuns));
         expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
@@ -858,6 +961,7 @@ void main() {
   for (final arguments in <List<String>>[
     ['bootstrap'],
     ['analyze'],
+    ['analyze', '--target=$frontend', '--target=$contract'],
     ['test', '--target', 'adele_tools'],
     ['test', '--target', 'adele_desktop', '--ci'],
     ['test', '--jobs', '2'],

@@ -347,7 +347,23 @@ if [ "\$1" = run ]; then
   exit 0
 fi
 ''';
+    String analyzerScript(String runner) =>
+        '''
+if [ "\$1" = analyze ]; then
+  test -f '${generatedContract.path}' || exit 95
+  test -f '${root.path}/.adele/dependencies/code_forge/lib/code.dart' || exit 94
+  test -f '${root.path}/.adele/dependencies/appflowy_editor/lib/editor.dart' || exit 94
+  shift
+  { printf 'analyze|$runner|%s' "\$PWD"; printf '|%s' "\$@"; printf '\n'; } >> '${commands.path}'
+  if [ "\$ADELE_TEST_FAIL_ANALYZER" = "\$PWD" ]; then
+    printf 'analyzer diagnostic\n' >&2
+    exit 42
+  fi
+  exit 0
+fi
+''';
     writeExecutableScript(File('${bin.path}/flutter'), '''
+${analyzerScript('flutter')}
 if [ "\$1" = "--version" ]; then
   printf 'inspect-sdk\n' >> '${commands.path}'
   cat '${sdkVersion.path}'
@@ -358,7 +374,7 @@ elif [ "\$1" = pub ]; then
   test "\$#" = 2 && test "\$2" = get || exit 97
   printf 'pub-get\n' >> '${commands.path}'
   if [ "\$ADELE_TEST_FAIL_DEPENDENCY" = pub-get ]; then exit 19; fi
-elif [ "\$1" = analyze ] || { [ "\$1" = test ] && [ "\$2" != --no-pub ]; }; then
+elif [ "\$1" = test ] && [ "\$2" != --no-pub ]; then
   test -f '${generatedContract.path}' || exit 95
   if [ "\$1" = test ]; then
     case "\$PWD" in
@@ -473,6 +489,7 @@ fi
 ''');
     writeExecutableScript(File('${bin.path}/dart'), '''
 ${generatorScript('path')}
+${analyzerScript('dart')}
 if [ "\$1" = pub ]; then
   test "\$PWD" = '${root.path}' || exit 98
   test "\$#" = 3 && test "\$2" = workspace && test "\$3" = list || exit 97
@@ -481,7 +498,7 @@ if [ "\$1" = pub ]; then
 elif [ "\$1" = format ]; then
   test "\$#" = 4 && test "\$2" = --output=none && test "\$3" = --set-exit-if-changed && test "\$4" = . || exit 97
   printf 'format-check\n' >> '${commands.path}'
-elif [ "\$1" = analyze ] || [ "\$1" = test ]; then
+elif [ "\$1" = test ]; then
   test -f '${generatedContract.path}' || exit 95
   printf '%s|dart|%s\n' "\$1" "\$PWD" >> '${commands.path}'
   if [ "\$1" = test ] && [ "\$PWD" = '${root.path}' ]; then
