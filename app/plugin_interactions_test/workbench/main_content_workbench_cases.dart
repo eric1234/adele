@@ -460,7 +460,7 @@ void registerMainContentWorkbenchCases(PreparedNormalProduct prepared) {
           await terminalUntil(
             tester,
             () =>
-                find.text(answer).evaluate().isNotEmpty &&
+                chatMessageText(answer).evaluate().isNotEmpty &&
                 !fixture.status(tester).isAdvancing,
             'original Chat Run completion',
           );

@@ -503,7 +503,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await sendChat(tester, _initialPrompt);
         await pumpUntil(tester, () {
           rethrowEndpointFailure(endpointFailures);
-          return find.text(_initialAnswer).evaluate().isNotEmpty;
+          return chatMessageText(_initialAnswer).evaluate().isNotEmpty;
         });
         final first = await chat.snapshot(session.id.value);
         expect(first.draftRequest, '');
@@ -706,7 +706,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           expect(outbound, hasLength(5));
         }
         releaseFinal.complete();
-        await pumpUntil(tester, () => find.text(answer).evaluate().isNotEmpty);
+        await pumpUntil(
+          tester,
+          () => chatMessageText(answer).evaluate().isNotEmpty,
+        );
         rethrowEndpointFailure(endpointFailures);
         final canonical = await chat.snapshot(session.id.value);
         expect(canonical.draftRequest, '');
@@ -823,7 +826,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await sendChat(tester, _siblingPrompt);
         await pumpUntil(
           tester,
-          () => find.text(_siblingAnswer).evaluate().isNotEmpty,
+          () => chatMessageText(_siblingAnswer).evaluate().isNotEmpty,
         );
         final siblingHistory = await chat.snapshot(sibling.id.value);
         final siblingActivity = runtime.lifecycle
@@ -846,7 +849,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await sendChat(tester, _otherPrompt);
         await pumpUntil(
           tester,
-          () => find.text(_otherAnswer).evaluate().isNotEmpty,
+          () => chatMessageText(_otherAnswer).evaluate().isNotEmpty,
         );
         final otherHistory = await chat.snapshot(otherSession.id.value);
         final otherActivity = runtime.lifecycle
@@ -1012,21 +1015,16 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           retainedDraft,
         );
         expect(restoredChat.draftRequest, plainMarkdown(retainedDraft));
-        for (final text in [
-          plainMarkdown(_initialPrompt),
-          _initialAnswer,
-          plainMarkdown(_prompt),
-          answer,
-        ]) {
-          expect(find.text(text), findsOneWidget);
+        for (final text in [_initialPrompt, _initialAnswer, _prompt, answer]) {
+          expect(chatMessageText(text), findsOneWidget);
         }
         expect(
-          tester.getTopLeft(find.text(plainMarkdown(_prompt))).dy,
+          tester.getTopLeft(chatMessageText(_prompt)).dy,
           lessThan(tester.getTopLeft(find.text(_narration)).dy),
         );
         expect(
           tester.getTopLeft(find.text(_narration)).dy,
-          lessThan(tester.getTopLeft(find.text(answer)).dy),
+          lessThan(tester.getTopLeft(chatMessageText(answer)).dy),
         );
         _expectNoSecrets(tester);
 
@@ -1090,11 +1088,11 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           ).document.root.children.single.delta!.toPlainText(),
           siblingDraft,
         );
-        expect(find.text(plainMarkdown(_initialPrompt)), findsNothing);
+        expect(chatMessageText(_initialPrompt), findsNothing);
         expect(find.text(_narration), findsNothing);
-        expect(find.text(_siblingPrompt), findsOneWidget);
-        expect(find.text(_siblingAnswer), findsOneWidget);
-        expect(find.text(_otherAnswer), findsNothing);
+        expect(chatMessageText(_siblingPrompt), findsOneWidget);
+        expect(chatMessageText(_siblingAnswer), findsOneWidget);
+        expect(chatMessageText(_otherAnswer), findsNothing);
         expect(
           (await freshChat.snapshot(sibling.id.value)).entries.map(
             (entry) => (entry.id, entry.role, entry.content, entry.runId),
@@ -1136,10 +1134,10 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           otherDraft,
         );
         expect(find.byType(InspectionHost), findsNothing);
-        expect(find.text(_otherPrompt), findsOneWidget);
-        expect(find.text(_otherAnswer), findsOneWidget);
-        expect(find.text(_siblingAnswer), findsNothing);
-        expect(find.text(plainMarkdown(_initialPrompt)), findsNothing);
+        expect(chatMessageText(_otherPrompt), findsOneWidget);
+        expect(chatMessageText(_otherAnswer), findsOneWidget);
+        expect(chatMessageText(_siblingAnswer), findsNothing);
+        expect(chatMessageText(_initialPrompt), findsNothing);
         expect(
           (await freshChat.snapshot(otherSession.id.value)).entries.map(
             (entry) => (entry.id, entry.role, entry.content, entry.runId),
@@ -1481,7 +1479,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         );
         expect(currentSession(tester), same(restoredSession));
         expect(chatView(), findsOneWidget);
-        expect(find.text(plainMarkdown(prompt)), findsOneWidget);
+        expect(chatMessageText(prompt), findsOneWidget);
         expect(find.text(earlierNarration), findsOneWidget);
         expect(find.text(narration), findsOneWidget);
         expect(
@@ -1577,12 +1575,12 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           currentSession(tester),
           same(reopened.store.session(sibling.id)),
         );
-        expect(find.text(_siblingPrompt), findsOneWidget);
+        expect(chatMessageText(_siblingPrompt), findsOneWidget);
         expect(composerMarkdown(tester), plainMarkdown(siblingDraft));
         expect(find.text(interrupted), findsNothing);
         expect(find.text(earlierNarration), findsNothing);
         expect(find.text(narration), findsNothing);
-        expect(find.text(plainMarkdown(prompt)), findsNothing);
+        expect(chatMessageText(prompt), findsNothing);
         expectHistory(
           await restoredChat.snapshot(sibling.id.value),
           siblingHistory,
@@ -1598,7 +1596,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           () => find.text(interrupted).evaluate().isNotEmpty,
         );
         expect(find.byType(InspectionHost), findsNothing);
-        expect(find.text(_siblingPrompt), findsNothing);
+        expect(chatMessageText(_siblingPrompt), findsNothing);
         // The retired approval callback cannot acquire the fresh Session owner.
         liveStatus.onDecision(approval, true);
         liveStatus.onDecision(approval, false);
@@ -1617,7 +1615,7 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
         await sendChat(tester, nextPrompt);
         await pumpUntil(tester, () {
           rethrowEndpointFailure(failures);
-          return find.text(answer).evaluate().isNotEmpty &&
+          return chatMessageText(answer).evaluate().isNotEmpty &&
               !fixture.status(tester).isAdvancing;
         });
         final nextRunId = fixture.runIds.values.last;

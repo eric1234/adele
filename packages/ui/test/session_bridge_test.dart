@@ -16,6 +16,7 @@ void main() {
 
   test('native imports grant no pane selection or copy controls', () {
     expect(() => buildPaneSelectableText('text'), throwsUnsupportedError);
+    expect(() => buildPaneMarkdown('text'), throwsUnsupportedError);
     expect(() => buildPaneCopyButton('text', 'Copy'), throwsUnsupportedError);
   });
 

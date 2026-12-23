@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_desktop/editor/native_markdown_view.dart';
 import 'package:adele_desktop/editor/native_rich_document_editor.dart';
 import 'package:adele_desktop/editor/rich_document_markdown.dart';
 import 'package:adele_desktop/frontend/main_content_bridge.dart';
@@ -195,7 +196,7 @@ void main() {
             expect(source.serviceAcquisitions, 1);
             if (backendAvailable) {
               expect(find.byType(NativeRichDocumentEditorView), findsOneWidget);
-              expect(find.byType(AppFlowyEditor), findsOneWidget);
+              expect(_draftEditor(), findsOneWidget);
               expect(find.byType(TextField), findsNothing);
               expect(source.calls.single.$1, 'chat.session.snapshot');
               expect(source.executionReads, greaterThan(0));
@@ -333,7 +334,7 @@ void main() {
       final mount = mounts.single;
       expect(mount.session, same(session));
       expect(
-        tester.getBottomLeft(find.text('Canonical answer')).dy,
+        tester.getBottomLeft(_historyText('Canonical answer')).dy,
         lessThanOrEqualTo(tester.getTopLeft(accessory).dy),
       );
       expect(
@@ -377,8 +378,8 @@ void main() {
       await tester.pumpWidget(_host(generation, source));
       await _frames(tester);
       expect(find.text('Chat'), findsOneWidget);
-      expect(find.text('First question'), findsOneWidget);
-      expect(find.text('First answer'), findsOneWidget);
+      expect(_historyText('First question'), findsOneWidget);
+      expect(_historyText('First answer'), findsOneWidget);
       expect(source.calls.single.$1, 'chat.session.snapshot');
       expect(source.calls.single.$2, {'sessionId': 'session-opaque'});
       await _enterText(tester, '  Next question  ');
@@ -388,7 +389,7 @@ void main() {
       expect(source.submitted, [submitted]);
       expect(source.starts, 1);
       expect(_draft(tester), isEmpty);
-      expect(find.text(submitted), findsOneWidget);
+      expect(_historyText('  Next question  '), findsOneWidget);
       expect(source.running, isTrue);
       expect(
         source.configurations,
@@ -416,14 +417,12 @@ void main() {
       expect(find.byTooltip('Copy message'), findsNWidgets(2));
       expect(copies, isEmpty);
 
-      // The first focusable control is the first message's native button.
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await _frames(tester);
+      await _tabTo(tester, _copyButton('u'));
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await _frames(tester);
       expect(copies, [prompt]);
       expect(find.byTooltip('Copied'), findsOneWidget);
-      await tester.tap(find.byTooltip('Copy message'));
+      await tester.tap(_copyButton('a'));
       await _frames(tester);
       expect(copies, [prompt, answer]);
       expect(find.byTooltip('Copied'), findsNWidgets(2));
@@ -431,6 +430,199 @@ void main() {
       expect(find.byTooltip('Copy message'), findsNWidgets(2));
       expect(source.writes, isEmpty);
       expect(source.submitted, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'rendered word selection differs from exact message Copy',
+    (tester) async {
+      const content = '**Build** passed';
+      source.entries.addAll([
+        _message('u', 'user', content),
+        _message('a', 'assistant', '# Status\n\n> All green'),
+      ]);
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      final text = _historyText('Build passed');
+      expect(
+        tester.getTopLeft(text).dx,
+        greaterThan(tester.getCenter(_row('u')).dx),
+      );
+      expect(
+        tester.getTopLeft(_historyText('Status')).dx,
+        tester.getTopLeft(_row('a')).dx,
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      Offset at(int offset) => paragraph.localToGlobal(
+        paragraph.getOffsetForCaret(TextPosition(offset: offset), Rect.zero) +
+            const Offset(1, 5),
+      );
+      final drag = await tester.startGesture(
+        at(0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(at(3));
+      await drag.moveTo(at(5));
+      await drag.up();
+      await _frames(tester);
+      await _control(tester, LogicalKeyboardKey.keyC);
+      expect(copies, ['Build']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _control(tester, LogicalKeyboardKey.keyV);
+      expect(text, findsOneWidget);
+      expect(
+        tester.testTextInput.log.where(
+          (call) => call.method == 'TextInput.setClient',
+        ),
+        isEmpty,
+      );
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await tester.tap(_copyButton('u'));
+      await _frames(tester);
+      expect(copies, ['Build', content]);
+      expect(source.writes, isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'unsupported answers preserve their entire selectable source locally',
+    (tester) async {
+      const table =
+          'Before **table**\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 1 | 2 |\r\n\r\nAfter  ';
+      const fence = 'Before fence\n\n```dart\n  unfinished\n';
+      source.entries.addAll([
+        _message('a', 'assistant', table),
+        _message('b', 'assistant', fence),
+        _message('c', 'assistant', '**Still** rich'),
+      ]);
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      for (final (id, original) in [('a', table), ('b', fence)]) {
+        final area = find.descendant(
+          of: _row(id),
+          matching: find.byType(SelectionArea),
+        );
+        expect(
+          find.descendant(of: area, matching: find.text(original)),
+          findsOneWidget,
+        );
+        await tester.tap(area, kind: PointerDeviceKind.mouse);
+        await _control(tester, LogicalKeyboardKey.keyA);
+        await _control(tester, LogicalKeyboardKey.keyC);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        await tester.tap(_copyButton(id));
+        await _frames(tester);
+      }
+      expect(copies, [table, table, fence, fence]);
+      expect(_historyText('Still rich'), findsOneWidget);
+      expect(_state(tester).editable, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'many messages keep one selection stop each and a live draft across updates',
+    (tester) async {
+      const repeated = '**Same** text';
+      final long =
+          '# Report\n\n${'A long paragraph. ' * 1000}\n\n```sh\necho ok\n```';
+      for (var i = 0; i < 36; i++) {
+        source.entries.add(
+          _message(
+            '$i',
+            i.isEven ? 'user' : 'assistant',
+            i == 33 ? long : repeated,
+          ),
+        );
+      }
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      expect(find.byType(NativeMarkdownView), findsNWidgets(36));
+      expect(_draftEditor(), findsOneWidget);
+      final owner = _owner(tester);
+      EditorState historyState(String id) => tester
+          .widget<AppFlowyRichText>(
+            find
+                .descendant(
+                  of: _row(id),
+                  matching: find.byType(AppFlowyRichText),
+                )
+                .first,
+          )
+          .editorState;
+      final before = historyState('34');
+      final last = historyState('35');
+      expect(last, isNot(same(before)));
+      final report = _body('33');
+      expect(tester.getSize(report).height, greaterThan(600));
+      expect(tester.getSize(report).width, tester.getSize(_row('33')).width);
+      await tester.ensureVisible(_copyButton('33'));
+      await tester.tap(_copyButton('33'));
+      await _frames(tester);
+      expect(copies, [long]);
+      await _tabTo(tester, report);
+      final focus = FocusManager.instance.primaryFocus!;
+      expect(
+        focus.traversalDescendants,
+        isEmpty,
+        reason: 'No Tab stops per block',
+      );
+      await _control(tester, LogicalKeyboardKey.keyA);
+      await _control(tester, LogicalKeyboardKey.keyC);
+      expect(
+        copies.last,
+        'Report\n${'A long paragraph. ' * 999}A long paragraph.\necho ok',
+      );
+      final scroll = Scrollable.of(tester.element(report)).position;
+      final offset = scroll.pixels;
+      expect(offset, greaterThan(0));
+      source.notifyListeners();
+      await _frames(tester);
+      expect(scroll.pixels, offset);
+      expect(FocusManager.instance.primaryFocus, same(focus));
+      expect(historyState('34'), same(before));
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await _tabTo(tester, _body('35'));
+      await _control(tester, LogicalKeyboardKey.keyA);
+      expect(last.selection?.isCollapsed, isFalse);
+      expect(before.selection, isNull);
+      await _tabTo(tester, _body('34'), reverse: true);
+      await _tabTo(tester, _copyButton('35'));
+      await _tabTo(tester, _draftEditor());
+      expect(
+        tester
+            .widget<AppFlowyEditor>(_draftEditor())
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue,
+      );
+      await _enterText(tester, 'Keep editing');
+      final draftFocus = FocusManager.instance.primaryFocus;
+      final draftOffset = scroll.pixels;
+      source.notifyListeners();
+      await _frames(tester);
+      expect(FocusManager.instance.primaryFocus, same(draftFocus));
+      expect(scroll.pixels, draftOffset);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      source.entries.removeAt(34);
+      source.finish();
+      await _frames(tester);
+      expect(before.isDisposed, isTrue);
+      expect(historyState('35'), same(last));
+      expect(_owner(tester), same(owner));
+      await _enterText(tester, 'Still editable');
+      await tester.ensureVisible(find.text('Send'));
+      await tester.tap(find.text('Send'));
+      await _frames(tester);
+      expect(source.submitted, ['Still editable']);
+      expect(source.starts, 1);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
@@ -452,14 +644,14 @@ void main() {
       final owner = _owner(tester);
       await _enterText(tester, 'Keep my draft');
       expect(source.writes, ['Keep my draft']);
-      await tester.tap(find.text(question), kind: PointerDeviceKind.mouse);
+      await tester.tap(_historyText(question), kind: PointerDeviceKind.mouse);
       await _control(tester, LogicalKeyboardKey.keyA);
       await _control(tester, LogicalKeyboardKey.keyC);
       expect(copies, [question]);
 
       // Drag just part of the response across its newline.
       final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.text(answer), matching: find.byType(RichText)),
+        _historyText(answer),
       );
       Offset at(int offset) => paragraph.localToGlobal(
         paragraph.getOffsetForCaret(TextPosition(offset: offset), Rect.zero) +
@@ -469,6 +661,7 @@ void main() {
         at(7),
         kind: PointerDeviceKind.mouse,
       );
+      await drag.moveTo(at(11));
       await drag.moveTo(at(19));
       await drag.up();
       await _frames(tester);
@@ -499,10 +692,8 @@ void main() {
 
       // Identical content is still two independently actionable occurrences.
       for (final id in ['repeat', 'u', 'a']) {
-        final row = find.byKey(Key('message-$id'));
-        await tester.tap(
-          find.descendant(of: row, matching: find.byTooltip('Copy message')),
-        );
+        final row = _row(id);
+        await tester.tap(_copyButton(id));
         await _frames(tester);
         expect(
           find.descendant(of: row, matching: find.byTooltip('Copied')),
@@ -536,7 +727,7 @@ void main() {
     );
     await tester.pumpWidget(_host(generation, source));
     await _frames(tester);
-    await tester.tap(find.byTooltip('Copy message'));
+    await tester.tap(_copyButton('u'));
     await _frames(tester);
     expect(copies, ['try again']);
     expect(find.byTooltip('Copied'), findsNothing);
@@ -552,10 +743,10 @@ void main() {
       final copies = _captureCopies(tester, onWrite: () => gate.future);
       await tester.pumpWidget(_host(generation, source));
       await _frames(tester);
-      final button = tester.widget<IconButton>(find.byType(IconButton).first);
+      final button = tester.widget<IconButton>(_copyButton('a'));
       button.onPressed!();
       expect(copies, ['retained answer']);
-      final answer = find.text('retained answer');
+      final answer = _historyText('retained answer');
       await tester.tap(answer, kind: PointerDeviceKind.mouse);
       await _control(tester, LogicalKeyboardKey.keyA);
       await tester.tap(
@@ -619,13 +810,13 @@ void main() {
         findsNothing,
       );
       expect(
-        find.text('Review feedback: 99 comments (ordinary user text)'),
+        _historyText('Review feedback: 99 comments (ordinary user text)'),
         findsOneWidget,
       );
-      expect(find.text('Ordinary assistant answer'), findsOneWidget);
+      expect(_historyText('Ordinary assistant answer'), findsOneWidget);
       expect(find.text('COMPACT review-tool'), findsOneWidget);
       expect(find.byTooltip('Copy message'), findsNWidgets(2));
-      expect(find.byType(SelectionArea), findsNWidgets(2));
+      expect(find.byType(NativeMarkdownView), findsNWidgets(2));
       expect(_draft(tester), 'Unchanged draft');
       expect(source.contentInspections, isEmpty);
       expect(source.calls.map((call) => call.$1), ['chat.session.snapshot']);
@@ -1562,7 +1753,7 @@ void main() {
     expect(owner.readOnly, isTrue);
     expect(owner.unsupportedReason, isNotNull);
     expect(_draft(tester), original);
-    expect(find.byType(AppFlowyEditor), findsNothing);
+    expect(_draftEditor(), findsNothing);
     expect(
       find.textContaining('preserved read-only and can be sent unchanged.'),
       findsOneWidget,
@@ -1578,7 +1769,7 @@ void main() {
     expect(owner.isDisposed, isTrue);
     expect(_owner(tester), isNot(same(owner)));
     expect(_draft(tester), isEmpty);
-    expect(find.byType(AppFlowyEditor), findsOneWidget);
+    expect(_draftEditor(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -2288,14 +2479,11 @@ void main() {
       await _frames(tester);
       final owner = _owner(tester);
       final state = _state(tester);
-      expect(tester.getSize(find.byType(AppFlowyEditor)).height, 180);
+      expect(tester.getSize(_draftEditor()).height, 180);
       final scroll = tester.state<ScrollableState>(
-        find.descendant(
-          of: find.byType(AppFlowyEditor),
-          matching: find.byType(Scrollable),
-        ),
+        find.descendant(of: _draftEditor(), matching: find.byType(Scrollable)),
       );
-      await tester.drag(find.byType(AppFlowyEditor), const Offset(0, -180));
+      await tester.drag(_draftEditor(), const Offset(0, -180));
       await _frames(tester);
       expect(scroll.position.pixels, greaterThan(0));
       source.notifyListeners();
@@ -2324,10 +2512,10 @@ void main() {
       await _frames(tester);
       expect(source.submitted, ['Repeated text', 'Repeated text']);
       expect(source.entries, hasLength(2));
-      expect(find.text('Repeated text'), findsNWidgets(2));
+      expect(_historyText('Repeated text'), findsNWidgets(2));
       gate.complete();
       await _frames(tester);
-      expect(find.text('Repeated text'), findsNWidgets(2));
+      expect(_historyText('Repeated text'), findsNWidgets(2));
       expect(source.entries.map((entry) => entry.id).toSet(), hasLength(2));
       expect(source.starts, 2);
     },
@@ -2358,7 +2546,7 @@ void main() {
         snapshotGate.complete();
         await _frames(tester);
         expect(_draft(tester), 'New local draft');
-        expect(find.text('Answer'), findsOneWidget);
+        expect(_historyText('Answer'), findsOneWidget);
         if (savePending) {
           expect(source.draftRequest, isEmpty);
           saveGate.complete();
@@ -2377,7 +2565,7 @@ void main() {
   ) async {
     source.finishDuringStart = true;
     await _submit(tester, generation, source, 'Quick prompt');
-    expect(find.text('Quick canonical answer'), findsOneWidget);
+    expect(_historyText('Quick canonical answer'), findsOneWidget);
     expect(_draft(tester), isEmpty);
     expect(_state(tester).editable, isTrue);
   });
@@ -2464,7 +2652,7 @@ void main() {
         source.finish();
         await _frames(tester);
         expect(source.snapshotReads, greaterThan(reads));
-        expect(find.text('Canonical final answer'), findsOneWidget);
+        expect(_historyText('Canonical final answer'), findsOneWidget);
         expect(find.text('ADELE'), findsOneWidget);
         expect(_state(tester).editable, isTrue);
       },
@@ -2478,7 +2666,7 @@ void main() {
       source.failure = 'Run failed';
       source.finish();
       await _frames(tester);
-      expect(find.text('Failed Run question'), findsOneWidget);
+      expect(_historyText('Failed Run question'), findsOneWidget);
       expect(find.text('ADELE'), findsNothing);
       expect(
         find.text('Run failed'),
@@ -2530,10 +2718,10 @@ void main() {
       expect(find.text('COMPACT bad1'), findsNothing);
       expect(find.text('COMPACT pending1'), findsNothing);
       expect(source.built.toSet(), {'read'});
-      final user = tester.getTopLeft(find.text('Inspect files')).dy;
+      final user = tester.getTopLeft(_historyText('Inspect files')).dy;
       final single = tester.getTopLeft(find.text('COMPACT read')).dy;
       final batch = tester.getTopLeft(find.text('Read these two files')).dy;
-      final answer = tester.getTopLeft(find.text('Inspection complete')).dy;
+      final answer = tester.getTopLeft(_historyText('Inspection complete')).dy;
       expect(user, lessThan(single));
       expect(single, lessThan(batch));
       expect(batch, lessThan(answer));
@@ -2634,16 +2822,16 @@ void main() {
       expect(find.text('COMPACT historical-tool'), findsOneWidget);
       expect(find.text('Retained tool and summary'), findsOneWidget);
       expect(find.text('Never display'), findsNothing);
-      expect(find.text('Historical answer'), findsOneWidget);
-      expect(find.text('Evidence unavailable'), findsOneWidget);
-      expect(find.text('Not associated'), findsOneWidget);
+      expect(_historyText('Historical answer'), findsOneWidget);
+      expect(_historyText('Evidence unavailable'), findsOneWidget);
+      expect(_historyText('Not associated'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('Historical question')).dy,
+        tester.getTopLeft(_historyText('Historical question')).dy,
         lessThan(tester.getTopLeft(find.text('COMPACT historical-tool')).dy),
       );
       expect(
         tester.getTopLeft(find.text('Retained tool and summary')).dy,
-        lessThan(tester.getTopLeft(find.text('Historical answer')).dy),
+        lessThan(tester.getTopLeft(_historyText('Historical answer')).dy),
       );
       await tester.tap(find.text('COMPACT historical-tool'));
       await tester.tap(find.text('Retained tool and summary'));
@@ -2733,7 +2921,7 @@ void main() {
             ),
             phase == 'empty' ? findsNothing : findsOneWidget,
           );
-          expect(find.text('Earlier canonical answer'), findsOneWidget);
+          expect(_historyText('Earlier canonical answer'), findsOneWidget);
           expect(find.text('ADELE'), findsOneWidget);
           expect(find.text('Allow once'), findsNothing);
           expect(find.text('Deny'), findsNothing);
@@ -2744,16 +2932,18 @@ void main() {
           expect(source.writes, isEmpty);
           expect(source.inspected, isEmpty);
           expect(
-            tester.getTopLeft(find.text('Earlier canonical answer')).dy,
-            lessThan(tester.getTopLeft(find.text('Interrupted question')).dy),
+            tester.getTopLeft(_historyText('Earlier canonical answer')).dy,
+            lessThan(
+              tester.getTopLeft(_historyText('Interrupted question')).dy,
+            ),
           );
           expect(
-            tester.getTopLeft(find.text('Interrupted question')).dy,
+            tester.getTopLeft(_historyText('Interrupted question')).dy,
             lessThan(tester.getTopLeft(status).dy),
           );
           expect(
             tester.getTopLeft(status).dy,
-            lessThan(tester.getTopLeft(find.text('Later question')).dy),
+            lessThan(tester.getTopLeft(_historyText('Later question')).dy),
           );
           if (phase == 'partial') {
             expect(find.text('COMPACT completed-tool'), findsOneWidget);
@@ -2781,7 +2971,7 @@ void main() {
             );
             expect(
               tester.getTopLeft(find.text('Retained native summary')).dy,
-              lessThan(tester.getTopLeft(find.text('Later question')).dy),
+              lessThan(tester.getTopLeft(_historyText('Later question')).dy),
             );
             await tester.ensureVisible(find.text('COMPACT completed-tool'));
             await tester.tap(find.text('COMPACT completed-tool'));
@@ -2800,7 +2990,7 @@ void main() {
           await _frames(tester);
           expect(source.snapshotReads, reads);
           expect(status, findsOneWidget);
-          expect(find.text('Earlier canonical answer'), findsOneWidget);
+          expect(_historyText('Earlier canonical answer'), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
       );
@@ -2861,7 +3051,7 @@ void main() {
       );
       expect(
         tester.getTopLeft(find.text('Recorded settled text')).dy,
-        lessThan(tester.getTopLeft(find.text('Later request')).dy),
+        lessThan(tester.getTopLeft(_historyText('Later request')).dy),
       );
       await tester.tap(find.text('Earlier tool narration'));
       expect(source.inspected, ['completed-tools']);
@@ -2957,7 +3147,7 @@ void main() {
         ];
         await tester.pumpWidget(_host(generation, source));
         await _frames(tester);
-        expect(find.text('Same canonical answer'), findsOneWidget);
+        expect(_historyText('Same canonical answer'), findsOneWidget);
         expect(find.text('Same canonical '), findsNothing);
         expect(find.text('answer'), findsNothing);
         expect(find.textContaining('Recorded model output ('), findsNothing);
@@ -3029,7 +3219,7 @@ void main() {
       await tester.pumpWidget(_host(generation, source));
       await _frames(tester);
       expect(
-        find.text('Same text'),
+        find.text('Same text', findRichText: true),
         findsNWidgets(match == 'different-answer' ? 1 : 2),
       );
       expect(
@@ -3135,8 +3325,8 @@ void main() {
       expect(source.inspected, isEmpty);
       expect(other.calls.single.$2, {'sessionId': 'other-session'});
       expect(other.opened, ['first-session-run']);
-      expect(find.text('Other Session question'), findsOneWidget);
-      expect(find.text('First Session question'), findsNothing);
+      expect(_historyText('Other Session question'), findsOneWidget);
+      expect(_historyText('First Session question'), findsNothing);
       expect(find.text('First Session activity'), findsNothing);
       expect(find.textContaining('Interrupted - last observed'), findsNothing);
       expect(other.built, isEmpty);
@@ -3223,7 +3413,7 @@ void main() {
           await _frames(tester);
           expect(source.snapshotReads, 2);
           expect(source.opened, ['retained-live']);
-          expect(find.text('Retained request'), findsOneWidget);
+          expect(_historyText('Retained request'), findsOneWidget);
           expect(find.text('COMPACT retained-tool'), findsOneWidget);
           expect(_state(tester).editable, isFalse);
           for (var evidence = 0; evidence < 3; evidence++) {
@@ -3290,8 +3480,8 @@ void main() {
         await _frames(tester);
         gate.complete();
         await _frames(tester);
-        expect(find.text('Finishing request'), findsOneWidget);
-        expect(find.text('Final canonical answer'), findsOneWidget);
+        expect(_historyText('Finishing request'), findsOneWidget);
+        expect(_historyText('Final canonical answer'), findsOneWidget);
         expect(find.text('COMPACT finishing-tool'), findsOneWidget);
         expect(source.snapshotReads, initialHydration ? 2 : 3);
         final reads = source.snapshotReads;
@@ -3302,7 +3492,9 @@ void main() {
         expect(source.submitted, isEmpty);
         expect(
           tester.getTopLeft(find.text('COMPACT finishing-tool')).dy,
-          lessThan(tester.getTopLeft(find.text('Final canonical answer')).dy),
+          lessThan(
+            tester.getTopLeft(_historyText('Final canonical answer')).dy,
+          ),
         );
         expect(tester.takeException(), isNull);
       },
@@ -3328,7 +3520,7 @@ void main() {
       source.active = true;
       await tester.pumpWidget(_host(generation, source));
       await _frames(tester);
-      expect(find.text('First prompt'), findsOneWidget);
+      expect(_historyText('First prompt'), findsOneWidget);
       expect(find.text('2 operations'), findsNothing);
     },
   );
@@ -3345,7 +3537,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(NativeRichDocumentEditorView), findsNothing);
-    expect(find.byType(AppFlowyEditor), findsNothing);
+    expect(_draftEditor(), findsNothing);
     expect(tester.testTextInput.hasAnyClients, isFalse);
     final gate = Completer<void>();
     source.snapshotGate = gate;
@@ -3408,7 +3600,7 @@ void main() {
     await tester.tap(find.text('Retry history'));
     await _frames(tester);
     expect(find.byType(NativeRichDocumentEditorView), findsNothing);
-    expect(find.byType(AppFlowyEditor), findsNothing);
+    expect(_draftEditor(), findsNothing);
     expect(tester.testTextInput.hasAnyClients, isFalse);
     expect(source.writes, isEmpty);
     expect(source.submitted, isEmpty);
@@ -3880,6 +4072,53 @@ Widget _presentation(
   },
 );
 
+Finder _row(String id) => find.byKey(Key('message-$id'));
+
+Finder _body(String id) =>
+    find.descendant(of: _row(id), matching: find.byType(NativeMarkdownView));
+
+Finder _copyButton(String id) => find.descendant(
+  of: _row(id),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is IconButton && widget.tooltip == 'Copy message',
+  ),
+);
+
+Finder _historyText(String text) => find.descendant(
+  of: find.byType(NativeMarkdownView),
+  matching: find.text(text, findRichText: true),
+);
+
+Finder _draftEditor() => find.descendant(
+  of: find.byType(NativeRichDocumentEditorView),
+  matching: find.byType(AppFlowyEditor),
+);
+
+Future<void> _tabTo(
+  WidgetTester tester,
+  Finder target, {
+  bool reverse = false,
+}) async {
+  expect(target, findsOneWidget);
+  final seen = <FocusNode?>{};
+  while (true) {
+    final focus = FocusManager.instance.primaryFocus;
+    final focused = find.descendant(
+      of: target,
+      matching: find.byElementPredicate((e) => e == focus?.context),
+      matchRoot: true,
+    );
+    if (focused.evaluate().isNotEmpty) return;
+    if (!seen.add(focus)) {
+      fail('Keyboard traversal cycled before reaching $target: $seen');
+    }
+    if (reverse) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    if (reverse) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await _frames(tester);
+  }
+}
+
 NativeRichDocumentEditor _owner(WidgetTester tester) => tester
     .widget<NativeRichDocumentEditorView>(
       find.byType(NativeRichDocumentEditorView),
@@ -3887,7 +4126,7 @@ NativeRichDocumentEditor _owner(WidgetTester tester) => tester
     .editor;
 
 EditorState _state(WidgetTester tester) =>
-    tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor)).editorState;
+    tester.widget<AppFlowyEditor>(_draftEditor()).editorState;
 
 String _draft(WidgetTester tester) =>
     _owner(tester).snapshot()['markdown']! as String;
@@ -3900,10 +4139,7 @@ Future<void> _frames(WidgetTester tester) async {
 }
 
 Future<void> _select(WidgetTester tester, Selection selection) async {
-  tester
-      .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
-      .focusNode!
-      .requestFocus();
+  tester.widget<AppFlowyEditor>(_draftEditor()).focusNode!.requestFocus();
   await _frames(tester);
   _state(tester).selection = selection;
   await _frames(tester);

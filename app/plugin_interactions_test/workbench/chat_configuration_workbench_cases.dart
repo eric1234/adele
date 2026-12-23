@@ -145,7 +145,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         Future<void> expectAnswer(int n) async {
           await terminalUntil(tester, () {
             rethrowEndpointFailure(failures);
-            return find.text('Answer $n.').evaluate().isNotEmpty &&
+            return chatMessageText('Answer $n.').evaluate().isNotEmpty &&
                 composerState(tester).editable;
           }, 'completed Chat response $n');
           expect(outbound, hasLength(n));
@@ -669,7 +669,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         await pumpUntil(
           tester,
           () =>
-              find.text(answer).evaluate().isNotEmpty &&
+              chatMessageText(answer).evaluate().isNotEmpty &&
               !fixture.status(tester).isAdvancing &&
               composerState(tester).editable,
         );
@@ -970,7 +970,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
           await pumpUntil(
             tester,
             () =>
-                find.text(answer).evaluate().isNotEmpty &&
+                chatMessageText(answer).evaluate().isNotEmpty &&
                 !fixture.status(tester).isAdvancing &&
                 composerState(tester).editable,
           );

@@ -310,7 +310,9 @@ void registerShutdownWorkbenchCases(
               await terminalUntil(
                 tester,
                 () =>
-                    find.text('Late accepted answer.').evaluate().isNotEmpty &&
+                    chatMessageText(
+                      'Late accepted answer.',
+                    ).evaluate().isNotEmpty &&
                     !fixture.status(tester).isAdvancing,
                 'same gated Run completes after Keep Working',
               );
@@ -402,7 +404,7 @@ void registerShutdownWorkbenchCases(
                   AppExitResponse.exit,
                 );
               }
-              expect(find.text('Late accepted answer.'), findsNothing);
+              expect(chatMessageText('Late accepted answer.'), findsNothing);
             }
           }
           expect(palette.availability, CommandAvailability.disabled);

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'rich_document_components.dart';
 import 'rich_document_markdown.dart';
 
 /// In-memory, single-view owner. Document identity and saving belong to callers.
@@ -163,11 +164,7 @@ class NativeRichDocumentEditor extends ChangeNotifier {
     if (state == null) return;
     _state = null;
     state.detachInputGuard();
-    state.dispose();
-    // 6.2.0 does not release these owned notifiers in EditorState.dispose.
-    state.editableNotifier.dispose();
-    state.remoteSelections.dispose();
-    state.toggledStyleNotifier.dispose();
+    disposeRichDocumentState(state);
   }
 }
 
@@ -715,32 +712,8 @@ class _RichDocumentViewState extends State<NativeRichDocumentEditorView> {
           textSpanDecorator: (context, node, index, text, before, after) =>
               before,
         ),
-        blockComponentBuilders: {
-          PageBlockKeys.type: PageBlockComponentBuilder(),
-          ParagraphBlockKeys.type: ParagraphBlockComponentBuilder(),
-          HeadingBlockKeys.type: HeadingBlockComponentBuilder(),
-          BulletedListBlockKeys.type: BulletedListBlockComponentBuilder(),
-          NumberedListBlockKeys.type: NumberedListBlockComponentBuilder(),
-          QuoteBlockKeys.type: QuoteBlockComponentBuilder(),
-          RichDocumentMarkdown.codeBlockType: ParagraphBlockComponentBuilder(
-            configuration: BlockComponentConfiguration(
-              padding: (_) => const EdgeInsets.all(12),
-              textStyle: (_, {textSpan}) =>
-                  const TextStyle(fontFamily: 'monospace'),
-            ),
-            showPlaceholder: (_, _) => false,
-          ),
-        },
-        blockWrapper: (context, {required node, required child}) =>
-            !_isCode(node)
-            ? child
-            : DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: child,
-              ),
+        blockComponentBuilders: richDocumentBuilders(),
+        blockWrapper: wrapRichDocumentBlock,
         characterShortcutEvents: [
           CharacterShortcutEvent(
             key: 'code newline or fence',

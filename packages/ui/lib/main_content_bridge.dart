@@ -25,6 +25,12 @@ String readMainContentPaneId() =>
 Widget buildPaneSelectableText(String text) =>
     throw UnsupportedError('Main Content requires a prepared contribution.');
 
+/// Read-only Markdown with inert links and message-local selection. Unsupported
+/// documents show the complete selectable source. Copying a selection copies
+/// displayed text while the presentation is live, not the Markdown syntax.
+Widget buildPaneMarkdown(String text) =>
+    throw UnsupportedError('Main Content requires a prepared contribution.');
+
 /// A native button that copies the supplied text verbatim on user activation.
 /// This grants no programmatic clipboard access. Retirement bars new writes;
 /// a write already submitted to the platform cannot be recalled.

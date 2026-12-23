@@ -47,11 +47,12 @@ class MainContentDeclarations implements EvalPlugin {
         const <BridgeParameter>[],
       ),
       ('readMainContentPaneId', string, const <BridgeParameter>[]),
-      (
-        'buildPaneSelectableText',
-        const BridgeTypeAnnotation($Widget.$type),
-        const [BridgeParameter('text', string, false)],
-      ),
+      for (final name in ['buildPaneSelectableText', 'buildPaneMarkdown'])
+        (
+          name,
+          const BridgeTypeAnnotation($Widget.$type),
+          const [BridgeParameter('text', string, false)],
+        ),
       (
         'buildPaneCopyButton',
         const BridgeTypeAnnotation($Widget.$type),
@@ -286,6 +287,22 @@ final class MainContentBridge extends MainContentDeclarations
   void configureForRuntime(Runtime runtime) {
     if (_configured) throw StateError('Main Content bridge is already bound.');
     _configured = true;
+    for (final (name, markdown) in [
+      ('buildPaneSelectableText', false),
+      ('buildPaneMarkdown', true),
+    ]) {
+      runtime.registerBridgeFunc(
+        _library,
+        name,
+        (_, _, args) => $Widget.wrap(
+          PaneSelectableText(
+            text: args.single!.$value as String,
+            markdown: markdown,
+            isActive: () => isActive,
+          ),
+        ),
+      );
+    }
     runtime
       ..registerBridgeFunc(
         _library,
@@ -303,16 +320,6 @@ final class MainContentBridge extends MainContentDeclarations
         _library,
         'readMainContentPaneId',
         (_, _, _) => $String(readPaneId()),
-      )
-      ..registerBridgeFunc(
-        _library,
-        'buildPaneSelectableText',
-        (_, _, args) => $Widget.wrap(
-          PaneSelectableText(
-            text: args.single!.$value as String,
-            isActive: () => isActive,
-          ),
-        ),
       )
       ..registerBridgeFunc(
         _library,

@@ -572,7 +572,7 @@ void registerCommandConsoleWorkbenchCases(
       childB1.release('exit');
       await terminalUntil(
         tester,
-        () => find.text(answers['B']!).evaluate().isNotEmpty,
+        () => chatMessageText(answers['B']!).evaluate().isNotEmpty,
         'B finishes while A awaits approval',
       );
       childB1.exited = true;
@@ -662,8 +662,8 @@ void registerCommandConsoleWorkbenchCases(
       expect(console.session, same(sessionB));
       expect(fixture.shell(tester).inspection, isNull);
       expect(find.byType(InspectionHost), findsNothing);
-      expect(find.text(answers['A']!), findsNothing);
-      expect(find.text(answers['B']!), findsOneWidget);
+      expect(chatMessageText(answers['A']!), findsNothing);
+      expect(chatMessageText(answers['B']!), findsOneWidget);
       rethrowEndpointFailure(endpointFailures);
       expect(outbound['A'], hasLength(3));
       expect(outbound['B'], hasLength(2));
@@ -757,10 +757,10 @@ void registerCommandConsoleWorkbenchCases(
       await open(taskA, sessionA);
       await terminalUntil(
         tester,
-        () => find.text(answers['A']!).evaluate().isNotEmpty,
+        () => chatMessageText(answers['A']!).evaluate().isNotEmpty,
         'reopened hidden completion',
       );
-      expect(find.text(answers['B']!), findsNothing);
+      expect(chatMessageText(answers['B']!), findsNothing);
       await _projectionText(tester, consoleHost, 'CONCURRENT_A2_END');
       expect(console.selectedTab, same(tabA2));
       final historicalA1 = await inspect(sessionA, runA, 0);
@@ -1246,7 +1246,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       await terminalTap(tester, find.text('Deny'));
       await terminalUntil(
         tester,
-        () => find.text(answer).evaluate().isNotEmpty,
+        () => chatMessageText(answer).evaluate().isNotEmpty,
         'shell Run settlement',
       );
       rethrowEndpointFailure(endpointFailures);
@@ -2021,10 +2021,9 @@ printf '%s\n' 'S2B_SHELL_DONE'
       }
       await terminalUntil(
         tester,
-        () => find
-            .text('Both commands exited with code 23.')
-            .evaluate()
-            .isNotEmpty,
+        () => chatMessageText(
+          'Both commands exited with code 23.',
+        ).evaluate().isNotEmpty,
         'ordinary Chat continuation',
       );
       rethrowEndpointFailure(endpointFailures);
