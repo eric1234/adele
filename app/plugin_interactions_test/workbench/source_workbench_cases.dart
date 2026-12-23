@@ -1092,7 +1092,7 @@ void registerSourceWorkbenchCases(
         await terminalUntil(
           tester,
           () =>
-              find.text(answer).evaluate().isNotEmpty &&
+              chatMessageText(answer).evaluate().isNotEmpty &&
               !fixture.status(tester).isAdvancing,
           'same accepted Run completes after cancelled exit',
         );

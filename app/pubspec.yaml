@@ -39,6 +39,7 @@ dependencies:
   flutter_eval: 0.8.2
   markdown: ^7.3.1
   plugin_runtime: ^0.1.0
+  provider: ^6.1.5+1
   re_highlight: 0.0.3
   sqlite3: ^3.5.2
   xterm2: 5.2.0

@@ -942,7 +942,11 @@ void main() {
         );
         expect(terminal.draftRequest, _reviewDraft);
         if (mountChat) {
-          await _visible(tester, ReviewExecutionFixture.answer);
+          final answer = find.text(
+            ReviewExecutionFixture.answer,
+            findRichText: true,
+          );
+          await _waitFor(tester, () => answer.evaluate().isNotEmpty);
           final compact = find.text(_compactFeedback(saved.length));
           final activity = find.text('Tool: review_probe');
           expect(activity, findsOneWidget);
@@ -952,9 +956,7 @@ void main() {
           );
           expect(
             tester.getTopLeft(activity).dy,
-            lessThan(
-              tester.getTopLeft(find.text(ReviewExecutionFixture.answer)).dy,
-            ),
+            lessThan(tester.getTopLeft(answer).dy),
           );
           final otherWindow = WindowInspection()
             ..presentSession(fixture.additionalSession);
@@ -1311,7 +1313,13 @@ void main() {
           await controller.activeRunFuture?.timeout(_bound);
           expect(controller.failure, isNull);
         });
-        await _visible(tester, ReviewExecutionFixture.answer);
+        await _waitFor(
+          tester,
+          () => find
+              .text(ReviewExecutionFixture.answer, findRichText: true)
+              .evaluate()
+              .isNotEmpty,
+        );
         await _visible(tester, _compactFeedback(1));
         final review = (await tester.runAsync(
           () => fixture.draftClient.readReview(session),

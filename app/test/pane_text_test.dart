@@ -1,11 +1,62 @@
 import 'dart:async';
 
 import 'package:adele_desktop/ui/main_content/pane_text.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final nul in [true, false]) {
+    testWidgets(
+      'rendered selection reports ${nul ? 'NUL' : 'clipboard failure'}',
+      (tester) async {
+        final writes = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              writes.add(call.arguments['text'] as String);
+              throw PlatformException(code: 'failure');
+            }
+            return null;
+          },
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: PaneSelectableText(
+                text: nul ? '**before**\u0000after' : '**before** after',
+                markdown: true,
+                isActive: () => true,
+              ),
+            ),
+          ),
+        );
+        await tester.tap(
+          find.byType(PaneSelectableText),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(writes, nul ? isEmpty : ['before after']);
+        expect(
+          find.text(
+            nul
+                ? 'Cannot copy text containing a NUL character.'
+                : 'Copy failed. Try again.',
+          ),
+          findsOneWidget,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+  }
+
   testWidgets('replacement text cannot inherit selection or copy feedback', (
     tester,
   ) async {

@@ -662,7 +662,7 @@ class _ChatFrontendState extends State<ChatFrontend> {
                         buildPaneCopyButton(entry.content, 'Copy message'),
                       ],
                     ),
-                    buildPaneSelectableText(entry.content),
+                    buildPaneMarkdown(entry.content),
                   ],
                 ),
               ),

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../editor/native_markdown_view.dart';
+
 enum _CopyResult {
   copied('Copied'),
   failed('Copy failed. Try again.'),
@@ -31,10 +33,12 @@ class PaneSelectableText extends StatefulWidget {
     super.key,
     required this.text,
     required this.isActive,
+    this.markdown = false,
   });
 
   final String text;
   final bool Function() isActive;
+  final bool markdown;
 
   @override
   State<PaneSelectableText> createState() => _PaneSelectableTextState();
@@ -43,18 +47,20 @@ class PaneSelectableText extends StatefulWidget {
 class _PaneSelectableTextState extends State<PaneSelectableText> {
   Key _content = UniqueKey();
   String? _selection;
+  Widget? _view;
 
   @override
   void didUpdateWidget(PaneSelectableText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text != oldWidget.text) {
+    if (widget.text != oldWidget.text ||
+        widget.markdown != oldWidget.markdown) {
+      _view = null;
       _content = UniqueKey();
       _selection = null;
     }
   }
 
-  Future<void> _copySelection() async {
-    final text = _selection;
+  Future<void> _copySelection(String? text) async {
     if (!mounted || !widget.isActive() || text == null) return;
     final content = _content;
     final result = await _copy(text);
@@ -64,13 +70,23 @@ class _PaneSelectableTextState extends State<PaneSelectableText> {
     messenger?.showSnackBar(SnackBar(content: Text(result.label)));
   }
 
+  // Preserve the entire selection subtree across unrelated pane updates.
+  // Callbacks read the current widget's liveness, not the initial binding.
+  @override
+  Widget build(BuildContext context) => _view ??= widget.markdown
+      ? NativeMarkdownView(
+          source: widget.text,
+          copySelection: _copySelection,
+          fallback: _plainText(),
+        )
+      : _plainText();
+
   // Flutter's menu invokes the clipboard directly, not through the overridable
   // keyboard action. Fence both paths even while exit retains the mounted UI.
-  @override
-  Widget build(BuildContext context) => Actions(
+  Widget _plainText() => Actions(
     actions: {
       CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
-        onInvoke: (_) => _copySelection(),
+        onInvoke: (_) => _copySelection(_selection),
       ),
     },
     child: SelectionArea(
@@ -86,7 +102,7 @@ class _PaneSelectableTextState extends State<PaneSelectableText> {
                     onPressed: () {
                       if (!region.mounted) return;
                       region.hideToolbar();
-                      _copySelection();
+                      _copySelection(_selection);
                     },
                   )
                 else

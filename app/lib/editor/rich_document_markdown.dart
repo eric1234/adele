@@ -23,7 +23,12 @@ abstract final class RichDocumentMarkdown {
     );
   }
 
-  static Document decode(String source) {
+  static Document decode(String source) => _decode(source, editable: true);
+
+  /// Same supported AST, without requiring unambiguous re-serialization.
+  static Document forDisplay(String source) => _decode(source, editable: false);
+
+  static Document _decode(String source, {required bool editable}) {
     final fences = _FencedCodeSyntax();
     final parser = _parser(blockSyntaxes: [fences]);
     final lines = LineSplitter.split(source).map(md.Line.new).toList();
@@ -66,7 +71,7 @@ abstract final class RichDocumentMarkdown {
         document.insert([0], [paragraphNode()]);
       }
       // Reject formatting we cannot subsequently serialize without changing it.
-      encode(document);
+      if (editable) encode(document);
       return document;
     } catch (_) {
       document.dispose();

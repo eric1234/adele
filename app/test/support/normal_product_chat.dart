@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adele_desktop/editor/native_markdown_view.dart';
 import 'package:adele_desktop/editor/native_rich_document_editor.dart';
 import 'package:adele_desktop/editor/rich_document_markdown.dart';
 import 'package:appflowy_editor/appflowy_editor.dart' as rich;
@@ -15,6 +16,11 @@ const gitDiffCheckArguments = <String, Object?>{
   'workingDirectory': '',
   'timeoutSeconds': 5,
 };
+
+Finder chatMessageText(String text) => find.descendant(
+  of: find.byType(NativeMarkdownView),
+  matching: find.text(text, findRichText: true),
+);
 
 NativeRichDocumentEditor composerOwner(WidgetTester tester) =>
     tester.widget<NativeRichDocumentEditorView>(composer()).editor;
