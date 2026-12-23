@@ -363,15 +363,19 @@ _ValidationEvidence _expectSuccessfulValidationRun({
     commandInvocation.tool.definition.id.value,
     'dev.adele.plugin.command-tools.run-command',
   );
-  expect(commandInvocation.canonicalArguments['program'], 'git');
+  final proposal = commandInvocation.proposal;
+  expect(proposal.alias, 'run_command');
+  expect(proposal.arguments['program'], 'git');
+  expect(proposal.arguments['arguments'], <String>['diff', '--check']);
+  expect(proposal.arguments, isNot(contains('shellCommand')));
   expect(
     commandInvocation.canonicalArguments['program'],
-    isNot('git diff --check'),
+    proposal.arguments['program'],
   );
-  expect(commandInvocation.canonicalArguments['arguments'], <String>[
-    'diff',
-    '--check',
-  ]);
+  expect(
+    commandInvocation.canonicalArguments['arguments'],
+    proposal.arguments['arguments'],
+  );
   expect(commandInvocation.canonicalArguments['workingDirectory'], '');
   final Object? timeout =
       commandInvocation.canonicalArguments['timeoutSeconds'];
@@ -391,9 +395,18 @@ _ValidationEvidence _expectSuccessfulValidationRun({
   expect(command.outcome.hostData['timeoutSeconds'], commandTimeoutSeconds);
   expect(command.outcome.hostData['termination'], 'exited');
   expect(command.outcome.hostData['exitCode'], 0);
+  expect(command.outcome.hostData['captureState'], 'complete');
+  expect(command.outcome.hostData['stdout'], '');
+  expect(command.outcome.hostData['stderr'], '');
+  final reference = jsonEncode({
+    'runId': result.run.id.value,
+    'toolInvocationId': commandInvocation.id.value,
+  });
   expect(
     command.outcome.modelContent,
-    _expectedCommandModelContent(command.outcome, commandTimeoutSeconds),
+    'Termination: exited\nExit code: 0\nCapture: complete\n'
+    'Retained command output: $reference\n'
+    'Preview: stdout empty, stderr empty',
   );
 
   final ExecutionEventRecord commandPolicyRecord = _policyRecord(
@@ -547,23 +560,6 @@ ExecutionEventRecord _executionStartedRecord(
       record.event is ToolExecutionStarted &&
       (record.event as ToolExecutionStarted).invocationId == invocationId,
 );
-
-String _expectedCommandModelContent(ToolOutcome outcome, int timeoutSeconds) {
-  final String stdout = outcome.hostData['stdout']! as String;
-  final String stderr = outcome.hostData['stderr']! as String;
-  final Object? stdoutTruncated = outcome.hostData['stdoutTruncated'];
-  final Object? stderrTruncated = outcome.hostData['stderrTruncated'];
-  return 'Program: "git"\n'
-      'Arguments: ["diff","--check"]\n'
-      'Working directory: ""\n'
-      'Timeout seconds: $timeoutSeconds\n'
-      'Termination: exited\n'
-      'Exit code: 0\n'
-      'Stdout truncated: $stdoutTruncated\n'
-      'Stderr truncated: $stderrTruncated\n\n'
-      'STDOUT:\n$stdout\n\n'
-      'STDERR:\n$stderr';
-}
 
 bool _reportsCompletedChange(String answer) {
   final bool completion = <String>[

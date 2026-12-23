@@ -285,13 +285,17 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
                 if (allowCommand) {
                   expect(
                     command,
-                    allOf(
-                      contains('Program: "git"'),
-                      contains('Arguments: ["diff","--check"]'),
-                      contains('Termination: exited'),
-                      contains('Exit code: 0'),
+                    startsWith(
+                      'Termination: exited\nExit code: 0\nCapture: complete\n'
+                      'Retained command output: ',
                     ),
                   );
+                  expect(
+                    command,
+                    contains('\nPreview: stdout empty, stderr empty'),
+                  );
+                  expect(command, isNot(contains('Program:')));
+                  expect(command, isNot(contains('Arguments:')));
                 } else {
                   expect(command, contains('rejected'));
                   expect(command, isNot(contains('Exit code:')));
@@ -755,6 +759,18 @@ void registerChatExecutionWorkbenchCases(PreparedNormalProduct prepared) {
           ['read', 'patch', 'command'],
           reason: 'The prior workflow-read call is input, not new execution.',
         );
+        final command = retainedActivity.tools.last;
+        expect(command.canonicalArguments, gitDiffCheckArguments);
+        if (allowCommand) {
+          final reference = jsonEncode({
+            'runId': runId.value,
+            'toolInvocationId': command.id.value,
+          });
+          expect(
+            toolOutput(outbound.last, command.providerCallId),
+            contains('Retained command output: $reference\n'),
+          );
+        }
         final native = retainedActivity.models
             .expand((model) => model.outputs)
             .map((output) => output.item)

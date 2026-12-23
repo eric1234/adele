@@ -866,11 +866,15 @@ void main() {
       final commandModel = tools.byAlias('run_command')!.modelDefinition;
       expect(
         commandModel.description,
-        contains(jsonEncode(shellProfile.interpreter)),
-      );
-      expect(
-        commandModel.description,
-        contains(jsonEncode(shellProfile.dialect)),
+        allOf(
+          contains(jsonEncode(shellProfile.interpreter)),
+          contains(jsonEncode(shellProfile.dialect)),
+          contains('previewHeadLines'),
+          contains('previewTailLines'),
+          contains('search_command_output'),
+          contains('runId'),
+          contains('toolInvocationId'),
+        ),
       );
       final _ReadPatchCommandModel model = _ReadPatchCommandModel();
       final ChatSessionState history = chat.sessions.obtain(sessionId)
@@ -929,7 +933,6 @@ void main() {
       );
       expect(model.expectedRevision, isNotEmpty);
       expect(model.postWriteRevision, isNot(model.expectedRevision));
-      expect(model.commandResultValidated, isTrue);
       expect(authority.environmentId, created.environment.id);
       expect(
         history.snapshot().entries.last.content,
@@ -962,17 +965,18 @@ void main() {
         prepared[1].invocation.proposal.arguments,
         prepared[1].invocation.canonicalArguments,
       );
-      expect(prepared.last.invocation.proposal.arguments, <String, Object?>{
+      final command = prepared.last.invocation;
+      expect(command.proposal.providerCallId, 'command-call-mutation');
+      expect(command.proposal.arguments, command.canonicalArguments);
+      expect(command.canonicalArguments, <String, Object?>{
         'program': 'git',
         'arguments': <Object?>['diff', '--check'],
         'workingDirectory': '',
         'timeoutSeconds': 30,
       });
-      expect(prepared.last.invocation.canonicalArguments, <String, Object?>{
-        'program': 'git',
-        'arguments': <Object?>['diff', '--check'],
-        'workingDirectory': '',
-        'timeoutSeconds': 30,
+      expect(model.commandReference, {
+        'runId': run.id.value,
+        'toolInvocationId': command.id.value,
       });
       final List<ToolExecutionCompleted> completed = run.journal.records
           .map((record) => record.event)
@@ -1495,22 +1499,32 @@ final class _SearchReadModel implements ModelPort {
 }
 
 final class _ReadPatchCommandModel implements ModelPort {
+  final _commandProposal = ProviderToolProposal(
+    providerCallId: 'command-call-mutation',
+    alias: 'run_command',
+    arguments: const <String, Object?>{
+      'program': 'git',
+      'arguments': <Object?>['diff', '--check'],
+      'workingDirectory': '',
+      'timeoutSeconds': 30,
+    },
+  );
+
   int invocations = 0;
   String? observedPath;
   String? observedSource;
   String? expectedRevision;
   String? postWriteRevision;
   late List<Map<String, Object?>> edits;
-  bool commandResultValidated = false;
+  Map<String, Object?>? commandReference;
 
   @override
   Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
     invocations++;
-    final List<String> modelVisibleOutcomes = request.input
-        .whereType<SemanticToolOutcomeInput>()
-        .map((input) => input.outcome.modelContent)
-        .toList(growable: false);
-    if (modelVisibleOutcomes.isEmpty) {
+    final outcomes = request.input.whereType<SemanticToolOutcomeInput>().toList(
+      growable: false,
+    );
+    if (outcomes.isEmpty) {
       final MaterializedTool readFile = request.tools.byAlias('read_file')!;
       final MaterializedTool applyPatch = request.tools.byAlias('apply_patch')!;
       _requireModelSchema(
@@ -1542,16 +1556,26 @@ final class _ReadPatchCommandModel implements ModelPort {
           'additionalProperties': false,
         },
       );
-      _requireModelSchema(
-        request.tools.byAlias('run_command')!,
-        expectedProperties: const <String>{
-          'program',
-          'arguments',
-          'shellCommand',
-          'workingDirectory',
-          'timeoutSeconds',
-        },
-      );
+      final command = request.tools.byAlias('run_command')!.modelDefinition;
+      final schema = command.argumentsSchema;
+      final properties = schema['properties']! as Map<String, Object?>;
+      const previewFields = ['previewHeadLines', 'previewTailLines'];
+      expect(properties.keys, [
+        'program',
+        'shellCommand',
+        'arguments',
+        'workingDirectory',
+        'timeoutSeconds',
+        ...previewFields,
+      ]);
+      expect(schema['required'] ?? const [], isEmpty);
+      for (final field in previewFields) {
+        expect(properties[field], {
+          'type': 'integer',
+          'minimum': 0,
+          'maximum': 100,
+        });
+      }
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
         item: ModelToolProposalOutput(
@@ -1565,8 +1589,8 @@ final class _ReadPatchCommandModel implements ModelPort {
           ),
         ),
       );
-    } else if (modelVisibleOutcomes.length == 1) {
-      final _VisibleFile file = _parseVisibleFile(modelVisibleOutcomes.single);
+    } else if (outcomes.length == 1) {
+      final file = _parseVisibleFile(outcomes.single.outcome.modelContent);
       observedPath = file.path;
       observedSource = file.text;
       expectedRevision = file.revision;
@@ -1608,10 +1632,8 @@ final class _ReadPatchCommandModel implements ModelPort {
           ),
         ),
       );
-    } else if (modelVisibleOutcomes.length == 2) {
-      final _VisiblePatch result = _parseVisiblePatch(
-        modelVisibleOutcomes.last,
-      );
+    } else if (outcomes.length == 2) {
+      final result = _parseVisiblePatch(outcomes.last.outcome.modelContent);
       if (result.relativePath != observedPath) {
         throw StateError('The patch result named another file.');
       }
@@ -1621,28 +1643,29 @@ final class _ReadPatchCommandModel implements ModelPort {
       postWriteRevision = result.revision;
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
-        item: ModelToolProposalOutput(
-          ProviderToolProposal(
-            providerCallId: 'command-call-mutation',
-            alias: 'run_command',
-            arguments: const <String, Object?>{
-              'program': 'git',
-              'arguments': <Object?>['diff', '--check'],
-              'workingDirectory': '',
-              'timeoutSeconds': 30,
-            },
-          ),
-        ),
+        item: ModelToolProposalOutput(_commandProposal),
       );
-    } else if (modelVisibleOutcomes.length == 3) {
-      commandResultValidated = _isSuccessfulVisibleGitDiffCheck(
-        modelVisibleOutcomes.last,
+    } else if (outcomes.length == 3) {
+      final command = outcomes.last;
+      expect(command.providerCallId, _commandProposal.providerCallId);
+      final proposal = request.input
+          .whereType<SemanticToolProposalInput>()
+          .map((item) => item.proposal)
+          .singleWhere((item) => item.providerCallId == command.providerCallId);
+      expect(proposal.alias, _commandProposal.alias);
+      expect(proposal.arguments, _commandProposal.arguments);
+      const header =
+          'Termination: exited\nExit code: 0\nCapture: complete\n'
+          'Retained command output: ';
+      const preview = '\nPreview: stdout empty, stderr empty';
+      final content = command.outcome.modelContent;
+      expect(content, startsWith(header));
+      expect(content, endsWith(preview));
+      final reference = content.substring(
+        header.length,
+        content.length - preview.length,
       );
-      if (!commandResultValidated) {
-        throw StateError(
-          'The model-visible command result did not prove validation success.',
-        );
-      }
+      commandReference = jsonDecode(reference) as Map<String, Object?>;
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
         item: ModelTextOutput(
@@ -1780,15 +1803,6 @@ final class _CreateReadDeleteModel implements ModelPort {
     );
   }
 }
-
-bool _isSuccessfulVisibleGitDiffCheck(String modelContent) =>
-    modelContent.contains('Program: "git"\n') &&
-    modelContent.contains('Arguments: ["diff","--check"]\n') &&
-    modelContent.contains('Working directory: ""\n') &&
-    modelContent.contains('Termination: exited\n') &&
-    modelContent.contains('Exit code: 0\n') &&
-    modelContent.contains('\nSTDOUT:\n') &&
-    modelContent.contains('\nSTDERR:\n');
 
 void _requireModelSchema(
   MaterializedTool tool, {

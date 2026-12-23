@@ -155,6 +155,8 @@ final class _RunCommandExecutable implements ToolExecutable {
   );
 
   static const int _defaultTimeoutSeconds = 120;
+  static const _previewFields = {'previewHeadLines', 'previewTailLines'};
+  static const _maximumPreviewLines = 100;
 
   final AuthorizedEnvironmentProcessFacet _process;
   final CommandTranscriptStore? _transcripts;
@@ -174,8 +176,8 @@ final class _RunCommandExecutable implements ToolExecutable {
               'is the interpreter process exit code, not inferred success for '
               'every pipeline component. '
               'Use exactly one of program or shellCommand. With shellCommand, '
-              'omit arguments entirely, even an empty array. Shell text is '
-              'preserved verbatim, must contain non-whitespace text, and is '
+              'omit arguments entirely, even an empty array. The script '
+              'must contain non-whitespace text and is '
               'limited to $maximumShellCommandCodeUnits UTF-16 code units. ';
     return ToolRegistration(
       definition: ToolDefinition(
@@ -188,15 +190,12 @@ final class _RunCommandExecutable implements ToolExecutable {
         description:
             'Use for builds, tests, Git, and other operations requiring program '
             'execution. Prefer an available dedicated file-reading, content-search, '
-            'or file-editing tool when it adequately supports the operation, rather '
-            'than recreating it with shell commands or scripts. Commands remain '
-            'available when those tools are absent or unsuitable, including path '
-            'or file discovery unsupported by available tools, as well as '
-            'generators, formatters, and other transformations. Runs one foreground '
-            'executable directly in the current Session Environment: program is '
-            'one executable name or path and arguments '
-            'are passed verbatim. This tool does not implicitly invoke a shell '
-            'or interpret pipes, redirects, command chaining, or variable expansion; '
+            'or file-editing tool when adequate. Use commands when those tools are '
+            'absent or unsuitable, including for discovery, generators and formatters. '
+            'Run one foreground command in the current Session Environment. '
+            'For direct execution, program is one executable name or path and '
+            'arguments are passed verbatim. This form does not implicitly invoke a '
+            'shell or interpret pipes, redirects, chaining or variable expansion; '
             '$shellDescription'
             'workingDirectory is Environment-relative; omitted or empty means the '
             'Environment root. The default timeout is $_defaultTimeoutSeconds '
@@ -204,16 +203,19 @@ final class _RunCommandExecutable implements ToolExecutable {
             'timeoutSeconds up to '
             '$environmentForegroundProcessTimeoutLimitSeconds seconds per invocation. '
             'Do not use nohup, setsid, detached shells, or redirected temporary log '
-            'files merely to bypass command timeouts or obtain normal command '
-            'output. Inspect returned termination, exit code, output, and capture '
+            'files merely to bypass command timeouts or obtain normal output. '
+            'Run commands normally. Use previewTailLines for the last lines of each '
+            'stream (0 for status only) or previewHeadLines for the first. If you '
+            'set one count, the other defaults to zero. Avoid pipes or redirection '
+            'solely to shorten the reply. Keep pipelines needed for the task. '
+            'Inspect returned termination, exit code, output, and capture '
             'status: tool completion alone does not prove program or validation '
             'success. termination: timedOut means the program did not complete '
             'normally. A nonzero exit code is a process result, not necessarily a '
             'tool-infrastructure failure. Model-preview truncation is distinct '
             'from incomplete capture; full captured output remains available to '
             'the user through Command Output. Use search_command_output with the '
-            'returned exact runId/toolInvocationId to search retained output '
-            'without rerunning the command, including text omitted from previews.',
+            'returned runId and toolInvocationId to find omitted text without rerunning.',
         argumentsSchema: <String, Object?>{
           'type': 'object',
           if (_shellProfile == null) 'required': <Object?>['program'],
@@ -237,6 +239,12 @@ final class _RunCommandExecutable implements ToolExecutable {
               'minimum': 1,
               'maximum': environmentForegroundProcessTimeoutLimitSeconds,
             },
+            for (final field in _previewFields)
+              field: {
+                'type': 'integer',
+                'minimum': 0,
+                'maximum': _maximumPreviewLines,
+              },
           },
           'additionalProperties': false,
         },
@@ -255,13 +263,15 @@ final class _RunCommandExecutable implements ToolExecutable {
       'arguments',
       'workingDirectory',
       'timeoutSeconds',
+      ..._previewFields,
     };
     final isShell = proposedArguments.containsKey('shellCommand');
     if (proposedArguments.keys.any((String key) => !fields.contains(key)) ||
         isShell == proposedArguments.containsKey('program')) {
       throw const ToolArgumentValidationException(
         'run_command requires exactly one of program or shellCommand and accepts '
-        'only arguments, workingDirectory, and timeoutSeconds as optional fields.',
+        'only arguments, workingDirectory, timeoutSeconds, previewHeadLines and '
+        'previewTailLines as optional fields.',
       );
     }
     if (isShell) {
@@ -309,6 +319,18 @@ final class _RunCommandExecutable implements ToolExecutable {
       );
     }
 
+    final preview = <String, int>{};
+    for (final field in _previewFields) {
+      if (!proposedArguments.containsKey(field)) continue;
+      final count = proposedArguments[field];
+      if (count is! int || count < 0 || count > _maximumPreviewLines) {
+        throw ToolArgumentValidationException(
+          'run_command $field must be an integer from 0 to $_maximumPreviewLines.',
+        );
+      }
+      preview[field] = count;
+    }
+
     final List<String> arguments = proposedArgumentList == null
         ? <String>[]
         : List<String>.from(proposedArgumentList as List<Object?>);
@@ -329,6 +351,7 @@ final class _RunCommandExecutable implements ToolExecutable {
           'shellCommand': request.command,
           'workingDirectory': request.relativeWorkingDirectory,
           'timeoutSeconds': request.timeoutSeconds,
+          ...preview,
         });
       }
       final EnvironmentForegroundProcessRequest request =
@@ -343,6 +366,7 @@ final class _RunCommandExecutable implements ToolExecutable {
         'arguments': request.arguments,
         'workingDirectory': request.relativeWorkingDirectory,
         'timeoutSeconds': request.timeoutSeconds,
+        ...preview,
       });
     } on FormatException catch (error) {
       throw ToolArgumentValidationException(error.message);
@@ -533,10 +557,10 @@ final class _RunCommandExecutable implements ToolExecutable {
           arguments,
           stdout,
           stderr,
-          modelContent: error is _SessionAuthorityViolation
+          failure: error is _SessionAuthorityViolation
               ? 'The Run Command tool is not authorized for this Session.'
               : error is EnvironmentFailure
-              ? 'Environment command failed: ${error.message}'
+              ? 'Environment command failed: ${_providerExcerpt(error.message)}'
               : 'Command execution or transcript capture failed.',
           kind: error is AuthorizedEnvironmentBindingStale
               ? ToolFailureKind.staleBinding
@@ -644,13 +668,10 @@ final class _RunCommandExecutable implements ToolExecutable {
       effectCertainty: EffectCertainty.knownOccurred,
       modelContent: _modelResult(
         arguments,
-        shellProfile: _shellProfile,
         termination: completed.termination.name,
         exitCode: completed.exitCode,
-        stdout: stdout.value,
-        stderr: stderr.value,
-        stdoutTruncated: stdoutTruncated,
-        stderrTruncated: stderrTruncated,
+        stdout: stdout,
+        stderr: stderr,
         captureReference: _captureReference(context),
       ),
       hostData: <String, Object?>{
@@ -669,7 +690,7 @@ final class _RunCommandExecutable implements ToolExecutable {
     CanonicalToolArguments arguments,
     _BoundedCommandOutput stdout,
     _BoundedCommandOutput stderr, {
-    required String modelContent,
+    required String failure,
     required ToolFailureKind kind,
     required Object cause,
     Map<String, Object?>? captureReference,
@@ -679,17 +700,15 @@ final class _RunCommandExecutable implements ToolExecutable {
     disposition: ToolOutcomeDisposition.failure,
     failureKind: kind,
     effectCertainty: certainty,
-    modelContent:
-        '$modelContent\n\n'
-        '${arguments.snapshot.containsKey('shellCommand') ? _modelCommand(arguments, _shellProfile) : ''}'
-        '${certainty == EffectCertainty.knownNotOccurred ? 'The process was not launched.' : 'External effects may have occurred; capture completeness is unconfirmed.'}\n'
-        '${diagnostics['termination'] == null ? '' : 'Known termination: ${diagnostics['termination']}\n'}'
-        '${diagnostics['exitCode'] == null ? '' : 'Known exit code: ${diagnostics['exitCode']}\n'}'
-        '${captureReference == null ? '' : _modelCaptureReference(captureReference)}'
-        '${captureReference == null ? '' : 'Capture incomplete or unconfirmed; search inspects only committed output.\n'}'
-        'Preview truncation is separate from capture completeness.\n'
-        'Partial STDOUT preview (truncated: ${stdout.truncated}):\n${stdout.value}\n\n'
-        'Partial STDERR preview (truncated: ${stderr.truncated}):\n${stderr.value}',
+    modelContent: _modelResult(
+      arguments,
+      termination: diagnostics['termination'] as String?,
+      exitCode: diagnostics['exitCode'] as int?,
+      stdout: stdout,
+      stderr: stderr,
+      captureReference: captureReference,
+      failure: failure,
+    ),
     hostData: <String, Object?>{
       ..._baseHostData(arguments, stdout, stderr),
       ...?captureReference,
@@ -732,7 +751,7 @@ final class _RunCommandExecutable implements ToolExecutable {
   }
 }
 
-/// Model-preview bound per stream in UTF-16 code units, not a capture limit.
+/// Host preview and maximum model text per stream, not a capture limit.
 const int maximumRetainedCommandOutputCharacters = 8 * 1024;
 
 const int _retainedCommandOutputHeadCharacters =
@@ -785,7 +804,74 @@ final class _BoundedCommandOutput {
     if (_isLowSurrogate(combined.codeUnitAt(start))) start++;
     _tail = combined.substring(start);
   }
+
+  // Only at settlement. Once a middle is missing, never count lines across
+  // the join in the host preview: even a CR and LF could be unrelated.
+  _StreamPreview preview({
+    required int? headLines,
+    required int? tailLines,
+    required bool compact,
+  }) {
+    if (_observed == 0) return (status: 'empty', body: '');
+    final prefix = truncated ? _head.toString() : value;
+    final suffix = truncated ? _tail : prefix;
+    if (headLines == null && tailLines == null) {
+      if (!compact) {
+        if (!truncated) return (status: 'full', body: prefix);
+        return _shortened(prefix, suffix, clipped: true);
+      }
+      const half = 1024;
+      if (_observed <= 2 * half) return (status: 'full', body: prefix);
+      var start = suffix.length - half;
+      if (_isLowSurrogate(suffix.codeUnitAt(start))) start++;
+      return _shortened(
+        _prefixWithin(prefix, half),
+        suffix.substring(start),
+        clipped: true,
+      );
+    }
+
+    final first = headLines ?? 0;
+    final last = tailLines ?? 0;
+    if (first + last == 0) return (status: 'omitted', body: '');
+    final head = _lineOffsets(prefix);
+    final tail = truncated ? _lineOffsets(suffix) : head;
+    final end = head[first.clamp(0, head.length - 1)];
+    final start = tail[(tail.length - 1 - last).clamp(0, tail.length - 1)];
+    if (!truncated && end >= start) return (status: 'full', body: prefix);
+    return _shortened(
+      prefix.substring(0, end),
+      suffix.substring(start),
+      clipped: truncated && (end == prefix.length || start == 0),
+    );
+  }
 }
+
+typedef _StreamPreview = ({String status, String body});
+
+// Offsets include both endpoints, with no extra line after a final delimiter.
+List<int> _lineOffsets(String text) => [
+  0,
+  for (final match in RegExp(r'\r\n?|\n').allMatches(text)) match.end,
+  if (!text.endsWith('\n') && !text.endsWith('\r')) text.length,
+];
+
+_StreamPreview _shortened(String head, String tail, {required bool clipped}) =>
+    (
+      status: clipped ? 'shortened (lines may be clipped)' : 'shortened',
+      body: head.isEmpty || tail.isEmpty
+          ? '$head$tail'
+          : '$head\n[... omitted ...]\n$tail',
+    );
+
+String _prefixWithin(String text, int limit) {
+  final end = _isHighSurrogate(text.codeUnitAt(limit - 1)) ? limit - 1 : limit;
+  return text.substring(0, end);
+}
+
+String _providerExcerpt(String message) => message.length <= 512
+    ? message
+    : '${_prefixWithin(message, 512)} [clipped]';
 
 String _canonicalWorkingDirectory(String workingDirectory) {
   if (workingDirectory.startsWith('/')) {
@@ -808,52 +894,48 @@ String _canonicalWorkingDirectory(String workingDirectory) {
 
 String _modelResult(
   CanonicalToolArguments arguments, {
-  required EnvironmentShellProfile? shellProfile,
-  required String termination,
+  required String? termination,
   required int? exitCode,
-  required String stdout,
-  required String stderr,
-  required bool stdoutTruncated,
-  required bool stderrTruncated,
-  required Map<String, Object?> captureReference,
+  required _BoundedCommandOutput stdout,
+  required _BoundedCommandOutput stderr,
+  required Map<String, Object?>? captureReference,
+  String? failure,
 }) {
-  return '${_modelCommand(arguments, shellProfile)}'
-      'Termination: $termination\n'
-      'Exit code: ${exitCode ?? '<not applicable>'}\n'
-      '${termination == 'timedOut' ? 'The program did not complete normally.\n' : ''}'
-      'Capture: complete. Full captured output is available to the user through Command Output.\n'
-      '${_modelCaptureReference(captureReference)}'
-      'Stdout preview truncated: $stdoutTruncated\n'
-      'Stderr preview truncated: $stderrTruncated\n'
-      'Preview truncation does not imply full-capture loss.\n\n'
-      'STDOUT:\n$stdout\n\n'
-      'STDERR:\n$stderr';
-}
-
-String _modelCommand(
-  CanonicalToolArguments arguments,
-  EnvironmentShellProfile? shellProfile,
-) {
-  final command = arguments.snapshot.containsKey('shellCommand')
-      ? 'Shell interpreter: ${jsonEncode(shellProfile!.interpreter)}\n'
-            'Shell dialect: ${jsonEncode(shellProfile.dialect)}\n'
-            'Shell command: ${jsonEncode(arguments.snapshot['shellCommand'])}\n'
-      : 'Program: ${jsonEncode(arguments.snapshot['program'])}\n'
-            'Arguments: ${jsonEncode(arguments.snapshot['arguments'])}\n';
-  return '$command'
-      'Working directory: ${jsonEncode(arguments.snapshot['workingDirectory'])}\n'
-      'Timeout seconds: ${arguments.snapshot['timeoutSeconds']}\n';
+  _StreamPreview select(_BoundedCommandOutput output) => output.preview(
+    headLines: arguments.snapshot['previewHeadLines'] as int?,
+    tailLines: arguments.snapshot['previewTailLines'] as int?,
+    compact: failure == null && exitCode == 0,
+  );
+  final out = select(stdout);
+  final err = select(stderr);
+  return [
+    if (termination != null) ...[
+      'Termination: $termination',
+      'Exit code: ${exitCode ?? '<not applicable>'}',
+    ],
+    if (failure == null)
+      'Capture: complete'
+    else if (captureReference == null)
+      'Capture: not admitted. The process was not launched.'
+    else ...[
+      'Capture: incomplete or unconfirmed; search inspects only committed output.',
+      'External effects may have occurred. Observed output may be uncommitted.',
+    ],
+    if (captureReference != null)
+      'Retained command output: ${jsonEncode(captureReference)}',
+    if (termination == 'timedOut') 'The program did not complete normally.',
+    ?failure,
+    '${failure == null ? 'Preview' : 'Preview of observed output'}: '
+        'stdout ${out.status}, stderr ${err.status}',
+    if (out.body.isNotEmpty) 'STDOUT:\n${out.body}',
+    if (err.body.isNotEmpty) 'STDERR:\n${err.body}',
+  ].join('\n');
 }
 
 Map<String, Object?> _captureReference(ToolExecutionContext context) => {
   'runId': context.runId.value,
   'toolInvocationId': context.toolInvocationId,
 };
-
-String _modelCaptureReference(Map<String, Object?> reference) =>
-    'Retained command output: ${jsonEncode(reference)}\n'
-    'Use search_command_output with these exact identifiers to search retained '
-    'output without rerunning the command.\n';
 
 bool _isHighSurrogate(int codeUnit) => codeUnit >= 0xd800 && codeUnit <= 0xdbff;
 bool _isLowSurrogate(int codeUnit) => codeUnit >= 0xdc00 && codeUnit <= 0xdfff;

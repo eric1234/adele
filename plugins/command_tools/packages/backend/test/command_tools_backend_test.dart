@@ -320,10 +320,15 @@ void main() {
       for (final environment in ['environment-one', 'environment-two']) {
         final facet = _NoEffects(environment);
         final local = commandToolRegistration(facet).executable;
-        final canonical = await local.validateAndNormalize(_proposed);
+        final proposed = {
+          ..._proposed,
+          'previewHeadLines': 100,
+          'previewTailLines': 0,
+        };
+        final canonical = await local.validateAndNormalize(proposed);
         final arguments = await fixture.client.validateAndNormalize(
           runCommandToolId.value,
-          _proposed,
+          proposed,
         );
         expect(arguments.snapshot, canonical.snapshot);
         expect(arguments.snapshot, {
@@ -331,6 +336,8 @@ void main() {
           'arguments': ['diff', '--check', 'literal | argument'],
           'workingDirectory': 'src',
           'timeoutSeconds': 120,
+          'previewHeadLines': 100,
+          'previewTailLines': 0,
         });
         final description = await local.describe(
           canonical,
@@ -369,6 +376,8 @@ void main() {
         {..._proposed, 'environmentId': 'forged'},
         {..._proposed, 'scope': 'workspace'},
         {..._proposed, 'timeoutSeconds': 1801},
+        {..._proposed, 'previewHeadLines': 1.0},
+        {..._proposed, 'previewTailLines': null},
         {..._proposed, 'workingDirectory': '../outside'},
         {
           ..._proposed,
@@ -393,7 +402,7 @@ void main() {
   test(
     'operation-bound process emits only bounded terminal outcome and captures output',
     () async {
-      final events = await fixture.execute();
+      final events = await fixture.execute(previewTailLines: 0);
       expect(events.map((event) => event.kind), [
         RemoteToolExecutionEventKind.terminal,
       ]);
@@ -418,6 +427,11 @@ void main() {
         'stderrTruncated': false,
       });
       expect(outcome.modelContent, contains('Exit code: 7'));
+      expect(
+        outcome.modelContent,
+        endsWith('Preview: stdout omitted, stderr omitted'),
+      );
+      expect(outcome.modelContent, isNot(contains('literal | argument')));
       expect(outcome.toLocal().cause, isNull);
       final page = await fixture.transcripts.readAfter(
         'session-data',
@@ -483,6 +497,16 @@ void main() {
       expect(bash.argumentsSchema, isNot(contains('oneOf')));
       expect(bash.argumentsSchema, isNot(contains('anyOf')));
       expect(bash.argumentsSchema['properties'], contains('shellCommand'));
+      for (final descriptor in [bash, direct]) {
+        for (final field in ['previewHeadLines', 'previewTailLines']) {
+          expect((descriptor.argumentsSchema['properties'] as Map)[field], {
+            'type': 'integer',
+            'minimum': 0,
+            'maximum': 100,
+          });
+          expect(descriptor.modelDescription, contains(field));
+        }
+      }
       expect(
         direct.argumentsSchema['properties'],
         isNot(contains('shellCommand')),
@@ -493,14 +517,17 @@ void main() {
       ]);
       const script = '  printf "%s\\n" "quoted | text"\nprintf second\n';
       for (final descriptor in [powershell, bash, powershell, bash]) {
-        final arguments = await fixture.client.validateAndNormalize(
-          descriptor.routeId,
-          {'shellCommand': script, 'workingDirectory': './src//.'},
-        );
+        final arguments = await fixture.client
+            .validateAndNormalize(descriptor.routeId, {
+              'shellCommand': script,
+              'workingDirectory': './src//.',
+              'previewTailLines': 0,
+            });
         expect(arguments.snapshot, {
           'shellCommand': script,
           'workingDirectory': 'src',
           'timeoutSeconds': 120,
+          'previewTailLines': 0,
         });
         final description = await fixture.client.describe(
           descriptor.routeId,
@@ -609,6 +636,8 @@ void main() {
         {'shellCommand': 'true', 'workingDirectory': '../other'},
         {'shellCommand': 'true', 'timeoutSeconds': 1801},
         {'shellCommand': 'true', 'timeoutSeconds': 1.0},
+        {'shellCommand': 'true', 'previewHeadLines': false},
+        {'shellCommand': 'true', 'previewTailLines': 101},
         {'shellCommand': 'x' * 16385},
         {'shellCommand': 'nul\u0000'},
         {'shellCommand': '\ud800'},
@@ -658,10 +687,19 @@ void main() {
         '/bin/bash',
         'bash',
       );
-      var outcome = await fixture.executeShell(descriptor.routeId, 'exit 7');
+      var outcome = await fixture.executeShell(
+        descriptor.routeId,
+        'exit 7',
+        previewTailLines: 0,
+      );
       expect(outcome.hostData['exitCode'], 7);
       expect(outcome.hostData['captureState'], 'complete');
       expect(outcome.modelContent, contains('Exit code: 7'));
+      expect(
+        outcome.modelContent,
+        endsWith('Preview: stdout omitted, stderr omitted'),
+      );
+      expect(fixture.shell.requests.single.command, 'exit 7');
       final searchArgs = await fixture.searchClient
           .validateAndNormalize(searchCommandOutputToolId.value, {
             'runId': outcome.hostData['runId'],
@@ -681,6 +719,7 @@ void main() {
           .single;
       expect(search.outcome!.disposition, RemoteToolOutcomeDisposition.success);
       expect(search.outcome!.modelContent, contains('out'));
+      expect(fixture.shell.requests, hasLength(1));
       fixture.shell.events.timedOut = true;
       outcome = await fixture.executeShell(descriptor.routeId, 'wait');
       expect(outcome.hostData['termination'], 'timedOut');
@@ -1036,9 +1075,11 @@ final class _Fixture {
     String route,
     String command, {
     String token = 'operation',
+    int? previewTailLines,
   }) async {
     final arguments = await client.validateAndNormalize(route, {
       'shellCommand': command,
+      'previewTailLines': ?previewTailLines,
     });
     return (await backend
             .execute(
@@ -1056,10 +1097,11 @@ final class _Fixture {
 
   Future<List<RemoteToolExecutionEvent>> execute({
     String token = 'operation',
+    int? previewTailLines,
   }) async {
     final arguments = await client.validateAndNormalize(
       runCommandToolId.value,
-      _proposed,
+      {..._proposed, 'previewTailLines': ?previewTailLines},
     );
     return backend
         .execute(
