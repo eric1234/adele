@@ -151,8 +151,8 @@ class SiwcHttp {
   }) => _request(
     'GET',
     _models,
-    catalogAuthorization: authorize,
-    validateCatalog: validate,
+    authorize: authorize,
+    validate: validate,
     cancelled: cancelled,
     limit: 4 * 1024 * 1024,
     consume: _jsonObject,
@@ -227,12 +227,35 @@ class SiwcHttp {
     );
   }
 
+  /// Single-attempt developer control. Borrow the original grant only at
+  /// submission. Expose status and exact parameter attribution, never prose.
+  Future<T> postBoundProbe<T>({
+    required String Function() authorize,
+    required Future<void> Function() validate,
+    required Map<String, Object?> body,
+    required void Function(int) onStatus,
+    required void Function() onComparisonRejected,
+    required Future<T> Function(Stream<List<int>>) consume,
+  }) => _request(
+    'POST',
+    _responses,
+    authorize: authorize,
+    validate: validate,
+    json: body,
+    onStatus: onStatus,
+    onComparisonRejected: onComparisonRejected,
+    limit: 2 * 1024 * 1024,
+    consume: consume,
+  );
+
   Future<T> _request<T>(
     String method,
     Uri uri, {
     String? bearer,
-    String Function()? catalogAuthorization,
-    Future<void> Function()? validateCatalog,
+    String Function()? authorize,
+    Future<void> Function()? validate,
+    void Function(int)? onStatus,
+    void Function()? onComparisonRejected,
     Future<void>? cancelled,
     Map<String, String>? form,
     Map<String, Object?>? json,
@@ -278,12 +301,12 @@ class SiwcHttp {
       );
       final String? authorization;
       try {
-        if (validateCatalog != null) {
-          await validateCatalog();
+        if (validate != null) {
+          await validate();
           if (_closed || retired) throw SiwcFailure.cancelled;
         }
-        // No await between borrowing the current bearer and submitting the GET.
-        authorization = catalogAuthorization?.call() ?? bearer;
+        // No await between borrowing the current bearer and submission.
+        authorization = authorize?.call() ?? bearer;
       } on Object {
         req.abort();
         rethrow;
@@ -306,6 +329,7 @@ class SiwcHttp {
       }
       final res = await req.close();
       if (retired || _closed) throw SiwcFailure.cancelled;
+      onStatus?.call(res.statusCode);
       inTransport = false;
       final type = diagnostic != null || json != null
           ? siwcContentTypeClass(res.headers)
@@ -319,7 +343,7 @@ class SiwcHttp {
       }
       if (res.statusCode != 200) {
         report('http', json == null ? 'http_error' : 'error_before_stream');
-        if (catalogAuthorization != null) {
+        if (authorize != null && json == null) {
           final status = res.statusCode;
           // An unusable error body cannot turn a known HTTP rejection into a
           // malformed catalog or a transport failure. Never follow redirects.
@@ -358,13 +382,21 @@ class SiwcHttp {
             throw SiwcFailure.invalidClient;
           }
         }
-        if (bearer != null &&
+        if (authorization != null &&
             res.statusCode >= 400 &&
             res.statusCode < 500 &&
             res.headers.contentType?.mimeType == 'application/json') {
           inTransport = true;
           final body = await _jsonObject(bounded(res, 16 * 1024, 'json'));
           inTransport = false;
+          if (body['error']
+              case {'param': 'prompt_cache_options.comparison_response_id'}
+              when !retired &&
+                  !_closed &&
+                  (res.statusCode == 400 || res.statusCode == 422) &&
+                  json?.containsKey('prompt_cache_options') == true) {
+            onComparisonRejected?.call();
+          }
           final failure = siwcServiceFailure(body['error']);
           if (diagnostic != null) {
             final service = failure ?? siwcServiceFailure(body['detail']);
@@ -422,7 +454,7 @@ class SiwcHttp {
       throw SiwcFailure.malformedResponse;
     } catch (_) {
       if (inTransport) report('http', 'transport');
-      throw refreshGrant || catalogAuthorization != null
+      throw refreshGrant || authorize != null
           ? SiwcFailure.network
           : SiwcFailure.temporary;
     } finally {

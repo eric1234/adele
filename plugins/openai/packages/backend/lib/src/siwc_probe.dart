@@ -77,16 +77,25 @@ Future<SiwcProbeResult> runSiwcProbe(
       'store': false,
       'stream': true,
     },
-    consume: (stream) => _completionModel(stream, session, onDiagnostic),
+    consume: (stream) => readSiwcProbeText(
+      stream,
+      session,
+      onDiagnostic: onDiagnostic,
+      project: (_, model) => model,
+    ),
   );
   return (requestedModel: selected, effectiveModel: effective);
 }
 
-Future<String?> _completionModel(
+/// Only project evidence at the validated semantic terminal. A repeat must
+/// additionally reject mixed refusals, partial items and ambiguous JSON.
+Future<T> readSiwcProbeText<T>(
   Stream<List<int>> bytes,
-  SiwcSession session,
+  SiwcSession session, {
+  required T Function(Map<String, Object?> response, String? model) project,
+  bool strict = false,
   void Function(String)? onDiagnostic,
-) async {
+}) async {
   final decoder = OpenAiSseRecordDecoder();
   final seen = onDiagnostic == null ? null : <String>{};
   Never fail(
@@ -108,7 +117,19 @@ Future<String?> _completionModel(
       .transform(const LineSplitter());
   var text = _ItemText.noItems;
   bool observeItem(Object? item, String stage) {
-    final evidence = _itemText(item, (condition) => fail(stage, condition));
+    final evidence = _itemText(
+      item,
+      (condition) => fail(stage, condition),
+      strict: strict,
+    );
+    if (strict && item is Map<String, Object?>) {
+      if (item['status'] != null && item['status'] != 'completed') {
+        fail(stage, 'partial_item', SiwcFailure.incomplete);
+      }
+      if (item['type'] != 'reasoning' && evidence != _ItemText.nonblank) {
+        fail(stage, 'not_text_only', SiwcFailure.incomplete);
+      }
+    }
     if (evidence.index > text.index) text = evidence;
     return evidence == _ItemText.nonblank;
   }
@@ -118,7 +139,7 @@ Future<String?> _completionModel(
       for (final data in decoder.addLine(line)) {
         final Object? event;
         try {
-          event = jsonDecode(data);
+          event = strict ? decodeSiwcJson(data) : jsonDecode(data);
         } on FormatException {
           if (data.trim() == '[DONE]') fail('sse_framing', 'premature_done');
           fail('sse_event', 'invalid_json');
@@ -126,6 +147,12 @@ Future<String?> _completionModel(
         if (event is! Map<String, Object?>) fail('sse_event', 'not_object');
         final type = event['type'];
         if (type is! String) fail('sse_event', 'invalid_type');
+        final part = event['part'];
+        if (strict &&
+            (type.startsWith('response.refusal.') ||
+                (part is Map<String, Object?> && part['type'] == 'refusal'))) {
+          fail('sse_event', 'refusal', SiwcFailure.incomplete);
+        }
         seen?.add(_recognizedEvents.lookup(type) ?? 'other');
         final response = event['response'];
         switch (type) {
@@ -135,7 +162,7 @@ Future<String?> _completionModel(
             if (response is! Map<String, Object?>) {
               fail('terminal', 'invalid_response');
             }
-            if (response.containsKey('status') &&
+            if ((strict || response.containsKey('status')) &&
                 response['status'] != 'completed') {
               fail('terminal', 'invalid_status');
             }
@@ -150,7 +177,7 @@ Future<String?> _completionModel(
               if (output is! List<Object?>) fail('terminal', 'invalid_output');
               text = _ItemText.noItems;
               for (final item in output) {
-                if (observeItem(item, 'terminal_output')) break;
+                if (observeItem(item, 'terminal_output') && !strict) break;
               }
             }
             if (text != _ItemText.nonblank) {
@@ -162,11 +189,11 @@ Future<String?> _completionModel(
               );
             }
             final model = response['model'];
-            if (model == null) return null;
+            if (model == null) return project(response, null);
             if (model is! String || !session.safeModelId(model)) {
               fail('terminal', 'invalid_model');
             }
-            return model;
+            return project(response, model);
           case 'response.incomplete':
             fail('terminal', 'response_incomplete', SiwcFailure.incomplete);
           case 'response.failed':
@@ -234,7 +261,11 @@ enum _ItemText {
 }
 
 // Called only on items in authoritative completion events, never deltas.
-_ItemText _itemText(Object? item, Never Function(String condition) malformed) {
+_ItemText _itemText(
+  Object? item,
+  Never Function(String condition) malformed, {
+  required bool strict,
+}) {
   if (item is! Map<String, Object?>) malformed('item_not_object');
   if (item['type'] is! String) malformed('invalid_item_type');
   if (item['type'] != 'message') return _ItemText.nonMessage;
@@ -251,6 +282,7 @@ _ItemText _itemText(Object? item, Never Function(String condition) malformed) {
     final type = part['type'];
     if (type is! String) malformed('invalid_part_type');
     if (type != 'output_text') {
+      if (strict) return _ItemText.noOutputText;
       if (type != 'refusal' && evidence == _ItemText.refusalOnly) {
         evidence = _ItemText.noOutputText;
       }

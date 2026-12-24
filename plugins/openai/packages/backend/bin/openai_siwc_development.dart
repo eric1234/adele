@@ -12,6 +12,7 @@ import 'package:openai_model_provider_backend/src/siwc_http.dart';
 import 'package:openai_model_provider_backend/src/siwc_probe.dart';
 import 'package:openai_model_provider_backend/src/siwc_session.dart';
 
+import 'src/siwc_cache_comparison.dart';
 import 'src/siwc_text_validation.dart';
 import 'src/siwc_tool_continuation.dart';
 
@@ -19,7 +20,14 @@ const _manage =
     'Manage usage: https://chatgpt.com/settings/usage. '
     'To disconnect ADELE, review your connections in ChatGPT Settings.';
 
-enum SiwcDevelopmentMode { probe, returning, tools, renewal, catalog }
+enum SiwcDevelopmentMode {
+  probe,
+  returning,
+  tools,
+  renewal,
+  catalog,
+  cacheComparison,
+}
 
 ({SiwcDevelopmentMode mode, String? model})? siwcDevelopmentOptions(
   List<String> args,
@@ -32,6 +40,10 @@ enum SiwcDevelopmentMode { probe, returning, tools, renewal, catalog }
   ),
   ['live', '--renewal'] => (mode: SiwcDevelopmentMode.renewal, model: null),
   ['live', '--catalog'] => (mode: SiwcDevelopmentMode.catalog, model: null),
+  ['live', '--cache-comparison'] => (
+    mode: SiwcDevelopmentMode.cacheComparison,
+    model: null,
+  ),
   ['live', '--tool-continuation', '--model', final model]
       when model.isNotEmpty && !model.startsWith('-') =>
     (mode: SiwcDevelopmentMode.tools, model: model),
@@ -49,7 +61,7 @@ Future<void> main(List<String> args) async {
   if (options == null) {
     stderr.writeln(
       'Usage: dart run bin/openai_siwc_development.dart live '
-      '[--returning | --tool-continuation [--model <visible-slug>] | '
+      '[--returning | --cache-comparison | --tool-continuation [--model <visible-slug>] | '
       '--renewal [--model <visible-slug>] | --catalog [--model <visible-slug>]]',
     );
     exitCode = 64;
@@ -143,10 +155,30 @@ Future<void> main(List<String> args) async {
     }
     final renewal = options.mode == SiwcDevelopmentMode.renewal;
     final catalog = options.mode == SiwcDevelopmentMode.catalog;
+    final comparison = options.mode == SiwcDevelopmentMode.cacheComparison;
     if (!session.planAuthorized) {
-      if (renewal || catalog) exitCode = 1;
+      if (renewal || catalog || comparison) exitCode = 1;
       stdout.writeln(
         'No plan-funded probe is available. No model discovery or inference was sent.',
+      );
+      return;
+    }
+    if (comparison) {
+      stdout.writeln(
+        'Discover visible models and send up to two gpt-6.3-astra requests '
+        'using your ChatGPT plan or applicable credits. Only synthetic text; '
+        'the repeat adds a diagnostic reference to the first response. '
+        'Estimated total: 4000-6000 input and under 1000 output tokens including '
+        'reasoning, not a hard limit. No retries. Ctrl-C stops the proof and '
+        'starts cleanup. $_manage',
+      );
+      await runSiwcCacheComparison(
+        probeHttp = SiwcHttp(),
+        owner.bind(),
+        session,
+        confirm: confirm,
+        cancelled: interrupted.future,
+        onDiagnostic: stdout.writeln,
       );
       return;
     }

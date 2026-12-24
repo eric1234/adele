@@ -53,6 +53,7 @@ plan or applicable credits. Anything other than the exact phrase skips that acti
 | Append to `live` | Confirmation and expected result |
 | --- | --- |
 | Nothing | `Run one probe`: select the first `visibility: "list"` slug in server order. Send one fixed text prompt without tools; require completed, nonblank assistant output. Report the requested and service-reported model (or `not reported`), not the output. No inference retry. |
+| `--cache-comparison` | `Run cache comparison`: discover the exact visible `gpt-6.3-astra` and send at most two independent requests with identical synthetic input and low effort. Only the repeat adds `prompt_cache_options.comparison_response_id` from the first completed response. No output replay, renewal or inference retry. |
 | `--returning` | `Sign in again with this registration` optionally tests a second browser sign-in to the **same issued client and host in this process**. `Run one probe` is still separate and optional. Returning sign-in isn't needed to diagnose a probe failure. |
 | `--catalog` | `Run catalog proof`: requires renewable access. Report credential **byte counts** in memory, visible model IDs, labels and known/unknown effort hints. Use the same authentication owner for one fixed text invocation; require completed nonblank output and a service-reported model. |
 | `--tool-continuation` | `Run tool continuation`: authorize up to two invocations. OpenAI receives a fixed prompt and two harmless function definitions. The proof accepts only validated echo proposals, then sends completed items and call-correlated local receipts in order. `outcome-confirmed` means the final answer returned the exact receipts. No shell or project tools run. |
@@ -64,10 +65,21 @@ the proof prefers `gpt-6.2-sol` if listed, otherwise the first visible slug. The
 model substitution on rejection, account switch or API-key billing fallback.
 Discovery uses `GET https://api.openai.com/v1/models`; inference uses
 `POST https://api.openai.com/v1/responses`, explicit input, `store: false` and
-streaming. No project data is sent. Unlike the text control, each provider
+streaming. No project data is sent. Unlike the text and cache controls, each provider
 invocation may retry one transport interruption before publishing any output
 or observation. See the [text control](lib/src/siwc_probe.dart), [catalog and
 renewal proofs](bin/src/siwc_text_validation.dart), and [tool proof](bin/src/siwc_tool_continuation.dart).
+
+The [cache check](bin/src/siwc_cache_comparison.dart) aims for 4,000-6,000 input
+and under 1,000 output tokens including reasoning across both requests. These
+are estimates, **not caps**. The first completion must report 2,000-3,000 input
+and 1-499 output tokens, the expected model and a safe response reference.
+The [SIWC preview](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+does not guarantee [comparison diagnostics](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics).
+Only a structured rejection naming the comparison parameter attributes an HTTP
+rejection to it. Completion without a recognized hit or classified miss is
+inconclusive. Compare the classification with the reported counters; `unknown`
+is not zero. One pair cannot measure hit rate or diagnose a tool loop.
 
 ## Stop, clean up and report
 
