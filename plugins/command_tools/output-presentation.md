@@ -7,7 +7,7 @@ attach to a shell. This applies to direct commands and shell scripts alike.
 
 | Surface | What to expect |
 | --- | --- |
-| Compact activity | A bounded summary of the program and its individual arguments, or of the shell script. No transcript reader or terminal projection is created. |
+| Compact activity | A bounded summary of the program and its individual arguments, or of the shell script. Once an outcome is recorded, a label above the summary distinguishes tool decisions or failures from process exits and timeouts, and flags unconfirmed capture. No transcript reader or terminal projection is created. |
 | Rich Inspection | Shows the direct argv entries or multiline shell text, working directory, timeout and reported outcome. Display escapes distinguish control characters from literal text; they don't change the command or its captured output. Shell interpreter and dialect appear only when reported. A small read-only preview follows recent output, even while text is selected. |
 | Expanded Console | **Show more** opens a separate reader for the original Session, Run and tool invocation. Repeating it within the same contribution generation and Session focuses the existing tab without resetting its position. Identical command text in another invocation opens a different tab. |
 

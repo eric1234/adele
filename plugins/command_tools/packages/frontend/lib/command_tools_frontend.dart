@@ -13,6 +13,55 @@ Widget buildRunCommandCompact() => RunCommandInspection(compact: true);
 String _quoted(String value) =>
     '"${inspectionDisplayText(value).replaceAll('"', r'\"')}"';
 
+Widget _compactCommand(
+  ToolActivityInspectionSnapshot snapshot,
+  String summary,
+) {
+  final String? disposition = snapshot.disposition;
+  final List<String> facts = <String>[];
+  if (disposition != null) {
+    final Map<String, dynamic> data = snapshot.hostData;
+    if (disposition == 'policyDenied') {
+      facts.add('Policy denied');
+    } else if (disposition == 'userRejected') {
+      facts.add('User rejected');
+    } else {
+      if (disposition == 'failure') facts.add('Tool failed');
+      if (disposition == 'cancelled') facts.add('Tool cancelled');
+      if (disposition == 'indeterminate') {
+        facts.add('Tool outcome indeterminate');
+      }
+
+      // Delivery and process termination are independent. Trust only a valid pair.
+      final dynamic termination = data['termination'];
+      final dynamic code = data['exitCode'];
+      if (termination == 'exited' && code is int) {
+        facts.add('Exit $code');
+      } else if (termination == 'timedOut' && code == null) {
+        facts.add('Timed out');
+      } else if (disposition == 'success' ||
+          termination != null ||
+          code != null) {
+        facts.add('Exit unknown');
+      }
+    }
+    if (data['captureState'] == 'failed') facts.add('Capture unconfirmed');
+  }
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      facts.isEmpty
+          ? SizedBox.shrink()
+          : Text(
+              facts.join(' \u00b7 '),
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+      Text(summary),
+    ],
+  );
+}
+
 class RunCommandInspection extends StatefulWidget {
   RunCommandInspection({this.compact = false});
 
@@ -52,7 +101,8 @@ class _RunCommandInspectionState extends State<RunCommandInspection> {
     final dynamic shellCommand = arguments['shellCommand'];
     if (compact) {
       if (shellCommand is String) {
-        return Text(
+        return _compactCommand(
+          snapshot,
           'Run Command (shell): ${compactDisplayText(shellCommand, maximumCharacters: 240, quoted: true)}',
         );
       }
@@ -76,7 +126,8 @@ class _RunCommandInspectionState extends State<RunCommandInspection> {
         argumentsText =
             '$argumentsText (${argv.length - tokens.length} more arguments)';
       }
-      return Text(
+      return _compactCommand(
+        snapshot,
         'Run Command: ${compactDisplayText(program, maximumCharacters: 80, quoted: true)} $argumentsText',
       );
     }
