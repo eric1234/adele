@@ -58,6 +58,14 @@ final class ManagedSiwcPeer {
   final models = <int>[], responses = <int>[], revocations = <int>[];
   final requestBodyBytes = <int>[];
   final requestHeaderNames = <String>{};
+  // Compare private wire values here. Only ordinals reach assertion output.
+  final _sessionIds = <String>[];
+  final sessionRoutes = <int?>[];
+  bool containsSessionId(String text) {
+    final compact = text.toLowerCase().replaceAll('-', '');
+    return _sessionIds.any((id) => compact.contains(id.replaceAll('-', '')));
+  }
+
   final refreshed = <int>[];
   final requestedConsent = <bool>[];
   bool grantPlan = true;
@@ -97,6 +105,18 @@ final class ManagedSiwcPeer {
     final reply = request.response;
     try {
       final raw = await utf8.decoder.bind(request).join();
+      _require(request.headers['session-id'] == null);
+      // value rejects duplicate fields; the UUID check rejects comma lists.
+      final sessionId = request.headers.value('session_id');
+      if (sessionId != null) {
+        _require(
+          request.uri.path == '/v1/responses' &&
+              RegExp(
+                r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+              ).hasMatch(sessionId),
+        );
+        if (!_sessionIds.contains(sessionId)) _sessionIds.add(sessionId);
+      }
       void json(Object body) {
         reply.headers.contentType = ContentType.json;
         reply.write(jsonEncode(body));
@@ -221,6 +241,10 @@ final class ManagedSiwcPeer {
                       'text/event-stream',
             );
             request.headers.forEach((name, _) => requestHeaderNames.add(name));
+            _require(!containsSessionId(raw));
+            sessionRoutes.add(
+              sessionId == null ? null : _sessionIds.indexOf(sessionId),
+            );
             responses.add(used);
             requestBodyBytes.add(utf8.encode(raw).length);
             final body = jsonDecode(raw) as Map<String, Object?>;
@@ -254,6 +278,7 @@ final class ManagedSiwcPeer {
               'response': {
                 'id': 'response-test',
                 'status': status,
+                'prompt_cache_key': ?sessionId,
                 'usage': ?responseUsage,
               },
             });

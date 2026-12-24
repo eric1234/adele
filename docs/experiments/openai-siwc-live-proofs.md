@@ -5,8 +5,8 @@ determination. Could a local ADELE process register, return to the same client,
 and use the actual plan grant for text, tool continuation and renewed access?
 Would one active credential bundle fit in the protected value available then?
 
-These maintainer-run browser and terminal observations were recorded December
-4-5, 2026. The change records identify the validation toolchain as Flutter
+The original maintainer-run browser and terminal observations were recorded
+December 4-5, 2026. The change records identify the validation toolchain as Flutter
 3.38.10 / Dart 3.10.9. They concern the official open-source SIWC preview and
 public API endpoints, **not** the older Codex route in the [authentication
 survey](../research/openai-chatgpt-auth-integration-survey.md) and [ADR
@@ -87,3 +87,28 @@ The observations do not establish availability for another account, workspace,
 model or date, production readiness, browser/OS erasure, or application
 eligibility. The evidence consists of the cited summaries and counts, not
 account identifiers, credentials, authorization URLs or raw traces.
+
+## Cache routing, December 23-24, 2026
+
+Two ordinary SIWC development Sessions reported 6.30% and 15.89% token-weighted
+cache reads; the latter had 60/60 consecutive local prefix matches. Separately,
+the maintainer ran independent synthetic pairs with **temporary probes** against
+public Responses (`gpt-6.3-astra`). Each request reported 2,257 input, five output
+and zero reasoning tokens. Each repeat added only its own baseline comparison ID
+to the body, unlike [ordinary inference](../../plugins/openai/packages/backend/README.md#responses-requests).
+First reads and repeat writes were all zero.
+
+| Probe revision and profile | Wait | First writes | Repeat reads | Repeat comparison |
+| --- | ---: | ---: | ---: | --- |
+| `787ae8ec` SIWC, no hint | None intentional | 0 | 0 | unavailable |
+| `6074ed08` SIWC, no hint | 15,001 ms | 0 | 0 | unavailable |
+| `72d0108b` official API key | 15,001 ms | 2,254 | 2,254 | cache_hit |
+| `98d26e33` SIWC, stable `session_id` | 15,001 ms | 0 | 2,254 | unavailable |
+
+Both responses in the last pair returned a matching key; repeat write counts
+by lifetime were unknown despite zero total writes. Only the API-key control
+capped output and forced a direct connection. The delayed SIWC pairs are the
+closest comparison (0% versus 99.87% reads). Timing, placement and natural
+variation were uncontrolled. This suggests a routing hint, not guaranteed
+support, savings or reuse across a tool loop. Related reports: [OpenClaw #197532](https://github.com/openclaw/openclaw/issues/197532)
+and [OmniRoute #23635](https://github.com/cheaper-inference/OmniRoute/issues/23635).

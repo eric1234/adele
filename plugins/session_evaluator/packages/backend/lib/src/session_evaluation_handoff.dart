@@ -428,6 +428,15 @@ important about the harness.
   and `unavailable` separately from comparisons. `initial` starts a chain;
   mid-Run it signals a coverage gap, not a second Run.
 
+  Only then group reported reads by `local.profile` and `local.sessionIdHeaderSent`
+  (true, false or unknown). Separate the first invocation of each Run from
+  matched tool continuations (later row of a comparable `match` pair with
+  `function_call_output` in `local.appendedTypes`). For each group report
+  coverage and sum `cache_read_tokens` and
+  `input_tokens` over the same rows reporting both, including explicit zeros.
+  With compatible semantics and positive total input, divide these totals for
+  the token-weighted read share. Flag large drops to zero reads within pairs.
+
   For comparable pairs, compute match and mismatch counts and rates. Break them
   down by input prefix and configuration changes. Correlate these with changes in
   `input_tokens`, `cache_read_tokens` and `cache_write_tokens` where both rows
@@ -656,6 +665,10 @@ An absent key, unsupported detail or missing counter is unknown, not zero or a
 cache miss. In a Run with diagnostics on only the first and third of three
 invocations, neither adjacent pair is covered, even if the third reports a match.
 
+- `local.profile` is `siwc`, `officialApiKey` or `customOrUnknown`.
+  `local.sessionIdHeaderSent` records local submission, not service acceptance.
+  Missing fields in older evidence are unknown; never infer them from usage,
+  provider names or response details.
 - `local.status` describes whole-request continuity. A true `inputPrefix` can
   coexist with a mismatch. Check `instructionsChanged`, `toolsChanged`,
   `settingsChanged` and `ownerCompatible` independently.

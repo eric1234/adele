@@ -200,6 +200,8 @@ final class _Baseline {
   }
 }
 
+enum OpenAiRequestProfile { siwc, officialApiKey, customOrUnknown }
+
 final class OpenAiSubmission {
   OpenAiSubmission._(this._store, this._affinity, this._previous);
 
@@ -239,7 +241,12 @@ final class OpenAiSubmission {
     }
   }
 
-  void submitted() {
+  void submitted({
+    required OpenAiRequestProfile profile,
+    required bool sessionIdHeaderSent,
+  }) {
+    _local['profile'] = profile.name;
+    _local['sessionIdHeaderSent'] = sessionIdHeaderSent;
     try {
       _current?.submittedMs ??= _store._elapsedMs();
     } on Object {

@@ -1,5 +1,47 @@
 part of '../openai_model_provider_backend.dart';
 
+// One per provider and selected binding. Routing shares the lifetime of replay
+// ownership, not its scope or any Run-local comparison state.
+final class _SiwcOwner {
+  final replay = OpenAiReplayOwner();
+  late final _random = Random.secure();
+  late final _routing = Hmac(
+    sha256,
+    List.generate(32, (_) => _random.nextInt(256)),
+  );
+
+  static final _route = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
+  _SiwcSessionId? sessionId(String? route, String model) {
+    if (route == null || route.length != 36 || !_route.hasMatch(route)) {
+      return null;
+    }
+    final input = jsonEncode([route.toLowerCase(), model]);
+    final bytes = _routing.convert(utf8.encode(input)).bytes.sublist(0, 16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return _SiwcSessionId(hex);
+  }
+}
+
+final class _SiwcSessionId {
+  _SiwcSessionId(this._hex);
+  final String _hex;
+  late final value =
+      '${_hex.substring(0, 8)}-${_hex.substring(8, 12)}-'
+      '${_hex.substring(12, 16)}-${_hex.substring(16, 20)}-${_hex.substring(20)}';
+
+  bool reflectedIn(String text) {
+    if (text.length < _hex.length) return false;
+    final lower = text.toLowerCase();
+    return lower.contains(_hex) || lower.contains(value);
+  }
+}
+
 // Acquisition, protected validation and the submission fence use fixed local
 // classifications. No token response, exception text or account is forwarded.
 _OpenAiRequestException _siwcAuthorizationFailure(SiwcFailure failure) =>
@@ -53,12 +95,15 @@ String? _siwcStopReason(String? reason) => switch (reason) {
 /// Fail the stream before publishing a reflected private field. Only inspect
 /// data that would cross the boundary (including decoded JSON arguments).
 final class _SiwcOutputGuard {
-  _SiwcOutputGuard(this.session);
+  _SiwcOutputGuard(this.session, this.sessionId);
   final SiwcSession session;
+  final _SiwcSessionId? sessionId;
   String _deltaTail = '';
 
   bool _private(Object? value) => switch (value) {
-    String() => session.containsPrivateValue(value),
+    String() =>
+      session.containsPrivateValue(value) ||
+          sessionId?.reflectedIn(value) == true,
     Map<String, Object?>() => value.entries.any(
       (e) => _private(e.key) || _private(e.value),
     ),
@@ -73,7 +118,11 @@ final class _SiwcOutputGuard {
       // the completing delta without buffering normal observations for replay.
       final text = '$_deltaTail$delta';
       if (_private(text)) throw _reflection;
-      final start = text.length - session.privateValueOverlap;
+      final overlap = max(
+        session.privateValueOverlap,
+        (sessionId?.value.length ?? 0) - 1,
+      );
+      final start = text.length - overlap;
       _deltaTail = start > 0 ? text.substring(start) : text;
     }
     final output = event.output;

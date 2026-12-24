@@ -69,7 +69,14 @@ both rows and a comparison (`match` or `mismatch`) on the later row. For example
 `initial, missing, match, mismatch` covers three of four invocations but only
 the final pair of three. Never compare across a gap or a Run boundary.
 
-For those pairs compare changes in reported reads and writes by `local.status`,
+Only after establishing adjacency, group reported reads by `local.profile` and
+`local.sessionIdHeaderSent`. Missing fields in older evidence are unknown, not
+`customOrUnknown` or `false`. Separate each Run's first invocation from matched
+tool continuations. Report coverage and both token totals over rows with **both**
+reads and input reported, including zeros. For compatible counters divide total
+reads by positive total input, not an average of percentages.
+
+For comparable pairs examine changes in reported reads and writes by `local.status`,
 input prefix and configuration changes. Cite the Run and both invocation IDs
 for divergences. A missing counter is unknown, not zero; a missing diagnostic
 is not a miss. Keep local observations, optional `reported` classifications

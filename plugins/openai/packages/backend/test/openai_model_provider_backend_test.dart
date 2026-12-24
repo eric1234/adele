@@ -270,12 +270,12 @@ void main() {
       }
 
       test(
-        'foreign provider-neutral affinity does not change headers or input',
+        'custom API routes never send Session affinity or change ordered input',
         () async {
           final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
           final _FakeServer server = await _FakeServer.start((request) async {
-            expect(request.headers.value('session-id'), isNull);
-            expect(request.headers.value('session_id'), isNull);
+            expect(request.headers['session-id'] == null, isTrue);
+            expect(request.headers['session_id'] == null, isTrue);
             expect(request.headers.value('x-codex-turn-state'), isNull);
             bodies.add(await _jsonBody(request));
             request.response.headers.set('x-codex-turn-state', 'ignored-token');
@@ -286,6 +286,10 @@ void main() {
           final OpenAiModelProvider provider = _testProvider(server);
           final List<ModelProviderAffinity?> hints = <ModelProviderAffinity?>[
             null,
+            ModelProviderAffinity(
+              id: '1cc840af-65fb-44e5-ad89-b466182817e6',
+              state: null,
+            ),
             ModelProviderAffinity(
               id: 'unused-scope',
               state: ModelProviderNativeEnvelope(
@@ -303,6 +307,12 @@ void main() {
             expect(terminal.settlement, ModelProviderSettlement.completed);
             expect(terminal.affinityState == null, hint == null);
             expect(terminal.nativeState, isNull);
+            final details =
+                terminal.usage!.providerDetails['openai.requestContinuity.v1']
+                    as Map;
+            final local = details['local'] as Map;
+            expect(local['profile'], 'customOrUnknown');
+            expect(local['sessionIdHeaderSent'], isFalse);
           }
           expect(bodies, everyElement(bodies.first));
           expect(bodies.first.containsKey('prompt_cache_key'), isFalse);

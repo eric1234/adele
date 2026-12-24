@@ -70,7 +70,9 @@ Reload after removal and use the record's ordinary deletion control.
 ADELE processes account and registration information and keeps authentication
 credentials in protected storage on this device. With plan access, using this
 provider sends eligible requests **and their supplied context** to OpenAI and
-may consume plan allowance or credits. Connection is not blanket consent for
+may consume plan allowance or credits. A [temporary routing hint](../backend/README.md#responses-requests)
+lets OpenAI link requests for the same model and sign-in across Runs in one
+live Session. It is not the saved Session ID. Connection is not blanket consent for
 background inference, shared plan use, or unrelated requests. Review limits in
 [ChatGPT Settings > Usage](https://chatgpt.com/settings/usage).
 

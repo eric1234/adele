@@ -81,6 +81,10 @@ void main() {
         find.textContaining('model requests and their supplied context'),
         findsOneWidget,
       );
+      expect(
+        find.textContaining('link requests in one live Session'),
+        findsOneWidget,
+      );
       expect(find.textContaining('may show an account email'), findsOneWidget);
       expect(find.text('Check status'), findsOneWidget);
       const plan = 'Signed in. ChatGPT plan use is authorized locally.';

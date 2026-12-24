@@ -18,6 +18,24 @@ const _model = 'gpt-6.2-sol';
 const _remote = 'untrusted-remote-marker';
 const _renewedAccess = 'rotated-access-fixture';
 const _renewedRefresh = 'rotated-refresh-fixture';
+const _route = '1cc840af-65fb-44e5-ad89-b466182817e6';
+
+ModelProviderAffinity _affinity([String id = _route]) =>
+    ModelProviderAffinity(id: id, state: null);
+
+String _sessionId(SiwcProviderRequest request) {
+  expect(request.headers['session-id'] == null, isTrue);
+  expect(request.headers['session_id']?.length, 1);
+  final id = request.headers.value('session_id')!;
+  expect(
+    RegExp(
+      r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+    ).hasMatch(id),
+    isTrue,
+  );
+  expect(request.body.toString().contains(id), isFalse);
+  return id;
+}
 
 Map<String, dynamic> _replacement() => {
   'access_token': _renewedAccess,
@@ -35,6 +53,88 @@ void main() {
   });
 
   group('selected SIWC authorization', () {
+    test('only valid Session routes add a hint, never to JSON', () async {
+      final hints = [
+        null,
+        _affinity('not-a-route'),
+        _affinity(_route.replaceAll('-', '')),
+        _affinity(_route.replaceFirst('-4', '-5')),
+        _affinity(_route.replaceFirst('-a', '-c')),
+        _affinity(' $_route'),
+        _affinity('$_route\r\nother: injected'),
+        _affinity(),
+      ];
+      final http = SiwcProviderHttp([
+        for (final _ in hints) _measuredResponse(),
+      ]);
+      final provider = _provider(http, session);
+      for (final hint in hints) {
+        final terminal =
+            (await provider.invoke(_request(affinity: hint)).last).terminal!;
+        expect(terminal.settlement, ModelProviderSettlement.completed);
+        final eligible = hint?.id == _route;
+        final outgoing = http.requests.last;
+        expect(outgoing.headers.fields.keys.toSet(), {
+          'accept',
+          'content-type',
+          'authorization',
+          if (eligible) 'session_id',
+        });
+        expect(_continuity(terminal)['profile'], 'siwc');
+        expect(_continuity(terminal)['sessionIdHeaderSent'], eligible);
+        if (eligible) {
+          final id = _sessionId(outgoing);
+          expect(id == _route, isFalse);
+          _safeTerminal(terminal, [_route, id]);
+        }
+      }
+      _expectPosts(http, hints.length);
+      expect(http.requests.map((r) => r.body.toString()).toSet().length, 1);
+    });
+
+    test(
+      'overlapping requests isolate route, exact model and registration',
+      () async {
+        final auth = SiwcAuth(
+          session,
+          now: () => _now,
+          http: SiwcProviderAuthHttp(),
+        );
+        addTearDown(auth.retire);
+        final binding = auth.bind();
+        final pending = SiwcProviderResponse();
+        final http = SiwcProviderHttp([
+          pending,
+          for (var i = 0; i < 4; i++) _measuredResponse(),
+        ]);
+        final provider = _boundProvider(http, binding);
+        final request = _request(affinity: _affinity());
+        final first = provider.invoke(request).last;
+        await pending.listening.future;
+        await provider
+            .invoke(_request(affinity: _affinity('2${_route.substring(1)}')))
+            .last;
+        await provider
+            .invoke(
+              _request(affinity: _affinity(), model: _model.toUpperCase()),
+            )
+            .last;
+        await _boundProvider(http, binding).invoke(request).last;
+        final next = (await provider.invoke(request).last).terminal!;
+        expect(_continuity(next)['status'], 'initial');
+        final ids = http.requests.map(_sessionId).toList();
+        expect(ids.take(4).toSet().length, 4);
+        expect(ids.first == ids.last, isTrue);
+        pending
+          ..send(_message('Late.'))
+          ..complete();
+        expect(
+          (await first).terminal!.settlement,
+          ModelProviderSettlement.completed,
+        );
+      },
+    );
+
     test(
       'the same URL does not bridge profiles and custom endpoints never opt in',
       () async {
@@ -42,8 +142,8 @@ void main() {
           _priorResponse(),
           _priorResponse(),
           _success(),
-          _success(),
-          _success(),
+          _measuredResponse(),
+          _measuredResponse(),
         ]);
         final plan = _provider(http, session);
         final planReplay = _priorReplay(await plan.invoke(_request()).toList());
@@ -59,19 +159,28 @@ void main() {
 
         final stock = api(_endpoint);
         final apiReplay = _priorReplay(
-          await stock.invoke(_request(prior: planReplay)).toList(),
+          await stock
+              .invoke(_request(prior: planReplay, affinity: _affinity()))
+              .toList(),
         );
+        expect(http.requests.last.headers['session_id'] == null, isTrue);
+        expect(http.requests.last.headers['session-id'] == null, isTrue);
         expect(apiReplay.scope, isNot(planReplay.scope));
         await plan.invoke(_request(prior: apiReplay)).last;
         for (final endpoint in [
           Uri.parse('https://example.test/v1/responses'),
           _endpoint.replace(query: 'version=custom'),
         ]) {
-          final terminal = (await api(
-            endpoint,
-          ).invoke(_request(prior: apiReplay)).last).terminal!;
+          final terminal =
+              (await api(endpoint)
+                      .invoke(_request(prior: apiReplay, affinity: _affinity()))
+                      .last)
+                  .terminal!;
           expect(terminal.settlement, ModelProviderSettlement.completed);
           expect(terminal.replayScope, isNull);
+          expect(_continuity(terminal)['profile'], 'customOrUnknown');
+          expect(_continuity(terminal)['sessionIdHeaderSent'], false);
+          expect(http.requests.last.headers['session_id'] == null, isTrue);
         }
         for (final outgoing in http.requests.skip(1)) {
           expect(outgoing.body.toString(), contains('Prior answer.'));
@@ -186,10 +295,7 @@ void main() {
         ]);
         final provider = _boundProvider(http, source);
         ModelProviderAffinity route([ModelProviderTerminal? previous]) =>
-            ModelProviderAffinity(
-              id: 'private-route',
-              state: previous?.affinityState,
-            );
+            ModelProviderAffinity(id: _route, state: previous?.affinityState);
         final first = await provider
             .invoke(_request(affinity: route()))
             .toList();
@@ -207,6 +313,8 @@ void main() {
         final second = (await retried).terminal!;
         expect(second.replayScope, prior.scope);
         final local = _continuity(second);
+        expect(local['profile'], 'siwc');
+        expect(local['sessionIdHeaderSent'], isTrue);
         expect(local['httpAttempts'], 2);
         expect(local['transportRetries'], 1);
         expect(local['ownerCompatible'], true);
@@ -257,6 +365,11 @@ void main() {
           ..complete();
         expect((await old).terminal!.replayScope, prior.scope);
         _expectPosts(http, 5);
+        final ids = http.requests.map(_sessionId).toList();
+        expect(ids.take(4).toSet().length, 1);
+        expect(ids.first == ids.last, isFalse);
+        _safeTerminal(second, [_route, ...ids]);
+        _safeTerminal(fresh, [_route, ...ids]);
       },
     );
 
@@ -274,7 +387,9 @@ void main() {
         final provider = _boundProvider(http, auth.bind());
         final prior = _priorReplay(await provider.invoke(_request()).toList());
         final acquire = store.gateNextRead();
-        final result = provider.invoke(_request(prior: prior)).toList();
+        final result = provider
+            .invoke(_request(prior: prior, affinity: _affinity()))
+            .toList();
         await acquire.entered.future;
         final validation = store.gateNextRead();
         acquire.release.complete();
@@ -736,6 +851,8 @@ void main() {
             'reasoningTokens': 1,
             'openai.requestContinuity.v1': {
               'local': {
+                'profile': 'siwc',
+                'sessionIdHeaderSent': false,
                 'status': 'unavailable',
                 'inputItems': 2,
                 'requestBytes': utf8
@@ -922,9 +1039,10 @@ ModelProviderReplay _priorReplay(List<ModelProviderEvent> events) =>
 ModelProviderRequest _request({
   ModelProviderAffinity? affinity,
   ModelProviderReplay? prior,
+  String model = _model,
 }) => ModelProviderRequest(
   historicalReplay: prior == null ? const [] : [prior],
-  model: _model,
+  model: model,
   instructions: 'Fixture.',
   input: [
     if (prior != null)
@@ -1520,6 +1638,106 @@ void _reflectionTests(SiwcSession Function() selected) {
         },
       ),
     };
+    test(
+      'routing reflections never become output, diagnostics or replay',
+      () async {
+        final http = SiwcProviderHttp([_success()]);
+        final provider = _provider(http, selected());
+        final request = _request(affinity: _affinity());
+        await provider.invoke(request).last;
+        final id = _sessionId(http.requests.single);
+        final private = [
+          id,
+          id.toUpperCase(),
+          id.replaceAll('-', ''),
+          id.replaceAll('-', '').toUpperCase(),
+        ];
+        final lines = <String>[];
+        Future<List<ModelProviderEvent>> send(
+          SiwcProviderResponse response,
+        ) async {
+          http.responses.add(response);
+          final events = await runZoned(
+            () => provider.invoke(request).toList(),
+            zoneSpecification: ZoneSpecification(
+              print: (_, _, _, text) => lines.add(text),
+            ),
+          );
+          _expectPosts(http, http.responses.length);
+          expect(_sessionId(http.requests.last) == id, isTrue);
+          _safeTerminal(events.last.terminal!, private);
+          return events;
+        }
+
+        for (final reflected in private) {
+          for (final channel in channels.values) {
+            final events = await send(
+              SiwcProviderResponse()
+                ..send(channel('prefix-$reflected-suffix'))
+                ..complete(),
+            );
+            _failed(events, ModelProviderFailureKind.malformedResponse);
+          }
+          final split = await send(
+            SiwcProviderResponse()
+              ..send(_delta(reflected.substring(0, 10)))
+              ..send(_delta(reflected.substring(10)))
+              ..complete(),
+          );
+          _failed(
+            split,
+            ModelProviderFailureKind.malformedResponse,
+            published: 1,
+          );
+          final error = {
+            'code': reflected,
+            'message': reflected,
+            'param': reflected,
+          };
+          final rejected = await send(
+            _jsonError(400, {'error': error})
+              ..headers.set('x-request-id', 'req-$reflected'),
+          );
+          _failed(rejected, ModelProviderFailureKind.invalidRequest);
+          final failed = await send(
+            SiwcProviderResponse()..send({
+              'type': 'response.failed',
+              'response': {'error': error},
+            }),
+          );
+          _failed(failed, ModelProviderFailureKind.providerFailure);
+          const ordinary = 'Ticket 29055fd3-e9eb-4d8a-b5cf-0637db762af6';
+          final success = await send(
+            SiwcProviderResponse()
+              ..headers.set('x-oai-request-id', 'req-$reflected')
+              ..send(_message(ordinary))
+              ..send({
+                'type': 'response.completed',
+                'response': {
+                  'prompt_cache_key': id,
+                  'id': 'resp-$reflected',
+                  'model': 'model-$reflected',
+                  'usage': {'input_tokens': 42},
+                },
+              }),
+          );
+          final terminal = _terminal(
+            success,
+            ModelProviderSettlement.completed,
+          );
+          expect(success.first.output?.text == ordinary, isTrue);
+          expect(
+            terminal.requestId == null &&
+                terminal.responseId == null &&
+                terminal.effectiveModel == null,
+            isTrue,
+          );
+          expect(_continuity(terminal)['sessionIdHeaderSent'], isTrue);
+        }
+        expect(private.any(lines.join().contains), isFalse);
+      },
+    );
+
     for (final channel in channels.entries) {
       test(
         '${channel.key} cannot publish, log or silently rewrite a reflected value',
