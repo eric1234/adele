@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 import 'support/command_storage.dart';
 
 void main() {
-  void checkPreviewDefinition(MaterializedTool tool) {
+  void checkSharedDefinition(MaterializedTool tool) {
     final definition = tool.modelDefinition;
     final properties = definition.argumentsSchema['properties']! as Map;
     for (final field in ['previewHeadLines', 'previewTailLines']) {
@@ -25,6 +25,18 @@ void main() {
     expect(
       definition.description,
       allOf([
+        contains('Prefer a separate call for each operation'),
+        contains('inspect or approve independently'),
+        contains('distinct probes, test targets or validation steps'),
+        contains(
+          'Keep setup, pipelines and scripts together when they serve one operation',
+        ),
+        contains('Separate committing from publishing'),
+        contains('verify the commit before proposing a push'),
+        contains(
+          'Prefer direct arguments and workingDirectory when sufficient',
+        ),
+        isNot(contains('Chat processes calls')),
         contains('previewTailLines for the last lines of each stream'),
         contains('0 for status only'),
         contains('previewHeadLines for the first'),
@@ -146,7 +158,8 @@ void main() {
         'previewHeadLines',
         'previewTailLines',
       ]);
-      checkPreviewDefinition(tool);
+      checkSharedDefinition(tool);
+      expect(tool.modelDefinition.description, isNot(contains('shellCommand')));
       expect(properties.keys, isNot(contains('environmentId')));
       expect(properties.keys, isNot(contains('environmentVariables')));
       expect(properties['program'], <String, Object?>{
@@ -429,7 +442,7 @@ void main() {
           'previewHeadLines',
           'previewTailLines',
         ]);
-        checkPreviewDefinition(tool);
+        checkSharedDefinition(tool);
         expect(properties['shellCommand'], containsPair('maxLength', 16384));
         expect(
           tool.modelDefinition.description,

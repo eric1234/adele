@@ -493,10 +493,19 @@ void main() {
   test(
     'interleaved materializations retain their exact shell descriptions',
     () async {
+      final profile = EnvironmentShellProfile(
+        profileId: 'bash-selection',
+        interpreter: '/bin/bash',
+        dialect: 'bash',
+      );
+      final local = commandToolRegistration(
+        _NoEffects(),
+        shellProfile: profile,
+      );
       final bash = await fixture.materializeShell(
-        'bash-selection',
-        '/bin/bash',
-        'bash',
+        profile.profileId,
+        profile.interpreter,
+        profile.dialect,
       );
       final powershell = await fixture.materializeShell(
         'pwsh-selection',
@@ -514,6 +523,7 @@ void main() {
       expect({bash.routeId, powershell.routeId, direct.routeId}, hasLength(3));
       expect(bash.toolId, direct.toolId);
       expect(bash.modelAlias, 'run_command');
+      expect(bash.modelDescription, local.modelDefinition.description);
       expect(bash.modelDescription, contains('/bin/bash'));
       expect(powershell.modelDescription, contains('powershell'));
       expect(bash.argumentsSchema, isNot(contains('oneOf')));
