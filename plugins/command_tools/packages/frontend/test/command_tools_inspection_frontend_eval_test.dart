@@ -92,6 +92,7 @@ void main() {
       await tester.pumpAndSettle();
       // Rich details change; the concise action summary retains its identity.
       expect(find.text('Status: Waiting for approval'), findsOneWidget);
+      expect(compactText, findsOneWidget);
       expect(tester.element(title), same(element));
       expect(source.reads, reads + 2);
       expect(source.subscriptions, 2);
@@ -268,7 +269,7 @@ void main() {
   }
 
   testWidgets(
-    'compact direct argv preserves token boundaries and live identity without status details',
+    'compact direct argv keeps boundaries and identity as exit 7 changes to timeout',
     (tester) async {
       final source = _Source(
         _activity(
@@ -301,7 +302,13 @@ void main() {
         r'Run Command: "p\"\\\u202E" ["", "  ", "a && b", "\"\\\n"] (2 more arguments)',
       );
       expect(summary, findsOneWidget);
-      expect(find.byType(Text), findsOneWidget);
+      final exit = find.text('Exit 7');
+      expect(
+        tester.getBottomLeft(exit).dy,
+        lessThanOrEqualTo(tester.getTopLeft(summary).dy),
+      );
+      expect(tester.widget<Text>(exit).style!.fontWeight, FontWeight.bold);
+      expect(find.byType(Text), findsNWidgets(2));
       final element = tester.element(summary);
       expect(find.textContaining('Status:'), findsNothing);
       expect(find.textContaining('Succeeded'), findsNothing);
@@ -317,7 +324,80 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.element(summary), same(element));
       expect(source.reads, reads + 1);
-      expect(find.byType(Text), findsOneWidget);
+      expect(source.subscriptions, 1);
+      expect(exit, findsNothing);
+      expect(find.text('Timed out'), findsOneWidget);
+      expect(find.byType(Text), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'compact retained outcomes use only disposition and coherent top-level facts',
+    (tester) async {
+      Future<void> check(
+        ToolOutcomeDisposition disposition,
+        Map<String, Object?> data,
+        String label,
+      ) async {
+        final source = _Source(
+          _activity(
+            kind: ToolActivityKind.completed,
+            disposition: disposition,
+            content: 'PRIVATE failure detail. Exit code: 91',
+            data: {
+              'stdout': 'Exit code: 92',
+              'stderr': 'PRIVATE error',
+              'code': 'PRIVATE_failure',
+              'details': {'termination': 'exited', 'exitCode': 93},
+              ...data,
+            },
+          ),
+        );
+        await tester.pumpWidget(_host(compact(source)));
+        expect(
+          tester.widgetList<Text>(find.byType(Text)).map((text) => text.data),
+          [label, 'Run Command: "dart" ["test", "a b; c"]'],
+          reason: '${disposition.name} $data',
+        );
+        expect(find.byType(TextButton), findsNothing);
+      }
+
+      const zero = {'termination': 'exited', 'exitCode': 0};
+      await check(ToolOutcomeDisposition.success, {
+        ...zero,
+        'captureState': 'complete',
+        'stdoutTruncated': true,
+        'stderrTruncated': true,
+      }, 'Exit 0');
+      await check(ToolOutcomeDisposition.policyDenied, zero, 'Policy denied');
+      await check(ToolOutcomeDisposition.userRejected, zero, 'User rejected');
+      await check(ToolOutcomeDisposition.failure, {}, 'Tool failed');
+      await check(ToolOutcomeDisposition.cancelled, {}, 'Tool cancelled');
+      await check(ToolOutcomeDisposition.cancelled, {
+        'termination': 'exited',
+        'exitCode': -9,
+      }, 'Tool cancelled \u00b7 Exit -9');
+      await check(
+        ToolOutcomeDisposition.indeterminate,
+        {'termination': 'timedOut'},
+        'Tool outcome indeterminate \u00b7 Timed out',
+      );
+      await check(ToolOutcomeDisposition.failure, {
+        'termination': 'timedOut',
+        'exitCode': 0,
+      }, 'Tool failed \u00b7 Exit unknown');
+      for (final data in const <Map<String, Object?>>[
+        {},
+        {'exitCode': 0},
+        {'termination': 'exited'},
+        {'termination': 'exited', 'exitCode': '7'},
+        {'termination': 'exited', 'exitCode': 7.0},
+        {'termination': 'timedOut', 'exitCode': 7},
+        {'termination': 'PRIVATE', 'exitCode': 7},
+      ]) {
+        await check(ToolOutcomeDisposition.success, data, 'Exit unknown');
+      }
       expect(tester.takeException(), isNull);
     },
   );
@@ -353,6 +433,10 @@ void main() {
       expect(source.subscriptions, 2);
       final summaryElement = tester.element(summary);
       final scriptElement = tester.element(find.text(displayed));
+      final compactText = find.descendant(
+        of: find.byType(ToolActivityCompactHost),
+        matching: find.byType(Text),
+      );
       for (final stage in const [
         (kind: ToolActivityKind.prepared, label: 'Prepared'),
         (
@@ -370,6 +454,7 @@ void main() {
         expect(find.textContaining('Shell profile:'), findsNothing);
         expect(find.textContaining('Interpreter:'), findsNothing);
         expect(find.textContaining('Dialect:'), findsNothing);
+        expect(compactText, findsOneWidget);
         expect(tester.element(summary), same(summaryElement));
         expect(tester.element(find.text(displayed)), same(scriptElement));
       }
@@ -405,6 +490,7 @@ void main() {
       expect(find.text('Dialect: "posix"'), findsOneWidget);
       expect(find.textContaining('PRIVATE'), findsNothing);
       expect(find.textContaining('Succeeded'), findsNothing);
+      expect(find.text('Exit 7'), findsOneWidget);
       expect(tester.element(summary), same(summaryElement));
       expect(tester.element(find.text(displayed)), same(scriptElement));
       expect(source.value.canonicalArguments, arguments);
@@ -452,6 +538,28 @@ void main() {
       expect(find.textContaining('Program:'), findsNothing);
       expect(find.text('Factual tool fallback'), findsNothing);
       expect(source.value.canonicalArguments['shellCommand'], script);
+      source.value = _activity(
+        arguments: source.value.canonicalArguments,
+        kind: ToolActivityKind.completed,
+        disposition: ToolOutcomeDisposition.failure,
+        data: {
+          'termination': 'exited',
+          'exitCode': 0,
+          'captureState': 'failed',
+        },
+        content: 'PRIVATE capture error',
+      );
+      source.notifyListeners();
+      await tester.pumpAndSettle();
+      final label = find.text(
+        'Tool failed \u00b7 Exit 0 \u00b7 Capture unconfirmed',
+      );
+      expect(
+        tester.getBottomLeft(label).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.text(text)).dy),
+      );
+      expect(find.textContaining('PRIVATE'), findsNothing);
+      expect(find.byType(Text), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     },
   );

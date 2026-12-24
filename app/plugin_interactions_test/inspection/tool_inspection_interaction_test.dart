@@ -213,6 +213,14 @@ void main() {
         proposalSequence: 3,
         kind: ToolActivityKind.executionStarted,
       );
+      final timedOut = toolActivity(
+        patch: false,
+        proposalSequence: 4,
+        arguments: {'shellCommand': 'dart analyze'},
+        kind: ToolActivityKind.completed,
+        disposition: ToolOutcomeDisposition.success,
+        data: {'termination': 'timedOut', 'exitCode': null},
+      );
       final ProviderToolProposal rejectedProposal = ProviderToolProposal(
         providerCallId: 'call-1',
         alias: 'unsupported_operation',
@@ -221,10 +229,10 @@ void main() {
       final ModelInvocationActivity model = ModelInvocationActivity(
         id: patch.modelInvocationId,
         startSequence: 1,
-        terminalSequence: 5,
+        terminalSequence: 6,
         settlement: ModelSettlement.completed,
         outputs: [
-          for (final tool in [patch, running])
+          for (final tool in [patch, running, timedOut])
             ModelOutputActivity(
               sequence: tool.proposalSequence,
               item: ModelToolProposalOutput(
@@ -236,7 +244,7 @@ void main() {
               ),
             ),
           ModelOutputActivity(
-            sequence: 4,
+            sequence: 5,
             item: ModelToolProposalOutput(rejectedProposal),
           ),
         ],
@@ -245,7 +253,7 @@ void main() {
           RejectedToolProposalActivity(
             sequence: 30,
             modelInvocationId: model.id,
-            proposalSequence: 4,
+            proposalSequence: 5,
             proposal: rejectedProposal,
             kind: ToolProposalFailureKind.unknownAlias,
             message: 'No registered tool matches this proposal.',
@@ -265,10 +273,11 @@ void main() {
         sequence: 40,
         models: [model],
         // Deliberately opposite the authoritative model-output proposal order.
-        tools: [process, patch],
+        tools: [timedOut, process, patch],
         rejectedProposals: [rejected],
       );
       final RunActivitySnapshot retained = snapshot(running);
+      final inspected = <ModelOutputInspectionTarget>[];
       Widget group(RunActivitySnapshot activity) => inspectionHostApp(
         InspectionHost(
           card: inspectionGroupCard(activity, selection.modelInvocationId),
@@ -278,7 +287,7 @@ void main() {
           onCollapse: () {},
           onExpand: () {},
           onDismiss: () {},
-          onInspectOutput: (_) {},
+          onInspectOutput: inspected.add,
         ),
       );
 
@@ -289,10 +298,24 @@ void main() {
       final Finder commandTitle = find.text(
         'Run Command: "dart" ["test", "a b; c"]',
       );
+      final shellTitle = find.text('Run Command (shell): "dart analyze"');
+      Finder row(Finder title) =>
+          find.ancestor(of: title, matching: find.byType(TextButton));
+      final directRow = row(commandTitle);
+      final shellRow = row(shellTitle);
+      final timeout = find.descendant(
+        of: shellRow,
+        matching: find.text('Timed out'),
+      );
+      final timeoutElement = tester.element(timeout);
       final Finder placeholder = find.text('Proposal: unsupported_operation');
-      expect(find.byType(ToolActivityCompactHost), findsNWidgets(2));
+      expect(find.byType(ToolActivityCompactHost), findsNWidgets(3));
       expect(patchTitle, findsOneWidget);
       expect(commandTitle, findsOneWidget);
+      expect(
+        find.descendant(of: directRow, matching: find.byType(Text)),
+        findsOneWidget,
+      );
       expect(find.textContaining('Requested edits:'), findsNothing);
       expect(find.text('New revision: mixed-revision-2'), findsNothing);
       expect(find.textContaining('Status:'), findsNothing);
@@ -303,6 +326,10 @@ void main() {
       );
       expect(
         tester.getTopLeft(commandTitle).dy,
+        lessThan(tester.getTopLeft(shellTitle).dy),
+      );
+      expect(
+        tester.getTopLeft(shellTitle).dy,
         lessThan(tester.getTopLeft(placeholder).dy),
       );
       final Element commandElement = tester.element(commandTitle);
@@ -328,7 +355,7 @@ void main() {
       expect(extensions.discover(modelToolContributions), hasLength(2));
       expectFilesystemInspectionsRetired();
       expect(retained.state, RunState.running);
-      expect(retained.tools, orderedEquals([running, patch]));
+      expect(retained.tools, orderedEquals([timedOut, running, patch]));
       expect(
         retained.tools.last.outcome!.hostData['newRevision'],
         'mixed-revision-2',
@@ -342,7 +369,7 @@ void main() {
         disposition: ToolOutcomeDisposition.success,
         data: {
           'termination': 'exited',
-          'exitCode': 0,
+          'exitCode': 7,
           'stdout': 'Validation complete',
           'stderr': '',
           'stdoutTruncated': false,
@@ -353,9 +380,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.element(commandTitle), same(commandElement));
       expect(commandSource.snapshot, same(completed));
+      expect(
+        find.descendant(of: directRow, matching: find.text('Exit 7')),
+        findsOneWidget,
+      );
+      expect(tester.element(timeout), same(timeoutElement));
+      expect(find.text('Exit 7'), findsOneWidget);
+      expect(find.text('Timed out'), findsOneWidget);
+      await tester.tap(directRow);
+      await tester.tap(shellRow);
+      expect(
+        inspected.map(
+          (target) => (
+            target.sessionId,
+            target.runId,
+            target.modelInvocationId,
+            target.outputSequence,
+          ),
+        ),
+        [
+          for (final tool in [running, timedOut])
+            (
+              selection.sessionId,
+              selection.runId,
+              tool.modelInvocationId,
+              tool.proposalSequence,
+            ),
+        ],
+      );
       expect(find.text('stdout preview: Validation complete'), findsNothing);
       expect(find.textContaining('Status:'), findsNothing);
-      expect(retained.tools.first.outcome, isNull);
+      expect(retained.tools[1].outcome, isNull);
       expect(retained.tools.last, same(patch));
       expect(tester.takeException(), isNull);
     },

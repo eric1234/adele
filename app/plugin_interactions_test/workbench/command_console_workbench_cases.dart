@@ -2213,17 +2213,13 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(fixture.shell(tester).project, isNot(same(project)));
       await tap(tester, task.title);
       await openSession(tester, session.id);
+      final historicalCommands = find.descendant(
+        of: chatView(),
+        matching: find.textContaining('Run Command:'),
+      );
       await terminalUntil(
         tester,
-        () =>
-            find
-                .descendant(
-                  of: chatView(),
-                  matching: find.textContaining('Run Command:'),
-                )
-                .evaluate()
-                .length ==
-            2,
+        () => historicalCommands.evaluate().length == 2,
         'historical Chat compact occurrences',
       );
       final freshConsole = tester
@@ -2235,22 +2231,26 @@ printf '%s\n' 'S2B_SHELL_DONE'
       );
       expect(replacement.connection, isNot(same(commandBackend.connection)));
       for (var index = 0; index < 2; index++) {
-        await terminalTap(
-          tester,
-          find
-              .ancestor(
-                of: find
-                    .descendant(
-                      of: chatView(),
-                      matching: find.textContaining('Run Command:'),
-                    )
-                    .at(index),
-                matching: find.byType(TextButton),
-              )
-              .first,
+        final row = find
+            .ancestor(
+              of: historicalCommands.at(index),
+              matching: find.byType(TextButton),
+            )
+            .first;
+        expect(
+          find.descendant(of: row, matching: find.text('Exit 23')),
+          findsOneWidget,
         );
+        await terminalTap(tester, row);
         final inspection = find.byType(ToolActivityInspectionHost).first;
         await _projectionText(tester, inspection, 'T3B_AFTER_CLOSE');
+        expect(
+          find.descendant(
+            of: find.byType(InspectionHost),
+            matching: find.text('Exit 23'),
+          ),
+          findsOneWidget,
+        );
         expect(
           tester
               .widget<ToolActivityInspectionHost>(inspection)

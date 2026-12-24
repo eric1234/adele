@@ -88,13 +88,13 @@ ToolInvocationActivity toolActivity({
   Map<String, Object?>? arguments,
   Map<String, Object?> data = const {},
 }) => ToolInvocationActivity(
-  id: ToolInvocationId(patch ? 'patch-1' : 'command-1'),
+  id: ToolInvocationId('${patch ? 'patch' : 'command'}-$proposalSequence'),
   preparedSequence: proposalSequence + 10,
   modelInvocationId: ModelInvocationId('model-1'),
   proposalSequence: proposalSequence,
   toolId: patch ? applyPatchToolId : runCommandToolId,
   alias: patch ? 'apply_patch' : 'run_command',
-  providerCallId: 'call-1',
+  providerCallId: 'call-$proposalSequence',
   canonicalArguments:
       arguments ??
       (patch
