@@ -68,11 +68,10 @@ analyzer configuration, workspace wiring, or to reproduce CI analysis.
 
 After bootstrap, start with **one authored file and one diagnostic**. Review
 the source, `git status --short`, `git diff` and `git diff --cached` first.
-For example, substitute the test that reported the lint:
+Replace the example path in each command with the test that reported the lint:
 
 ```sh
-file=plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
-dart fix --dry-run --code=curly_braces_in_flow_control_structures "$file"
+dart fix --dry-run --code=curly_braces_in_flow_control_structures plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
 ```
 
 The preview lists files and counts, not hunks. Check every occurrence. A path
@@ -87,15 +86,20 @@ Only if the entire proposal is intended, opt in separately with the same code
 and path:
 
 ```sh
-dart fix --apply --code=curly_braces_in_flow_control_structures "$file"
+dart fix --apply --code=curly_braces_in_flow_control_structures plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
 ```
 
 Compare the whole diff and status again. Preserve unrelated staged, unstaged
 and untracked work; avoid blanket restores. Check ignored contract parts with
 `dart tools/adele.dart generate --check` before regeneration can hide changes.
-Format only intended files (`dart format "$file"`), review the result, then
-rerun `dart tools/adele.dart analyze --target chat_strategy_frontend` and the
-relevant tests. Applied fixes do not mean all diagnostics are gone.
+Format only intended files:
+
+```sh
+dart format plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
+```
+
+Review the result, then rerun `dart tools/adele.dart analyze --target chat_strategy_frontend`
+and the relevant tests. Applied fixes do not mean all diagnostics are gone.
 
 ## Maintained test targets
 
