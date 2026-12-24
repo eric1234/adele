@@ -38,10 +38,68 @@ alternatives for different tasks, not a checklist:
 | --- | --- |
 | `format --check` | Check repository Dart formatting without rewriting files. |
 | `generate` / `generate --check` | Materialize configured outputs after editing declarations / compare fresh generation against local outputs without writing. Missing output fails the check. |
-| `analyze` | Regenerate, then analyze repository tools, tool tests, and maintained analysis targets with fatal infos. There is no `analyze --target`. |
+| `analyze [--target NAME]...` | Regenerate once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
 | `test --target NAME` | Regenerate, prepare required native editor support, then run one maintained test target. |
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
+
+## Choose analysis owners
+
+During development, analyze the affected owners and known consumers. Use
+`--list` alone, even before bootstrap, to see names, runners and paths:
+
+```sh
+dart tools/adele.dart analyze --list
+dart tools/adele.dart analyze --target chat_strategy_frontend
+dart tools/adele.dart analyze --target chat_strategy_frontend --target=adele_contract
+dart tools/adele.dart analyze --target adele_tools
+```
+
+Use exact names. Repeated targets run once each in first-requested order;
+the launcher does not add dependencies or consumers. `adele_tools` checks
+`tools` and `test/tools`. Analysis and test names differ: `git` is an analysis
+owner, but `adele_plugin_interactions` is test-only. Analyze its files with
+`adele_desktop`.
+
+Run `dart tools/adele.dart analyze` for broad or uncertain impact, shared
+analyzer configuration, workspace wiring, or to reproduce CI analysis.
+
+### Review a Dart fix
+
+After bootstrap, start with **one authored file and one diagnostic**. Review
+the source, `git status --short`, `git diff` and `git diff --cached` first.
+Replace the example path in each command with the test that reported the lint:
+
+```sh
+dart fix --dry-run --code=curly_braces_in_flow_control_structures plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
+```
+
+The preview lists files and counts, not hunks. Check every occurrence. A path
+limits input (directories can include nested packages) and `--code` selects
+diagnostics, **not which files can change**. The pinned SDK can separately
+update `pubspec.yaml` for an undeclared import. If a manifest or unexpected
+file appears, work overlaps, or only some occurrences are intended, edit by
+hand or transfer only reviewed hunks from an isolated checkout. Never apply
+repository-wide or edit generated parts or prepared editor sources.
+
+Only if the entire proposal is intended, opt in separately with the same code
+and path:
+
+```sh
+dart fix --apply --code=curly_braces_in_flow_control_structures plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
+```
+
+Compare the whole diff and status again. Preserve unrelated staged, unstaged
+and untracked work; avoid blanket restores. Check ignored contract parts with
+`dart tools/adele.dart generate --check` before regeneration can hide changes.
+Format only intended files:
+
+```sh
+dart format plugins/chat_strategy/packages/frontend/test/chat_frontend_eval_test.dart
+```
+
+Review the result, then rerun `dart tools/adele.dart analyze --target chat_strategy_frontend`
+and the relevant tests. Applied fixes do not mean all diagnostics are gone.
 
 ## Maintained test targets
 

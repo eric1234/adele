@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-// test-plan must remain runnable before pub workspace bootstrap.
+// test-plan and analyze --list must run before pub workspace bootstrap.
 // ignore: avoid_relative_lib_imports
 import '../packages/plugin_builder/lib/plugin_builder.dart';
 import 'backend_artifacts.dart';
@@ -873,6 +873,74 @@ analysisTargets = <({String name, String path, bool flutter})>[
   ),
 ];
 
+final class AnalysisTarget {
+  const AnalysisTarget._(
+    this.name,
+    this.runner,
+    this.checks, {
+    this.fromRoot = false,
+  });
+
+  final String name;
+  final String runner;
+  final List<({String label, String path})> checks;
+  final bool fromRoot;
+
+  String get listing =>
+      [name, runner, for (final check in checks) check.path].join('\t');
+}
+
+// The two root checks are not packages with their own pubspecs.
+const _toolsAnalysis = AnalysisTarget._('adele_tools', 'dart', [
+  (label: 'repository tools', path: 'tools'),
+  (label: 'repository tool tests', path: 'test/tools'),
+], fromRoot: true);
+
+final _analysisByName = {
+  _toolsAnalysis.name: _toolsAnalysis,
+  for (final package in analysisTargets)
+    package.name: AnalysisTarget._(
+      package.name,
+      package.flutter ? 'flutter' : 'dart',
+      [(label: package.name, path: package.path)],
+    ),
+};
+
+({bool list, Iterable<AnalysisTarget> targets}) parseAnalysisOptions(
+  List<String> arguments,
+) {
+  Never invalid(String message) => throw TestUsageException(
+    '$message See `dart tools/adele.dart analyze --list` for available targets.',
+  );
+
+  if (arguments.contains('--list')) {
+    if (arguments.length != 1) invalid('--list must be used alone.');
+    return (list: true, targets: _analysisByName.values);
+  }
+  if (arguments.isEmpty) return (list: false, targets: _analysisByName.values);
+
+  final selected = <AnalysisTarget>{};
+  for (var index = 0; index < arguments.length; index++) {
+    final argument = arguments[index];
+    final String name;
+    if (argument == '--target') {
+      if (++index == arguments.length) invalid('--target requires a name.');
+      name = arguments[index];
+    } else if (argument.startsWith('--target=')) {
+      name = argument.substring('--target='.length);
+    } else {
+      invalid('Unexpected analyze argument: "$argument".');
+    }
+    if (name.trim().isEmpty || name.startsWith('-')) {
+      invalid('--target requires a name, got "$name".');
+    }
+    final target = _analysisByName[name];
+    if (target == null) invalid('Unknown analysis target: "$name".');
+    selected.add(target);
+  }
+  return (list: false, targets: selected);
+}
+
 Future<void> main(List<String> arguments) async {
   final launcherTimer = Stopwatch()..start();
   var launcherSucceeded = false;
@@ -995,28 +1063,24 @@ Future<void> main(List<String> arguments) async {
         );
         return;
       case 'analyze':
-        if (arguments.length != 1) {
-          throw const TestUsageException('analyze takes no options.');
+        final options = parseAnalysisOptions(arguments.sublist(1));
+        if (options.list) {
+          for (final target in options.targets) {
+            stdout.writeln(target.listing);
+          }
+          return;
         }
         await _withEditorSources(Directory.current, (_) async {
           await runContractCodegen(repositoryRoot: Directory.current);
-          await _run('repository tools', 'dart', <String>[
-            'analyze',
-            '--fatal-infos',
-            'tools',
-          ]);
-          await _run('repository tool tests', 'dart', <String>[
-            'analyze',
-            '--fatal-infos',
-            'test/tools',
-          ]);
-          for (final package in analysisTargets) {
-            await _run(
-              package.name,
-              package.flutter ? 'flutter' : 'dart',
-              <String>['analyze', '--fatal-infos'],
-              workingDirectory: package.path,
-            );
+          for (final target in options.targets) {
+            for (final check in target.checks) {
+              await _run(
+                check.label,
+                target.runner,
+                ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
+                workingDirectory: target.fromRoot ? null : check.path,
+              );
+            }
           }
         });
         return;
@@ -1592,7 +1656,10 @@ Commands:
   format [--check]   Format or verify formatting for all Dart files.
   generate [--check] Materialize or verify local native contract transport.
   clean-contracts    Remove ADELE native contract outputs, including marked orphans.
-  analyze            Analyze every package and identify failures.
+  analyze --list     List analysis names, runners and paths before bootstrap.
+  analyze [--target NAME]...
+                     Analyze tools and all packages, or only named targets.
+                     Repeat --target NAME or --target=NAME to run each once in order.
   test [--jobs N]    Run tests with at most N package processes (default: up to 2).
   test --target NAME [--ci] [--shard N]
                       Run exactly one named test target; --ci applies CI policy.

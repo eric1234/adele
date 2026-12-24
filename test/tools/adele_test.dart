@@ -219,6 +219,85 @@ void main() {
     );
   });
 
+  group('analysis options', () {
+    test('discovery and full analysis cover exactly the selectable owners', () {
+      final expected = [
+        'adele_tools\tdart\ttools\ttest/tools',
+        for (final package in analysisTargets)
+          '${package.name}\t${package.flutter ? 'flutter' : 'dart'}\t${package.path}',
+      ];
+      final listing = parseAnalysisOptions(['--list']);
+      final full = parseAnalysisOptions([]);
+      expect(listing.list, isTrue);
+      expect(full.list, isFalse);
+      expect(listing.targets.map((target) => target.listing), expected);
+      expect(full.targets, orderedEquals(listing.targets));
+      for (final target in full.targets) {
+        for (final arguments in [
+          ['--target', target.name],
+          ['--target=${target.name}'],
+        ]) {
+          final selection = parseAnalysisOptions(arguments);
+          expect(selection.list, isFalse);
+          expect(selection.targets, [target]);
+        }
+      }
+    });
+
+    test('mixed selectors run once in first-requested order', () {
+      final options = parseAnalysisOptions([
+        '--target=chat_strategy_frontend',
+        '--target',
+        'git',
+        '--target=adele_tools',
+        '--target',
+        'chat_strategy_frontend',
+        '--target=git',
+      ]);
+      expect(options.targets.map((target) => target.name), [
+        'chat_strategy_frontend',
+        'git',
+        'adele_tools',
+      ]);
+    });
+
+    test('invalid requests explain the error and point to discovery', () {
+      for (final arguments in [
+        ['--target'],
+        ['--target', ''],
+        ['--target='],
+        ['--target', '  '],
+        ['--target=\t'],
+        ['--target', '--target=git'],
+        ['--target=-x'],
+        ['--target=Git'],
+        ['--target=git '],
+        ['--target=git', '--target', 'adele_plugin_interactions'],
+        ['--target=git', '--target'],
+        ['git'],
+        ['--target=git', 'extra'],
+        ['--jobs=2'],
+        ['--ci'],
+        ['--json'],
+        ['--list', '--list'],
+        ['--list', '--target=git'],
+        ['--target=git', '--list'],
+      ]) {
+        expect(
+          () => parseAnalysisOptions(arguments),
+          throwsA(
+            isA<TestUsageException>().having(
+              (error) => error.message,
+              'message',
+              contains('analyze --list'),
+            ),
+          ),
+          reason: arguments.toString(),
+        );
+      }
+    });
+  });
+
   group('--jobs', () {
     test('uses a processor-bounded default', () {
       expect(parseTestJobs(const <String>[], numberOfProcessors: 2), 2);
