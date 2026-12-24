@@ -275,9 +275,35 @@ void main() {
     );
   });
 
+  test(
+    'shared Responses URL alone cannot authorize a session header',
+    () async {
+      final client = SiwcHttp.forTesting(
+        (uri) => fail('Unexpected connection'),
+      );
+      addTearDown(client.close);
+      for (final apiKey in [true, false]) {
+        await expectLater(
+          client.postBoundProbe<void>(
+            apiKey: apiKey,
+            probeId: SiwcProbeSessionId.fresh(),
+            authorize: () => fail('Unexpected credential access'),
+            validate: apiKey ? () async {} : null,
+            body: const {},
+            onStatus: (_) {},
+            onComparisonRejected: () {},
+            consume: (stream) => stream.drain<void>(),
+          ),
+          throwsA(SiwcFailure.unsupported),
+        );
+      }
+    },
+  );
+
   test('credential-bearing redirects never deliver a second request', () async {
     var redirects = 0, followed = 0;
     server.listen((req) async {
+      expect(req.headers['session_id'] == null, isTrue);
       if (req.uri.path == '/other') {
         followed++;
         req.response.statusCode = 401;
@@ -568,6 +594,7 @@ void main() {
     () async {
       var revocations = 0;
       server.listen((req) async {
+        expect(req.headers['session_id'] == null, isTrue);
         if (req.uri.path == '/.well-known/openid-configuration') {
           expect(req.headers.value('Authorization'), isNull);
           req.response.write(

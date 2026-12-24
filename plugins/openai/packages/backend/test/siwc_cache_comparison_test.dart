@@ -52,7 +52,19 @@ void main() {
       mode: SiwcDevelopmentMode.cacheComparison,
       model: null,
     ));
+    const variant = ['live', '--cache-comparison', '--session-id-header'];
+    expect(siwcDevelopmentOptions(variant), (
+      mode: SiwcDevelopmentMode.cacheSessionIdHeader,
+      model: null,
+    ));
     for (final args in [
+      ['live', '--session-id-header'],
+      ['live', '--session-id-header', '--cache-comparison'],
+      ['live', '--cache-comparison', '--session-id-header=value'],
+      [...variant, 'value'],
+      [...variant, '--session-id-header'],
+      [...variant, '--model', _model],
+      [...variant, '--returning'],
       ['--cache-comparison'],
       ['live', '--cache-comparison', '--model', _model],
       ['live', '--cache-comparison', _id],
@@ -71,6 +83,9 @@ void main() {
   late Timer pauseTimer;
   late DateTime clock;
   late List<String> reports, posts;
+  late List<String> headerValues;
+  late List<Set<String>> postHeaders;
+  late bool expectHeader;
   late int discoveries;
   late String visibility;
   late void Function(int, HttpResponse) reply;
@@ -79,6 +94,9 @@ void main() {
     paused = Completer<void Function()>();
     reports = [];
     posts = [];
+    headerValues = [];
+    postHeaders = [];
+    expectHeader = false;
     discoveries = 0;
     visibility = 'list';
     clock = now;
@@ -99,6 +117,21 @@ void main() {
         isTrue,
       );
       final res = req.response;
+      expect(req.headers['session-id'] == null, isTrue);
+      final values = req.headers['session_id'];
+      if (expectHeader && req.method == 'POST') {
+        expect(values?.length, 1);
+        final value = values!.single;
+        expect(
+          RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+          ).hasMatch(value),
+          isTrue,
+        );
+        headerValues.add(value);
+      } else {
+        expect(values == null, isTrue);
+      }
       if (req.method == 'GET') {
         discoveries++;
         expect(req.uri.path, '/v1/models');
@@ -115,7 +148,11 @@ void main() {
         expect(req.method, 'POST');
         expect(req.uri.path, '/v1/responses');
         expect(req.headers.value('accept'), 'text/event-stream');
+        final names = <String>{};
+        req.headers.forEach((name, _) => names.add(name));
+        postHeaders.add(names);
         posts.add(await utf8.decoder.bind(req).join());
+        expect(headerValues.any(posts.last.contains), isFalse);
         expect(posts.length, lessThanOrEqualTo(2));
         res.headers.contentType = ContentType('text', 'event-stream');
         reply(posts.length, res);
@@ -132,6 +169,7 @@ void main() {
     http,
     owner.bind(),
     session,
+    sessionIdHeader: expectHeader,
     confirm: (phrase) async {
       expect(phrase, 'Run cache comparison');
       expect(discoveries, 0);
@@ -147,6 +185,8 @@ void main() {
     },
     onDiagnostic: (line) {
       expect(session.containsPrivateValue(line), isFalse);
+      expect(headerValues.any(line.contains), isFalse);
+      expect(line.contains('mode=siwc_session_id_header'), expectHeader);
       expect(
         [_id, _private, 'Day 1:', 'boat', 'opaque'].any(line.contains),
         isFalse,
@@ -155,6 +195,187 @@ void main() {
       if (reports.length == 1) afterFirst?.call();
     },
   );
+
+  test(
+    'only the two POSTs share a UUID; independent pairs rotate it',
+    () async {
+      await run();
+      final control = List.of(posts);
+      final headers = List.of(postHeaders);
+      expectHeader = true;
+      for (var pair = 0; pair < 2; pair++) {
+        discoveries = 0;
+        paused = Completer<void Function()>();
+        reports.clear();
+        posts.clear();
+        postHeaders.clear();
+        await run();
+        expect(discoveries, 1);
+        expect(posts.length, 2);
+        for (var i = 0; i < 2; i++) {
+          expect(posts[i] == control[i], isTrue);
+          expect(postHeaders[i], {...headers[i], 'session_id'});
+        }
+        expect(headerValues[2 * pair] == headerValues[2 * pair + 1], isTrue);
+      }
+      expect(headerValues.first == headerValues.last, isFalse);
+      expect(oauth.refreshes, 0);
+    },
+  );
+
+  test('declining the header variant skips discovery and inference', () async {
+    expectHeader = true;
+    await run(consent: false);
+    expect(discoveries, 0);
+    expect(posts, isEmpty);
+  });
+
+  for (final kind in ['matches_header', 'different', 'absent', 'invalid']) {
+    for (final reads in [0, 2179, null]) {
+      test('top-level key $kind independent of reads $reads', () async {
+        expectHeader = true;
+        reply = (n, res) {
+          final value = headerValues.last;
+          res.write(
+            _done({
+              if (kind != 'absent' || n == 2)
+                'prompt_cache_key': switch (kind) {
+                  'matches_header' => value,
+                  'different' => _private,
+                  'invalid' => n == 1 ? '' : 'x' * 257,
+                  _ => null,
+                },
+              'usage': {
+                ..._usage,
+                'input_tokens_details': {
+                  'cached_tokens': ?reads,
+                  'cache_write_tokens': 0,
+                },
+              },
+              'prompt_cache_diagnostics': {
+                'type': 'unavailable',
+                'prompt_cache_key': value,
+              },
+            }),
+          );
+        };
+        await run();
+        expect(reports.length, 2);
+        for (final line in reports) {
+          expect(line, contains('cached=${reads ?? 'unknown'} writes=0'));
+          expect(line, endsWith('diagnostic=unavailable returned_key=$kind'));
+        }
+      });
+    }
+  }
+
+  test(
+    'non-string and whitespace keys are invalid but do not gate repeat',
+    () async {
+      expectHeader = true;
+      reply = (n, res) => res.write(
+        _done({
+          'prompt_cache_key': n == 1
+              ? {'nested': headerValues.last}
+              : ' ${headerValues.last}',
+        }),
+      );
+      await run();
+      expect(posts.length, 2);
+      expect(
+        reports.every((line) => line.endsWith('returned_key=invalid')),
+        isTrue,
+      );
+    },
+  );
+
+  for (final compact in [false, true]) {
+    test(
+      'reflected header in baseline ID stops before pause (compact=$compact)',
+      () async {
+        expectHeader = true;
+        reply = (_, res) {
+          final value = headerValues.single;
+          res.write(
+            _done({
+              'id':
+                  'resp_${compact ? value.replaceAll('-', '').toUpperCase() : value}',
+              'prompt_cache_key': value,
+              'prompt_cache_diagnostics': {
+                'type': 'cache_miss',
+                'reason': value,
+              },
+            }),
+          );
+        };
+        await expectLater(run(), throwsA(SiwcFailure.malformedResponse));
+        expect(posts.length, 1);
+        expect(paused.isCompleted, isFalse);
+        expect(reports.single, endsWith('returned_key=matches_header'));
+      },
+    );
+  }
+
+  for (final attempt in [1, 2]) {
+    test('header rejection on attempt $attempt never falls back', () async {
+      expectHeader = true;
+      reply = (n, res) {
+        if (n != attempt) return res.write(_done());
+        res.statusCode = 400;
+        res.headers.contentType = ContentType.json;
+        res.write(
+          jsonEncode({
+            'error': {'param': 'session_id', 'message': headerValues.last},
+          }),
+        );
+      };
+      await expectLater(run(), throwsA(SiwcFailure.unsupported));
+      expect(posts.length, attempt);
+      expect(reports.last, contains('status=request_rejected'));
+      expect(reports.last, isNot(contains('returned_key=')));
+    });
+  }
+
+  for (final failure in [
+    SiwcFailure.cancelled,
+    SiwcFailure.credentialRejected,
+    SiwcFailure.sessionChanged,
+  ]) {
+    test('header pause stops on ${failure.name}', () async {
+      expectHeader = true;
+      final pair = run(hold: true);
+      final release = await paused.future;
+      if (failure == SiwcFailure.cancelled) {
+        stop.complete();
+      } else {
+        if (failure == SiwcFailure.credentialRejected) {
+          clock = session.expiresAt!;
+        } else {
+          await owner.fenceDataPlane();
+        }
+        release();
+      }
+      await expectLater(
+        pair.timeout(const Duration(seconds: 2)),
+        throwsA(failure),
+      );
+      expect(pauseTimer.isActive, isFalse);
+      expect(headerValues.length, 1);
+      expect(oauth.refreshes, 0);
+    });
+  }
+
+  test('interrupted header repeat never retries', () async {
+    expectHeader = true;
+    reply = (n, res) => res.write(
+      n == 1
+          ? _done()
+          : _event('response.output_text.delta', {'delta': headerValues.last}),
+    );
+    await expectLater(run(), throwsA(SiwcFailure.malformedResponse));
+    expect(posts.length, 2);
+    expect(reports.last, contains('completed=false'));
+  });
 
   test('declined plan use skips discovery and both submissions', () async {
     await run(consent: false);

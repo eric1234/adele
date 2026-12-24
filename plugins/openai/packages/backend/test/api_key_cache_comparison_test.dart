@@ -102,6 +102,8 @@ void main() {
       expect(req.method, 'POST');
       expect(req.uri.path, '/v1/responses');
       expect(req.headers.value('authorization') == 'Bearer $_secret', isTrue);
+      expect(req.headers['session_id'] == null, isTrue);
+      expect(req.headers['session-id'] == null, isTrue);
       expect(req.headers.value('accept'), 'text/event-stream');
       posts.add(await utf8.decoder.bind(req).join());
       expect(posts.length, lessThanOrEqualTo(2));

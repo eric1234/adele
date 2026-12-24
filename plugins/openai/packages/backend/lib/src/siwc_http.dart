@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'openai_endpoint.dart';
@@ -86,6 +87,41 @@ bool _trustedIssuerEndpoint(Uri uri) =>
     !uri.hasQuery &&
     !uri.hasFragment &&
     uri.path.isNotEmpty;
+
+/// One opt-in developer pair. Only the transport can read the random UUIDv4.
+final class SiwcProbeSessionId {
+  SiwcProbeSessionId._(this._value);
+
+  factory SiwcProbeSessionId.fresh() {
+    final random = Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return SiwcProbeSessionId._(
+      '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-'
+      '${hex.substring(16, 20)}-${hex.substring(20)}',
+    );
+  }
+
+  final String _value;
+
+  bool reflectedIn(String candidate) => candidate
+      .toLowerCase()
+      .replaceAll('-', '')
+      .contains(_value.replaceAll('-', ''));
+
+  String classify(Object? returned) {
+    if (returned == null) return 'absent';
+    if (returned is! String ||
+        returned.isEmpty ||
+        returned.length > 256 ||
+        returned.codeUnits.any((c) => c < 0x21 || c > 0x7e)) {
+      return 'invalid';
+    }
+    return returned == _value ? 'matches_header' : 'different';
+  }
+}
 
 /// Bounded official SIWC HTTP operations, each with its own client. Never uses
 /// the normal provider's configurable endpoint, retries, or credentials.
@@ -235,6 +271,7 @@ class SiwcHttp {
     required String Function() authorize,
     required Future<void> Function()? validate,
     required bool apiKey,
+    SiwcProbeSessionId? probeId,
     required Map<String, Object?> body,
     required void Function(int) onStatus,
     required void Function() onComparisonRejected,
@@ -244,7 +281,8 @@ class SiwcHttp {
     apiKey ? Uri.parse(openAiDefaultResponsesEndpoint) : _responses,
     authorize: authorize,
     validate: validate,
-    direct: apiKey,
+    apiKeyProbe: apiKey,
+    probeId: probeId,
     json: body,
     onStatus: onStatus,
     onComparisonRejected: onComparisonRejected,
@@ -263,16 +301,26 @@ class SiwcHttp {
     Future<void>? cancelled,
     Map<String, String>? form,
     Map<String, Object?>? json,
-    bool direct = false,
+    bool apiKeyProbe = false,
+    SiwcProbeSessionId? probeId,
     bool refreshGrant = false,
     int limit = 128 * 1024,
     required Future<T> Function(Stream<List<int>>) consume,
   }) async {
     if (_closed) throw SiwcFailure.cancelled;
+    if (probeId != null &&
+        (apiKeyProbe ||
+            validate == null ||
+            authorize == null ||
+            method != 'POST' ||
+            uri != _responses ||
+            json == null)) {
+      throw SiwcFailure.unsupported;
+    }
     final stop = Completer<void>();
     _operations.add(stop);
     final client = HttpClient()..connectionTimeout = _timeout;
-    if (direct) client.findProxy = (_) => 'DIRECT';
+    if (apiKeyProbe) client.findProxy = (_) => 'DIRECT';
     bool retired = false;
     final probe = uri == _models
         ? 'discovery'
@@ -330,6 +378,7 @@ class SiwcHttp {
         );
         req.write(Uri(queryParameters: form).query);
       } else if (json != null) {
+        if (probeId != null) req.headers.set('session_id', probeId._value);
         req.headers.contentType = ContentType.json;
         req.add(utf8.encode(jsonEncode(json)));
       }

@@ -27,6 +27,7 @@ enum SiwcDevelopmentMode {
   renewal,
   catalog,
   cacheComparison,
+  cacheSessionIdHeader,
 }
 
 ({SiwcDevelopmentMode mode, String? model})? siwcDevelopmentOptions(
@@ -42,6 +43,10 @@ enum SiwcDevelopmentMode {
   ['live', '--catalog'] => (mode: SiwcDevelopmentMode.catalog, model: null),
   ['live', '--cache-comparison'] => (
     mode: SiwcDevelopmentMode.cacheComparison,
+    model: null,
+  ),
+  ['live', '--cache-comparison', '--session-id-header'] => (
+    mode: SiwcDevelopmentMode.cacheSessionIdHeader,
     model: null,
   ),
   ['live', '--tool-continuation', '--model', final model]
@@ -61,7 +66,8 @@ Future<void> main(List<String> args) async {
   if (options == null) {
     stderr.writeln(
       'Usage: dart run bin/openai_siwc_development.dart live '
-      '[--returning | --cache-comparison | --tool-continuation [--model <visible-slug>] | '
+      '[--returning | --cache-comparison [--session-id-header] | '
+      '--tool-continuation [--model <visible-slug>] | '
       '--renewal [--model <visible-slug>] | --catalog [--model <visible-slug>]]',
     );
     exitCode = 64;
@@ -121,6 +127,14 @@ Future<void> main(List<String> args) async {
       'ADELE requests your identity and optional ChatGPT plan use, not chat history. '
       'Only the host ID is saved. Each fresh process can create another registration.',
     );
+    final sessionIdHeader =
+        options.mode == SiwcDevelopmentMode.cacheSessionIdHeader;
+    if (sessionIdHeader) {
+      stdout.writeln(
+        'OpenAI can link the two synthetic requests using a fresh random '
+        'identifier sent only on those requests. ADELE does not save it.',
+      );
+    }
     stdout.writeln(_manage);
     if (!await confirm('Continue with ChatGPT')) return;
 
@@ -155,7 +169,8 @@ Future<void> main(List<String> args) async {
     }
     final renewal = options.mode == SiwcDevelopmentMode.renewal;
     final catalog = options.mode == SiwcDevelopmentMode.catalog;
-    final comparison = options.mode == SiwcDevelopmentMode.cacheComparison;
+    final comparison =
+        options.mode == SiwcDevelopmentMode.cacheComparison || sessionIdHeader;
     if (!session.planAuthorized) {
       if (renewal || catalog || comparison) exitCode = 1;
       stdout.writeln(
@@ -177,6 +192,7 @@ Future<void> main(List<String> args) async {
         probeHttp = SiwcHttp(),
         owner.bind(),
         session,
+        sessionIdHeader: sessionIdHeader,
         confirm: confirm,
         cancelled: interrupted.future,
         onDiagnostic: stdout.writeln,

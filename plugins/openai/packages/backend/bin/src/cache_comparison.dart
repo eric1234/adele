@@ -13,6 +13,7 @@ final _responseId = RegExp(r'^resp_[A-Za-z0-9_-]+$');
 Future<void> runCachePair(
   SiwcHttp http, {
   required bool apiKey,
+  SiwcProbeSessionId? probeId,
   required String Function() authorize,
   required Future<void> Function()? validate,
   required bool Function(String) containsPrivateValue,
@@ -44,8 +45,9 @@ Future<void> runCachePair(
     final timing = repeat
         ? ' validated_baseline_to_repeat_start_ms=${sinceBaseline.elapsedMilliseconds}'
         : '';
+    final mode = probeId == null ? '' : 'mode=siwc_session_id_header ';
     final prefix =
-        'Cache: ${apiKey ? 'route=api_key ' : ''}'
+        'Cache: ${apiKey ? 'route=api_key ' : ''}$mode'
         'attempt=${repeat ? 2 : 1} comparison_requested=$repeat$timing';
     int? status;
     var submitting = false;
@@ -54,6 +56,7 @@ Future<void> runCachePair(
     try {
       result = await http.postBoundProbe(
         apiKey: apiKey,
+        probeId: probeId,
         authorize: () {
           final token = authorize();
           submitting = true;
@@ -73,7 +76,7 @@ Future<void> runCachePair(
           strict: true,
           checkResponseId: apiKey,
           project: (response, model) =>
-              _Completion(response, model, containsPrivateValue),
+              _Completion(response, model, containsPrivateValue, probeId),
         ),
       );
     } on SiwcFailure catch (failure) {
@@ -124,13 +127,15 @@ final class _Completion {
     Map<String, Object?> response,
     String? model,
     bool Function(String) containsPrivateValue,
+    SiwcProbeSessionId? probeId,
   ) : expectedModel = model == cacheComparisonModel {
     final rawId = response['id'];
     id =
         rawId is String &&
             rawId.length <= 256 &&
             _responseId.hasMatch(rawId) &&
-            !containsPrivateValue(rawId)
+            !containsPrivateValue(rawId) &&
+            !(probeId?.reflectedIn(rawId) ?? false)
         ? rawId
         : null;
     final observed = openAiResponseObservations(response);
@@ -194,13 +199,16 @@ final class _Completion {
         (write == null ||
             (knownWrites <= write &&
                 (short == null || long == null || knownWrites == write)));
+    final returnedKey = probeId == null
+        ? ''
+        : ' returned_key=${probeId.classify(response['prompt_cache_key'])}';
     facts =
         'completed=true expected_model=$expectedModel '
         'usage=$presence '
         'input=${input ?? 'unknown'} output=${out ?? 'unknown'} '
         'reasoning=${reasoning ?? 'unknown'} cached=${read ?? 'unknown'} '
         'writes=${write ?? 'unknown'} writes_30m=${short ?? 'unknown'} '
-        'writes_12h=${long ?? 'unknown'} diagnostic=$diagnostic$miss';
+        'writes_12h=${long ?? 'unknown'} diagnostic=$diagnostic$miss$returnedKey';
   }
 
   final bool expectedModel;

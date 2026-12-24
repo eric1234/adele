@@ -54,6 +54,7 @@ plan or applicable credits. Anything other than the exact phrase skips that acti
 | --- | --- |
 | Nothing | `Run one probe`: select the first `visibility: "list"` slug in server order. Send one fixed text prompt without tools; require completed, nonblank assistant output. Report the requested and service-reported model (or `not reported`), not the output. No inference retry. |
 | `--cache-comparison` | `Run cache comparison`: discover the exact visible `gpt-6.3-astra` and send at most two independent requests with identical synthetic input and low effort. Only the repeat adds `prompt_cache_options.comparison_response_id` from the first completed response. No output replay, renewal or inference retry. |
+| `--cache-comparison --session-id-header` | `Run cache comparison`: the same delayed pair with a fresh random `session_id` header on both Responses requests. OpenAI can link them. ADELE neither prints nor saves the identifier. No value argument is accepted. |
 | `--returning` | `Sign in again with this registration` optionally tests a second browser sign-in to the **same issued client and host in this process**. `Run one probe` is still separate and optional. Returning sign-in isn't needed to diagnose a probe failure. |
 | `--catalog` | `Run catalog proof`: requires renewable access. Report credential **byte counts** in memory, visible model IDs, labels and known/unknown effort hints. Use the same authentication owner for one fixed text invocation; require completed nonblank output and a service-reported model. |
 | `--tool-continuation` | `Run tool continuation`: authorize up to two invocations. OpenAI receives a fixed prompt and two harmless function definitions. The proof accepts only validated echo proposals, then sends completed items and call-correlated local receipts in order. `outcome-confirmed` means the final answer returned the exact receipts. No shell or project tools run. |
@@ -85,6 +86,12 @@ Only a structured rejection naming the comparison parameter attributes an HTTP
 rejection to it. Completion without a recognized hit or classified miss is
 inconclusive. Compare the classification with the reported counters; `unknown`
 is not zero. One pair cannot measure hit rate or diagnose a tool loop.
+
+Only `mode=siwc_session_id_header` reports the returned top-level cache key as
+`matches_header`, `different`, `absent` or `invalid`. Header handling is not
+guaranteed. Compare the repeat's `cached / input` with the no-header control
+separately: a matching key does not establish reuse, and zero writes or an
+unavailable comparison do not rule out a reported read.
 
 ## Stop, clean up and report
 

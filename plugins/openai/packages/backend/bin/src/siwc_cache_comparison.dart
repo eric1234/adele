@@ -15,6 +15,7 @@ Future<void> runSiwcCacheComparison(
   required Future<bool> Function(String) confirm,
   required Future<void> cancelled,
   required void Function(String) onDiagnostic,
+  bool sessionIdHeader = false,
   Timer Function(Duration, void Function()) startTimer = Timer.new,
 }) async {
   unawaited(cancelled.then((_) => http.close()));
@@ -35,6 +36,7 @@ Future<void> runSiwcCacheComparison(
   await runCachePair(
     http,
     apiKey: false,
+    probeId: sessionIdHeader ? SiwcProbeSessionId.fresh() : null,
     authorize: authorize,
     validate: validate,
     containsPrivateValue: session.containsPrivateValue,
