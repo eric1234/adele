@@ -85,6 +85,7 @@ void main() {
       )..start();
       final invocations = <ToolInvocationId>[];
       String? answer;
+      String? expectedCursor;
       for (var turn = 0; turn < 4; turn++) {
         final events = await model
             .invoke(
@@ -106,6 +107,7 @@ void main() {
         }
         final proposal = (item as ModelToolProposalOutput).proposal;
         expect(proposal.alias, 'search_command_output');
+        expect(proposal.arguments['cursor'], expectedCursor);
         final result = await searchCommandOutput(
           fixture.tools,
           run,
@@ -115,6 +117,7 @@ void main() {
         invocations.add(result.invocation.id);
         expect(result.outcome.disposition, ToolOutcomeDisposition.success);
         final body = commandOutputJson(result.outcome.modelContent);
+        expectedCursor = body['cursor'] as String?;
         expect(body['captureState'], 'complete');
         expect(body['termination'], 'exited');
         expect(body['exitCode'], 7);
@@ -122,30 +125,45 @@ void main() {
         expect(body['contextIncomplete'], isFalse);
         expect(body['cursorTooLarge'], isFalse);
         if (turn < 2) {
-          final lines = (body['lines']! as List).cast<Map<String, Object?>>();
+          final lines = _lines(body).toList();
           expect(body['stop'], 'matchLimit');
           expect(body['reachedEnd'], isFalse);
           expect(body['exhaustive'], isFalse);
           expect(body['continuation'], 'available');
           expect(body['cursor'], isA<String>());
-          expect(lines.map((line) => line['text']), [
+          expect(lines.take(3).map((line) => line['text']), [
             'context before ${turn + 1}',
             '$retainedOutputDiagnostic ${turn + 1}',
             'context after ${turn + 1}',
           ]);
           expect(lines.map((line) => line['lineNumber']), [
-            for (var line = 81 + turn * 4; line <= 83 + turn * 4; line++) line,
+            for (var line = 81 + turn * 4; line <= 86 + turn * 4; line++) line,
           ]);
-          expect(lines.map((line) => line['isMatch']), [false, true, false]);
+          if (turn == 0) {
+            expect(lines.last['text'], '$retainedOutputDiagnostic 2');
+          }
+          expect(lines.map((line) => line['kind']), [
+            'context',
+            'hit',
+            ...List.filled(4, 'context'),
+          ]);
           for (final line in lines) {
             expect(line['stream'], 'stdout');
             expect(line['chunk'], greaterThan(0));
             expect(line['offset'], greaterThanOrEqualTo(0));
-            expect(line['truncatedBefore'], isFalse);
-            expect(line['truncatedAfter'], isFalse);
+            expect(
+              line['details'],
+              line['kind'] == 'hit'
+                  ? {
+                      'matchStart': 0,
+                      'matchEnd': retainedOutputDiagnostic.length,
+                    }
+                  : isEmpty,
+            );
           }
         } else {
           expect(body['lines'], isEmpty);
+          expect(body, isNot(contains('lineFields')));
           expect(body['stop'], 'end');
           expect(body['reachedEnd'], isTrue);
           expect(body['exhaustive'], isTrue);
@@ -188,6 +206,15 @@ void main() {
     },
     skip: !Platform.isLinux ? 'Foreground execution is Linux-only.' : false,
   );
+}
+
+Iterable<Map<String, Object?>> _lines(Map<String, Object?> result) sync* {
+  for (final row in (result['lines']! as List).cast<List<Object?>>()) {
+    yield Map<String, Object?>.fromIterables(
+      (result['lineFields']! as List).cast<String>(),
+      row,
+    );
+  }
 }
 
 ProviderBinding _outputSearchModelBinding(AdeleStreamChannel channel) {
@@ -243,9 +270,8 @@ final class _OutputSearchModel implements AdeleStreamChannel {
       final result = commandOutputJson(outcomes.last['content']! as String);
       expect(result['runId'], reference['runId']);
       expect(result['toolInvocationId'], reference['toolInvocationId']);
-      for (final line
-          in (result['lines']! as List<Object?>).cast<Map<String, Object?>>()) {
-        if (line['isMatch'] == true) matches.add(line['text']! as String);
+      for (final line in _lines(result)) {
+        if (line['kind'] == 'hit') matches.add(line['text']! as String);
       }
       cursor = result['cursor'] as String?;
       finished = result['exhaustive'] == true;
@@ -270,7 +296,7 @@ final class _OutputSearchModel implements AdeleStreamChannel {
                   ...reference,
                   'pattern': retainedOutputDiagnostic,
                   'before': 1,
-                  'after': 1,
+                  'after': 4,
                   'maxMatches': 1,
                   'cursor': ?cursor,
                 },

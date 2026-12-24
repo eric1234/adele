@@ -948,15 +948,17 @@ printf '%s\n' 'S2B_SHELL_DONE'
               expect(search['matchCount'], 1);
               expect(search['exhaustive'], isTrue);
               expect(search['reachedEnd'], isTrue);
-              final lines = (search['lines'] as List)
-                  .cast<Map<String, Object?>>();
+              final fields = (search['lineFields'] as List).cast<String>();
+              final lines = (search['lines'] as List).cast<List<Object?>>().map(
+                (row) => Map<String, Object?>.fromIterables(fields, row),
+              );
               expect(
                 lines.map(
-                  (line) => (line['stream'], line['text'], line['isMatch']),
+                  (line) => (line['stream'], line['text'], line['kind']),
                 ),
                 [
-                  ('stdout', quotedOutput, false),
-                  ('stdout', pipedOutput, true),
+                  ('stdout', quotedOutput, 'context'),
+                  ('stdout', pipedOutput, 'hit'),
                 ],
               );
               writeResponseOutput(

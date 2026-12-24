@@ -494,15 +494,23 @@ void main() {
       final firstBody = commandOutputJson(first.outcome.modelContent);
       expect(firstBody['matchCount'], 1);
       expect(firstBody['captureState'], 'complete');
+      Iterable<Object?> hits(Map<String, Object?> page) {
+        final fields = page['lineFields']! as List;
+        return (page['lines']! as List)
+            .cast<List<Object?>>()
+            .where((row) => row[fields.indexOf('kind')] == 'hit')
+            .map((row) => row[fields.indexOf('text')]);
+      }
+
+      expect(hits(firstBody), ['$retainedOutputDiagnostic 1']);
       final cursor = firstBody['cursor']! as String;
       final continuedArguments = {...arguments, 'cursor': cursor};
       final second = await searchCommandOutput(tools, run, continuedArguments);
       expect(second.invocation.id, isNot(first.invocation.id));
       expect(second.outcome.disposition, ToolOutcomeDisposition.success);
-      expect(
-        second.outcome.modelContent,
-        contains('$retainedOutputDiagnostic 2'),
-      );
+      expect(hits(commandOutputJson(second.outcome.modelContent)), [
+        '$retainedOutputDiagnostic 2',
+      ]);
       expect(
         second.outcome.modelContent,
         isNot(contains('$retainedOutputDiagnostic 1')),

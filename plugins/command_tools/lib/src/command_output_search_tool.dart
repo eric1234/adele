@@ -37,25 +37,24 @@ final class _SearchCommandOutputExecutable implements ToolExecutable {
     modelDefinition: ModelToolDefinition(
       alias: 'search_command_output',
       description:
-          'Read-only search of a previous run_command capture in the current '
-          'Session, including earlier Runs. Use the exact runId and '
-          'toolInvocationId returned by run_command, not this search invocation. '
-          'Searches retained decoded stdout then stderr, not files or a terminal '
-          'screen; does not launch or rerun commands. Pattern is a case-sensitive '
-          'Dart regular expression on individual LF-delimited lines (maximum '
-          '256 UTF-16 units); empty patterns and literal line breaks are invalid. '
-          'before/after default to 3/5 context lines (0..10); maxMatches defaults '
-          'to 10 (1..10). Results distinguish hits from context and escape text '
-          'as JSON. Offsets and lengths are UTF-16 units; line numbers are '
-          'one-based independently per stream. Complete, failed, and interrupted '
-          'captures are searchable; absent/live captures are not empty exhaustive '
-          'searches. Inspect captureState, termination, exitCode, stop, '
-          'exhaustive, and coverage gaps; exhaustive means retained output only, '
-          'not program success or proof of complete capture. For continuation '
-          'pass cursor unchanged with the same IDs, pattern, and bounds. Cursors '
-          'expire on backend replacement. Model results retain bounded line '
-          'excerpts; cursors over 16,384 characters are explicitly unavailable '
-          'under the model-output budget, not silently clipped.',
+          'Search retained stdout then stderr without rerunning a command. Use '
+          'the exact runId and toolInvocationId from run_command in this Session '
+          '(including earlier Runs). Pattern: case-sensitive Dart RegExp per '
+          'LF-delimited line, 1..256 UTF-16 units, no literal line breaks. '
+          'before/after default to 3/5 (0..10); maxMatches to 10 (1..10). '
+          'For samples set small explicit context (0/0 for hits only) and '
+          'maxMatches. Read JSON lines by lineFields, numbered from 1 per stream. '
+          'Count only hit rows; context may repeat or become a later hit. '
+          'details gives matchStart/matchEnd on hits, excerptOffset, length and '
+          'truncation flags if clipped, terminated:false if no LF. These offsets '
+          'and lengths are UTF-16 units in the original line. Clipping is not '
+          'a search gap. '
+          'Check captureState, termination and exitCode: exhaustive covers only '
+          'retained output (committed prefix for failed/interrupted captures), '
+          'not command success. Even at reachedEnd, unsearchedLongLines or '
+          'regexTimeouts leave gaps. Check stop and pass cursor unchanged with '
+          'the same IDs, pattern and options even after zero hits. Cursors expire '
+          'on backend replacement.',
       argumentsSchema: const {
         'type': 'object',
         'required': ['runId', 'toolInvocationId', 'pattern'],
@@ -266,7 +265,11 @@ ToolOutcome _outcome(
     CommandOutputSearchStop.capturing => 'capture_live',
     _ => null,
   };
-  final summary = <String, Object?>{
+  // A cursor is atomic. Never clip it or drop lines it has advanced past.
+  final cursorTooLarge =
+      (result.cursor?.length ?? 0) >
+      maximumCommandOutputSearchModelCursorCodeUnits;
+  final metadata = <String, Object?>{
     'runId': request.runId,
     'toolInvocationId': request.toolInvocationId,
     'pattern': request.pattern,
@@ -285,16 +288,6 @@ ToolOutcome _outcome(
     'contextIncomplete': result.contextIncomplete,
     'unsearchedLongLines': result.unsearchedLongLines,
     'regexTimeouts': result.regexTimeouts,
-    'scannedCodeUnits': result.scannedCodeUnits,
-    'storagePages': result.storagePages,
-  };
-  // Keep every S1 line/excerpt intact. A cursor is atomic: exceeding the smaller
-  // model-context budget cannot turn it into a clipped token or fabricated end.
-  final cursorTooLarge =
-      (result.cursor?.length ?? 0) >
-      maximumCommandOutputSearchModelCursorCodeUnits;
-  final metadata = <String, Object?>{
-    ...summary,
     'continuation': cursorTooLarge
         ? 'unavailableModelResultLimit'
         : result.cursor == null
@@ -304,20 +297,28 @@ ToolOutcome _outcome(
   };
   final content = _encode({
     ...metadata,
-    'notice': unavailable != null
-        ? 'No search was performed: the capture is '
-              '${result.captureState}. This is not an exhaustive no-match result. '
-              'Check the exact capture IDs or wait for capture completion; '
-              'do not rerun the command merely to search output.'
-        : cursorTooLarge
-        ? 'Cursor omitted because it exceeds the model-output cursor budget. '
-              'Continuation is unavailable; this is not an exhaustive result. '
-              'Start a fresh search with narrower context or a more selective '
-              'pattern, not a command rerun.'
-        : 'Only retained captured output was searched, not uncaptured output '
-              'or files. Exhaustiveness does not establish program success. '
-              'Text is escaped JSON; excerpts may be truncated independently '
-              'of search coverage. Context may repeat across continuations.',
+    if (unavailable != null)
+      'notice':
+          'No search was performed: the capture is '
+          '${result.captureState}. This is not an exhaustive no-match result. '
+          'Check the exact capture IDs or wait for capture completion; '
+          'do not rerun the command merely to search output.'
+    else if (cursorTooLarge)
+      'notice':
+          'Cursor omitted because it exceeds the model-output cursor budget. '
+          'Continuation is unavailable; this is not an exhaustive result. '
+          'Start a fresh search with narrower context or a more selective '
+          'pattern, not a command rerun.',
+    if (result.lines.isNotEmpty)
+      'lineFields': const [
+        'stream',
+        'lineNumber',
+        'kind',
+        'text',
+        'chunk',
+        'offset',
+        'details',
+      ],
     'lines': [for (final line in result.lines) _line(line)],
     'cursor': cursorTooLarge ? null : result.cursor,
   });
@@ -331,25 +332,35 @@ ToolOutcome _outcome(
     failureKind: unavailable == null ? null : ToolFailureKind.domain,
     effectCertainty: EffectCertainty.knownOccurred,
     modelContent: content,
-    hostData: metadata,
+    hostData: {
+      ...metadata,
+      'scannedCodeUnits': result.scannedCodeUnits,
+      'storagePages': result.storagePages,
+    },
   );
 }
 
-Map<String, Object?> _line(CommandOutputSearchLine line) => {
-  'stream': line.stream,
-  'lineNumber': line.lineNumber,
-  'chunk': line.chunk,
-  'offset': line.offset,
-  'text': line.text,
-  'excerptOffset': line.excerptOffset,
-  'length': line.length,
-  'terminated': line.terminated,
-  'isMatch': line.isMatch,
-  'matchStart': line.matchStart,
-  'matchEnd': line.matchEnd,
-  'truncatedBefore': line.truncatedBefore,
-  'truncatedAfter': line.truncatedAfter,
-};
+List<Object?> _line(CommandOutputSearchLine line) => [
+  line.stream,
+  line.lineNumber,
+  line.isMatch ? 'hit' : 'context',
+  line.text,
+  line.chunk,
+  line.offset,
+  {
+    if (line.isMatch) ...{
+      'matchStart': line.matchStart,
+      'matchEnd': line.matchEnd,
+    },
+    if (line.truncatedBefore || line.truncatedAfter) ...{
+      'excerptOffset': line.excerptOffset,
+      'length': line.length,
+      'truncatedBefore': line.truncatedBefore,
+      'truncatedAfter': line.truncatedAfter,
+    },
+    if (!line.terminated) 'terminated': false,
+  },
+];
 
 // ASCII JSON preserves decoded text without rendering Unicode display controls.
 String _encode(Map<String, Object?> value) =>
