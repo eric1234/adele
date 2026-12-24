@@ -19,6 +19,7 @@ Future<void> runSiwcCacheComparison(
   required Future<bool> Function(String) confirm,
   required Future<void> cancelled,
   required void Function(String) onDiagnostic,
+  Timer Function(Duration, void Function()) startTimer = Timer.new,
 }) async {
   unawaited(cancelled.then((_) => http.close()));
   if (!await confirm('Run cache comparison')) return;
@@ -47,11 +48,15 @@ Future<void> runSiwcCacheComparison(
     'stream': true,
   };
 
+  final sinceBaseline = Stopwatch();
   Future<_Completion> send(String? baseline) async {
     authorize();
     final repeat = baseline != null;
+    final timing = repeat
+        ? ' validated_baseline_to_repeat_start_ms=${sinceBaseline.elapsedMilliseconds}'
+        : '';
     final prefix =
-        'Cache: attempt=${repeat ? 2 : 1} comparison_requested=$repeat';
+        'Cache: attempt=${repeat ? 2 : 1} comparison_requested=$repeat$timing';
     int? status;
     var submitting = false;
     var fieldRejected = false;
@@ -101,6 +106,18 @@ Future<void> runSiwcCacheComparison(
   final first = await send(null);
   if (first.id == null) throw SiwcFailure.malformedResponse;
   if (first.output! >= 500) throw SiwcFailure.incomplete;
+  sinceBaseline.start();
+  final ready = Completer<void>();
+  final timer = startTimer(const Duration(seconds: 15), ready.complete);
+  try {
+    await Future.any([
+      ready.future,
+      cancelled.then<void>((_) => throw SiwcFailure.cancelled),
+    ]);
+  } finally {
+    timer.cancel();
+  }
+  // send checks the original grant again before opening the repeat connection.
   final second = await send(first.id);
   if (first.output! + second.output! >= 1000) throw SiwcFailure.incomplete;
 }

@@ -74,6 +74,11 @@ The [cache check](bin/src/siwc_cache_comparison.dart) aims for 4,000-6,000 input
 and under 1,000 output tokens including reasoning across both requests. These
 are estimates, **not caps**. The first completion must report 2,000-3,000 input
 and 1-499 output tokens, the expected model and a safe response reference.
+After validation the proof waits 15 seconds, then rechecks the original grant.
+Ctrl-C during the pause skips the repeat and starts cleanup. The repeat reports
+`validated_baseline_to_repeat_start_ms` using a monotonic clock, from validation
+through the pause and grant check, before opening the repeat connection. The
+delay is experimental, not a guarantee that the comparison record is ready.
 The [SIWC preview](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 does not guarantee [comparison diagnostics](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics).
 Only a structured rejection naming the comparison parameter attributes an HTTP

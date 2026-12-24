@@ -67,6 +67,8 @@ void main() {
   late SiwcProviderAuthHttp oauth;
   late SiwcAuth owner;
   late Completer<void> stop;
+  late Completer<void Function()> paused;
+  late Timer pauseTimer;
   late DateTime clock;
   late List<String> reports, posts;
   late int discoveries;
@@ -74,6 +76,7 @@ void main() {
   late void Function(int, HttpResponse) reply;
   setUp(() async {
     stop = Completer<void>();
+    paused = Completer<void Function()>();
     reports = [];
     posts = [];
     discoveries = 0;
@@ -121,27 +124,37 @@ void main() {
     });
   });
 
-  Future<void> run({bool consent = true, void Function()? afterFirst}) =>
-      runSiwcCacheComparison(
-        http,
-        owner.bind(),
-        session,
-        confirm: (phrase) async {
-          expect(phrase, 'Run cache comparison');
-          expect(discoveries, 0);
-          return consent;
-        },
-        cancelled: stop.future,
-        onDiagnostic: (line) {
-          expect(session.containsPrivateValue(line), isFalse);
-          expect(
-            [_id, _private, 'Day 1:', 'boat', 'opaque'].any(line.contains),
-            isFalse,
-          );
-          reports.add(line);
-          if (reports.length == 1) afterFirst?.call();
-        },
+  Future<void> run({
+    bool consent = true,
+    bool hold = false,
+    void Function()? afterFirst,
+  }) => runSiwcCacheComparison(
+    http,
+    owner.bind(),
+    session,
+    confirm: (phrase) async {
+      expect(phrase, 'Run cache comparison');
+      expect(discoveries, 0);
+      return consent;
+    },
+    cancelled: stop.future,
+    startTimer: (delay, release) {
+      expect(delay, const Duration(seconds: 15));
+      expect(posts.length, 1);
+      expect(reports.length, 1);
+      paused.complete(release);
+      return pauseTimer = Timer(hold ? delay : Duration.zero, release);
+    },
+    onDiagnostic: (line) {
+      expect(session.containsPrivateValue(line), isFalse);
+      expect(
+        [_id, _private, 'Day 1:', 'boat', 'opaque'].any(line.contains),
+        isFalse,
       );
+      reports.add(line);
+      if (reports.length == 1) afterFirst?.call();
+    },
+  );
 
   test('declined plan use skips discovery and both submissions', () async {
     await run(consent: false);
@@ -195,7 +208,14 @@ void main() {
         }),
       );
     };
-    await run();
+    final pair = run(hold: true);
+    final release = await paused.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(posts.length, 1);
+    expect(pauseTimer.isActive, isTrue);
+    release();
+    await pair;
+    expect(pauseTimer.isActive, isFalse);
     expect(discoveries, 1);
     expect(posts.length, 2);
     final first = jsonDecode(posts.first) as Map<String, dynamic>;
@@ -226,7 +246,11 @@ void main() {
     );
     expect(reports, [
       'Cache: attempt=1 comparison_requested=false http=200 completed=true expected_model=true usage=present input=2250 output=20 reasoning=unknown cached=unknown writes=unknown writes_30m=unknown writes_12h=unknown diagnostic=omitted',
-      'Cache: attempt=2 comparison_requested=true http=200 completed=true expected_model=true usage=present input=2250 output=20 reasoning=0 cached=2179 writes=0 writes_30m=0 writes_12h=0 diagnostic=cache_hit',
+      matches(
+        RegExp(
+          r'^Cache: attempt=2 comparison_requested=true validated_baseline_to_repeat_start_ms=\d+ http=200 completed=true expected_model=true usage=present input=2250 output=20 reasoning=0 cached=2179 writes=0 writes_30m=0 writes_12h=0 diagnostic=cache_hit$',
+        ),
+      ),
     ]);
     expect(oauth.refreshes, 0);
     expect(await closeSiwcDevelopmentSession(owner), SiwcRevocation.confirmed);
@@ -358,6 +382,7 @@ void main() {
         reports.clear();
         reply = (_, res) => res.write(_done(invalid));
         await expectLater(run(), throwsA(isA<SiwcFailure>()));
+        expect(paused.isCompleted, isFalse);
         expect(posts.length, 1);
         expect(reports.length, 1);
       }
@@ -445,6 +470,48 @@ void main() {
     expect(posts.length, 1);
     expect(reports.length, 1);
   });
+
+  test(
+    'Ctrl-C during the pause cancels the timer and allows cleanup',
+    () async {
+      final pair = run(hold: true);
+      await paused.future;
+      stop.complete();
+      await expectLater(
+        pair.timeout(const Duration(seconds: 2)),
+        throwsA(SiwcFailure.cancelled),
+      );
+      expect(pauseTimer.isActive, isFalse);
+      expect(posts.length, 1);
+      expect(reports.length, 1);
+      expect(
+        await closeSiwcDevelopmentSession(owner),
+        SiwcRevocation.confirmed,
+      );
+      expect(oauth.revocations, 1);
+    },
+  );
+
+  for (final failure in [
+    SiwcFailure.credentialRejected,
+    SiwcFailure.sessionChanged,
+  ]) {
+    test('${failure.name} during the pause prevents the repeat', () async {
+      final pair = run(hold: true);
+      final release = await paused.future;
+      if (failure == SiwcFailure.credentialRejected) {
+        clock = session.expiresAt!;
+      } else {
+        await owner.fenceDataPlane();
+      }
+      release();
+      await expectLater(pair, throwsA(failure));
+      expect(pauseTimer.isActive, isFalse);
+      expect(posts.length, 1);
+      expect(reports.length, 1);
+      expect(oauth.refreshes, 0);
+    });
+  }
 
   test('baseline redirects and rejections are never followed', () async {
     for (final code in [307, 400]) {

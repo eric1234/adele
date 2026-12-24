@@ -167,7 +167,8 @@ Future<void> main(List<String> args) async {
       stdout.writeln(
         'Discover visible models and send up to two gpt-6.3-astra requests '
         'using your ChatGPT plan or applicable credits. Only synthetic text; '
-        'the repeat adds a diagnostic reference to the first response. '
+        'after validating the first response, wait 15 seconds before repeating '
+        'with a diagnostic reference to it. '
         'Estimated total: 4000-6000 input and under 1000 output tokens including '
         'reasoning, not a hard limit. No retries. Ctrl-C stops the proof and '
         'starts cleanup. $_manage',
