@@ -9,13 +9,15 @@ not acquire those services. If the pane cannot bind to its exact Chat backend
 and strategy, it cannot switch to a replacement or a native Chat view. See
 [pane service ownership](../../../../docs/architecture/plugin-system/main-content.md#pane-services).
 
-Ordinary prompts and canonical answers display read-only Markdown with inert
-links. Unsupported content (such as a table or unfinished code fence) shows
-the entire original message as selectable text. Select within one message to
-copy displayed text (`**Build**` copies as `Build`). **Copy message** beside
-the author copies the entire original Markdown, without the label or Run
-activity. If the text contains a NUL character, Copy reports a
-failure rather than placing a truncated message on the desktop clipboard.
+Ordinary prompts appear on the right and canonical answers on the left. Both
+display read-only Markdown with inert links. Unsupported content (such as a
+table or unfinished code fence) shows the entire original as selectable text.
+Select within one message to copy displayed text (`**Build**` copies as `Build`).
+**Copy message** below the body appears on hover or focus and copies the exact
+original Markdown, including line endings. **Copy code** above a nonempty
+rendered fence copies its literal body with LF line endings, without the fence
+or language. If the text contains a NUL character, Copy reports a failure
+rather than placing truncated text on the desktop clipboard.
 
 ## Rich Composer
 

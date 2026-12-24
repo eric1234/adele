@@ -7,6 +7,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Widget _copyCode(String code) => IconButton(
+  tooltip: 'Copy code',
+  onPressed: () => fail('Selection must not activate Copy code'),
+  icon: const Icon(Icons.copy),
+);
+
 void main() {
   testWidgets(
     'AppFlowy styles and selects nested blocks without active links',
@@ -21,6 +27,7 @@ void main() {
             child: NativeMarkdownView(
               source: text,
               copySelection: copies.add,
+              buildCopyCode: _copyCode,
               fallback: Text(text),
             ),
           ),
@@ -47,6 +54,8 @@ void main() {
       expect(span(prose, 13).recognizer, isNull);
       expect(span(prose, 18).style!.backgroundColor, isNotNull);
       expect(span('  **literal**', 4).style!.fontFamily, 'monospace');
+      expect(find.text('sh'), findsOneWidget);
+      expect(find.byTooltip('Copy code'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('inner', findRichText: true)).dx,
         greaterThan(
@@ -81,10 +90,52 @@ void main() {
       expect(state.isDisposed, isTrue);
       expect(find.byType(Image), findsNothing);
       expect(find.text(image), findsOneWidget);
+      expect(find.byTooltip('Copy code'), findsNothing);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  testWidgets('only nonempty code nodes offer their exact text', (
+    tester,
+  ) async {
+    const source =
+        '`inline`\n\n```empty\n```\n\n'
+        '```Dart-3.1\r\n  first\t \r\n\r\nsecond \r\n\r\n```\r\n\r\n'
+        '  ~~~\n  base\n    nested\n\tkeep\n \n  ~~~\n\n'
+        '```\n\n\n```';
+    final codes = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NativeMarkdownView(
+            source: source,
+            copySelection: (_) => fail('code is not a selection'),
+            buildCopyCode: (code) => IconButton(
+              tooltip: 'Copy code',
+              onPressed: () => codes.add(code),
+              icon: const Icon(Icons.copy),
+            ),
+            fallback: const Text('unsupported'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('empty'), findsNothing);
+    expect(find.text('Dart-3.1'), findsOneWidget);
+    final buttons = find.byTooltip('Copy code');
+    expect(buttons, findsNWidgets(3));
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(buttons.at(i), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+    }
+    expect(codes, [
+      '  first\t \n\nsecond \n',
+      'base\n  nested\n\tkeep\n',
+      '\n',
+    ]);
+  });
 
   testWidgets(
     'natural height and cross-block drag beside a live draft',
@@ -102,6 +153,7 @@ void main() {
                     source:
                         '**Build** passed\n\n```dart\n**literal**\nnext\n```\n\nDone',
                     copySelection: copies.add,
+                    buildCopyCode: _copyCode,
                     fallback: const Text('unsupported'),
                   ),
                   SizedBox(height: 180, child: draft.buildView()),
@@ -144,6 +196,13 @@ void main() {
       );
       await gesture.moveTo(at(prose, 10));
       await tester.pump();
+      final button = find.byTooltip('Copy code');
+      expect(
+        tester.getBottomRight(button).dy,
+        lessThan(tester.getTopRight(code).dy),
+      );
+      await gesture.moveTo(tester.getCenter(button));
+      await tester.pump();
       await gesture.moveTo(at(code, 11));
       await gesture.up();
       await tester.pump();
@@ -168,6 +227,15 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
       expect(copies, ['passed\n**literal**']);
+      await tester.tapAt(
+        at(code, 4),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump();
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copies, ['passed\n**literal**', 'passed\n**literal**']);
       expect(tester.testTextInput.hasAnyClients, isFalse);
       expect(draft.snapshot()['markdown'], 'draft');
       await tester.pumpWidget(const SizedBox.shrink());

@@ -6,6 +6,7 @@ import 'package:adele_ui/owning_backend_bridge.dart';
 import 'package:adele_ui/session_accessory_bridge.dart';
 import 'package:adele_ui/session_execution_bridge.dart';
 import 'package:adele_ui/session_presentation_lifecycle_bridge.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -17,6 +18,10 @@ void main() {
   test('native imports grant no pane selection or copy controls', () {
     expect(() => buildPaneSelectableText('text'), throwsUnsupportedError);
     expect(() => buildPaneMarkdown('text'), throwsUnsupportedError);
+    expect(
+      () => buildPaneActionGroup('label', const SizedBox()),
+      throwsUnsupportedError,
+    );
     expect(() => buildPaneCopyButton('text', 'Copy'), throwsUnsupportedError);
   });
 

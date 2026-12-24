@@ -16,6 +16,7 @@ import 'package:adele_desktop/frontend/session_presentation_lifecycle_bridge.dar
 import 'package:adele_desktop/ui/inspection/activity_inspection_selection.dart';
 import 'package:adele_desktop/ui/main_content/main_content_controller.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
+import 'package:adele_desktop/ui/main_content/pane_text.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:adele_ui/adele_ui.dart';
@@ -400,6 +401,191 @@ void main() {
     },
   );
 
+  testWidgets('messages fit their side and keep actions clear of activity', (
+    tester,
+  ) async {
+    const short = 'Hello';
+    final long = 'Please explain this example. ' * 12;
+    source.entries.addAll([
+      _message('short', 'user', short),
+      _message('long', 'user', long, runId: 'run'),
+      _message(
+        'answer',
+        'assistant',
+        '```a-long-language-name\n${'code ' * 30}\n```',
+      ),
+    ]);
+    source.historicalHandles['run'] = 'history';
+    source.activities['history'] = [
+      _model('batch', [_tool('call', 'read_file')]),
+    ];
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(_host(generation, source));
+    for (final width in [1100.0, 320.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 1000));
+      tester.platformDispatcher.textScaleFactorTestValue = width == 320
+          ? 1.6
+          : 1;
+      await _frames(tester);
+      _expectMessages(tester, source.entries);
+      expect(find.text('You'), findsNothing);
+      expect(find.text('ADELE'), findsNothing);
+      Rect surface(String id) => tester.getRect(
+        find.descendant(of: _row(id), matching: find.byType(Card)),
+      );
+      final row = tester.getRect(_row('short'));
+      expect(surface('short').right, row.right);
+      expect(surface('short').width, lessThan(row.width * .65));
+      expect(surface('long').right, row.right);
+      expect(surface('long').left - row.left, inInclusiveRange(16, 48));
+      expect(tester.getRect(_body('answer')).left, row.left);
+      expect(tester.getSize(_body('answer')).width, row.width);
+      expect(
+        find.descendant(of: _row('answer'), matching: find.byType(Card)),
+        findsNothing,
+      );
+      for (final id in ['short', 'long', 'answer']) {
+        final copy = tester.getRect(_copyButton(id));
+        final body = id == 'answer' ? tester.getRect(_body(id)) : surface(id);
+        expect(copy.top, greaterThanOrEqualTo(body.bottom));
+        expect(copy.width, greaterThanOrEqualTo(32));
+        expect(copy.height, greaterThanOrEqualTo(32));
+        if (id == 'answer') {
+          expect(copy.left, row.left);
+        } else {
+          expect(copy.right, row.right);
+        }
+      }
+      final activity = tester.getRect(find.text('COMPACT call'));
+      expect(
+        tester.getBottomLeft(_copyButton('long')).dy,
+        lessThan(activity.top),
+      );
+      expect(activity.bottom, lessThan(tester.getTopLeft(_body('answer')).dy));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    'message hover and keyboard focus reveal stable accessible actions',
+    (tester) async {
+      source.entries.addAll([
+        _message('u', 'user', 'Why?'),
+        _message('a', 'assistant', 'Because.'),
+      ]);
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      final button = _copyButton('u');
+      final bounds = tester.getRect(button);
+      double opacity(String id) => tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: _copyButton(id),
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is Opacity && widget.alwaysIncludeSemantics,
+                  ),
+                )
+                .first,
+          )
+          .opacity;
+      expect(opacity('u'), 0);
+      expect(tester.getSemantics(button).tooltip, 'Copy message');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(_body('u')));
+      await _frames(tester);
+      expect(opacity('u'), 1);
+      expect(opacity('a'), 0);
+      await mouse.moveTo(bounds.center);
+      await _frames(tester);
+      expect(opacity('u'), 1);
+      await mouse.moveTo(Offset.zero);
+      await _frames(tester);
+      expect(opacity('u'), 0);
+      await _tabTo(tester, _body('u'));
+      expect(opacity('u'), 1);
+      await _tabTo(tester, button);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await _frames(tester);
+      expect(copies, ['Why?']);
+      await _tabTo(tester, _body('a'));
+      expect(opacity('a'), 1);
+      expect(opacity('u'), 1);
+      expect(tester.widget<IconButton>(button).tooltip, 'Copied');
+      await tester.pump(const Duration(seconds: 3));
+      expect(opacity('u'), 0);
+      expect(tester.getRect(button), bounds);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'code actions copy literal blocks independently of message and selection',
+    (tester) async {
+      const code = '  first\t \n\nsecond \n';
+      const fence = '```Dart-3.1\r\n  first\t \r\n\r\nsecond \r\n\r\n```';
+      const prompt = 'Try `inline`\r\n\r\n$fence';
+      const answer = '$fence\n\n~~~\n\tplain  \n~~~\n\n$fence';
+      source.entries.addAll([
+        _message('u', 'user', prompt),
+        _message('a', 'assistant', answer),
+      ]);
+      source.draftRequest = fence;
+      final copies = _captureCopies(tester);
+      await tester.pumpWidget(_host(generation, source));
+      await _frames(tester);
+      expect(find.byTooltip('Copy code'), findsNWidgets(4));
+      expect(
+        find.descendant(
+          of: _draftEditor(),
+          matching: find.byType(PaneCopyButton),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Dart-3.1'), findsNWidgets(3));
+      await _tabTo(tester, _body('u'));
+      await _control(tester, LogicalKeyboardKey.keyA);
+      await _control(tester, LogicalKeyboardKey.keyC);
+      expect(copies, ['Try inline\n$code']);
+      await _tabTo(tester, _codeButton('u', 0));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      await _tabTo(tester, _copyButton('u'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await _frames(tester);
+      expect(copies, ['Try inline\n$code', code, prompt]);
+      final last = _codeButton('a', 2);
+      await tester.ensureVisible(last);
+      await tester.tap(last, kind: PointerDeviceKind.mouse);
+      await _frames(tester);
+      source.notifyListeners();
+      await _frames(tester);
+      expect(tester.widget<IconButton>(last).tooltip, 'Copied');
+      expect(
+        tester.widget<IconButton>(_codeButton('a', 0)).tooltip,
+        'Copy code',
+      );
+      for (final action in [
+        _codeButton('a', 1),
+        _codeButton('a', 0),
+        _copyButton('a'),
+      ]) {
+        await tester.ensureVisible(action);
+        await tester.tap(action, kind: PointerDeviceKind.mouse);
+        await _frames(tester);
+      }
+      expect(copies.skip(3), [code, '\tplain  ', code, answer]);
+      expect(source.writes, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
   testWidgets(
     'message Copy uses exact canonical Markdown, including long responses',
     (tester) async {
@@ -422,6 +608,7 @@ void main() {
       await _frames(tester);
       expect(copies, [prompt]);
       expect(find.byTooltip('Copied'), findsOneWidget);
+      await tester.ensureVisible(_copyButton('a'));
       await tester.tap(_copyButton('a'));
       await _frames(tester);
       expect(copies, [prompt, answer]);
@@ -493,7 +680,8 @@ void main() {
     (tester) async {
       const table =
           'Before **table**\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 1 | 2 |\r\n\r\nAfter  ';
-      const fence = 'Before fence\n\n```dart\n  unfinished\n';
+      const fence =
+          '```sh\necho ok\n```\n\nBefore fence\n\n```dart\n  unfinished\n';
       source.entries.addAll([
         _message('a', 'assistant', table),
         _message('b', 'assistant', fence),
@@ -520,6 +708,7 @@ void main() {
       }
       expect(copies, [table, table, fence, fence]);
       expect(_historyText('Still rich'), findsOneWidget);
+      expect(find.byTooltip('Copy code'), findsNothing);
       expect(_state(tester).editable, isTrue);
       expect(tester.takeException(), isNull);
     },
@@ -571,8 +760,8 @@ void main() {
       final focus = FocusManager.instance.primaryFocus!;
       expect(
         focus.traversalDescendants,
-        isEmpty,
-        reason: 'No Tab stops per block',
+        hasLength(1),
+        reason: 'Only the code action adds a stop inside this document',
       );
       await _control(tester, LogicalKeyboardKey.keyA);
       await _control(tester, LogicalKeyboardKey.keyC);
@@ -589,6 +778,10 @@ void main() {
       expect(FocusManager.instance.primaryFocus, same(focus));
       expect(historyState('34'), same(before));
       expect(tester.testTextInput.hasAnyClients, isFalse);
+      await _tabTo(tester, _codeButton('33', 0));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      expect(copies.last, 'echo ok');
       await _tabTo(tester, _body('35'));
       await _control(tester, LogicalKeyboardKey.keyA);
       expect(last.selection?.isCollapsed, isFalse);
@@ -738,14 +931,17 @@ void main() {
   testWidgets(
     'message Copy, selected text and an open menu retire before unmount',
     (tester) async {
-      source.entries.add(_message('a', 'assistant', 'retained answer'));
+      const content = 'retained answer\n\n```\nretained code\n```';
+      source.entries.add(_message('a', 'assistant', content));
       final gate = Completer<void>();
       final copies = _captureCopies(tester, onWrite: () => gate.future);
       await tester.pumpWidget(_host(generation, source));
       await _frames(tester);
       final button = tester.widget<IconButton>(_copyButton('a'));
+      final code = tester.widget<IconButton>(_codeButton('a', 0));
       button.onPressed!();
-      expect(copies, ['retained answer']);
+      code.onPressed!();
+      expect(copies, [content, 'retained code']);
       final answer = _historyText('retained answer');
       await tester.tap(answer, kind: PointerDeviceKind.mouse);
       await _control(tester, LogicalKeyboardKey.keyA);
@@ -759,15 +955,17 @@ void main() {
       generation.retainPresentations();
       gate.complete();
       button.onPressed!();
+      code.onPressed!();
       await tester.tap(find.text('Copy'));
       await _control(tester, LogicalKeyboardKey.keyC);
       expect(answer, findsOneWidget);
       expect(find.byTooltip('Copied'), findsNothing);
-      expect(copies, ['retained answer']);
+      expect(copies, [content, 'retained code']);
       generation.releasePresentations();
       await _frames(tester);
       button.onPressed!();
-      expect(copies, hasLength(1));
+      code.onPressed!();
+      expect(copies, hasLength(2));
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
@@ -804,7 +1002,7 @@ void main() {
       expect(find.text('Frontend unavailable.'), findsNothing);
       expect(find.text('Review feedback \u00b7 1 comment'), findsOneWidget);
       expect(find.text('Review feedback \u00b7 12 comments'), findsOneWidget);
-      expect(find.text('You'), findsNWidgets(3));
+      _expectMessages(tester, source.entries);
       expect(
         find.textContaining('Hidden canonical model content'),
         findsNothing,
@@ -878,7 +1076,7 @@ void main() {
         expect(find.text('Frontend unavailable.'), findsNothing);
         expect(find.text('Review feedback is unavailable.'), findsOneWidget);
         expect(find.text('Inspect'), findsNothing);
-        expect(find.text('You'), findsNothing);
+        expect(find.byType(PaneActionGroup), findsNothing);
         expect(
           find.textContaining('Hidden canonical model content'),
           findsNothing,
@@ -2586,7 +2784,7 @@ void main() {
         find.text('Message was not accepted. Your draft is preserved.'),
         findsOneWidget,
       );
-      expect(find.text('ADELE'), findsNothing);
+      _expectMessages(tester, source.entries);
       source.failSubmit = false;
       await tester.tap(find.text('Send'));
       await _frames(tester);
@@ -2653,7 +2851,7 @@ void main() {
         await _frames(tester);
         expect(source.snapshotReads, greaterThan(reads));
         expect(_historyText('Canonical final answer'), findsOneWidget);
-        expect(find.text('ADELE'), findsOneWidget);
+        _expectMessages(tester, source.entries);
         expect(_state(tester).editable, isTrue);
       },
     );
@@ -2667,7 +2865,7 @@ void main() {
       source.finish();
       await _frames(tester);
       expect(_historyText('Failed Run question'), findsOneWidget);
-      expect(find.text('ADELE'), findsNothing);
+      _expectMessages(tester, source.entries);
       expect(
         find.text('Run failed'),
         findsNothing,
@@ -2734,7 +2932,13 @@ void main() {
           .style!;
       expect(style.fontSize, 12);
       expect(style.color, Colors.grey);
-      expect(find.byType(Card), findsNothing);
+      expect(
+        find.ancestor(
+          of: find.text('Read these two files'),
+          matching: find.byType(Card),
+        ),
+        findsNothing,
+      );
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await _frames(tester);
@@ -2922,7 +3126,7 @@ void main() {
             phase == 'empty' ? findsNothing : findsOneWidget,
           );
           expect(_historyText('Earlier canonical answer'), findsOneWidget);
-          expect(find.text('ADELE'), findsOneWidget);
+          _expectMessages(tester, source.entries);
           expect(find.text('Allow once'), findsNothing);
           expect(find.text('Deny'), findsNothing);
           expect(_state(tester).editable, isTrue);
@@ -3044,7 +3248,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Private native payload'), findsNothing);
-      expect(find.text('ADELE'), findsNothing);
+      _expectMessages(tester, source.entries);
       expect(
         tester.getTopLeft(find.text('Earlier tool narration')).dy,
         lessThan(tester.getTopLeft(find.text('Recorded settled text')).dy),
@@ -3106,7 +3310,7 @@ void main() {
         find.textContaining('Recorded partial model output'),
         findsNothing,
       );
-      expect(find.text('ADELE'), findsNothing);
+      _expectMessages(tester, source.entries);
       expect(source.built, isEmpty);
       expect(source.starts, 0);
       expect(source.writes, isEmpty);
@@ -3164,7 +3368,7 @@ void main() {
           find.text('Interrupted - last observed running'),
           findsOneWidget,
         );
-        expect(find.text('ADELE'), findsOneWidget);
+        _expectMessages(tester, source.entries);
         expect(source.starts, 0);
         expect(source.writes, isEmpty);
         expect(source.submitted, isEmpty);
@@ -3226,7 +3430,7 @@ void main() {
         find.text('Recorded model output (not a canonical assistant answer)'),
         findsOneWidget,
       );
-      expect(find.text('ADELE'), findsOneWidget);
+      _expectMessages(tester, source.entries);
       expect(source.starts, 0);
       expect(source.writes, isEmpty);
       expect(source.submitted, isEmpty);
@@ -4077,11 +4281,41 @@ Finder _row(String id) => find.byKey(Key('message-$id'));
 Finder _body(String id) =>
     find.descendant(of: _row(id), matching: find.byType(NativeMarkdownView));
 
+void _expectMessages(WidgetTester tester, List<ChatEntry> entries) {
+  final bodies = <NativeMarkdownView>[];
+  for (final entry in entries.where((entry) => entry.feedback == null)) {
+    final body = tester.widget<NativeMarkdownView>(_body(entry.id));
+    expect(body.source, entry.content);
+    bodies.add(body);
+    expect(
+      find.descendant(
+        of: _row(entry.id),
+        matching: find.bySemanticsLabel(entry.role == 'user' ? 'You' : 'ADELE'),
+      ),
+      findsOneWidget,
+    );
+  }
+  expect(
+    tester.widgetList<NativeMarkdownView>(find.byType(NativeMarkdownView)),
+    bodies,
+  );
+}
+
 Finder _copyButton(String id) => find.descendant(
-  of: _row(id),
-  matching: find.byWidgetPredicate(
-    (widget) => widget is IconButton && widget.tooltip == 'Copy message',
+  of: find.descendant(
+    of: _row(id),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is PaneCopyButton && widget.tooltip == 'Copy message',
+    ),
   ),
+  matching: find.byType(IconButton),
+);
+
+Finder _codeButton(String id, int index) => find.descendant(
+  of: find
+      .descendant(of: _body(id), matching: find.byType(PaneCopyButton))
+      .at(index),
+  matching: find.byType(IconButton),
 );
 
 Finder _historyText(String text) => find.descendant(
