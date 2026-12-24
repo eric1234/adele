@@ -136,7 +136,7 @@ captureDiagnosticOutput(
 ) async {
   final output =
       '${[...List.filled(80, 'padding ${'x' * 80}'), 'context before 1', '$retainedOutputDiagnostic 1', 'context after 1', 'between diagnostics', 'context before 2', '$retainedOutputDiagnostic 2', 'context after 2', ...List.filled(80, 'padding ${'y' * 80}')].join('\n')}\n';
-  // Keep the diagnostic out of argv, which is itself part of the model preview.
+  // Keep the diagnostic out of the original command proposal.
   await File(
     '${worktree.path}/retained-output.sh',
   ).writeAsString("printf '%s' '$output'\nexit 7\n");

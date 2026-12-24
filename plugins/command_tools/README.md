@@ -78,8 +78,12 @@ invocation with complete capture. For shell commands the exit code is the
 interpreter's, not a verdict on every pipeline stage. Conversely, even a known
 zero exit does not prove output was completely retained.
 
-The result's bounded head/tail previews are for the model. A missing middle is
-not necessarily missing from storage. Check capture status and use the returned
+To shorten only the model reply, set `previewTailLines` (for example, `5` for
+the last five lines of each stream or `0` for status only) or `previewHeadLines`
+for the first lines. Setting either defaults the other to zero. This leaves live
+output and capture intact, unlike piping the command through `tail`. Without
+either count, complete zero exits get a smaller preview than diagnostics.
+Check capture status and use the returned
 Run/invocation reference to [search the committed output](retained-output-search.md),
 not another `run_command`. For a stalled pipe or timeout during delivery, see
 the [foreground contract](../../packages/environment/README.md#direct-foreground-execution)

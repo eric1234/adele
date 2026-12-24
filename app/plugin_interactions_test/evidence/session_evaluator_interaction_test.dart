@@ -863,6 +863,8 @@ void main() {
               'arguments',
               'workingDirectory',
               'timeoutSeconds',
+              'previewHeadLines',
+              'previewTailLines',
             ]),
           );
           await expectLater(

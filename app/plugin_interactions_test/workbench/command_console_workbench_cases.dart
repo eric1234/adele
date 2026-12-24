@@ -809,6 +809,7 @@ void registerCommandConsoleWorkbenchCases(
           '${_shellQuote(prepared.commandProcess.path)} '
           '${processServer.port} concurrent';
       const quotedOutput = r'S2B quoted $HOME ; | > && "text"';
+      const pipedOutput = 'S2B PIPED VALUE';
       final shellCommand =
           '  : > "shell started.txt"\n'
           '$childCommand S2B &&\n'
@@ -822,9 +823,10 @@ printf '%s\n' 'S2B_SHELL_DONE'
       final shellProposal = <String, Object?>{
         'shellCommand': shellCommand,
         'workingDirectory': 'lib//./',
+        'previewTailLines': 0,
       };
       final shellArguments = <String, Object?>{
-        'shellCommand': shellCommand,
+        ...shellProposal,
         'workingDirectory': 'lib',
         'timeoutSeconds': 120,
       };
@@ -849,6 +851,15 @@ printf '%s\n' 'S2B_SHELL_DONE'
       final outbound = <Map<String, Object?>>[];
       final endpointFailures = <(Object, StackTrace)>[];
       late Map<String, Object?> captureReference;
+      Map<String, Object?> commandReference(String output) {
+        const prefix =
+            'Termination: exited\nExit code: 0\nCapture: complete\n'
+            'Retained command output: ';
+        expect(output, startsWith(prefix));
+        return jsonDecode(output.substring(prefix.length).split('\n').first)
+            as Map<String, Object?>;
+      }
+
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         try {
@@ -877,8 +888,15 @@ printf '%s\n' 'S2B_SHELL_DONE'
               'shellCommand',
               'workingDirectory',
               'timeoutSeconds',
+              'previewHeadLines',
+              'previewTailLines',
             ]),
           );
+          for (final field in ['previewHeadLines', 'previewTailLines']) {
+            final preview = properties[field]! as Map;
+            expect(preview['type'], 'integer');
+            expect(preview['minimum'], 0);
+          }
           final shellSchema =
               properties['shellCommand']! as Map<String, Object?>;
           expect(shellSchema['type'], 'string');
@@ -902,50 +920,53 @@ printf '%s\n' 'S2B_SHELL_DONE'
               );
             case 2:
               final output = toolOutput(body, 'shell');
-              expect(output, contains('Exit code: 0'));
-              expect(output, contains('Termination: exited'));
-              expect(output, contains('S2B_SHELL_DONE'));
-              expect(output, contains('S2B_SHELL_STDERR'));
-              final referenceLine = const LineSplitter()
-                  .convert(output)
-                  .singleWhere(
-                    (line) => line.startsWith('Retained command output: '),
-                  );
-              captureReference =
-                  jsonDecode(
-                        referenceLine.substring(
-                          'Retained command output: '.length,
-                        ),
-                      )
-                      as Map<String, Object?>;
+              captureReference = commandReference(output);
+              expect(const LineSplitter().convert(output).skip(4), [
+                'Preview: stdout omitted, stderr omitted',
+              ]);
+              expect(output, isNot(contains('CONCURRENT_S2B_PROGRESS')));
+              expect(output, isNot(contains(pipedOutput)));
+              // Only the pipeline produces the uppercase line.
               writeResponseOutput(
                 request.response,
                 responseFunctionCall('search-shell', 'search_command_output', {
                   ...captureReference,
-                  'pattern': '^S2B quoted',
-                  'before': 0,
+                  'pattern': '^S2B PIPED',
+                  'before': 1,
                   'after': 0,
                 }),
               );
             case 3:
               final search =
                   jsonDecode(toolOutput(body, 'search-shell')) as Map;
+              expect(search['runId'], captureReference['runId']);
+              expect(
+                search['toolInvocationId'],
+                captureReference['toolInvocationId'],
+              );
               expect(search['captureState'], 'complete');
               expect(search['matchCount'], 1);
               expect(search['exhaustive'], isTrue);
               expect(search['reachedEnd'], isTrue);
-              final line = (search['lines'] as List).single as Map;
-              expect(line['stream'], 'stdout');
-              expect(line['text'], quotedOutput);
-              expect(line['isMatch'], isTrue);
+              final lines = (search['lines'] as List)
+                  .cast<Map<String, Object?>>();
+              expect(
+                lines.map(
+                  (line) => (line['stream'], line['text'], line['isMatch']),
+                ),
+                [
+                  ('stdout', quotedOutput, false),
+                  ('stdout', pipedOutput, true),
+                ],
+              );
               writeResponseOutput(
                 request.response,
                 responseFunctionCall('direct', 'run_command', directProposal),
               );
             case 4:
               final output = toolOutput(body, 'direct');
-              expect(output, contains('Program: "/usr/bin/printf"'));
-              expect(output, contains('Exit code: 0'));
+              expect(output, isNot(contains('/usr/bin/printf')));
+              expect(output, isNot(contains('Arguments:')));
               expect(output, contains(directText));
               writeResponseOutput(
                 request.response,
@@ -1175,6 +1196,9 @@ printf '%s\n' 'S2B_SHELL_DONE'
       child.release('progress');
       await child.stage('progress');
       await _projectionText(tester, inspection, 'CONCURRENT_S2B_PROGRESS');
+      _expectOutputPainted(tester, inspection, 'CONCURRENT_S2B_PROGRESS');
+      expect((await capture.state()).state, 'capturing');
+      expect(outbound, hasLength(1));
       expect(await child.isAlive(), isTrue);
       child.release('exit');
       await terminalUntil(
@@ -1186,6 +1210,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       );
       rethrowEndpointFailure(endpointFailures);
       expect(outbound, hasLength(3));
+      expect(children, [child], reason: 'Search must not rerun the shell.');
       expect(await child.isAlive(), isFalse);
       child.exited = true;
       expect(captureReference, {
@@ -1194,7 +1219,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       });
       expect(
         await File('${worktree.path}/lib/shell result.txt').readAsString(),
-        '$quotedOutput\nS2B PIPED VALUE\n',
+        '$quotedOutput\n$pipedOutput\n',
       );
       final shellCapture = await capture.state();
       expect(shellCapture.state, 'complete');
@@ -1211,7 +1236,10 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(profile['interpreter'], interpreter);
       expect(profile['dialect'], 'posix');
       expect(profile['profileId'], startsWith('git-shell-v1:'));
-      expect(await capture.tail(), contains(quotedOutput));
+      expect(
+        await capture.tail(),
+        allOf(contains(quotedOutput), contains(pipedOutput)),
+      );
       await _projectionText(tester, inspection, 'S2B_SHELL_DONE');
       await terminalTap(tester, find.byTooltip('Dismiss Inspection').first);
 
@@ -1272,6 +1300,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
         'denied-shell',
       ]);
       final shell = activity.tools[0];
+      expect(shell.id.value, capture.invocationId);
       expect(shell.canonicalArguments, shellArguments);
       expect(shell.outcome!.effectCertainty, EffectCertainty.knownOccurred);
       expect(shell.outcome!.hostData['executionForm'], 'shell');
@@ -1283,6 +1312,8 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(shell.outcome!.hostData['stdout'], contains(quotedOutput));
       expect(shell.outcome!.hostData['stderr'], contains('S2B_SHELL_STDERR'));
       final search = activity.tools[1];
+      expect(search.canonicalArguments['runId'], runId.value);
+      expect(search.canonicalArguments['toolInvocationId'], shell.id.value);
       expect(search.effects!.effects, {ToolEffect.resourceInspection});
       expect(search.effects!.uncertainty, EffectUncertainty.none);
       expect(
@@ -1290,6 +1321,10 @@ printf '%s\n' 'S2B_SHELL_DONE'
         isNot(contains(ToolActivityKind.approvalRequested)),
       );
       final direct = activity.tools[2];
+      expect(commandReference(toolOutput(outbound[3], 'direct')), {
+        'runId': runId.value,
+        'toolInvocationId': direct.id.value,
+      });
       expect(direct.canonicalArguments, directArguments);
       expect(direct.outcome!.hostData['stdout'], '$directText\n');
       expect(direct.outcome!.hostData['exitCode'], 0);
@@ -1315,6 +1350,29 @@ printf '%s\n' 'S2B_SHELL_DONE'
         directArguments['arguments'],
       );
       final denied = activity.tools[3];
+      for (final (tool, proposal) in [
+        (shell, shellProposal),
+        (direct, directProposal),
+        (denied, deniedArguments),
+      ]) {
+        expect(
+          outbound.last['input'],
+          contains(
+            equals(
+              responseFunctionCall(
+                tool.providerCallId,
+                'run_command',
+                proposal,
+              ),
+            ),
+          ),
+        );
+        expect(
+          toolOutput(outbound.last, tool.providerCallId),
+          tool.outcome!.modelContent,
+        );
+      }
+      expect(denied.canonicalArguments, deniedArguments);
       expect(denied.outcome!.disposition, ToolOutcomeDisposition.userRejected);
       expect(denied.outcome!.effectCertainty, EffectCertainty.knownNotOccurred);
       expect(

@@ -170,6 +170,8 @@ void main() {
           ],
           'workingDirectory': '',
           'timeoutSeconds': 600,
+          // The final HIDDEN marker spans two lines (CR, then LF).
+          'previewTailLines': 2,
         };
         final model = _Model(arguments);
         final catalog = await buildModelToolCatalogForSession(
@@ -478,8 +480,29 @@ void main() {
           );
           expect(document['schema'], 'dev.adele.session-evidence.v2');
           expect(document['command_tools'], _storedCommands(source, session));
+          final evidence = _map(_maps(document['runs']).single['evidence']);
+          expect(
+            _maps(evidence['tool_invocations']).map(
+              (tool) => jsonDecode(tool['canonical_arguments_json']! as String),
+            ),
+            [arguments, arguments],
+          );
+          expect(
+            _maps(evidence['tool_changes'])
+                .where((change) => change['kind'] == 'completed')
+                .map(
+                  (change) =>
+                      (change['tool_invocation_id'], change['model_content']),
+                ),
+            run.activity.snapshot.tools.map(
+              (tool) => (tool.id.value, tool.outcome!.modelContent),
+            ),
+          );
           final exported = _maps(_map(document['command_tools'])['captures']);
-          expect(exported, hasLength(2));
+          expect(
+            exported.map((capture) => _map(capture['header'])['invocation_id']),
+            unorderedEquals(captures.map((capture) => capture.invocationId)),
+          );
           for (final capture in exported) {
             expect(capture['completeness'], 'complete');
             expect(capture['terminal_provenance'], 'matched');
@@ -744,6 +767,7 @@ void main() {
         );
         for (var index = 0; index < restoredActivity.tools.length; index++) {
           final restoredTool = restoredActivity.tools[index];
+          expect(restoredTool.canonicalArguments, arguments);
           expect(
             restoredTool.outcome!.hostData,
             savedActivity.tools[index].outcome!.hostData,
@@ -1419,17 +1443,20 @@ void _expectBoundedEvidence(SessionOrchestrationRun run) {
     );
     expect(progress, isEmpty, reason: 'Core activity is not the transcript.');
     final outcome = tool.outcome!;
-    expect(
-      outcome.modelContent.length,
-      lessThan(2 * maximumRetainedCommandOutputCharacters + 4096),
-    );
+    expect(outcome.modelContent.length, lessThan(4096));
     for (final stream in ['stdout', 'stderr']) {
+      expect(outcome.modelContent, contains('$stream shortened'));
+      expect(outcome.modelContent, contains(captureMarker(stream, 'HIDDEN')));
+      for (final stage in ['START', 'MIDDLE', 'LATE']) {
+        expect(outcome.modelContent, isNot(contains('$stream:$stage')));
+      }
       final preview = outcome.hostData[stream]! as String;
       expect(
         preview.length,
         lessThanOrEqualTo(maximumRetainedCommandOutputCharacters),
       );
       expect(outcome.hostData['${stream}Truncated'], isTrue);
+      expect(preview, contains(captureMarker(stream, 'LATE')));
       expect(preview, isNot(contains('$stream:MIDDLE')));
     }
     expect(outcome.hostData['captureState'], 'complete');

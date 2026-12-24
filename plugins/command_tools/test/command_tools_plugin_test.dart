@@ -12,6 +12,32 @@ import 'package:test/test.dart';
 import 'support/command_storage.dart';
 
 void main() {
+  void checkPreviewDefinition(MaterializedTool tool) {
+    final definition = tool.modelDefinition;
+    final properties = definition.argumentsSchema['properties']! as Map;
+    for (final field in ['previewHeadLines', 'previewTailLines']) {
+      expect(properties[field], {
+        'type': 'integer',
+        'minimum': 0,
+        'maximum': 100,
+      });
+    }
+    expect(
+      definition.description,
+      allOf([
+        contains('previewTailLines for the last lines of each stream'),
+        contains('0 for status only'),
+        contains('previewHeadLines for the first'),
+        contains('the other defaults to zero'),
+        contains('Avoid pipes or redirection solely to shorten the reply'),
+        contains('Keep pipelines needed for the task'),
+        contains('search_command_output'),
+        contains('runId and toolInvocationId'),
+        contains('without rerunning'),
+      ]),
+    );
+  }
+
   group('activation and schema', () {
     test('activates independently with only the process facet', () async {
       final _ProcessFacet process = _ProcessFacet();
@@ -117,7 +143,10 @@ void main() {
         'arguments',
         'workingDirectory',
         'timeoutSeconds',
+        'previewHeadLines',
+        'previewTailLines',
       ]);
+      checkPreviewDefinition(tool);
       expect(properties.keys, isNot(contains('environmentId')));
       expect(properties.keys, isNot(contains('environmentVariables')));
       expect(properties['program'], <String, Object?>{
@@ -160,6 +189,37 @@ void main() {
   });
 
   group('argument validation', () {
+    for (final command in [
+      {'program': 'git'},
+      {'shellCommand': 'git status | sort'},
+    ]) {
+      test(
+        '${command.keys.single} validates preview counts before policy',
+        () async {
+          final process = _ProcessFacet();
+          final shell = _ShellFacet();
+          final tool = await _tool(process, shell: shell);
+          final defaults = (await _canonical(tool, command)).snapshot;
+          for (final field in ['previewHeadLines', 'previewTailLines']) {
+            for (final count in [0, 5, 100]) {
+              expect(
+                (await _canonical(tool, {...command, field: count})).snapshot,
+                {...defaults, field: count},
+              );
+            }
+            for (final invalid in [null, true, false, '5', 5.0, 0.5, -1, 101]) {
+              await expectLater(
+                () => _canonical(tool, {...command, field: invalid}),
+                throwsA(isA<ToolArgumentValidationException>()),
+              );
+            }
+          }
+          expect(process.requests, isEmpty);
+          expect(shell.requests, isEmpty);
+        },
+      );
+    }
+
     test('fills canonical defaults', () async {
       final MaterializedTool tool = await _tool(_ProcessFacet());
 
@@ -366,7 +426,10 @@ void main() {
           'arguments',
           'workingDirectory',
           'timeoutSeconds',
+          'previewHeadLines',
+          'previewTailLines',
         ]);
+        checkPreviewDefinition(tool);
         expect(properties['shellCommand'], containsPair('maxLength', 16384));
         expect(
           tool.modelDefinition.description,
@@ -786,8 +849,10 @@ void main() {
           observation.outcome.modelContent,
           contains('Exit code: $exitCode'),
         );
-        expect(observation.outcome.modelContent, contains('STDOUT:\n'));
-        expect(observation.outcome.modelContent, contains('STDERR:\n'));
+        expect(
+          observation.outcome.modelContent,
+          contains('Preview: stdout empty, stderr empty'),
+        );
         expect(process.requests.single.timeoutSeconds, 120);
       });
     }
@@ -866,22 +931,14 @@ void main() {
         expect(outcome.hostData['stdoutTruncated'], isTrue);
         expect(outcome.hostData['stderrTruncated'], isFalse);
         expect(outcome.modelContent, isNot(contains(middle)));
-        expect(
-          outcome.modelContent,
-          contains('Stdout preview truncated: true'),
-        );
-        expect(
-          outcome.modelContent,
-          contains('Stderr preview truncated: false'),
-        );
+        expect(outcome.modelContent, contains('stdout shortened'));
+        expect(outcome.modelContent, contains('stderr full'));
         expect(outcome.modelContent, contains('Capture: complete'));
         expect(
           outcome.modelContent,
-          contains('does not imply full-capture loss'),
-        );
-        expect(
-          outcome.modelContent,
-          contains('the user through Command Output'),
+          endsWith(
+            'STDOUT:\n${'H' * 1024}\n[... omitted ...]\n${'T' * 1024}\nSTDERR:\n$stderrText',
+          ),
         );
         expect(process.executions, 1);
         final page = await transcripts.readAfter(
@@ -1035,7 +1092,195 @@ void main() {
     });
   });
 
+  group('model previews', () {
+    const out = EnvironmentProcessOutputStream.stdout;
+    const err = EnvironmentProcessOutputStream.stderr;
+
+    Future<ToolOutcome> preview(
+      List<EnvironmentProcessEvent> events, {
+      int? head,
+      int? tail,
+    }) async {
+      final process = _ProcessFacet(events: () => Stream.fromIterable(events));
+      final observation = await _execute(await _tool(process), {
+        'program': 'fixture',
+        'previewHeadLines': ?head,
+        'previewTailLines': ?tail,
+      });
+      expect(process.executions, 1);
+      expect(observation.progress, isEmpty);
+      return observation.outcome;
+    }
+
+    test(
+      'split CRLF, blank lines, progress and final lines are per stream',
+      () async {
+        final events = [
+          _output(out, 'fixture\r'),
+          _output(err, 'old\rstep'),
+          _output(out, '\n\nother\rlast'),
+          _output(err, '\rnow\r'),
+          _output(err, '\n'),
+          _completed(exitCode: 23),
+        ];
+        final first = await preview(events, head: 2);
+        expect(
+          first.modelContent,
+          endsWith('STDOUT:\nfixture\r\n\n\nSTDERR:\nold\rstep\r'),
+        );
+        final last = await preview(events, tail: 1);
+        expect(last.modelContent, endsWith('STDOUT:\nlast\nSTDERR:\nnow\r\n'));
+        final both = await preview(events, head: 1, tail: 1);
+        expect(
+          both.modelContent,
+          endsWith(
+            'STDOUT:\nfixture\r\n\n[... omitted ...]\nlast\n'
+            'STDERR:\nold\r\n[... omitted ...]\nnow\r\n',
+          ),
+        );
+        final overlap = await preview(events, head: 2, tail: 2);
+        expect(
+          overlap.modelContent,
+          endsWith(
+            'stdout full, stderr full\n'
+            'STDOUT:\nfixture\r\n\nother\rlast\nSTDERR:\nold\rstep\rnow\r\n',
+          ),
+        );
+        expect(overlap.hostData, first.hostData);
+        expect(last.hostData, first.hostData);
+      },
+    );
+
+    test(
+      'compact exit zero preserves exact fits and scalar boundaries',
+      () async {
+        final exact = 'a' * 2048;
+        final prefix = 'b' * 1023;
+        final suffix = 'c' * 1023;
+        final text = '$prefix\u{1f600}hidden\u{1f600}$suffix';
+        final result = await preview([
+          _output(out, exact),
+          _output(err, text),
+          _completed(),
+        ]);
+        expect(
+          result.modelContent,
+          endsWith(
+            'STDOUT:\n$exact\nSTDERR:\n$prefix\n[... omitted ...]\n$suffix',
+          ),
+        );
+        expect(result.hostData['stderr'], text);
+        expect(result.hostData['stderrTruncated'], isFalse);
+      },
+    );
+
+    test(
+      'a single line spanning the retention gap never joins or crosses it',
+      () async {
+        final prefix = 'a' * 4095;
+        final suffix = 'b' * 4096;
+        final events = [
+          _output(out, '$prefix\u{1f600}hidden\u{1f600}$suffix'),
+          _completed(),
+        ];
+        for (final (head, tail, expected) in [
+          (1, 0, prefix),
+          (0, 1, suffix),
+          (100, 100, '$prefix\n[... omitted ...]\n$suffix'),
+        ]) {
+          final result = await preview(events, head: head, tail: tail);
+          expect(result.modelContent, contains('clipped'));
+          expect(result.modelContent, endsWith('STDOUT:\n$expected'));
+          expect(result.hostData['stdout'], '$prefix$suffix');
+          expect(result.hostData['stdoutTruncated'], isTrue);
+        }
+      },
+    );
+
+    test('timeout keeps diagnostics unless explicitly reduced', () async {
+      final text = '${'wait\n' * 1500}done';
+      final events = [
+        _output(out, text),
+        _completed(termination: EnvironmentProcessTermination.timedOut),
+      ];
+      final full = await preview(events);
+      expect(full.modelContent, endsWith(text));
+      final reduced = await preview(events, tail: 1);
+      expect(reduced.modelContent, endsWith('STDOUT:\ndone'));
+      final status = await preview(events, head: 0);
+      expect(
+        status.modelContent,
+        startsWith(
+          'Termination: timedOut\nExit code: <not applicable>\nCapture: complete\n',
+        ),
+      );
+      expect(
+        status.modelContent,
+        endsWith('Preview: stdout omitted, stderr empty'),
+      );
+      expect(status.modelContent, isNot(contains('wait')));
+      expect(status.hostData, full.hostData);
+    });
+
+    for (final code in [0, 23]) {
+      test('exit $code: five lines and status reduce only the reply', () async {
+        const line = '0123456789\n';
+        final events = [
+          for (var i = 0; i < 4; i++) ...[
+            _output(out, line * 1000),
+            _output(err, line * 1000),
+          ],
+          _completed(exitCode: code),
+        ];
+        final normal = await preview(events);
+        final five = await preview(events, tail: 5);
+        final status = await preview(events, tail: 0);
+        expect(
+          five.modelContent,
+          endsWith('STDOUT:\n${line * 5}\nSTDERR:\n${line * 5}'),
+        );
+        final reference = jsonEncode(_modelCaptureReference(status));
+        expect(
+          status.modelContent,
+          'Termination: exited\nExit code: $code\nCapture: complete\n'
+          'Retained command output: $reference\nPreview: stdout omitted, stderr omitted',
+        );
+        expect(
+          status.modelContent.length,
+          lessThanOrEqualTo(256 + reference.length),
+        );
+        expect(status.modelContent.length, lessThan(five.modelContent.length));
+        expect(five.modelContent.length, lessThan(normal.modelContent.length));
+        expect(status.hostData, normal.hostData);
+        expect(five.hostData, normal.hostData);
+      });
+    }
+  });
+
   group('stream failures', () {
+    test(
+      'bounds only the provider excerpt, retaining known facts and diagnostics',
+      () async {
+        final message = '${'e' * 511}\u{1f600}${'private detail' * 5000}';
+        final outcome = await _failureOutcome(
+          EnvironmentFailure(
+            code: 'failed',
+            message: message,
+            details: const {'termination': 'exited', 'exitCode': 0},
+          ),
+        );
+        expect(outcome.disposition, ToolOutcomeDisposition.failure);
+        expect(
+          outcome.modelContent,
+          startsWith('Termination: exited\nExit code: 0\nCapture: incomplete'),
+        );
+        expect(outcome.modelContent, contains('${'e' * 511} [clipped]'));
+        expect(outcome.modelContent.length, lessThan(1024));
+        expect(outcome.hostDiagnostic, contains(message));
+        expect(outcome.hostData['message'], message);
+      },
+    );
+
     test(
       'provider truncation is incomplete capture, not a successful preview',
       () async {
@@ -1059,7 +1304,12 @@ void main() {
         expect(observation.outcome.hostData['stderrTruncated'], isFalse);
         expect(
           observation.outcome.modelContent,
-          contains('Partial STDOUT preview (truncated: false)'),
+          allOf(
+            contains('Capture: incomplete'),
+            contains('STDOUT:\ndelivered'),
+            contains('Exit code: 17'),
+            contains('Preview of observed output: stdout full'),
+          ),
         );
         expect(
           observation.outcome.modelContent,
@@ -1187,14 +1437,125 @@ void main() {
   });
 
   group('policy gate', () {
+    late CommandTestStorage storage;
+    late CommandTranscriptStore transcripts;
+    setUp(() {
+      storage = CommandTestStorage();
+      transcripts = CommandTranscriptStore(storage);
+    });
+    tearDown(() async {
+      await transcripts.close();
+      storage.close();
+    });
+
+    for (final useShell in [false, true]) {
+      test(
+        'allow preserves request and effects for long ${useShell ? 'script' : 'argv'}',
+        () async {
+          final text = 'x' * 16384;
+          final command = {
+            if (useShell)
+              'shellCommand': text
+            else ...{
+              'program': 'fixture',
+              'arguments': [text, '|'],
+            },
+            'workingDirectory': './src',
+            'timeoutSeconds': 900,
+          };
+          Stream<EnvironmentProcessEvent> events() => Stream.fromIterable([
+            _output(EnvironmentProcessOutputStream.stdout, text),
+            _output(EnvironmentProcessOutputStream.stderr, text),
+            _completed(exitCode: 23),
+          ]);
+          final process = _ProcessFacet(events: events);
+          final shell = _ShellFacet(events: events);
+          final tool = await _tool(
+            process,
+            transcripts: transcripts,
+            shell: shell,
+          );
+          final baseline = await tool.executable.describe(
+            await _canonical(tool, command),
+            _executionContext(),
+          );
+          final invocation = await _resolveInvocation(tool, {
+            ...command,
+            'previewHeadLines': 0,
+            'previewTailLines': 0,
+          });
+          final allowed =
+              await const ToolPolicyGate().evaluate(
+                    invocation: invocation,
+                    policy: const _DecisionPolicy(ToolPolicyDecision.allow),
+                    interruptionId: RunInterruptionId('unused'),
+                  )
+                  as ToolExecutionAllowed;
+          expect(allowed.effects.summary, baseline.summary);
+          expect(allowed.effects.effects, {ToolEffect.processExecution});
+          expect(
+            allowed.effects.targets.single.uri,
+            baseline.targets.single.uri,
+          );
+          expect(allowed.effects.targets.single.scope, isNull);
+          expect(allowed.effects.uncertainty, EffectUncertainty.uncertain);
+          expect(storage.schemaChecks, 0);
+          expect(process.requests, isEmpty);
+          expect(shell.requests, isEmpty);
+          final run = AgentRun(
+            id: invocation.context.runId,
+            sessionId: invocation.context.sessionId,
+          )..start();
+          final observation = await collectToolExecution(
+            run.startToolExecution(allowed).events(),
+          );
+          final outcome = observation.outcome;
+          expect(
+            outcome.modelContent.length,
+            lessThanOrEqualTo(
+              256 + jsonEncode(_modelCaptureReference(outcome)).length,
+            ),
+          );
+          expect(
+            outcome.modelContent,
+            endsWith('Preview: stdout omitted, stderr omitted'),
+          );
+          expect(outcome.hostData['stdout'], 'x' * 8192);
+          expect(outcome.hostData['stderr'], 'x' * 8192);
+          expect(outcome.hostData['timeoutSeconds'], 900);
+          expect(outcome.hostData['workingDirectory'], 'src');
+          expect(outcome.hostData, isNot(contains('previewHeadLines')));
+          expect(outcome.hostData, isNot(contains('previewTailLines')));
+          if (useShell) {
+            expect(process.requests, isEmpty);
+            final request = shell.requests.single;
+            expect(request.command, text);
+            expect(request.expectedProfileId, shell.profile.profileId);
+            expect(request.timeoutSeconds, 900);
+            expect(request.relativeWorkingDirectory, 'src');
+          } else {
+            expect(shell.requests, isEmpty);
+            final request = process.requests.single;
+            expect(request.program, 'fixture');
+            expect(request.arguments, [text, '|']);
+            expect(request.timeoutSeconds, 900);
+            expect(request.relativeWorkingDirectory, 'src');
+          }
+        },
+      );
+    }
+
     test(
       'ask delays the exact command until approval and executes once',
       () async {
         final _ProcessFacet process = _ProcessFacet();
-        final MaterializedTool tool = await _tool(process);
+        final MaterializedTool tool = await _tool(
+          process,
+          transcripts: transcripts,
+        );
         final ToolInvocation invocation = await _resolveInvocation(
           tool,
-          const <String, Object?>{'program': 'git'},
+          const <String, Object?>{'program': 'git', 'previewTailLines': 0},
         );
         final ToolApprovalRequired required =
             await const ToolPolicyGate().evaluate(
@@ -1211,6 +1572,8 @@ void main() {
         run.interrupt(required.interruption);
         expect(run.state, RunState.waiting);
         expect(process.executions, 0);
+        expect(storage.schemaChecks, 0);
+        expect(storage.transactions, 0);
         expect(required.invocation, same(invocation));
         expect(required.effects.effects, <ToolEffect>{
           ToolEffect.processExecution,
@@ -1229,30 +1592,39 @@ void main() {
         expect(allowed.invocation, same(invocation));
         final ToolExecutionStart start = run.startToolExecution(allowed);
         expect(process.executions, 0);
+        expect(storage.transactions, 0);
 
         final ToolExecutionObservation observation = await collectToolExecution(
           start.events(),
         );
 
         expect(process.executions, 1);
+        expect(storage.transactionKinds, ['setup', 'complete']);
         expect(observation.outcome.disposition, ToolOutcomeDisposition.success);
         expect(invocation.canonicalArguments, <String, Object?>{
           'program': 'git',
           'arguments': <Object?>[],
           'workingDirectory': '',
           'timeoutSeconds': 120,
+          'previewTailLines': 0,
         });
       },
     );
 
     test('deny performs no Environment process call', () async {
       final _ProcessFacet process = _ProcessFacet();
-      final MaterializedTool tool = await _tool(process);
+      final MaterializedTool tool = await _tool(
+        process,
+        transcripts: transcripts,
+      );
       final ToolExecutionDenied denied =
           await const ToolPolicyGate().evaluate(
                 invocation: await _resolveInvocation(
                   tool,
-                  const <String, Object?>{'program': 'git'},
+                  const <String, Object?>{
+                    'program': 'git',
+                    'previewHeadLines': 5,
+                  },
                 ),
                 policy: const _DecisionPolicy(ToolPolicyDecision.deny),
                 interruptionId: RunInterruptionId('unused-command-approval'),
@@ -1262,6 +1634,7 @@ void main() {
       expect(denied.outcome.disposition, ToolOutcomeDisposition.policyDenied);
       expect(denied.outcome.effectCertainty, EffectCertainty.knownNotOccurred);
       expect(process.executions, 0);
+      expect(storage.transactions, 0);
     });
   });
 
@@ -1326,10 +1699,11 @@ void main() {
         expect(
           outcome.modelContent,
           allOf(
-            contains('Shell interpreter:'),
-            contains('Shell dialect:'),
-            contains('Shell command: ${jsonEncode(raw)}'),
+            isNot(contains('custom-shell')),
+            isNot(contains('custom-dialect')),
+            isNot(contains('preserve me')),
             contains('Exit code: 17'),
+            contains('${'H' * 4096}\n[... omitted ...]\n${'T' * 4096}'),
           ),
         );
         expect(outcome.modelContent, isNot(contains('Arguments:')));
@@ -1499,11 +1873,12 @@ void main() {
           expect(outcome.hostData['executionForm'], 'shell');
           expect(outcome.hostData['shellCommand'], 'script');
           expect(outcome.hostData['captureState'], 'failed');
-          expect(outcome.modelContent, contains('Shell command: "script"'));
-          expect(outcome.modelContent, contains('Shell interpreter:'));
-          expect(outcome.modelContent, contains('Shell dialect:'));
-          expect(outcome.modelContent, contains('Working directory: ""'));
-          expect(outcome.modelContent, contains('Timeout seconds: 120'));
+          expect(outcome.modelContent, isNot(contains('"script"')));
+          expect(outcome.modelContent, isNot(contains('custom-shell')));
+          expect(outcome.modelContent, isNot(contains('custom-dialect')));
+          expect(outcome.modelContent, isNot(contains('Working directory:')));
+          expect(outcome.modelContent, isNot(contains('Timeout seconds:')));
+          expect(outcome.modelContent, contains('before failure'));
           expect(outcome.hostData['stdout'], 'before failure');
           expect(outcome.hostData, isNot(contains('termination')));
           expect(process.executions, 0);
@@ -1528,8 +1903,8 @@ void main() {
         };
         final shell = _ShellFacet(
           events: () => Stream.fromIterable([
-            _output(EnvironmentProcessOutputStream.stdout, 'text'),
-            _completed(exitCode: 17),
+            _output(EnvironmentProcessOutputStream.stdout, 'hidden\nvisible'),
+            _completed(exitCode: 0),
           ]),
         );
         final tool = await _tool(
@@ -1539,6 +1914,7 @@ void main() {
         );
         final outcome = (await _execute(tool, {
           'shellCommand': 'script',
+          'previewTailLines': 1,
         })).outcome;
         expect(outcome.disposition, ToolOutcomeDisposition.failure);
         expect(outcome.failureKind, ToolFailureKind.infrastructure);
@@ -1550,7 +1926,27 @@ void main() {
         );
         expect(shell.requests.length, phase == 'setup' ? 0 : 1);
         expect(transcripts.activeCaptureCount, 0);
-        if (phase == 'complete') expect(outcome.hostData['exitCode'], 17);
+        if (phase == 'setup') {
+          expect(_modelCaptureReference(outcome), isNull);
+          expect(outcome.modelContent, contains('process was not launched'));
+        } else {
+          expect(
+            outcome.modelContent,
+            contains('search inspects only committed output'),
+          );
+          expect(outcome.modelContent, endsWith('STDOUT:\nvisible'));
+          expect(outcome.modelContent, isNot(contains('hidden')));
+          expect(outcome.hostData['stdout'], 'hidden\nvisible');
+        }
+        if (phase == 'complete') {
+          expect(outcome.hostData['exitCode'], 0);
+          expect(
+            outcome.modelContent,
+            startsWith(
+              'Termination: exited\nExit code: 0\nCapture: incomplete',
+            ),
+          );
+        }
       });
     }
 
@@ -1606,6 +2002,7 @@ void main() {
         const raw = 'printf "one"\nprintf "two"';
         final invocation = await _resolveInvocation(tool, {
           'shellCommand': raw,
+          'previewTailLines': 5,
         });
         final required =
             await const ToolPolicyGate().evaluate(
@@ -1615,6 +2012,7 @@ void main() {
                 )
                 as ToolApprovalRequired;
         expect(required.invocation.canonicalArguments['shellCommand'], raw);
+        expect(required.invocation.canonicalArguments['previewTailLines'], 5);
         expect(storage.schemaChecks, 0);
         expect(storage.transactions, 0);
         final denied =
@@ -1848,7 +2246,10 @@ void main() {
         const invocationId = 'invocation-\\opaque';
         final outcome = (await collectToolExecution(
           executable.execute(
-            await executable.validateAndNormalize({'program': 'fixture'}),
+            await executable.validateAndNormalize({
+              'program': 'fixture',
+              'previewHeadLines': 0,
+            }),
             ToolExecutionContext(
               runId: RunId(runId),
               sessionId: SessionId('session-command'),
@@ -1863,6 +2264,12 @@ void main() {
         });
         expect(outcome.hostData['runId'], runId);
         expect(outcome.hostData['toolInvocationId'], invocationId);
+        expect(
+          outcome.modelContent.length,
+          lessThanOrEqualTo(
+            256 + jsonEncode(_modelCaptureReference(outcome)).length,
+          ),
+        );
         expect(
           (await transcripts.getState(
             'session-command',
@@ -1939,14 +2346,15 @@ void main() {
         final done = Completer<void>();
         final subscription = tool.executable
             .execute(
-              await _canonical(tool, {'program': 'fixture'}),
+              await _canonical(tool, {
+                'program': 'fixture',
+                'previewTailLines': 0,
+              }),
               _executionContext(),
             )
             .listen(events.add, onDone: done.complete);
         addTearDown(subscription.cancel);
-        producer.add(
-          _output(EnvironmentProcessOutputStream.stdout, 'waiting\n'),
-        );
+        producer.add(_output(EnvironmentProcessOutputStream.stdout, 'waiting'));
         await committed.future.timeout(const Duration(seconds: 2));
         final page = await transcripts.readAfter(
           'session-command',
@@ -1956,13 +2364,17 @@ void main() {
           16,
           65536,
         );
-        expect(page.chunks.single.text, 'waiting\n');
+        expect(page.chunks.single.text, 'waiting');
         expect(page.state.state, 'capturing');
         expect(events, isEmpty);
         producer.add(_completed());
         await producer.close();
         await done.future;
         expect(events, hasLength(1));
+        expect(
+          (events.single as ToolExecutionTerminal).outcome.modelContent,
+          isNot(contains('waiting')),
+        );
         expect(
           (events.single as ToolExecutionTerminal)
               .outcome
@@ -2168,7 +2580,10 @@ void main() {
             var settled = 0;
             Stream<EnvironmentProcessEvent> events() async* {
               try {
-                yield _output(EnvironmentProcessOutputStream.stdout, 'partial');
+                yield _output(
+                  EnvironmentProcessOutputStream.stdout,
+                  'partial' * 1000,
+                );
                 yield _completed(exitCode: 23);
               } finally {
                 settled++;
@@ -2177,7 +2592,10 @@ void main() {
 
             final process = _ProcessFacet(events: events);
             final tool = await _tool(process, transcripts: transcripts);
-            final observation = await _execute(tool, {'program': 'fixture'});
+            final observation = await _execute(tool, {
+              'program': 'fixture',
+              if (lostAck) 'previewTailLines': 0,
+            });
             expect(observation.progress, isEmpty);
             final outcome = observation.outcome;
             expect(outcome.disposition, ToolOutcomeDisposition.failure);
@@ -2200,9 +2618,20 @@ void main() {
               });
               expect(outcome.hostData['runId'], 'run-command');
               expect(outcome.hostData['toolInvocationId'], 'tool-command');
+              expect(outcome.hostData['stdout'], 'partial' * 1000);
               expect(
                 outcome.modelContent,
-                contains('Capture incomplete or unconfirmed'),
+                contains('Observed output may be uncommitted'),
+              );
+              if (lostAck) {
+                expect(outcome.modelContent, contains('stdout omitted'));
+                expect(outcome.modelContent, isNot(contains('partial')));
+              } else {
+                expect(outcome.modelContent, endsWith('partial' * 1000));
+              }
+              expect(
+                outcome.modelContent,
+                contains('Capture: incomplete or unconfirmed'),
               );
               expect(
                 outcome.modelContent,
