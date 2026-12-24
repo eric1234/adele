@@ -77,9 +77,9 @@ Future<SiwcProbeResult> runSiwcProbe(
       'store': false,
       'stream': true,
     },
-    consume: (stream) => readSiwcProbeText(
+    consume: (stream) => readProbeText(
       stream,
-      session,
+      safeModelId: session.safeModelId,
       onDiagnostic: onDiagnostic,
       project: (_, model) => model,
     ),
@@ -89,11 +89,12 @@ Future<SiwcProbeResult> runSiwcProbe(
 
 /// Only project evidence at the validated semantic terminal. A repeat must
 /// additionally reject mixed refusals, partial items and ambiguous JSON.
-Future<T> readSiwcProbeText<T>(
-  Stream<List<int>> bytes,
-  SiwcSession session, {
+Future<T> readProbeText<T>(
+  Stream<List<int>> bytes, {
+  required bool Function(String) safeModelId,
   required T Function(Map<String, Object?> response, String? model) project,
   bool strict = false,
+  bool checkResponseId = false,
   void Function(String)? onDiagnostic,
 }) async {
   final decoder = OpenAiSseRecordDecoder();
@@ -116,6 +117,7 @@ Future<T> readSiwcProbeText<T>(
       .transform(utf8.decoder)
       .transform(const LineSplitter());
   var text = _ItemText.noItems;
+  String? responseId;
   bool observeItem(Object? item, String stage) {
     final evidence = _itemText(
       item,
@@ -155,6 +157,17 @@ Future<T> readSiwcProbeText<T>(
         }
         seen?.add(_recognizedEvents.lookup(type) ?? 'other');
         final response = event['response'];
+        if (checkResponseId &&
+            response is Map<String, Object?> &&
+            response.containsKey('id')) {
+          final id = response['id'];
+          if (id is! String ||
+              id.length > 256 ||
+              (responseId != null && id != responseId)) {
+            fail('sse_event', 'invalid_response_id');
+          }
+          responseId = id;
+        }
         switch (type) {
           case 'response.output_item.done':
             observeItem(event['item'], 'completed_item');
@@ -190,7 +203,7 @@ Future<T> readSiwcProbeText<T>(
             }
             final model = response['model'];
             if (model == null) return project(response, null);
-            if (model is! String || !session.safeModelId(model)) {
+            if (model is! String || !safeModelId(model)) {
               fail('terminal', 'invalid_model');
             }
             return project(response, model);

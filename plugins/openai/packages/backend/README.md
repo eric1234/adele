@@ -13,6 +13,32 @@ not the credential store, Session model selection, tool execution or UI.
 | Change discovery, inference or native replay | [Catalogs](#configured-model-catalogs) · [request lowering](#responses-requests) · [streaming and retry](#streaming-and-retry) · [replay and presentation](#replay-and-presentation) |
 | Validate a change | [Deterministic tests](#validation-scope); separately, [interactive SIWC development procedure](siwc-development.md) and [retained live observations](../../../../docs/experiments/openai-siwc-live-proofs.md) |
 
+## Temporary API-key cache control
+
+Only for a separately authorized paid comparison, not a smoke test. Follow
+[local key precautions](../../../../docs/development/testing/live-providers.md#before-enabling-a-test).
+Bootstrap at the repository root **before** introducing `OPENAI_API_KEY` in a
+disposable local process environment. Leave every test gate unset. From this
+backend directory, in a private interactive terminal outside CI:
+
+```sh
+ADELE_OPENAI_API_CACHE_CONTROL=1 dart run bin/openai_api_key_cache_comparison.dart live
+```
+
+Type `Run two billable API requests` only to authorize up to two official
+Responses submissions. The control never signs in, discovers models, retries,
+or reads a saved provider. Ctrl-C stops further work, not charges already incurred.
+Discard the credential-bearing environment afterwards.
+
+The [delayed SIWC pair](siwc-development.md) and this independent API pair use
+the same synthetic input, low effort and 15-second pause. Only the API control
+sets `max_output_tokens: 256` per request, including reasoning. At Standard
+short-context Astra rates, 6,000 input tokens entirely at default write rates
+and 512 output tokens total $0.08048. Input is checked **after** submission;
+this estimate is not a spending cap. Compare reported counters separately from
+best-effort diagnostics. Different accounts, routing, model availability, timing
+and the API-only cap prevent attributing a difference to authentication alone.
+
 ## Saved records and credentials
 
 Start at [`runOpenAiBackend`](bin/openai_model_provider_backend.dart). Only saved

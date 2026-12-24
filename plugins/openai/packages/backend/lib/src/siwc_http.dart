@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'openai_endpoint.dart';
+
 // Only these fixed classifications cross the development command boundary.
 enum SiwcFailure implements Exception {
   cancelled,
@@ -227,20 +229,22 @@ class SiwcHttp {
     );
   }
 
-  /// Single-attempt developer control. Borrow the original grant only at
-  /// submission. Expose status and exact parameter attribution, never prose.
+  /// Single-attempt developer controls share only the official Responses POST.
+  /// SIWC revalidates the grant; the key control uses a fixed bearer directly.
   Future<T> postBoundProbe<T>({
     required String Function() authorize,
-    required Future<void> Function() validate,
+    required Future<void> Function()? validate,
+    required bool apiKey,
     required Map<String, Object?> body,
     required void Function(int) onStatus,
     required void Function() onComparisonRejected,
     required Future<T> Function(Stream<List<int>>) consume,
   }) => _request(
     'POST',
-    _responses,
+    apiKey ? Uri.parse(openAiDefaultResponsesEndpoint) : _responses,
     authorize: authorize,
     validate: validate,
+    direct: apiKey,
     json: body,
     onStatus: onStatus,
     onComparisonRejected: onComparisonRejected,
@@ -259,6 +263,7 @@ class SiwcHttp {
     Future<void>? cancelled,
     Map<String, String>? form,
     Map<String, Object?>? json,
+    bool direct = false,
     bool refreshGrant = false,
     int limit = 128 * 1024,
     required Future<T> Function(Stream<List<int>>) consume,
@@ -267,6 +272,7 @@ class SiwcHttp {
     final stop = Completer<void>();
     _operations.add(stop);
     final client = HttpClient()..connectionTimeout = _timeout;
+    if (direct) client.findProxy = (_) => 'DIRECT';
     bool retired = false;
     final probe = uri == _models
         ? 'discovery'
