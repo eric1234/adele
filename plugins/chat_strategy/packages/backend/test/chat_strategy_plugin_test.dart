@@ -150,7 +150,7 @@ void main() {
   );
 
   test(
-    'Chat automatically supplies batch narration guidance, not history entries',
+    'Chat supplies batch narration and sequencing guidance, not history entries',
     () async {
       final _Fixture fixture = await _Fixture.create(
         turns: <StrategyModelTurn>[_finalTurn()],
@@ -161,9 +161,13 @@ void main() {
       expect(
         fixture.host.requests.single.instructions,
         'When proposing one or more related tool operations, include one brief '
-        'user-facing statement describing their shared purpose. Prefer one concise '
-        'summary for the related batch rather than narrating each operation '
-        'individually. Explicit user instructions take precedence over this guidance.',
+        'user-facing statement describing their shared purpose. Propose separate '
+        'tool calls in the same response when each remains appropriate regardless '
+        'of earlier outcomes. Chat processes calls one at a time in the order '
+        'proposed. Later calls can still run after failure, denial or rejection. '
+        'If a call needs an earlier result or requires success, inspect that result '
+        'before proposing the call. Explicit user instructions take precedence '
+        'over this guidance.',
       );
       expect(
         fixture.host.requests.single.instructions,
@@ -713,7 +717,10 @@ void main() {
     test(
       '${approved ? 'approval' : 'rejection'} drains remainder before inference',
       () async {
-        final _Fixture fixture = await _Fixture.create();
+        const instructions = '  Keep replies brief.\r\n';
+        final _Fixture fixture = await _Fixture.create(
+          instructions: instructions,
+        );
         fixture.host.waitingCalls.add('call-2');
 
         await fixture.execution.start();
@@ -741,8 +748,9 @@ void main() {
         expect(fixture.host.requests, hasLength(2));
         expect(
           fixture.host.requests.map((request) => request.instructions),
-          everyElement(chatToolNarrationGuidance),
+          everyElement('$chatToolNarrationGuidance\n\n$instructions'),
         );
+        expect(fixture.state.instructions, instructions);
         expect(
           fixture.host.snapshots,
           everyElement(same(fixture.host.turns.first.tools)),

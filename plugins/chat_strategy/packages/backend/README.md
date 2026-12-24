@@ -79,9 +79,10 @@ nor fabricates a canonical assistant entry. See the [remote settlement tests](te
 
 ## Tool narration
 
-At materialization Chat prepends [`chatToolNarrationGuidance`](lib/chat_strategy_backend.dart):
-
-> When proposing one or more related tool operations, include one brief user-facing statement describing their shared purpose. Prefer one concise summary for the related batch rather than narrating each operation individually. Explicit user instructions take precedence over this guidance.
+At materialization Chat prepends [`chatToolNarrationGuidance`](lib/chat_strategy_backend.dart).
+It asks the model to explain a related batch once, propose independent calls
+together and inspect earlier results before proposing dependent calls.
+Explicit user instructions take precedence over this guidance.
 
 Nonempty Session instructions follow after a blank line, unchanged. Empty
 instructions still receive the guidance. Every continuation uses the same

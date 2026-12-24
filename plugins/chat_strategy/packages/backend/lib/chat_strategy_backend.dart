@@ -26,9 +26,13 @@ const String chatDefaultInstructions =
 /// Chat-owned guidance included once in each Run's inference instructions.
 const String chatToolNarrationGuidance =
     'When proposing one or more related tool operations, include one brief '
-    'user-facing statement describing their shared purpose. Prefer one concise '
-    'summary for the related batch rather than narrating each operation '
-    'individually. Explicit user instructions take precedence over this guidance.';
+    'user-facing statement describing their shared purpose. Propose separate '
+    'tool calls in the same response when each remains appropriate regardless '
+    'of earlier outcomes. Chat processes calls one at a time in the order '
+    'proposed. Later calls can still run after failure, denial or rejection. '
+    'If a call needs an earlier result or requires success, inspect that result '
+    'before proposing the call. Explicit user instructions take precedence '
+    'over this guidance.';
 
 final class ChatStrategyPlugin {
   ChatStrategyPlugin({ChatSessionStore? sessions})
