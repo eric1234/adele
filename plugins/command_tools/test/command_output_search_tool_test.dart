@@ -43,6 +43,94 @@ void main() {
     return observation.outcome;
   }
 
+  // Search independently on the same generation so even the opaque cursor
+  // must agree, not just the visible hits.
+  Future<ToolOutcome> checkedPage([
+    Map<String, Object?> options = const {},
+  ]) async {
+    final request = CommandOutputSearchRequest(
+      sessionId: 'session',
+      runId: 'run',
+      toolInvocationId: 'invocation',
+      pattern: options['pattern'] as String? ?? 'hit',
+      before: options['before'] as int? ?? 3,
+      after: options['after'] as int? ?? 5,
+      maxMatches: options['maxMatches'] as int? ?? 10,
+      cursor: options['cursor'] as String?,
+    );
+    final raw = await engine.search(request);
+    final outcome = await execute(arguments: options);
+    expect(outcome.disposition, ToolOutcomeDisposition.success);
+    final body = _body(outcome);
+    final lines = _lines(body);
+    expect(lines, hasLength(raw.lines.length));
+    for (final (index, expected) in raw.lines.indexed) {
+      final line = lines[index];
+      expect(line['stream'], expected.stream);
+      expect(line['lineNumber'], expected.lineNumber);
+      expect(line['chunk'], expected.chunk);
+      expect(line['offset'], expected.offset);
+      expect(line['text'], expected.text);
+      expect(line['kind'], expected.isMatch ? 'hit' : 'context');
+      expect(line['matchStart'], expected.matchStart);
+      expect(line['matchEnd'], expected.matchEnd);
+      expect(line['excerptOffset'], expected.excerptOffset);
+      expect(line['length'], expected.length);
+      expect(line['terminated'], expected.terminated);
+      expect(line['truncatedBefore'], expected.truncatedBefore);
+      expect(line['truncatedAfter'], expected.truncatedAfter);
+    }
+    final tooLarge = (raw.cursor?.length ?? 0) > 16384;
+    final summary = {
+      'runId': request.runId,
+      'toolInvocationId': request.toolInvocationId,
+      'pattern': request.pattern,
+      'before': request.before,
+      'after': request.after,
+      'maxMatches': request.maxMatches,
+      'captureState': raw.captureState,
+      'termination': raw.termination,
+      'exitCode': raw.exitCode,
+      'committedOutputOnly': raw.committedOutputOnly,
+      'matchCount': raw.matchCount,
+      'stop': raw.stop.name,
+      'reachedEnd': raw.reachedEnd,
+      'exhaustive': raw.exhaustive,
+      'contextIncomplete': raw.contextIncomplete,
+      'unsearchedLongLines': raw.unsearchedLongLines,
+      'regexTimeouts': raw.regexTimeouts,
+      'continuation': tooLarge
+          ? 'unavailableModelResultLimit'
+          : raw.cursor == null
+          ? 'none'
+          : 'available',
+      'cursorTooLarge': tooLarge,
+    };
+    expect(outcome.hostData, {
+      ...summary,
+      'scannedCodeUnits': raw.scannedCodeUnits,
+      'storagePages': raw.storagePages,
+    });
+    expect(body, {
+      ...summary,
+      if (tooLarge) 'notice': contains('fresh search'),
+      if (lines.isNotEmpty) 'lineFields': _fields,
+      'lines': body['lines'],
+      'cursor': tooLarge ? null : raw.cursor,
+    });
+    if (raw.cursor != null) {
+      expect(
+        raw.cursor!.allMatches(outcome.modelContent),
+        hasLength(tooLarge ? 0 : 1),
+      );
+    }
+    expect(
+      utf8.encode(outcome.modelContent).length,
+      lessThanOrEqualTo(256 * 1024),
+    );
+    return outcome;
+  }
+
   test('exact public identity, narrow schema, and shared defaults', () async {
     expect(registration.definition.id, searchCommandOutputToolId);
     expect(searchCommandOutputToolId, isNot(runCommandToolId));
@@ -164,6 +252,15 @@ void main() {
       ).materialize(context)).materialize();
       final tool = tools.tools.single;
       expect(tool.modelDefinition.alias, 'search_command_output');
+      expect(
+        tool.modelDefinition.description,
+        allOf(
+          contains('lineFields'),
+          contains('context may repeat'),
+          contains('committed prefix'),
+          contains('cursor unchanged'),
+        ),
+      );
       expect(context.requests, 0);
       expect(storage.schemaChecks, 0);
       expect(
@@ -210,7 +307,7 @@ void main() {
       );
       await _append(writer, 'error hit\ntail', stderr: true);
       await writer.seal(_completed(exitCode: 17));
-      final outcome = await execute();
+      final outcome = await checkedPage();
       final body = _body(outcome);
       final lines = _lines(body);
       expect(outcome.disposition, ToolOutcomeDisposition.success);
@@ -235,7 +332,7 @@ void main() {
         [1, 2, 3, 4, 5, 6, 7, 8, 9],
       );
       final hit = lines.singleWhere(
-        (line) => line['stream'] == 'stdout' && line['isMatch'] == true,
+        (line) => line['stream'] == 'stdout' && line['kind'] == 'hit',
       );
       expect(hit, {
         'stream': 'stdout',
@@ -246,7 +343,7 @@ void main() {
         'excerptOffset': 0,
         'length': 17,
         'terminated': true,
-        'isMatch': true,
+        'kind': 'hit',
         'matchStart': 0,
         'matchEnd': 3,
         'truncatedBefore': false,
@@ -281,7 +378,7 @@ void main() {
     () async {
       final text = '${'x' * 9000}hit${'y' * 5000}';
       await _capture(store, text);
-      final body = _body(await execute());
+      final body = _body(await checkedPage());
       final line = _lines(body).single;
       expect(line['text'], contains('hit'));
       expect(
@@ -299,12 +396,38 @@ void main() {
   );
 
   test(
+    'compiler diagnostics retain split-line locators and UTF-16 offsets',
+    () async {
+      final writer = await _begin(store);
+      await _append(writer, 'compiling\nlib/main.dart:12:3: Er');
+      await _append(
+        writer,
+        'lib/\u{1f600}.dart:41:8: Error: undefined name\n',
+        stderr: true,
+      );
+      await _append(writer, 'ror: missing semicolon\n  print(value)\n');
+      await _append(writer, '${'x' * 600}Error: unexpected EOF', stderr: true);
+      await writer.seal(_completed(exitCode: 1));
+      final lines = _lines(_body(await checkedPage({'pattern': 'Error:'})));
+      expect(
+        lines
+            .where((line) => line['kind'] == 'hit')
+            .map((line) => (line['stream'], line['lineNumber'], line['chunk'])),
+        [('stdout', 2, 1), ('stderr', 1, 2), ('stderr', 2, 4)],
+      );
+      expect(lines.last['truncatedBefore'], isTrue);
+      expect(lines.last['truncatedAfter'], isFalse);
+      expect(lines.last['terminated'], isFalse);
+    },
+  );
+
+  test(
     'case sensitive and zero-width patterns use the engine semantics',
     () async {
       await _capture(store, 'HIT\nhit\n');
       expect(_body(await execute())['matchCount'], 1);
       final body = _body(
-        await execute(arguments: {'pattern': '^', 'before': 0, 'after': 0}),
+        await checkedPage({'pattern': '^', 'before': 0, 'after': 0}),
       );
       expect(body['matchCount'], 2);
       expect(
@@ -327,6 +450,7 @@ void main() {
       expect(absent.hostData['code'], 'capture_absent');
       var body = _body(absent);
       expect(body['captureState'], 'absent');
+      expect(body['notice'], contains('exact capture IDs'));
       expect(body['stop'], 'absent');
       expect(body['exhaustive'], isFalse);
       expect(body['reachedEnd'], isFalse);
@@ -339,11 +463,12 @@ void main() {
       expect(capturing.hostData['code'], 'capture_live');
       body = _body(capturing);
       expect(body['captureState'], 'capturing');
+      expect(body['notice'], contains('wait for capture completion'));
       expect(body['stop'], 'capturing');
       expect(body['exhaustive'], isFalse);
       expect(body['cursor'], isNull);
       await writer.seal(_completed());
-      body = _body(await execute());
+      body = _body(await checkedPage());
       expect(body['captureState'], 'complete');
       expect(body['stop'], 'end');
       expect(body['exhaustive'], isTrue);
@@ -442,6 +567,54 @@ void main() {
   );
 
   test(
+    'compact failure pages preserve overlapping context and future hits',
+    () async {
+      const failures = [3, 10, 17, 24, 31, 38, 45, 52, 60, 68, 73];
+      final writer = await _begin(store);
+      await _append(
+        writer,
+        [
+          for (var n = 1; n <= 74; n++)
+            failures.contains(n)
+                ? 'FAILED: test $n expected "ready", got "waiting"\n'
+                : '  package:example/queue_test.dart:$n:7\tmain.<fn>\n',
+        ].join(),
+      );
+      await writer.seal(_completed(exitCode: 1));
+      for (final (before, after) in [(2, 6), (0, 0)]) {
+        final query = {'pattern': '^FAILED:', 'before': before, 'after': after};
+        final first = await checkedPage(query);
+        final body = _body(first);
+        expect(body['matchCount'], 10);
+        expect(body['lines'], hasLength(after == 6 ? 74 : 10));
+        final cursor = body['cursor']! as String;
+        // Whole ASCII replies, including cursors. Keep at least 40% savings
+        // over the measured object-per-line replies on this same fixture.
+        final baseBytes = after == 6 ? 20661 : 3580;
+        expect(
+          utf8.encode(first.modelContent).length,
+          lessThan(baseBytes * 0.6),
+        );
+        final lines = _lines(body);
+        if (after == 6) {
+          expect(lines[72]['lineNumber'], 73);
+          expect(lines[72]['text'], startsWith('FAILED:'));
+          expect(lines[72]['kind'], 'context');
+        }
+        final next = _body(await checkedPage({...query, 'cursor': cursor}));
+        expect(next['exhaustive'], isTrue);
+        expect(next['matchCount'], 1);
+        expect(
+          [...lines, ..._lines(next)]
+              .where((line) => line['kind'] == 'hit')
+              .map((line) => line['lineNumber']),
+          failures,
+        );
+      }
+    },
+  );
+
+  test(
     'cursor continues across invocations and materializations without rereading old hits',
     () async {
       await _capture(store, 'before\nhit one\nbetween\nhit two\nafter\n');
@@ -450,9 +623,9 @@ void main() {
       final hits = <Object?>[];
       while (true) {
         hits.addAll(
-          _lines(body)
-              .where((line) => line['isMatch'] == true)
-              .map((line) => line['text']),
+          _lines(
+            body,
+          ).where((line) => line['kind'] == 'hit').map((line) => line['text']),
         );
         if (body['cursor'] == null) break;
         expect(body['continuation'], 'available');
@@ -533,7 +706,7 @@ void main() {
       store,
       'hit${'x' * CommandOutputSearch.maximumLineCodeUnits}\n',
     );
-    final body = _body(await execute());
+    final body = _body(await checkedPage());
     expect(body['stop'], 'end');
     expect(body['matchCount'], 0);
     expect(body['reachedEnd'], isTrue);
@@ -541,6 +714,40 @@ void main() {
     expect(body['unsearchedLongLines'], 1);
     expect(body['regexTimeouts'], 0);
   });
+
+  test(
+    'text limit preserves context-only continuation and cumulative gaps',
+    () async {
+      final skipped = 'hit${'x' * CommandOutputSearch.maximumLineCodeUnits}';
+      await _capture(
+        store,
+        [
+          skipped,
+          for (var n = 2; n <= 42; n++)
+            '${n == 11 || n == 32 ? 'hit' : 'row'}${'x' * 600}',
+          skipped,
+        ].join('\n'),
+      );
+      const query = {'before': 10, 'after': 10};
+      final first = _body(await checkedPage(query));
+      expect(first['stop'], 'textLimit');
+      expect(first['contextIncomplete'], isTrue);
+      expect(first['unsearchedLongLines'], 1);
+      expect(first['matchCount'], 2);
+      expect(_lines(first).first['kind'], 'context');
+      expect(_lines(first).first['length'], skipped.length);
+      final last = _body(
+        await checkedPage({...query, 'cursor': first['cursor']}),
+      );
+      expect(last['matchCount'], 0);
+      expect(_lines(last).map((line) => line['kind']), everyElement('context'));
+      expect(_lines(last), hasLength(10));
+      expect(last['contextIncomplete'], isFalse);
+      expect(last['unsearchedLongLines'], 2);
+      expect(last['reachedEnd'], isTrue);
+      expect(last['exhaustive'], isFalse);
+    },
+  );
 
   test(
     'regex timeout reports the coverage gap and usable continuation',
@@ -552,6 +759,8 @@ void main() {
         ),
       );
       expect(body['stop'], 'regexLimit');
+      expect(body['lines'], isEmpty);
+      expect(body, isNot(contains('lineFields')));
       expect(body['regexTimeouts'], 1);
       expect(body['exhaustive'], isFalse);
       expect(body['cursor'], isNotNull);
@@ -629,9 +838,11 @@ void main() {
         raw.cursor!.length,
         greaterThan(maximumCommandOutputSearchModelCursorCodeUnits),
       );
-      final outcome = await execute(
-        arguments: {'before': 10, 'after': 0, 'maxMatches': 1},
-      );
+      final outcome = await checkedPage({
+        'before': 10,
+        'after': 0,
+        'maxMatches': 1,
+      });
       final body = _body(outcome);
       expect(body['cursor'], isNull);
       expect(body['cursorTooLarge'], isTrue);
@@ -666,14 +877,14 @@ void main() {
         ).join(),
       ).join();
       await _capture(store, text);
-      final outcome = await execute(arguments: {'before': 10, 'after': 10});
+      final outcome = await checkedPage({'before': 10, 'after': 10});
       final body = _body(outcome);
       expect(outcome.disposition, ToolOutcomeDisposition.success);
       expect(body['matchCount'], 10);
       expect(_lines(body), hasLength(210));
       expect(
         _lines(body)
-            .where((line) => line['isMatch'] == false)
+            .where((line) => line['kind'] == 'context')
             .every((line) => line['text'] == '\x00' * 78),
         isTrue,
       );
@@ -724,8 +935,53 @@ ToolExecutionContext _context({
 
 Map<String, Object?> _body(ToolOutcome outcome) =>
     jsonDecode(outcome.modelContent) as Map<String, Object?>;
-List<Map<String, Object?>> _lines(Map<String, Object?> body) =>
-    (body['lines']! as List).cast<Map<String, Object?>>();
+
+const _fields = [
+  'stream',
+  'lineNumber',
+  'kind',
+  'text',
+  'chunk',
+  'offset',
+  'details',
+];
+
+List<Map<String, Object?>> _lines(Map<String, Object?> body) {
+  final rows = (body['lines']! as List).cast<List<Object?>>();
+  if (rows.isEmpty) {
+    expect(body, isNot(contains('lineFields')));
+    return [];
+  }
+  final fields = (body['lineFields']! as List).cast<String>();
+  expect(fields, _fields);
+  return rows.map((row) {
+    final line = Map<String, Object?>.fromIterables(fields, row);
+    final details = line.remove('details')! as Map<String, Object?>;
+    expect(
+      details.keys,
+      unorderedEquals([
+        if (line['kind'] == 'hit') ...['matchStart', 'matchEnd'],
+        if (details['truncatedBefore'] == true ||
+            details['truncatedAfter'] == true) ...[
+          'excerptOffset',
+          'length',
+          'truncatedBefore',
+          'truncatedAfter',
+        ],
+        if (details['terminated'] == false) 'terminated',
+      ]),
+    );
+    return {
+      ...line,
+      'excerptOffset': 0,
+      'length': (line['text']! as String).length,
+      'truncatedBefore': false,
+      'truncatedAfter': false,
+      'terminated': true,
+      ...details,
+    };
+  }).toList();
+}
 
 List<Object?> _storedRows(CommandTestStorage storage) => [
   for (final table in ['adele_command_captures', 'adele_command_chunks'])

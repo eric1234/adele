@@ -258,8 +258,23 @@ void main() {
       expect(first.disposition, RemoteToolOutcomeDisposition.success);
       final firstResult = jsonDecode(first.modelContent) as Map;
       final cursor = firstResult['cursor']! as String;
-      expect(firstResult['lines'], hasLength(1));
-      expect((firstResult['lines'] as List).single['text'], 'hit one');
+      expect(firstResult['lines'], [
+        [
+          'stdout',
+          1,
+          'hit',
+          'hit one',
+          1,
+          0,
+          {'matchStart': 0, 'matchEnd': 3},
+        ],
+      ]);
+      expect(firstResult, isNot(contains('storagePages')));
+      expect(firstResult, isNot(contains('scannedCodeUnits')));
+      expect(first.hostData['storagePages'], greaterThan(0));
+      expect(first.hostData['scannedCodeUnits'], greaterThan(0));
+      expect(first.hostData, isNot(contains('cursor')));
+      expect(first.hostData, isNot(contains('lines')));
       final nextArguments = await fixture.searchClient.validateAndNormalize(
         searchCommandOutputToolId.value,
         {...firstArguments.snapshot, 'cursor': cursor},
@@ -279,7 +294,17 @@ void main() {
       );
       expect(next.disposition, RemoteToolOutcomeDisposition.success);
       final nextResult = jsonDecode(next.modelContent) as Map;
-      expect((nextResult['lines'] as List).single['text'], 'hit two');
+      expect(nextResult['lines'], [
+        [
+          'stdout',
+          2,
+          'hit',
+          'hit two',
+          1,
+          8,
+          {'matchStart': 0, 'matchEnd': 3},
+        ],
+      ]);
 
       final replacement = RemoteModelToolServiceDispatcher(
         CommandOutputSearchBackend(CommandOutputSearch(fixture.transcripts)),
@@ -303,10 +328,7 @@ void main() {
         'search-four',
       );
       expect(fresh.disposition, RemoteToolOutcomeDisposition.success);
-      expect(
-        (jsonDecode(fresh.modelContent)['lines'] as List).single['text'],
-        'hit one',
-      );
+      expect(jsonDecode(fresh.modelContent)['lines'], firstResult['lines']);
       expect(fixture.storage.transactions, writes);
       expect(fixture.process.settled, 0);
       expect(fixture.messages, isEmpty);
