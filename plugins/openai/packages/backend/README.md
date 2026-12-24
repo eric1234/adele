@@ -199,9 +199,8 @@ and [SIWC catalog lifecycle](test/siwc_catalog_lifecycle_test.dart).
 [common model request](../../../../packages/model_provider/README.md#streaming-inference).
 Each invocation sends explicit ordered semantic input, including current-Run
 native items and correlated tool outcomes where supplied. Both profiles stream
-with `store: false`; neither substitutes a response ID, remote conversation,
-Session affinity header or provider cache for that input. Reported cache counts
-are usage evidence, not a cache or billing guarantee.
+with `store: false`; neither substitutes a response ID, remote conversation or
+provider cache for that input.
 
 - **API key:** uses top-level instructions, ordinary function definitions and
   an optional explicit output-token cap.
@@ -209,6 +208,16 @@ are usage evidence, not a cache or billing guarantee.
   [before replayed history](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged).
   Groups offered functions in the `adele` namespace. Rejects an explicit output-token
   cap; no account-routing headers or API-key fallback. See the [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+
+Only SIWC inference sends `session_id`, a private routing hint, starting with
+the first POST when the host supplies a valid [Session route](../../../../docs/architecture/execution-model/inference.md#session-routing-affinity-and-run-local-state).
+The [binding owner](lib/src/siwc_responses.dart) maps the host UUID and exact
+model to a different UUID with a random in-memory key per registration and
+sign-in. Compatible Runs, tool continuations, renewal and eligible retries keep
+the value. A fresh sign-in does not. Missing or invalid routes omit the header;
+API keys never send it, even at the same URL. A rejection does not trigger a
+headerless retry. Neither the hint nor a returned `prompt_cache_key` belongs
+in input, replay, diagnostics or logs. Cache reuse is not guaranteed.
 
 Both profiles pass function argument schemas unchanged with [`strict: false`](https://platform.openai.com/docs/guides/function-calling#strict-mode):
 omitting the flag can make optional fields required. Absence is not `null`.
@@ -230,12 +239,17 @@ and [SIWC tool and continuation fixtures](test/siwc_tools_test.dart).
 
 For terminal Responses with `usage`, inspect the literal `providerDetails`
 key `openai.requestContinuity.v1` in the [evaluation handoff](../../../session_evaluator/evidence-format.md#request-continuity-and-cache-usage).
-It adds no HTTP fields. Missing usage means no observations, **not** zero reads
-or writes. The ordinary usage counters remain the source of token counts.
+Continuity diagnostics add no HTTP fields. Missing usage means no observations,
+**not** zero reads or writes. The ordinary usage counters remain the source of
+token counts.
 
 - [`local`](lib/src/openai_request_continuity.dart) observes the final lowered
-  JSON frozen for submission, including selected historical replay. It counts
-  `inputItems`, UTF-8 `requestBytes`, HTTP attempts and transport retries and
+  JSON frozen for submission, including selected historical replay. `profile`
+  identifies the submission path: `siwc`, `officialApiKey` (exact public
+  Responses URL) or `customOrUnknown`. `sessionIdHeaderSent` records whether
+  the local POST included the hint, not service acceptance. Neither field
+  participates in comparison. Older missing fields are unknown.
+- `local` counts `inputItems`, UTF-8 `requestBytes`, HTTP attempts and transport retries and
   records explicit `reasoningEffort`. The interval is monotonic milliseconds
   between first body writes, not latency. A retry uses the same baseline.
 - `initial` starts a chain (null Run-local state). A later start after a lost

@@ -48,7 +48,7 @@ const _body = <String, Object?>{
 
 ModelProviderAffinity _route([
   ModelProviderNativeEnvelope? state,
-  String id = 'session',
+  String id = '1cc840af-65fb-44e5-ad89-b466182817e6',
 ]) => ModelProviderAffinity(id: id, state: state);
 
 void main() {
@@ -68,14 +68,17 @@ void main() {
     final attempt = store.begin(affinity);
     final encoded = jsonEncode(body);
     attempt.capture(body, encoded, owner);
-    attempt.submitted();
+    attempt.submitted(
+      profile: OpenAiRequestProfile.siwc,
+      sessionIdHeaderSent: true,
+    );
     final details = attempt.details(const {}, 1, 0);
     final local = (details[_key] as Map)['local'] as Map<String, Object?>;
     expect(local['requestBytes'], utf8.encode(encoded).length);
     final state = attempt.finish(true)!;
     final evidence = jsonEncode(details);
     for (final marker in [
-      'session',
+      affinity.id,
       'private',
       'secret',
       'progress',
@@ -99,6 +102,8 @@ void main() {
     now = 153;
     final (second, match) = send(_route(first));
     expect(match, {
+      'profile': 'siwc',
+      'sessionIdHeaderSent': true,
       'status': 'match',
       'inputItems': 6,
       'previousInputItems': 2,
@@ -310,6 +315,9 @@ void main() {
             (await provider.invoke(_request(state)).last).terminal!;
         provider.close();
         expect(_local(terminal)['status'], expected);
+        expect(_local(terminal)['profile'], 'officialApiKey');
+        expect(_local(terminal)['sessionIdHeaderSent'], isFalse);
+        expect(http.requests.last.headers['session_id'] == null, isTrue);
         state = terminal.affinityState;
       }
       expect(http.requests.map((r) => r.body.toString()).toSet(), hasLength(1));
@@ -325,6 +333,9 @@ void main() {
             'type': 'response.$ending',
             'response': {
               'status': ending,
+              'prompt_cache_key': 'private',
+              'profile': 'siwc',
+              'sessionIdHeaderSent': true,
               if (ending == 'failed') 'error': {'code': 'failure'},
               if (ending == 'incomplete')
                 'incomplete_details': {'reason': 'max_output_tokens'},
@@ -358,6 +369,8 @@ void main() {
         expect(terminal.settlement.name, ending);
         expect(terminal.usage!.cacheReadTokens, 0);
         expect(terminal.usage!.cacheWriteTokens, isNull);
+        expect(_local(terminal)['profile'], 'officialApiKey');
+        expect(_local(terminal)['sessionIdHeaderSent'], isFalse);
         expect(_local(terminal).containsKey('reasoningEffort'), isFalse);
         expect((terminal.usage!.providerDetails[_key] as Map)['reported'], {
           'serviceTier': 'default',

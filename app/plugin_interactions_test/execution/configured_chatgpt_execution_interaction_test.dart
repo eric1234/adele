@@ -365,6 +365,8 @@ void main() {
       expect(raw.contains('fingerprint'), isFalse);
       expect(raw.contains('opaque-'), isFalse);
       expect(overview.contains('openai'), isFalse);
+      expect(peer.containsSessionId(raw), isFalse);
+      expect(peer.containsSessionId(overview), isFalse);
       evidence = jsonDecode(raw) as Map<String, Object?>;
       summary = jsonDecode(overview) as Map<String, Object?>;
       expect(
@@ -412,6 +414,8 @@ void main() {
         expect(details, {
           _continuity: {
             'local': {
+              'profile': 'siwc',
+              'sessionIdHeaderSent': true,
               'status': turn == 0 ? 'initial' : 'match',
               'inputItems': items.length,
               'requestBytes': peer.requestBodyBytes[i],
@@ -436,6 +440,7 @@ void main() {
       }
     }
     expect(peer.responses, List.filled(models.length, 1));
+    expect(peer.sessionRoutes, List.filled(models.length, 0));
     expect(peer.badRequests, 0);
     expect(
       peer.requestHeaderNames,
@@ -443,6 +448,7 @@ void main() {
         isIn({
           'accept',
           'authorization',
+          'session_id',
           'content-type',
           'accept-encoding',
           'host',
@@ -565,6 +571,7 @@ void main() {
         await advance(followUp, RunState.completed);
         captured.expectSame(pair());
         expect(peer.responses, [1, 1, 1]);
+        expect(peer.sessionRoutes, [0, 0, 0]);
         expect(tool.executedSessions, [session.id.value]);
         final prefix = continuation['input']! as List;
         expect(prefix[2], _call);
@@ -725,6 +732,7 @@ void main() {
           message('user', afterReconnect),
         ]);
         expect(peer.responses, [1, 1, 1, 1, 2]);
+        expect(peer.sessionRoutes, [0, 0, 0, 0, 1]);
         expect(peer.badRequests, 0);
       });
     }),

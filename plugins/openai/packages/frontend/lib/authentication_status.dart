@@ -26,6 +26,7 @@ const _notice =
     'ADELE connects this saved provider to a ChatGPT account through OpenAI in your system browser. '
     'ADELE processes the account and registration information needed to sign in and stores authentication credentials in protected storage on this device. '
     'If you grant plan permission, eligible model requests and their supplied context are sent to OpenAI when this provider is used. '
+    'To help reuse cached input, ADELE sends a temporary identifier that lets OpenAI link requests in one live Session. '
     'You can sign out or remove the local association here. Check status reads local credentials and may show an account email.';
 
 class _AuthenticationStatusState extends State<_AuthenticationStatus> {

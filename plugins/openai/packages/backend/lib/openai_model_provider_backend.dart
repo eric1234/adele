@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:adele_model_provider/adele_model_provider.dart';
+import 'package:crypto/crypto.dart';
 import 'package:openai_contract/openai_contract.dart'
     show openAiResponsesItemKind, openAiResponsesItemVersion;
 
@@ -93,7 +95,7 @@ final class OpenAiModelProvider implements ModelProviderService {
   final SiwcBindingSource? _siwcAuth;
   // Each selected binding follows ordinary token rotations but never another
   // sign-in. Neither auth.revision nor the protected lifecycle is replay data.
-  late final _siwcOwners = Expando<OpenAiReplayOwner>();
+  late final _siwcOwners = Expando<_SiwcOwner>();
   final Uri _endpoint;
   final HttpClient _httpClient;
   final bool _ownsHttpClient;
@@ -124,6 +126,7 @@ final class OpenAiModelProvider implements ModelProviderService {
     int httpAttempts = 0;
     int transportRetries = 0;
     late final OpenAiSubmission submission;
+    late final _SiwcSessionId? sessionId;
     bool receivedTerminal = false;
     Timer? retryTimer;
     Completer<void>? retryWait;
@@ -142,8 +145,10 @@ final class OpenAiModelProvider implements ModelProviderService {
       await attempt?.stop();
     }
 
-    String? safeIdentifier(String? value) =>
-        value != null && sensitiveValues.any(value.contains) ? null : value;
+    String? safeIdentifier(String? value) {
+      if (value == null || sensitiveValues.any(value.contains)) return null;
+      return sessionId?.reflectedIn(value) == true ? null : value;
+    }
 
     void emitTerminal(ModelProviderTerminal terminal, {SiwcSession? siwc}) {
       if (cancelled || settled) return;
@@ -390,8 +395,17 @@ final class OpenAiModelProvider implements ModelProviderService {
             HttpHeaders.authorizationHeader,
             'Bearer $bearer',
           );
+          final header = sessionId?.value;
+          if (header != null) outgoing.headers.set('session_id', header);
           outgoing.write(body);
-          submission.submitted();
+          submission.submitted(
+            profile: siwc != null
+                ? OpenAiRequestProfile.siwc
+                : _apiKeyOwner != null
+                ? OpenAiRequestProfile.officialApiKey
+                : OpenAiRequestProfile.customOrUnknown,
+            sessionIdHeaderSent: header != null,
+          );
           current.stage = 'response_headers';
           final HttpClientResponse response = await outgoing.close();
           if (!current.active) {
@@ -464,7 +478,7 @@ final class OpenAiModelProvider implements ModelProviderService {
             }
           }
           final OpenAiSseRecordDecoder decoder = OpenAiSseRecordDecoder();
-          final guard = siwc != null ? _SiwcOutputGuard(siwc) : null;
+          final guard = siwc != null ? _SiwcOutputGuard(siwc, sessionId) : null;
           final _ResponsesNormalizer normalizer = _ResponsesNormalizer(
             siwc: siwc != null,
             replayOwner: replayOwner,
@@ -606,11 +620,13 @@ final class OpenAiModelProvider implements ModelProviderService {
           final siwc = binding == null ? null : await binding.acquire();
           if (cancelled || _closed) return;
           if (httpAttempts == 0) {
-            // Freeze the body and its provenance together. All retries use the
-            // same key or revalidate a fresh grant on this exact binding.
-            replayOwner = binding == null
-                ? _apiKeyOwner
-                : _siwcOwners[binding] ??= OpenAiReplayOwner();
+            // Freeze routing alongside the body. A retry may renew the bearer
+            // but never reselects the binding or changes the submission.
+            final owner = binding == null
+                ? null
+                : _siwcOwners[binding] ??= _SiwcOwner();
+            sessionId = owner?.sessionId(request.affinity?.id, request.model);
+            replayOwner = owner?.replay ?? _apiKeyOwner;
             try {
               final scope = replayOwner?.scope;
               if (scope != null && request.historicalReplay.isNotEmpty) {
