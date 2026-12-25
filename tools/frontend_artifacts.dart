@@ -8,6 +8,7 @@ import 'desktop_artifact_cache.dart';
 Future<Map<String, File>> prepareDesktopFrontendArtifacts({
   required Directory repositoryRoot,
   required String flutterExecutable,
+  required Map<String, String> environment,
   required Directory installationRoot,
   required DesktopArtifactCache cache,
   required Future<String> Function(String stage, Object options) identity,
@@ -132,7 +133,9 @@ Future<Map<String, File>> prepareDesktopFrontendArtifacts({
             flutterExecutable,
             arguments,
             workingDirectory: app.path,
+            includeParentEnvironment: false,
             environment: <String, String>{
+              ...environment,
               'ADELE_REPOSITORY_ROOT': root.path,
               if (chat) 'ADELE_CHAT_FRONTEND_OUTPUT': artifact.path,
               if (agentConfiguration)

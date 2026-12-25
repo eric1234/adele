@@ -66,20 +66,30 @@ Future<PluginBuildDiagnostic> compileAotSnapshot({
   required String stage,
   File? depfile,
   File? packageConfig,
+  Map<String, String>? environment,
   FutureOr<void> Function(PluginBuildDiagnostic diagnostic)? onDiagnostic,
 }) async {
   await artifact.parent.create(recursive: true);
   final PluginBuildDiagnostic diagnostic;
   try {
-    diagnostic = await _run(stage, dartExecutable, <String>[
-      'compile',
-      'aot-snapshot',
-      entrypoint,
-      '-o',
-      artifact.absolute.path,
-      if (depfile != null) ...['--depfile', depfile.absolute.path],
-      if (packageConfig != null) ...['--packages', packageConfig.absolute.path],
-    ], workingDirectory.path);
+    diagnostic = await _run(
+      stage,
+      dartExecutable,
+      <String>[
+        'compile',
+        'aot-snapshot',
+        entrypoint,
+        '-o',
+        artifact.absolute.path,
+        if (depfile != null) ...['--depfile', depfile.absolute.path],
+        if (packageConfig != null) ...[
+          '--packages',
+          packageConfig.absolute.path,
+        ],
+      ],
+      workingDirectory.path,
+      environment: environment,
+    );
   } on ProcessException catch (error) {
     throw PluginBuildFailure('$stage could not start: $error');
   }
@@ -354,12 +364,15 @@ Future<PluginBuildDiagnostic> _run(
   String stage,
   String executable,
   List<String> arguments,
-  String workingDirectory,
-) async {
+  String workingDirectory, {
+  Map<String, String>? environment,
+}) async {
   final ProcessResult result = await Process.run(
     executable,
     arguments,
     workingDirectory: workingDirectory,
+    environment: environment,
+    includeParentEnvironment: environment == null,
     runInShell: Platform.isWindows,
   );
   return PluginBuildDiagnostic(

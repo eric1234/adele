@@ -54,8 +54,8 @@ patches and reviewed digest, not the materialized source, local ledger or pub ca
 
 ## Linux native prerequisites
 
-[Select the integrated SDK](../toolchain.md#select-the-integrated-sdk), including
-`FLUTTER_ROOT` as well as `PATH`. For a CodeForge native build, TOML or credential
+[Select the integrated SDK](../toolchain.md#select-the-integrated-sdk).
+For a CodeForge native build, TOML or credential
 storage, install rustup, a platform linker and the exact compiler/target:
 
 ```sh

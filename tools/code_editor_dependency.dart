@@ -263,7 +263,10 @@ Future<Directory> _prepareCodeEditorSource(
 
 /// Builds the exact locked native crate for direct Flutter tests, not packaging.
 /// Flutter desktop builds use the prepared package's pinned Cargokit hooks.
-Future<Directory> buildNativeCodeEditorForTests(Directory repository) async {
+Future<Directory> buildNativeCodeEditorForTests(
+  Directory repository, {
+  Map<String, String>? environment,
+}) async {
   if (Abi.current() != Abi.linuxX64) {
     throw UnsupportedError(
       'Native CodeForge tests currently support Linux x64 only.',
@@ -299,7 +302,8 @@ Future<Directory> buildNativeCodeEditorForTests(Directory repository) async {
           '--target',
           triple,
         ],
-        environment: {'RUST_MIN_STACK': '16777216'},
+        environment: {...?environment, 'RUST_MIN_STACK': '16777216'},
+        includeParentEnvironment: environment == null,
       );
       final library = File('${target.path}/$triple/release/libcode_forge.so');
       if (!await library.exists() || await library.length() == 0) {

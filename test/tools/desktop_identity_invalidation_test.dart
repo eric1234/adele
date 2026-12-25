@@ -14,6 +14,23 @@ void main() {
     fixture = await DesktopLauncherFixture.create();
   });
 
+  test('a warm cache cannot admit an unpinned SDK', () async {
+    await fixture.prepare();
+    final retained = fixture.retainedFiles();
+    fixture.commands.deleteSync();
+    fixture.launchArguments.deleteSync();
+    final version = jsonDecode(fixture.sdkVersion.readAsStringSync()) as Map;
+    version['engineRevision'] = 'wrong-engine';
+    fixture.sdkVersion.writeAsStringSync(jsonEncode(version));
+    final result = await fixture.invoke(['build', 'linux']);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains('engineRevision: expected'));
+    expect(result.stderr, contains('found wrong-engine'));
+    expect(fixture.commands.readAsLinesSync(), ['inspect-sdk']);
+    expect(fixture.launchArguments.existsSync(), isFalse);
+    fixture.expectRetained(retained);
+  });
+
   for (final toolchain in [
     'dart',
     'dartaotruntime',
@@ -34,7 +51,7 @@ void main() {
           final version =
               jsonDecode(fixture.sdkVersion.readAsStringSync())
                   as Map<String, dynamic>;
-          version['engineRevision'] = 'fixture-engine-2';
+          version['devToolsVersion'] = '2.52.0';
           fixture.sdkVersion.writeAsStringSync(jsonEncode(version));
         } else {
           final executable = File(switch (toolchain) {

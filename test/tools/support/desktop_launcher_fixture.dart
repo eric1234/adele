@@ -13,6 +13,7 @@ final class DesktopLauncherFixture {
   DesktopLauncherFixture._(this.root);
 
   final Directory root;
+  String get flutterRoot => '${root.path}/flutter sdk';
   late final Directory sdkBin;
   late final File commands;
   late final File generationArguments;
@@ -52,10 +53,12 @@ final class DesktopLauncherFixture {
       'tools/code_editor_smoke.dart',
       'tools/code_editor_smoke_support.dart',
       'tools/contract_artifacts.dart',
+      'tools/flutter_sdk.dart',
       'tools/frontend_artifacts.dart',
       'tools/git_pty_artifact.dart',
       'tools/stock_frontend_descriptors.dart',
       'tools/test_runner.dart',
+      'toolchain.json',
       'packages/plugin_builder/lib/plugin_builder.dart',
       'packages/plugin_builder/lib/src/development_plugin_builder.dart',
       'plugins/git/packages/backend/native/git_pty_helper.c',
@@ -67,7 +70,21 @@ final class DesktopLauncherFixture {
     ]) {
       final File destination = File('${root.path}/$path');
       destination.parent.createSync(recursive: true);
-      File(path).copySync(destination.path);
+      if (path == 'tools/flutter_sdk.dart') {
+        // Substitute only the process identity in the private copy. Fail
+        // closed if the seam moves: never point a synthetic repo at real pub.
+        const lookup = 'Platform.resolvedExecutable';
+        final source = File(path).readAsStringSync();
+        expect(lookup.allMatches(source), hasLength(1));
+        destination.writeAsStringSync(
+          source.replaceFirst(
+            lookup,
+            "'flutter sdk/bin/cache/dart-sdk/bin/dart'",
+          ),
+        );
+      } else {
+        File(path).copySync(destination.path);
+      }
     }
     await createCodeEditorDependencyFixture(root);
     await createRichEditorDependencyFixture(root);
@@ -216,8 +233,7 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
       Directory('${root.path}/$path').createSync(recursive: true);
     }
     final Directory bin = Directory('${root.path}/bin')..createSync();
-    final Directory flutterRoot = Directory('${root.path}/flutter sdk');
-    sdkBin = Directory('${flutterRoot.path}/bin/cache/dart-sdk/bin')
+    sdkBin = Directory('$flutterRoot/bin/cache/dart-sdk/bin')
       ..createSync(recursive: true);
     for (final path in [
       'bin/cache/dart-sdk/bin/dartvm',
@@ -233,7 +249,7 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
       'bin/cache/artifacts/engine/linux-x64/icudtl.dat',
       'bin/cache/artifacts/engine/common/flutter_patched_sdk/platform_strong.dill',
     ]) {
-      final file = File('${flutterRoot.path}/$path');
+      final file = File('$flutterRoot/$path');
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('fixture SDK input $path\n');
     }
@@ -287,13 +303,19 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
             ]..sort(),
         }),
       );
+    final pin =
+        jsonDecode(File('${root.path}/toolchain.json').readAsStringSync())
+            as Map;
     sdkVersion = File('${root.path}/sdk-version.json')
       ..writeAsStringSync(
         jsonEncode({
-          'flutterRoot': flutterRoot.path,
-          'frameworkRevision': 'fixture-framework-1',
-          'engineRevision': 'fixture-engine-1',
-          'dartSdkVersion': 'fixture-dart-1',
+          'flutterRoot': flutterRoot,
+          'channel': 'stable',
+          'frameworkVersion': pin['flutter'],
+          'flutterVersion': pin['flutter'],
+          'frameworkRevision': pin['flutterRevision'],
+          'engineRevision': pin['engineRevision'],
+          'dartSdkVersion': pin['dart'],
         }),
       );
     launchArguments = File('${logs.path}/launch-arguments.txt');
@@ -308,12 +330,28 @@ ${package.value.devDependencies.map((name) => '  $name: any').join('\n')}
         if (!entry.key.startsWith('ADELE_OPENAI_') &&
             !entry.key.startsWith('OPENAI_'))
           entry.key: entry.value,
-      'PATH': '${bin.path}:${Platform.environment['PATH']}',
-    }..remove('FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR');
+      'PATH': '${bin.path}:/usr/bin:/bin',
+      'FLUTTER_ROOT': '${root.path}/stale',
+      'FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR': '${root.path}/wrong',
+    };
     _writeExecutables(bin, logs, packageConfig);
   }
 
   void _writeExecutables(Directory bin, Directory logs, File packageConfig) {
+    for (final path in [
+      '${bin.path}/flutter',
+      '${bin.path}/dart',
+      '$flutterRoot/bin/dart',
+    ]) {
+      writeExecutableScript(File(path), 'exit 89');
+    }
+    final sdkEnvironment =
+        '''
+test "\$FLUTTER_ROOT" = '$flutterRoot' || exit 88
+test "\$PATH" = '$flutterRoot/bin:${environment['PATH']}' || exit 87
+''';
+    const noLoader =
+        r'test -z "${FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR+x}" || exit 86';
     String generatorScript(String sdk, {bool aot = false}) =>
         '''
 if [ "\$1" = run ]; then
@@ -362,9 +400,14 @@ if [ "\$1" = analyze ]; then
   exit 0
 fi
 ''';
-    writeExecutableScript(File('${bin.path}/flutter'), '''
+    writeExecutableScript(File('$flutterRoot/bin/flutter'), '''
+$sdkEnvironment
+if [ "\$1" != test ] || [ "\$2" = --no-pub ]; then
+  $noLoader
+fi
 ${analyzerScript('flutter')}
 if [ "\$1" = "--version" ]; then
+  test "\$#" = 2 && test "\$2" = --machine || exit 97
   printf 'inspect-sdk\n' >> '${commands.path}'
   cat '${sdkVersion.path}'
 elif [ "\$1" = pub ]; then
@@ -404,6 +447,13 @@ elif [ "\$1" = test ] && [ "\$2" != --no-pub ]; then
 elif [ "\$1" = test ]; then
   test -f '${generatedContract.path}' || exit 95
   test "\$PWD" = '${root.path}/app' || exit 98
+  case "\$*" in
+    *'--dart-define=ADELE_CODE_EDITOR_WORKSPACE=true tool/code_editor_smoke/prepare_test.dart')
+      test "\$RUST_MIN_STACK" = 16777216 || exit 85
+      printf 'prepare-evc\\n' >> '${commands.path}'
+      printf 'fixture' > build/code_editor_smoke/editor_frontend.evc
+      exit 0 ;;
+  esac
   test "\$#" = 5 && test "\$2" = --no-pub && test "\$3" = --concurrency && test "\$4" = 1 || exit 97
   test -f "\$5" || exit 96
   test "\$ADELE_REPOSITORY_ROOT" = '${root.path}' || exit 95
@@ -483,12 +533,20 @@ elif [ "\$1" = test ]; then
 else
   test -f '${generatedContract.path}' || exit 95
   test "\$PWD" = '${root.path}/app' || exit 98
+  test "\$RUST_MIN_STACK" = 16777216 || exit 85
+  if [ "\$4" = --no-pub ] && [ "\$5" = --target=tool/code_editor_smoke/main.dart ]; then
+    bundle=build/linux/x64/profile/bundle
+    mkdir -p "\$bundle/lib" "\$bundle/data"
+    printf 'fixture' > "\$bundle/lib/libcode_forge.so"
+    touch "\$bundle/adele_desktop"
+  fi
   printf 'flutter-launch\n' >> '${commands.path}'
   printf '%s\n' "\$@" > '${launchArguments.path}'
 fi
 ''');
-    writeExecutableScript(File('${bin.path}/dart'), '''
-${generatorScript('path')}
+    final dartCommands =
+        '''
+${generatorScript('dart')}
 ${analyzerScript('dart')}
 if [ "\$1" = pub ]; then
   test "\$PWD" = '${root.path}' || exit 98
@@ -514,8 +572,9 @@ elif [ "\$1" = tools/adele.dart ] && [ "\$2" = test-credential-store-native ]; t
 else
   exit 99
 fi
-''');
+''';
     writeExecutableScript(File('${bin.path}/rustup'), '''
+test "\$RUST_MIN_STACK" = 16777216 || exit 85
 test "\$1" = run && test "\$2" = 1.93.0 && test "\$3" = cargo || exit 98
 test "\$4" = build && test "\$5" = --locked && test "\$6" = --release || exit 97
 test "\$7" = --manifest-path && test "\$9" = --target-dir || exit 96
@@ -527,6 +586,8 @@ printf '%s\n' "\${10}/\${12}/release" >> '${nativeBuildDirectories.path}'
 ''');
     writeExecutableScript(File('${bin.path}/dartaotruntime'), 'exit 99');
     writeExecutableScript(File('${sdkBin.path}/dartaotruntime'), '''
+$sdkEnvironment
+$noLoader
 test "\$PWD" = '${root.path}' || exit 98
 printf '%s\n' "\$1" >> '${logs.path}/aot-executions.txt'
 test -f "\$1" || exit 96
@@ -559,6 +620,8 @@ ${generatorScript('aot', aot: true)}
 exit 99
 ''');
     writeExecutableScript(File('${bin.path}/cc'), '''
+$sdkEnvironment
+$noLoader
 test "\$PWD" = '${root.path}' || exit 98
 if [ "\$1" = --version ]; then
   if [ "\$ADELE_TEST_FAIL_NATIVE_INSPECTION" = 1 ]; then
@@ -600,6 +663,12 @@ fi
 depfile_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/ /\\ /g'; }
 ''';
     writeExecutableScript(File('${sdkBin.path}/dart'), '''
+$sdkEnvironment
+$noLoader
+if [ "\$1" != compile ]; then
+  $dartCommands
+  exit 0
+fi
 $escapeDepfile
 test "\$PWD" = '${root.path}' || exit 98
 test "\$1" = compile && test "\$2" = aot-snapshot && test "\$4" = -o || exit 97

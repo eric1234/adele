@@ -57,22 +57,6 @@ void _validateCodeEditorSmokeResult(
   }
 }
 
-void validateCodeEditorSmokeToolchain(
-  Map<String, Object?> pin,
-  Map<String, Object?> actual,
-) {
-  for (final entry in {
-    'flutter': 'frameworkVersion',
-    'flutterRevision': 'frameworkRevision',
-    'engineRevision': 'engineRevision',
-    'dart': 'dartSdkVersion',
-  }.entries) {
-    if (pin[entry.key] == null || pin[entry.key] != actual[entry.value]) {
-      throw StateError('Pinned ${entry.key} mismatch: ${actual[entry.value]}');
-    }
-  }
-}
-
 Map<String, String> codeEditorSmokeRuntimeEnvironment(
   Map<String, String> environment,
 ) => Map.of(environment)

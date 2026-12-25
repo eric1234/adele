@@ -17,27 +17,23 @@ bridges; a working Flutter app alone does not establish bytecode compatibility.
 In particular, Flutter 3.44 with the locked `flutter_eval` is not a supported
 upgrade. SDKs are provisioned outside the repository.
 
-Locate the installation, not a version-manager shim. For example, on an asdf
-installation, `asdf where flutter` from the checkout locates the selected SDK.
-Otherwise inspect `flutterRoot` in `flutter --version --machine`, or install the
-pinned stable release from the [Flutter SDK archive](https://docs.flutter.dev/install/archive). Select
-**both** its binaries and its root before resolving the workspace:
+Select the pinned release with your version manager (`asdf where flutter` shows
+the installation), or put the `bin/` directory of the [archived SDK](https://docs.flutter.dev/install/archive)
+first on `PATH`. Check the versions and revisions against the pin:
 
 ```sh
-export FLUTTER_ROOT=/absolute/path/to/the/pinned/flutter
-export PATH="$FLUTTER_ROOT/bin:$PATH"
 command -v flutter dart
 flutter --version --machine
 dart --version
 ```
 
-Check `flutterRoot` against your selected path and the reported versions and
-framework/engine revisions against the pin.
-An inherited `FLUTTER_ROOT` can point pub or a subprocess at a different SDK
-even when the first `dart` on `PATH` is correct. If resolution looks wrong,
-check `flutterRoot` and `generatorVersion` in `.dart_tool/package_config.json`,
-correct the environment and bootstrap again; do not repair a mismatch by
-upgrading packages.
+No `FLUTTER_ROOT` export is needed for `dart tools/adele.dart`. Each invocation
+that needs the SDK verifies the Flutter bundle containing the running Dart and
+uses it for child tools, overriding any inherited root. To select it explicitly,
+run `/absolute/path/to/flutter/bin/dart tools/adele.dart bootstrap`. If resolution
+looks wrong, check `flutterRoot` and `generatorVersion` in
+`.dart_tool/package_config.json`, select the pinned Dart and bootstrap again;
+do not repair a mismatch by upgrading packages.
 
 ## Bootstrap a fresh checkout
 

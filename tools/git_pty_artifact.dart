@@ -13,9 +13,10 @@ const _compilerOptions = ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror'];
 /// without generating machine code. Public startup configuration is not an input.
 Future<Map<String, Object>> gitPtyBuildIdentity(
   Directory repositoryRoot,
+  Map<String, String> environment,
 ) async {
   Future<String?> executable(String name, {bool optional = false}) async {
-    for (final directory in Platform.environment['PATH']!.split(':')) {
+    for (final directory in environment['PATH']!.split(':')) {
       final file = File(name.contains('/') ? name : '$directory/$name');
       if (await file.exists()) return file.resolveSymbolicLinks();
     }
@@ -25,7 +26,7 @@ Future<Map<String, Object>> gitPtyBuildIdentity(
     );
   }
 
-  final launcher = Platform.environment['PATH']!
+  final launcher = environment['PATH']!
       .split(':')
       .map((directory) => File('$directory/cc'))
       .firstWhere((file) => file.existsSync())
@@ -40,6 +41,8 @@ Future<Map<String, Object>> gitPtyBuildIdentity(
         'cc',
         arguments,
         workingDirectory: repositoryRoot.path,
+        environment: environment,
+        includeParentEnvironment: false,
       );
     } on ProcessException catch (error) {
       throw PluginBuildFailure(
@@ -139,7 +142,7 @@ Future<Map<String, Object>> gitPtyBuildIdentity(
         'SOURCE_DATE_EPOCH',
         'LD_RUN_PATH',
       ])
-        key: Platform.environment[key],
+        key: environment[key],
     },
   };
 }
@@ -148,6 +151,7 @@ Future<Map<String, Object>> gitPtyBuildIdentity(
 Future<void> prepareGitPtyHelper({
   required Directory repositoryRoot,
   required File output,
+  Map<String, String>? environment,
   String compiler = 'cc',
 }) async {
   if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
@@ -168,6 +172,8 @@ Future<void> prepareGitPtyHelper({
       compiler,
       arguments,
       workingDirectory: repositoryRoot.path,
+      environment: environment,
+      includeParentEnvironment: environment == null,
     );
   } on ProcessException catch (error) {
     throw PluginBuildFailure(
