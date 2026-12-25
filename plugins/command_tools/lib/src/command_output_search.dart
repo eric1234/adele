@@ -42,7 +42,7 @@ enum CommandOutputSearchStop {
 }
 
 /// One logical line, with a storage locator independent of its display excerpt.
-/// LF is excluded from [text]; CR and all other captured characters are retained.
+/// [text] and [length] exclude the LF, CR or CRLF terminator.
 final class CommandOutputSearchLine {
   const CommandOutputSearchLine({
     required this.stream,
@@ -452,6 +452,7 @@ final class _Position {
   int longLines = 0;
   int regexTimeouts = 0;
   int after = 0;
+  bool afterCr = false;
   final before = <CommandOutputSearchLine>[];
 
   List<Object?> encode() => [
@@ -469,6 +470,7 @@ final class _Position {
     regexTimeouts,
     before.map((line) => line._encode()).toList(),
     after,
+    afterCr,
   ];
   static _Position decode(List<Object?> v) => _Position()
     ..stream = v[0]! as int
@@ -484,6 +486,7 @@ final class _Position {
     ..longLines = v[10]! as int
     ..regexTimeouts = v[11]! as int
     ..after = v[13]! as int
+    ..afterCr = v[14]! as bool
     ..before.addAll(
       (v[12]! as List<Object?>).map(
         (line) => CommandOutputSearchLine._decode(line! as List<Object?>),
@@ -555,6 +558,8 @@ bool _low(int unit) => unit >= 0xdc00 && unit <= 0xdfff;
 
 final class _Scanner {
   _Scanner(this.output, this.request, this.capture, this.position);
+  static const _cr = 0x0d;
+  static const _lf = 0x0a;
   final CommandOutputService output;
   final CommandOutputSearchRequest request;
   final CommandCaptureState capture;
@@ -609,15 +614,27 @@ final class _Scanner {
         p.offset + CommandOutputSearch.maximumScanCodeUnits - units,
       );
       final ownStream = chunk.stream == (p.stream == 0 ? 'stdout' : 'stderr');
-      int newline = ownStream ? chunk.text.indexOf('\n', p.offset) : -1;
-      if (newline >= end) newline = -1;
-      final until = newline < 0 ? end : newline + 1;
-      if (ownStream) {
+      var until = end;
+      var terminated = false;
+      // CR already ended the line. Only the next unit of this pipe can pair
+      // with it, even if we crossed a page or resumed from a cursor.
+      if (ownStream && p.afterCr && chunk.text.codeUnitAt(p.offset) == _lf) {
+        p.afterCr = false;
+        until = p.offset + 1;
+      } else if (ownStream) {
         if (p.startChunk == 0) {
           p.startChunk = p.chunk;
           p.startOffset = p.offset;
         }
-        final contentEnd = newline < 0 ? until : newline;
+        var contentEnd = p.offset;
+        while (contentEnd < end) {
+          final unit = chunk.text.codeUnitAt(contentEnd);
+          if (unit == _cr || unit == _lf) break;
+          contentEnd++;
+        }
+        terminated = contentEnd < end;
+        p.afterCr = terminated && chunk.text.codeUnitAt(contentEnd) == _cr;
+        if (terminated) until = contentEnd + 1;
         final added = contentEnd - p.offset;
         if (!p.long &&
             p.length + added > CommandOutputSearch.maximumLineCodeUnits) {
@@ -652,7 +669,7 @@ final class _Scanner {
         p.offset = 0;
         _pageIndex++;
       }
-      if (newline >= 0) return _finishLine(true);
+      if (terminated) return _finishLine(true);
     }
     if (p.streamUnits != capture.totalCodeUnits) {
       throw _failure(
@@ -667,6 +684,7 @@ final class _Scanner {
     p.streamUnits = 0;
     p.lineNumber = 1;
     p.after = 0;
+    p.afterCr = false;
     p.before.clear();
     _page = const [];
     _pageIndex = 0;

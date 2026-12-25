@@ -255,6 +255,7 @@ void main() {
       expect(
         tool.modelDefinition.description,
         allOf(
+          contains('CRLF'),
           contains('lineFields'),
           contains('context may repeat'),
           contains('committed prefix'),
@@ -303,7 +304,7 @@ void main() {
       final writer = await _begin(store);
       await _append(
         writer,
-        'zero\none\ntwo\nhit\r\x1b[31m\x00\x85\u2028\u2029\u{1f600}\u202e\u2066\nfour\nfive\nsix\nseven\neight\nnine\n',
+        'zero\rone\ntwo\nhit\x1b[31m\x00\x85\u2028\u2029\u{1f600}\u202e\u2066\r\nfour\nfive\nsix\nseven\neight\nnine\n',
       );
       await _append(writer, 'error hit\ntail', stderr: true);
       await writer.seal(_completed(exitCode: 17));
@@ -339,9 +340,9 @@ void main() {
         'lineNumber': 4,
         'chunk': 1,
         'offset': 13,
-        'text': 'hit\r\x1b[31m\x00\x85\u2028\u2029\u{1f600}\u202e\u2066',
+        'text': 'hit\x1b[31m\x00\x85\u2028\u2029\u{1f600}\u202e\u2066',
         'excerptOffset': 0,
-        'length': 17,
+        'length': 16,
         'terminated': true,
         'kind': 'hit',
         'matchStart': 0,
@@ -370,6 +371,58 @@ void main() {
       expect(outcome.hostData, isNot(contains('lines')));
       expect(outcome.hostData, isNot(contains('cursor')));
       expect(outcome.hostData, isNot(contains('stdout')));
+    },
+  );
+
+  test(
+    'engine and compact rows cover 45267 units of CR progress without gaps',
+    () async {
+      final records = List.generate(227, (i) {
+        final n = i + 1;
+        final ordinal = n.toString().padLeft(3, '0');
+        final message = const {1, 114, 227}.contains(n) ? 'WARN' : 'ok';
+        return '$ordinal $message'.padRight(n == 227 ? 67 : 199, '.');
+      });
+      final text = records.join('\r');
+      expect(text.length, 45267);
+      await _capture(store, text);
+
+      for (final pattern in ['WARN', 'absent']) {
+        final outcome = await checkedPage({
+          'pattern': pattern,
+          'before': 0,
+          'after': 0,
+        });
+        final body = _body(outcome);
+        expect(body['matchCount'], pattern == 'WARN' ? 3 : 0);
+        expect(body['lines'], [
+          if (pattern == 'WARN')
+            for (final (n, chunk, offset) in [
+              (1, 1, 0),
+              (114, 6, 2120),
+              (227, 12, 144),
+            ])
+              [
+                'stdout',
+                n,
+                'hit',
+                records[n - 1],
+                chunk,
+                offset,
+                {
+                  'matchStart': 4,
+                  'matchEnd': 8,
+                  if (n == 227) 'terminated': false,
+                },
+              ],
+        ]);
+        expect(body['unsearchedLongLines'], 0);
+        expect(body['regexTimeouts'], 0);
+        expect(body['reachedEnd'], isTrue);
+        expect(body['exhaustive'], isTrue);
+        expect(body['cursor'], isNull);
+        expect(outcome.hostData['scannedCodeUnits'], 2 * text.length);
+      }
     },
   );
 
