@@ -25,11 +25,11 @@ void main() {
     expect(
       definition.description,
       allOf([
-        contains('Prefer a separate call for each operation'),
-        contains('inspect or approve independently'),
-        contains('distinct probes, test targets or validation steps'),
+        contains('output or exit status matters independently'),
+        contains('`git status` and `git diff` as separate calls'),
+        contains('inspect or approve each independently'),
         contains(
-          'Keep setup, pipelines and scripts together when they serve one operation',
+          'Keep setup, pipelines and scripts together when needed for one operation',
         ),
         contains('Separate committing from publishing'),
         contains('verify the commit before proposing a push'),
@@ -444,6 +444,14 @@ void main() {
         ]);
         checkSharedDefinition(tool);
         expect(properties['shellCommand'], containsPair('maxLength', 16384));
+        expect(
+          (properties['shellCommand']! as Map)['description'],
+          allOf([
+            contains('shell features such as pipelines'),
+            contains('Prefer program and arguments for ordinary commands'),
+            contains('Mutually exclusive with program and arguments'),
+          ]),
+        );
         expect(
           tool.modelDefinition.description,
           allOf([
