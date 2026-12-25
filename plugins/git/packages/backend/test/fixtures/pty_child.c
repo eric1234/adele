@@ -30,9 +30,9 @@ ssize_t __wrap_read(int fd, void *bytes, size_t length) {
 ssize_t __wrap_write(int fd, const void *bytes, size_t length) {
   static unsigned calls;
   // Deliver the real close signal after one byte of the first output frame.
-  // The reader cannot mistake that prefix for a complete frame.
+  // Match the five-byte header, not a short write of the ready PID ending in 'O'.
   static int interrupted;
-  if (!interrupted && fd == STDOUT_FILENO && length &&
+  if (!interrupted && fd == STDOUT_FILENO && length == 5 &&
       *(const char *)bytes == 'O' && getenv("PTY_TEST_INTERRUPT_OUTPUT")) {
     ssize_t n = __real_write(fd, bytes, 1);
     if (n == 1) { interrupted = 1; raise(SIGTERM); }

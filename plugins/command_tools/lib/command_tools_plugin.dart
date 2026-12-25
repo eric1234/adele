@@ -193,10 +193,12 @@ final class _RunCommandExecutable implements ToolExecutable {
             'or file-editing tool when adequate. Use commands when those tools are '
             'absent or unsuitable, including for discovery, generators and formatters. '
             'Run one foreground command in the current Session Environment. '
-            'Prefer a separate call for each operation the user may want to '
-            'inspect or approve independently, such as distinct probes, test '
-            'targets or validation steps. Keep setup, pipelines and scripts '
-            'together when they serve one operation. Separate committing from '
+            'Prefer separate calls for commands whose output or exit status '
+            'matters independently, even when they share a purpose. For example, '
+            'propose `git status` and `git diff` as separate calls so the user '
+            'can inspect or approve each independently. Keep setup, pipelines '
+            'and scripts together when needed for one operation. '
+            'Separate committing from '
             'publishing: verify the commit before proposing a push. '
             'Prefer direct arguments and workingDirectory when sufficient. '
             'For direct execution, program is one executable name or path and '
@@ -233,7 +235,9 @@ final class _RunCommandExecutable implements ToolExecutable {
                 'minLength': 1,
                 'maxLength': maximumShellCommandCodeUnits,
                 'description':
-                    'Raw script; mutually exclusive with program and arguments.',
+                    'Raw script for shell features such as pipelines, redirection '
+                    'or expansion. Prefer program and arguments for ordinary '
+                    'commands. Mutually exclusive with program and arguments.',
               },
             'arguments': <String, Object?>{
               'type': 'array',

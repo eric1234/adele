@@ -37,10 +37,10 @@ or [file search](../search_tools/README.md) already does the job, prefer that
 narrower tool.
 
 **Shell:** check the interpreter and dialect in the materialized tool
-description. For a dialect supporting `&&`, for example:
+description. For example, use a pipeline to count tracked Dart files:
 
 ```json
-{"shellCommand":"git status --short && git diff --check","timeoutSeconds":30}
+{"shellCommand":"git ls-files -- '*.dart' | wc -l","timeoutSeconds":30}
 ```
 
 Choose exactly one form. With `shellCommand`, omit `program` and `arguments`
