@@ -362,6 +362,98 @@ void main() {
       expect(parseTestOptions(['--ci', '--target=adele_tools']).ci, isTrue);
     });
 
+    test('focus preserves values, file order and target runner policy', () {
+      const first = 'plugins/git/packages/backend/test/z_test.dart';
+      const second = 'plugins/git/packages/backend/test/a=b_test.dart';
+      const literal = r'  a=[b, c? $  ';
+      const regex = r'^a=(b|c){1,2}$';
+      for (final (flag, value) in [
+        ('--plain-name', literal),
+        ('--name', regex),
+      ]) {
+        for (final filter in [
+          [flag, value],
+          ['$flag=$value'],
+        ]) {
+          final options = parseTestOptions([
+            '--file=$first',
+            ...filter,
+            '--ci',
+            '--target=git_backend',
+            '--file',
+            second,
+            '--file',
+            first,
+          ]);
+          expect(options.focused, isTrue);
+          expect(options.files, [first, second]);
+          expect(options.jobs, 1);
+          expect(
+            lookupTestTarget(options.target!).argumentsFor(
+              ci: options.ci,
+              nameFilter: options.nameFilter,
+              testFiles: ['test/z_test.dart', 'test/a=b_test.dart'],
+            ),
+            [
+              'test',
+              '--timeout',
+              '4m',
+              '--concurrency',
+              '1',
+              flag,
+              value,
+              'test/z_test.dart',
+              'test/a=b_test.dart',
+            ],
+          );
+        }
+      }
+    });
+
+    test('name alone leaves ordinary package discovery to the runner', () {
+      final options = parseTestOptions([
+        '--target=plugin_runtime',
+        '--plain-name=--ci',
+      ]);
+      expect(options.files, isEmpty);
+      expect(options.ci, isFalse);
+      expect(
+        lookupTestTarget(
+          options.target!,
+        ).argumentsFor(nameFilter: options.nameFilter),
+        ['test', '--timeout', '10s', '--plain-name', '--ci'],
+      );
+    });
+
+    test('filters require a test runner and unambiguous, nonblank values', () {
+      const target = '--target=adele_tools';
+      for (final arguments in [
+        for (final flag in ['--file', '--name', '--plain-name']) ...[
+          ['$flag=x'],
+          [target, flag],
+          [target, '$flag='],
+          [target, flag, '  \t'],
+          [target, flag, '--ci'],
+          [target, '--ci', '--shard=1', '$flag=x'],
+          ['--target=adele_credential_store_native', '$flag=x'],
+        ],
+        for (final first in ['--name', '--plain-name'])
+          for (final second in ['--name', '--plain-name'])
+            [target, first, 'x', '$second=y'],
+        [target, '--plain-name=x', target],
+        [target, '--name=x', '--jobs=1'],
+        [target, '--name', '['],
+        [target, '--name=x', '--', '--reporter=expanded'],
+        [target, '--file=x', '--concurrency=1'],
+      ]) {
+        expect(
+          () => parseTestOptions(arguments),
+          throwsA(isA<TestUsageException>()),
+          reason: arguments.toString(),
+        );
+      }
+    });
+
     test('accepts each 1-based CI shard in either form', () {
       for (final MapEntry(key: name, value: count) in ciShardCounts.entries) {
         for (var shard = 1; shard <= count; shard++) {
@@ -1204,10 +1296,12 @@ exit "$CLIPPY_EXIT"
       addFile('alternate/other_test.dart');
       addFile('test/unrelated_test.dart');
       addFile(first);
-      expect(partitionTestFiles(fixture, 1, testDirectory: root).single, [
-        first,
-        second,
-      ]);
+      final discovered = discoverTestFiles(fixture, testDirectory: root);
+      expect(discovered, [first, second]);
+      expect(
+        partitionTestFiles(fixture, 1, testDirectory: root).single,
+        discovered,
+      );
       expect(partitionTestFiles(fixture, 1).single, [
         'test/unrelated_test.dart',
       ]);
@@ -1311,10 +1405,9 @@ exit "$CLIPPY_EXIT"
         Link(
           '${fixture.path}/test/broken_test.dart',
         ).createSync('${fixture.path}/missing.dart');
-        expect(partitionTestFiles(fixture, 1).single, [
-          'test/link_test.dart',
-          'test/normal_test.dart',
-        ]);
+        final discovered = discoverTestFiles(fixture);
+        expect(discovered, ['test/link_test.dart', 'test/normal_test.dart']);
+        expect(partitionTestFiles(fixture, 1).single, discovered);
       },
       skip: Platform.isWindows
           ? 'Symlink creation requires Windows privileges.'

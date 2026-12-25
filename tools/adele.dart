@@ -1285,12 +1285,18 @@ final class TestOptions {
     required this.ci,
     this.target,
     this.shard,
+    this.files = const [],
+    this.nameFilter,
   });
 
   final bool ci;
   final int jobs;
   final String? target;
   final int? shard;
+  final List<String> files;
+  final TestNameFilter? nameFilter;
+
+  bool get focused => files.isNotEmpty || nameFilter != null;
 }
 
 TestOptions parseTestOptions(
@@ -1300,44 +1306,65 @@ TestOptions parseTestOptions(
   int? jobs;
   String? target;
   int? shard;
+  final files = <String>{};
+  TestNameFilter? nameFilter;
   bool ci = false;
   for (int index = 0; index < arguments.length; index++) {
     final String argument = arguments[index];
-    if (argument == '--jobs' || argument.startsWith('--jobs=')) {
+    final option = argument.split('=').first;
+    String readValue(String description) {
+      if (argument != option) return argument.substring(option.length + 1);
+      if (++index == arguments.length || arguments[index].startsWith('--')) {
+        throw TestUsageException('$option requires $description.');
+      }
+      return arguments[index];
+    }
+
+    if (option == '--jobs') {
       if (jobs != null) {
         throw const TestUsageException('--jobs may only be specified once.');
       }
-      if (argument == '--jobs' && index + 1 >= arguments.length) {
-        throw const TestUsageException('--jobs requires a positive integer.');
-      }
-      final String value = argument == '--jobs'
-          ? arguments[++index]
-          : argument.substring('--jobs='.length);
-      jobs = _parseTestJobsValue(value);
-    } else if (argument == '--target' || argument.startsWith('--target=')) {
-      if (argument == '--target' && index + 1 >= arguments.length) {
-        throw const TestUsageException('--target requires a target name.');
-      }
+      jobs = _parseTestJobsValue(readValue('a positive integer'));
+    } else if (option == '--target') {
       if (target != null) {
         throw const TestUsageException('--target may only be specified once.');
       }
-      final String value = argument == '--target'
-          ? arguments[++index]
-          : argument.substring('--target='.length);
-      if (value.isEmpty || value.startsWith('-')) {
+      final value = readValue('a target name');
+      if (value.trim().isEmpty || value.startsWith('-')) {
         throw const TestUsageException('--target requires a target name.');
       }
       target = value;
-    } else if (argument == '--shard' || argument.startsWith('--shard=')) {
+    } else if (option == '--file') {
+      final value = readValue('a repository-relative test file');
+      if (value.trim().isEmpty) {
+        throw const TestUsageException('--file requires a nonblank path.');
+      }
+      files.add(value);
+    } else if (option == '--name' || option == '--plain-name') {
+      if (nameFilter != null) {
+        throw const TestUsageException(
+          'Specify at most one --name or --plain-name filter.',
+        );
+      }
+      final value = readValue('a test name filter');
+      if (value.trim().isEmpty) {
+        throw TestUsageException('$option requires a nonblank value.');
+      }
+      if (option == '--name') {
+        try {
+          RegExp(value);
+        } on FormatException catch (error) {
+          throw TestUsageException('Invalid --name regular expression: $error');
+        }
+        nameFilter = TestNameFilter.regex(value);
+      } else {
+        nameFilter = TestNameFilter.plain(value);
+      }
+    } else if (option == '--shard') {
       if (shard != null) {
         throw const TestUsageException('--shard may only be specified once.');
       }
-      if (argument == '--shard' && index + 1 >= arguments.length) {
-        throw const TestUsageException('--shard requires a positive integer.');
-      }
-      final value = argument == '--shard'
-          ? arguments[++index]
-          : argument.substring('--shard='.length);
+      final value = readValue('a positive integer');
       shard = RegExp(r'^[1-9][0-9]*$').hasMatch(value)
           ? int.tryParse(value)
           : null;
@@ -1357,6 +1384,21 @@ TestOptions parseTestOptions(
   }
   if (jobs != null && target != null) {
     throw const TestUsageException('--target and --jobs cannot be combined.');
+  }
+  if (files.isNotEmpty || nameFilter != null) {
+    if (target == null) {
+      throw const TestUsageException('Test filters require one --target.');
+    }
+    if (shard != null) {
+      throw const TestUsageException(
+        'Test filters cannot be used with --shard.',
+      );
+    }
+    if (!lookupTestTarget(target).supportsTestFilters) {
+      throw TestUsageException(
+        'Target $target does not run dart test or flutter test; filters are not supported.',
+      );
+    }
   }
   if (ci && target == null) {
     throw const TestUsageException('--ci requires --target.');
@@ -1380,6 +1422,8 @@ TestOptions parseTestOptions(
     ci: ci,
     target: target,
     shard: shard,
+    files: files.toList(),
+    nameFilter: nameFilter,
   );
 }
 
@@ -1479,6 +1523,37 @@ _TestSelection _discoverTests(TestOptions options) {
       ? testTargets
       : <TestTarget>[lookupTestTarget(options.target!)];
   // Validate discovery before source preparation, generation, or native builds.
+  if (options.files.isNotEmpty) {
+    final target = targets.single;
+    final prefix = target.path == '.' ? '' : '${target.path}/';
+    final List<String> discovered;
+    try {
+      discovered = discoverTestFiles(
+        Directory(target.path),
+        testDirectory: target.testDirectory,
+      );
+    } on FileSystemException catch (error) {
+      throw TestUsageException(
+        'Cannot discover --file for ${target.name}: $error',
+      );
+    }
+    // Match exact repository paths. The runner parses paths as URIs, so even
+    // a real filename must not introduce a query, fragment or encoded alias.
+    final byPath = {for (final file in discovered) '$prefix$file': file};
+    final uriSyntax = RegExp(r'[?#\\]|%[0-9a-fA-F]{2}');
+    final selected = <String>[];
+    for (final path in options.files) {
+      final file = byPath[path];
+      if (file == null || uriSyntax.hasMatch(path)) {
+        throw TestUsageException(
+          'Invalid --file "$path" for ${target.name}; expected an exact '
+          'repository-relative *_test.dart path under $prefix${target.testDirectory}/.',
+        );
+      }
+      selected.add(file);
+    }
+    return (targets: targets, testFiles: selected);
+  }
   List<String>? testFiles;
   for (final target in targets) {
     if (target.ciShards == 1 && target.testDirectory == defaultTestDirectory) {
@@ -1506,13 +1581,24 @@ Future<int> _runTests(
   _TestSelection selection,
 ) async {
   final (:targets, :testFiles) = selection;
-  final String? shardLabel = options.shard == null
-      ? null
-      : '${targets.single.name} (${options.shard}/${targets.single.ciShards})';
-  if (testFiles != null) {
-    stdout.writeln('==> SELECT test: $shardLabel (${testFiles.length} files)');
-    for (final file in testFiles) {
+  String label(TestTarget target) {
+    if (options.focused) return '${target.name} (focused)';
+    if (options.shard == null) return target.name;
+    return '${target.name} (${options.shard}/${target.ciShards})';
+  }
+
+  if (testFiles != null || options.nameFilter != null) {
+    final count = switch (testFiles?.length) {
+      null => '',
+      1 when options.focused => ' (1 file)',
+      final length => ' ($length files)',
+    };
+    stdout.writeln('==> SELECT test: ${label(targets.single)}$count');
+    for (final file in testFiles ?? const <String>[]) {
       stdout.writeln('  $file');
+    }
+    if (options.nameFilter case final filter?) {
+      stdout.writeln('  ${filter.option} ${jsonEncode(filter.value)}');
     }
   }
   await prepareCodeEditorSource(Directory.current);
@@ -1545,16 +1631,22 @@ Future<int> _runTests(
         );
       }
     }
-    stdout.writeln(
-      'Running ${targets.length} test targets with up to ${options.jobs} jobs.',
-    );
+    if (!options.focused) {
+      stdout.writeln(
+        'Running ${targets.length} test targets with up to ${options.jobs} jobs.',
+      );
+    }
     final TestRunSummary summary = await runTestTargets(
       targets: targets,
       jobs: options.jobs,
       execute: (TestTarget target) async {
         final Process process = await Process.start(
           sdk.runner(target.executable),
-          target.argumentsFor(ci: options.ci, testFiles: testFiles),
+          target.argumentsFor(
+            ci: options.ci,
+            testFiles: testFiles,
+            nameFilter: options.nameFilter,
+          ),
           mode: ProcessStartMode.inheritStdio,
           runInShell: Platform.isWindows,
           workingDirectory: target.path,
@@ -1568,17 +1660,15 @@ Future<int> _runTests(
         return process.exitCode;
       },
       onStart: (TestTarget target) {
-        stdout.writeln('==> START test: ${shardLabel ?? target.name}');
+        stdout.writeln('==> START test: ${label(target)}');
       },
       onComplete: (TestTargetResult result) {
         final String elapsed = formatTestDuration(result.elapsed);
         if (result.passed) {
-          stdout.writeln(
-            '==> PASS test: ${shardLabel ?? result.target.name} ($elapsed)',
-          );
+          stdout.writeln('==> PASS test: ${label(result.target)} ($elapsed)');
         } else {
           stdout.writeln(
-            '==> FAIL test: ${shardLabel ?? result.target.name} '
+            '==> FAIL test: ${label(result.target)} '
             '($elapsed, exit ${result.exitCode})',
           );
           if (result.error case final Object error) stderr.writeln(error);
@@ -1589,13 +1679,12 @@ Future<int> _runTests(
     if (summary.failures.isNotEmpty) {
       stderr.writeln('FAILED TEST TARGETS:');
       for (final TestTargetResult failure in summary.failures) {
-        stderr.writeln(
-          '  ${shardLabel ?? failure.target.name} (exit ${failure.exitCode})',
-        );
+        stderr.writeln('  ${label(failure.target)} (exit ${failure.exitCode})');
       }
     }
     stdout.writeln(
-      'TEST SUMMARY: total ${summary.results.length}, passed ${summary.passed}, '
+      '${options.focused ? 'FOCUSED ' : ''}TEST SUMMARY: '
+      'total ${summary.results.length}, passed ${summary.passed}, '
       'failed ${summary.failures.length}, '
       'elapsed ${formatTestDuration(summary.elapsed)}',
     );
@@ -1698,6 +1787,11 @@ Commands:
                       --target=NAME is also supported.
                       --shard N (or --shard=N) selects a 1-based CI shard;
                       requires --ci and a target declaring multiple CI shards.
+  test --target NAME [--ci] [--file PATH]... [--plain-name TEXT | --name REGEX]
+                      Focus one dart test or flutter test target, without --shard or --jobs.
+                      Repeat --file for exact repository-relative *_test.dart paths.
+                      Match a literal substring or Dart regex across those files
+                      or the normal target scope. Filters also accept --option=value.
   test-plan --json   Print the CI test matrix without resolving dependencies.
   test-credential-store-native
                      Run pinned locked Rust credential tests and Clippy.

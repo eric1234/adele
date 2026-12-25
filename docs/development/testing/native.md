@@ -12,14 +12,14 @@ sharing `app/build/` one at a time; do not replace prepared dependencies mid-run
 
 ## Focused editor checks
 
-`dart tools/adele.dart test --target adele_desktop` prepares the CodeForge test
-library and sets its loader path. For just the native owner and compiled frontend
-bridge, run `dart tools/adele.dart build-code-editor-tests` at the root. Then,
-from `app/`, supply its **printed directory**, not the `.so` filename:
+The [focused launcher](../testing.md#focus-on-files-or-cases) prepares CodeForge
+and sets the worker's loader path. Run the native owner and compiled frontend
+bridge serially from the root, without exporting a loader or `FLUTTER_ROOT`:
 
 ```sh
-export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=/absolute/directory/printed/above
-flutter test --no-pub --concurrency 1 test/native_code_editor_test.dart test/code_editor_bridge_test.dart
+dart tools/adele.dart test --target adele_desktop --ci \
+  --file app/test/native_code_editor_test.dart \
+  --file app/test/code_editor_bridge_test.dart
 ```
 
 These use the real editor through Flutter input and prepared frontend bytecode
@@ -28,14 +28,17 @@ loader, for a claim about loading the packaged library.
 
 ### Deferred selected composition reproduction
 
-With the same loader, run from `app/`:
+This entrypoint is outside test discovery. From the root, run
+`dart tools/adele.dart build-code-editor-tests`. Then, from `app/`, supply the
+**printed directory**, not the `.so` filename, for this command only:
 
 ```sh
+FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=/absolute/directory/printed/above \
 flutter test --no-pub --concurrency 1 tool/code_editor_smoke/selected_composition_repro.dart
 ```
 
-This [investigation](../../experiments/codeforge-correctness.md#remaining-limitations)
-is outside normal test discovery. Replacing selected `a` in `ab` with composing
+In this [investigation](../../experiments/codeforge-correctness.md#remaining-limitations),
+replacing selected `a` in `ab` with composing
 `x` should finish as `xb`. The control does; blur/refocus and unmount/remount
 have yielded `b`, with undo restoring `ab`. Keep the correct `xb` assertion;
 these failures are not an acceptance gate. Finish composition before Save or departure.
@@ -43,12 +46,15 @@ these failures are not an acceptance gate. Finish composition before Save or dep
 ## Rich-document editor checks
 
 For AppFlowy, Markdown conversion and prepared rich-document hosting, run from
-`app/` after bootstrap. No separate CodeForge library or loader is needed:
+the root. AppFlowy itself needs no CodeForge loader, but the maintained desktop
+target still prepares CodeForge:
 
 ```sh
-flutter test --no-pub --concurrency 1 test/appflowy_editor_smoke_test.dart \
-  test/rich_document_markdown_test.dart test/native_rich_document_editor_test.dart \
-  test/rich_document_editor_bridge_test.dart
+dart tools/adele.dart test --target adele_desktop --ci \
+  --file app/test/appflowy_editor_smoke_test.dart \
+  --file app/test/rich_document_markdown_test.dart \
+  --file app/test/native_rich_document_editor_test.dart \
+  --file app/test/rich_document_editor_bridge_test.dart
 ```
 
 Use bounded frame pumps when extending widget tests; cursor/selection animations
@@ -56,11 +62,11 @@ need not settle. For the [Chat composer's](../../../plugins/chat_strategy/packag
 draft and submission behavior, run `dart tools/adele.dart test --target chat_strategy_frontend` at the root.
 
 For the saved draft **and the actual request body**, run the workbench entrypoint
-from `app/` with the [direct CodeForge setup](#focused-editor-checks) and Git:
+from the root with Git available. The launcher handles CodeForge here too:
 
 ```sh
-flutter test --no-pub --concurrency 1 \
-  plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
+dart tools/adele.dart test --target adele_plugin_interactions \
+  --file app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart \
   --plain-name 'sends exact model input in one Run'
 ```
 
