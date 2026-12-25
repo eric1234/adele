@@ -41,6 +41,7 @@ final class DesktopToolArtifacts {
     required DesktopArtifactCache cache,
     required String dartExecutable,
     required String runtimeExecutable,
+    Map<String, String>? environment,
     required List<String> sdkFiles,
     required Object sdkVersion,
   }) async {
@@ -95,6 +96,7 @@ final class DesktopToolArtifacts {
           final depfile = File.fromUri(scratch.uri.resolve('tool.d'));
           await compileAotSnapshot(
             dartExecutable: dartExecutable,
+            environment: environment,
             workingDirectory: root,
             entrypoint: tool.value.entrypoint,
             artifact: output,

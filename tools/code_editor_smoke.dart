@@ -4,11 +4,14 @@ import 'dart:io';
 import 'backend_artifacts.dart';
 import 'code_editor_dependency.dart';
 import 'code_editor_smoke_support.dart';
+import 'flutter_sdk.dart';
 
 /// Builds the application package, not a generated probe or a substitute editor.
 /// Preparation is serial with the profile build; runtime needs only the bundle.
 Future<void> runCodeEditorSmoke(
   Directory repository, {
+  required FlutterSdk sdk,
+  Map<String, Object>? initialToolStats,
   bool prepareOnly = false,
   bool workspace = false,
 }) async {
@@ -16,37 +19,12 @@ Future<void> runCodeEditorSmoke(
     throw UnsupportedError('The integrated editor smoke supports Linux x64.');
   }
   repository = repository.absolute;
-  final pin =
-      jsonDecode(await File('${repository.path}/toolchain.json').readAsString())
-          as Map<String, dynamic>;
-  // Derive Flutter from this pinned bundled Dart, not a potentially different
-  // FLUTTER_ROOT inherited from a shell or version-manager shim.
-  final bundledRoot = File(
-    Platform.resolvedExecutable,
-  ).parent.parent.parent.parent.parent.path;
-  final version = await Process.run(
-    '$bundledRoot/bin/flutter',
-    ['--version', '--machine'],
-    workingDirectory: repository.path,
-    environment: {'FLUTTER_ROOT': bundledRoot},
-  );
-  if (version.exitCode != 0) throw StateError('${version.stderr}');
-  final sdk = jsonDecode(version.stdout as String) as Map<String, dynamic>;
-  validateCodeEditorSmokeToolchain(pin, sdk);
-  if (Platform.version.split(' ').first != pin['dart']) {
-    throw StateError('Run editor-smoke with the pinned bundled Dart SDK.');
-  }
   final architecture = await Process.run('uname', ['-m']);
   if (architecture.exitCode != 0 ||
       (architecture.stdout as String).trim() != 'x86_64') {
     throw UnsupportedError('The integrated editor smoke supports Linux x64.');
   }
-  final flutterRoot = sdk['flutterRoot'] as String;
-  final environment = {
-    ...Platform.environment,
-    'FLUTTER_ROOT': flutterRoot,
-    'RUST_MIN_STACK': '16777216',
-  };
+  final environment = {...sdk.environment, 'RUST_MIN_STACK': '16777216'};
   final app = Directory('${repository.path}/app');
   final output = Directory('${app.path}/build/code_editor_smoke');
   await output.create(recursive: true);
@@ -104,10 +82,11 @@ Future<void> runCodeEditorSmoke(
       final defines = workspace
           ? await prepareDesktopPluginDefines(
               repositoryRoot: repository,
-              flutterExecutable: '$flutterRoot/bin/flutter',
+              sdk: sdk,
+              initialToolStats: initialToolStats,
             )
           : const <String>[];
-      await run('prepare-evc', '$flutterRoot/bin/flutter', [
+      await run('prepare-evc', sdk.flutter, [
         'test',
         '--no-pub',
         '--concurrency',
@@ -120,7 +99,7 @@ Future<void> runCodeEditorSmoke(
       if (!await artifact.exists() || await artifact.length() == 0) {
         throw StateError('Frontend preparation produced no EVC artifact.');
       }
-      await run('profile-build', '$flutterRoot/bin/flutter', [
+      await run('profile-build', sdk.flutter, [
         'build',
         'linux',
         '--profile',
@@ -228,7 +207,7 @@ Future<void> runCodeEditorSmoke(
         'workspace': workspace,
         'lastStage': stage,
         'failure': failure?.toString(),
-        'flutter': sdk,
+        'flutter': sdk.version,
       }),
     );
   }

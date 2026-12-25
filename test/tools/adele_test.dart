@@ -33,7 +33,11 @@ void main() {
         route,
         contains("prepareOnly: arguments.contains('--prepare-only')"),
       );
-      expect(route, contains("workspace: arguments.contains('--workspace')"));
+      expect(
+        route,
+        contains("final workspace = arguments.contains('--workspace')"),
+      );
+      expect(route, contains('workspace: workspace'));
       expect(route, contains('arguments.skip(2).toSet().length'));
       expect(route, contains('linux [--workspace] [--prepare-only]'));
     },

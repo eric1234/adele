@@ -10,6 +10,7 @@ import 'build_timing.dart';
 import 'code_editor_dependency.dart';
 import 'code_editor_smoke.dart';
 import 'contract_artifacts.dart';
+import 'flutter_sdk.dart';
 import 'rich_editor_dependency.dart';
 import 'test_runner.dart';
 
@@ -1008,12 +1009,22 @@ Future<void> main(List<String> arguments) async {
             'editor-smoke requires linux [--workspace] [--prepare-only].',
           );
         }
+        final workspace = arguments.contains('--workspace');
+        final toolStats = workspace
+            ? await desktopPreparationToolStats(Directory.current)
+            : null;
+        final sdk = await resolveFlutterSdk(
+          Directory.current,
+          requireAot: workspace,
+        );
         await withRichEditorSource(
           Directory.current,
           (_) => runCodeEditorSmoke(
             Directory.current,
             prepareOnly: arguments.contains('--prepare-only'),
-            workspace: arguments.contains('--workspace'),
+            sdk: sdk,
+            workspace: workspace,
+            initialToolStats: toolStats,
           ),
         );
         return;
@@ -1022,45 +1033,44 @@ Future<void> main(List<String> arguments) async {
         if (arguments.length != 1) {
           throw TestUsageException('${arguments.first} takes no options.');
         }
+        final sdk = await resolveFlutterSdk(Directory.current);
         await _withEditorSources(Directory.current, (_) async {
-          await _run('workspace dependency resolution', 'flutter', <String>[
-            'pub',
-            'get',
-          ]);
-          await _run('workspace package listing', 'dart', <String>[
+          await _run(
+            'workspace dependency resolution',
+            sdk.flutter,
+            <String>['pub', 'get'],
+            environment: sdk.environment,
+          );
+          await _run('workspace package listing', sdk.dart, <String>[
             'pub',
             'workspace',
             'list',
-          ]);
+          ], environment: sdk.environment);
           if (arguments.first == 'bootstrap') {
-            await runContractCodegen(repositoryRoot: Directory.current);
+            await _generate(sdk);
           }
         });
         return;
       case 'format':
-        final bool check = arguments.skip(1).contains('--check');
-        await _run('repository formatting', 'dart', <String>[
-          'format',
-          if (check) ...<String>['--output=none', '--set-exit-if-changed'],
-          '.',
-        ]);
-        return;
       case 'generate':
-        await runContractCodegen(
-          repositoryRoot: Directory.current,
-          options: <String>[
-            if (arguments.skip(1).contains('--check')) '--check',
-          ],
-        );
+        if (arguments.length > 2 ||
+            arguments.length == 2 && arguments.last != '--check') {
+          throw TestUsageException('${arguments.first} takes only [--check].');
+        }
+        final sdk = await resolveFlutterSdk(Directory.current);
+        if (arguments.first == 'format') {
+          await _format(sdk, check: arguments.length == 2);
+        } else {
+          await _generate(sdk, arguments.sublist(1));
+        }
         return;
       case 'clean-contracts':
         if (arguments.length != 1) {
           throw const TestUsageException('clean-contracts takes no options.');
         }
-        await runContractCodegen(
-          repositoryRoot: Directory.current,
-          options: const <String>['--clean'],
-        );
+        await _generate(await resolveFlutterSdk(Directory.current), [
+          '--clean',
+        ]);
         return;
       case 'analyze':
         final options = parseAnalysisOptions(arguments.sublist(1));
@@ -1070,24 +1080,26 @@ Future<void> main(List<String> arguments) async {
           }
           return;
         }
-        await _withEditorSources(Directory.current, (_) async {
-          await runContractCodegen(repositoryRoot: Directory.current);
-          for (final target in options.targets) {
-            for (final check in target.checks) {
-              await _run(
-                check.label,
-                target.runner,
-                ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
-                workingDirectory: target.fromRoot ? null : check.path,
-              );
-            }
-          }
-        });
-        return;
-      case 'test':
-        exitCode = await _runTests(
-          parseTestOptions(arguments.skip(1).toList(growable: false)),
+        await _analyze(
+          await resolveFlutterSdk(Directory.current),
+          options.targets,
         );
+        return;
+      case 'check':
+      case 'test':
+        final check = arguments.first == 'check';
+        if (check && arguments.length != 1) {
+          throw const TestUsageException('check takes no options.');
+        }
+        final options = parseTestOptions(arguments.sublist(1));
+        final selection = _discoverTests(options);
+        final sdk = await resolveFlutterSdk(Directory.current);
+        if (check) {
+          await _generate(sdk, ['--check']);
+          await _format(sdk, check: true);
+          await _analyze(sdk, _analysisByName.values);
+        }
+        exitCode = await _runTests(sdk, options, selection);
         return;
       case 'test-credential-store-native':
         if (arguments.length != 1) {
@@ -1113,6 +1125,7 @@ Future<void> main(List<String> arguments) async {
             'rustup',
             ['run', '1.93.0', 'cargo', ...command],
             workingDirectory: 'packages/credential_store/native',
+            environment: Map.of(Platform.environment)..remove(editorTestLoader),
           );
         }
         return;
@@ -1121,15 +1134,6 @@ Future<void> main(List<String> arguments) async {
           throw const TestUsageException('test-plan requires exactly --json.');
         }
         stdout.writeln(testPlanJson());
-        return;
-      case 'check':
-        await main(<String>['generate', '--check']);
-        if (exitCode != 0) return;
-        await main(<String>['format', '--check']);
-        if (exitCode != 0) return;
-        await main(<String>['analyze']);
-        if (exitCode != 0) return;
-        await main(<String>['test']);
         return;
       case 'run':
       case 'build':
@@ -1141,19 +1145,23 @@ Future<void> main(List<String> arguments) async {
         final toolStats = target == 'linux'
             ? await desktopPreparationToolStats(Directory.current)
             : null;
+        final sdk = await timeBuildStage(
+          'flutter-sdk-inspection',
+          () => resolveFlutterSdk(
+            Directory.current,
+            requireAot: target == 'linux',
+          ),
+        );
         final sourceTimer = Stopwatch()..start();
         await _withEditorSources(Directory.current, (_) async {
           reportBuildTiming('editor-source-preparation', sourceTimer);
-          final String flutter = target == 'linux'
-              ? _which('flutter')
-              : 'flutter';
           if (target != 'linux') {
-            await runContractCodegen(repositoryRoot: Directory.current);
+            await _generate(sdk);
           }
           final List<String> defines = target == 'linux'
               ? await prepareDesktopPluginDefines(
                   repositoryRoot: Directory.current,
-                  flutterExecutable: flutter,
+                  sdk: sdk,
                   initialToolStats: toolStats,
                   incrementalContracts: true,
                 )
@@ -1162,7 +1170,7 @@ Future<void> main(List<String> arguments) async {
             'flutter-${arguments.first}',
             () => _run(
               'adele_desktop $target ${arguments.first}',
-              flutter,
+              sdk.flutter,
               <String>[
                 arguments.first,
                 if (arguments.first == 'run') '-d',
@@ -1172,7 +1180,7 @@ Future<void> main(List<String> arguments) async {
                 ...defines,
               ],
               workingDirectory: 'app',
-              environment: {'RUST_MIN_STACK': '16777216'},
+              environment: {...sdk.environment, 'RUST_MIN_STACK': '16777216'},
             ),
           );
         });
@@ -1191,31 +1199,35 @@ Future<void> main(List<String> arguments) async {
         final String mode = _mode(arguments) == 'debug'
             ? 'profile'
             : _mode(arguments);
-        final List<String> defines = _developmentDefines();
-        if (defines.isEmpty) {
+        if (!_developmentInputs.every(Platform.environment.containsKey)) {
           throw StateError(
             'Development smoke requires repository, plugin, and development directories.',
           );
         }
+        final sdk = await resolveFlutterSdk(
+          Directory.current,
+          requireAot: true,
+        );
         await _withEditorSources(Directory.current, (_) async {
-          await runContractCodegen(repositoryRoot: Directory.current);
+          await _generate(sdk);
           await _run(
             'adele_desktop $target $mode build',
-            'flutter',
+            sdk.flutter,
             <String>[
               'build',
               target,
               '--$mode',
               '--target=tool/development_runtime_smoke/main.dart',
-              ...defines,
+              ..._developmentDefines(sdk),
             ],
             workingDirectory: 'app',
-            environment: {'RUST_MIN_STACK': '16777216'},
+            environment: {...sdk.environment, 'RUST_MIN_STACK': '16777216'},
           );
           await _run(
             'adele_desktop $target $mode runtime smoke',
             'app/build/linux/x64/$mode/bundle/adele_desktop',
             const <String>[],
+            environment: sdk.environment,
           );
         });
         return;
@@ -1429,7 +1441,40 @@ Future<T> _withEditorSources<T>(
       withRichEditorSource(repository, (_) => consume(codeEditorSource)),
 );
 
-Future<int> _runTests(TestOptions options) async {
+Future<void> _generate(FlutterSdk sdk, [List<String> options = const []]) =>
+    runContractCodegen(
+      repositoryRoot: Directory.current,
+      dartExecutable: sdk.dart,
+      environment: sdk.environment,
+      options: options,
+    );
+
+Future<void> _format(FlutterSdk sdk, {required bool check}) =>
+    _run('repository formatting', sdk.dart, [
+      'format',
+      if (check) ...['--output=none', '--set-exit-if-changed'],
+      '.',
+    ], environment: sdk.environment);
+
+Future<void> _analyze(FlutterSdk sdk, Iterable<AnalysisTarget> targets) =>
+    _withEditorSources(Directory.current, (_) async {
+      await _generate(sdk);
+      for (final target in targets) {
+        for (final check in target.checks) {
+          await _run(
+            check.label,
+            sdk.runner(target.runner),
+            ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
+            workingDirectory: target.fromRoot ? null : check.path,
+            environment: sdk.environment,
+          );
+        }
+      }
+    });
+
+typedef _TestSelection = ({List<TestTarget> targets, List<String>? testFiles});
+
+_TestSelection _discoverTests(TestOptions options) {
   final List<TestTarget> targets = options.target == null
       ? testTargets
       : <TestTarget>[lookupTestTarget(options.target!)];
@@ -1452,6 +1497,15 @@ Future<int> _runTests(TestOptions options) async {
       throw StateError('Cannot discover tests for ${target.name}: $error');
     }
   }
+  return (targets: targets, testFiles: testFiles);
+}
+
+Future<int> _runTests(
+  FlutterSdk sdk,
+  TestOptions options,
+  _TestSelection selection,
+) async {
+  final (:targets, :testFiles) = selection;
   final String? shardLabel = options.shard == null
       ? null
       : '${targets.single.name} (${options.shard}/${targets.single.ciShards})';
@@ -1463,12 +1517,15 @@ Future<int> _runTests(TestOptions options) async {
   }
   await prepareCodeEditorSource(Directory.current);
   await prepareRichEditorSource(Directory.current);
-  await runContractCodegen(repositoryRoot: Directory.current);
+  await _generate(sdk);
   final editorTargets = targets
       .where((target) => target.requiresNativeCodeEditor(testFiles))
       .toSet();
   final Directory? codeEditorLibrary = editorTargets.isNotEmpty
-      ? await buildNativeCodeEditorForTests(Directory.current)
+      ? await buildNativeCodeEditorForTests(
+          Directory.current,
+          environment: sdk.environment,
+        )
       : null;
   return _withEditorSources(Directory.current, (source) async {
     if (codeEditorLibrary != null) {
@@ -1496,17 +1553,17 @@ Future<int> _runTests(TestOptions options) async {
       jobs: options.jobs,
       execute: (TestTarget target) async {
         final Process process = await Process.start(
-          target.executable,
+          sdk.runner(target.executable),
           target.argumentsFor(ci: options.ci, testFiles: testFiles),
           mode: ProcessStartMode.inheritStdio,
           runInShell: Platform.isWindows,
           workingDirectory: target.path,
-          environment: editorTargets.contains(target)
-              ? {
-                  'FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR':
-                      codeEditorLibrary!.path,
-                }
-              : null,
+          includeParentEnvironment: false,
+          environment: {
+            ...sdk.environment,
+            if (editorTargets.contains(target))
+              editorTestLoader: codeEditorLibrary!.path,
+          },
         );
         return process.exitCode;
       },
@@ -1551,7 +1608,7 @@ Future<void> _run(
   String executable,
   List<String> arguments, {
   String? workingDirectory,
-  Map<String, String>? environment,
+  required Map<String, String> environment,
 }) async {
   stdout.writeln('==> $label');
   final Process process = await Process.start(
@@ -1561,6 +1618,7 @@ Future<void> _run(
     runInShell: Platform.isWindows,
     workingDirectory: workingDirectory,
     environment: environment,
+    includeParentEnvironment: false,
   );
   final int result = await process.exitCode;
   if (result != 0) {
@@ -1598,45 +1656,19 @@ void _validateDesktopArguments(List<String> arguments) {
   }
 }
 
-List<String> _developmentDefines() {
-  const List<String> names = <String>[
-    'ADELE_DEVELOPMENT_REPOSITORY_ROOT',
-    'ADELE_DEVELOPMENT_PLUGIN_DIRECTORY',
-    'ADELE_DEVELOPMENT_DIRECTORY',
-  ];
-  final Map<String, String> environment = Platform.environment;
-  if (!names.every(environment.containsKey)) return const <String>[];
-  final String flutter = _which('flutter');
-  final String dart = _which('dart');
-  final ProcessResult machine = Process.runSync(flutter, <String>[
-    '--version',
-    '--machine',
-  ]);
-  if (machine.exitCode != 0) {
-    throw StateError('Unable to inspect Flutter SDK: ${machine.stderr}');
-  }
-  final RegExpMatch? rootMatch = RegExp(
-    r'"flutterRoot"\s*:\s*"([^"]+)"',
-  ).firstMatch(machine.stdout.toString());
-  if (rootMatch == null) throw StateError('Flutter SDK root was not reported.');
-  final String flutterRoot = rootMatch.group(1)!;
-  final String dartaotruntime =
-      '$flutterRoot${Platform.pathSeparator}bin${Platform.pathSeparator}cache${Platform.pathSeparator}dart-sdk${Platform.pathSeparator}bin${Platform.pathSeparator}dartaotruntime';
-  return <String>[
-    for (final String name in names) '--dart-define=$name=${environment[name]}',
-    '--dart-define=ADELE_DEVELOPMENT_DART_EXECUTABLE=$dart',
-    '--dart-define=ADELE_DEVELOPMENT_DARTAOTRUNTIME_EXECUTABLE=$dartaotruntime',
-    '--dart-define=ADELE_DEVELOPMENT_FLUTTER_EXECUTABLE=$flutter',
-  ];
-}
+const _developmentInputs = [
+  'ADELE_DEVELOPMENT_REPOSITORY_ROOT',
+  'ADELE_DEVELOPMENT_PLUGIN_DIRECTORY',
+  'ADELE_DEVELOPMENT_DIRECTORY',
+];
 
-String _which(String name) {
-  final ProcessResult result = Process.runSync('which', <String>[name]);
-  if (result.exitCode != 0) {
-    throw StateError('Unable to resolve $name on PATH: ${result.stderr}');
-  }
-  return result.stdout.toString().trim();
-}
+List<String> _developmentDefines(FlutterSdk sdk) => [
+  for (final name in _developmentInputs)
+    '--dart-define=$name=${sdk.environment[name]}',
+  '--dart-define=ADELE_DEVELOPMENT_DART_EXECUTABLE=${sdk.dart}',
+  '--dart-define=ADELE_DEVELOPMENT_DARTAOTRUNTIME_EXECUTABLE=${sdk.runtime}',
+  '--dart-define=ADELE_DEVELOPMENT_FLUTTER_EXECUTABLE=${sdk.flutter}',
+];
 
 void _usage() {
   stdout.writeln('''

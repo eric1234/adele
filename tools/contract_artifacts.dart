@@ -6,7 +6,8 @@ import '../packages/plugin_builder/lib/plugin_builder.dart';
 
 Future<void> runContractCodegen({
   required Directory repositoryRoot,
-  String dartExecutable = 'dart',
+  required String dartExecutable,
+  required Map<String, String> environment,
   List<String> options = const <String>[],
   File? snapshot,
 }) async {
@@ -26,6 +27,8 @@ Future<void> runContractCodegen({
       dartExecutable,
       arguments,
       workingDirectory: repositoryRoot.path,
+      environment: environment,
+      includeParentEnvironment: false,
       runInShell: Platform.isWindows,
     );
   } on ProcessException catch (error) {

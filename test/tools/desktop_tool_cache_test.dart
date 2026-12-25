@@ -66,39 +66,33 @@ void main() {
     },
   );
 
-  test('desktop preparation defaults to full AOT generation', () async {
-    final entrypoint = File('${fixture.root.path}/tools/prepare-default.dart')
-      ..writeAsStringSync('''
-import 'dart:io';
-import 'backend_artifacts.dart';
-
-Future<void> main() async {
-  await prepareDesktopPluginDefines(
-    repositoryRoot: Directory.current,
-    flutterExecutable: '${fixture.root.path}/bin/flutter',
+  test(
+    'workspace smoke reuses one inspection for full AOT generation and packaging',
+    () async {
+      final result = await fixture.invoke([
+        'editor-smoke',
+        'linux',
+        '--workspace',
+        '--prepare-only',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      final commands = fixture.commands.readAsLinesSync();
+      expect(commands.where((line) => line == 'inspect-sdk'), hasLength(1));
+      expect(commands.where((line) => line.startsWith('generate|')), [
+        'generate|aot',
+      ]);
+      fixture.expectGenerationArguments([], true);
+      expect(
+        File('${fixture.root.path}/logs/discovery.txt').readAsLinesSync(),
+        ['discover|aot', 'discover|aot'],
+      );
+      expect(commands.sublist(commands.length - 2), [
+        'prepare-evc',
+        'flutter-launch',
+      ]);
+      expect(fixture.launchDefines()['ADELE_CODE_EDITOR_WORKSPACE'], 'true');
+    },
   );
-}
-''');
-    final result = await Process.run(
-      Platform.resolvedExecutable,
-      [entrypoint.path],
-      workingDirectory: fixture.root.path,
-      environment: fixture.environment,
-    );
-    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-    expect(
-      fixture.commands.readAsLinesSync().where(
-        (line) => line.startsWith('generate|'),
-      ),
-      ['generate|aot'],
-    );
-    fixture.expectGenerationArguments([], true);
-    expect(File('${fixture.root.path}/logs/discovery.txt').readAsLinesSync(), [
-      'discover|aot',
-      'discover|aot',
-    ]);
-    expect(fixture.launchArguments.existsSync(), isFalse);
-  });
 
   for (final mutation in [
     (path: generatorSource, expected: codegenEntrypoint),

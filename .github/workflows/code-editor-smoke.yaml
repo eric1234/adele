@@ -18,6 +18,7 @@ on:
       - "third_party/code_forge/**"
       - "third_party/appflowy_editor/**"
       - "tools/adele.dart"
+      - "tools/flutter_sdk.dart"
       - "tools/code_editor_dependency.dart"
       - "tools/rich_editor_dependency.dart"
       - "tools/code_editor_smoke.dart"

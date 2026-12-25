@@ -10,6 +10,7 @@ import 'contract_artifacts.dart';
 import 'desktop_artifact_cache.dart';
 import 'desktop_build_inputs.dart';
 import 'desktop_tool_artifacts.dart';
+import 'flutter_sdk.dart';
 import 'frontend_artifacts.dart';
 import 'git_pty_artifact.dart';
 import 'stock_frontend_descriptors.dart';
@@ -92,6 +93,8 @@ Future<Map<String, Object>> desktopPreparationToolStats(Directory root) =>
     buildInputStats([
       for (final path in [
         'tools/adele.dart',
+        'tools/flutter_sdk.dart',
+        'toolchain.json',
         'tools/backend_artifacts.dart',
         'tools/frontend_artifacts.dart',
         'tools/git_pty_artifact.dart',
@@ -108,7 +111,7 @@ Future<Map<String, Object>> desktopPreparationToolStats(Directory root) =>
 
 Future<List<String>> prepareDesktopPluginDefines({
   required Directory repositoryRoot,
-  required String flutterExecutable,
+  required FlutterSdk sdk,
   Map<String, Object>? initialToolStats,
   bool incrementalContracts = false,
 }) => timeBuildStage(
@@ -117,7 +120,7 @@ Future<List<String>> prepareDesktopPluginDefines({
     repositoryRoot,
     (cache) => _prepareDesktopPlugins(
       repositoryRoot: repositoryRoot,
-      flutterExecutable: flutterExecutable,
+      sdk: sdk,
       cache: cache,
       initialToolStats: initialToolStats,
       incrementalContracts: incrementalContracts,
@@ -127,55 +130,20 @@ Future<List<String>> prepareDesktopPluginDefines({
 
 Future<List<String>> _prepareDesktopPlugins({
   required Directory repositoryRoot,
-  required String flutterExecutable,
+  required FlutterSdk sdk,
   required DesktopArtifactCache cache,
   required Map<String, Object>? initialToolStats,
   required bool incrementalContracts,
 }) async {
   final toolStats =
       initialToolStats ?? await desktopPreparationToolStats(repositoryRoot);
-  final sdkTimer = Stopwatch()..start();
-  final ProcessResult machine = await Process.run(
-    flutterExecutable,
-    const <String>['--version', '--machine'],
-    workingDirectory: repositoryRoot.path,
-  );
-  if (machine.exitCode != 0) {
-    throw PluginBuildFailure(
-      'Unable to inspect Flutter SDK: ${machine.stderr}',
-    );
-  }
-  final Object? version = jsonDecode(machine.stdout.toString());
-  if (version is! Map<String, dynamic> ||
-      version['flutterRoot'] is! String ||
-      (version['flutterRoot'] as String).isEmpty) {
-    throw const PluginBuildFailure('Flutter SDK root was not reported.');
-  }
-  final Directory flutterRoot = Directory(version['flutterRoot'] as String);
-  if (!flutterRoot.uri.isAbsolute) {
-    throw const PluginBuildFailure('Flutter SDK root must be absolute.');
-  }
-  final Directory sdkBin = Directory.fromUri(
-    flutterRoot.uri.resolve('bin/cache/dart-sdk/bin/'),
-  );
-  final File dart = File.fromUri(sdkBin.uri.resolve('dart'));
-  final File runtime = File.fromUri(sdkBin.uri.resolve('dartaotruntime'));
-  for (final File executable in <File>[dart, runtime]) {
-    if (!await executable.exists()) {
-      throw PluginBuildFailure(
-        'Required SDK executable is missing: ${executable.path}',
-      );
-    }
-  }
-  reportBuildTiming('flutter-sdk-inspection', sdkTimer);
-
   final enginePlatform = Abi.current() == Abi.linuxArm64
       ? 'linux-arm64'
       : 'linux-x64';
   final sdkFiles = [
-    dart.path,
-    runtime.path,
-    await File(flutterExecutable).resolveSymbolicLinks(),
+    sdk.dart,
+    sdk.runtime,
+    await File(sdk.flutter).resolveSymbolicLinks(),
     for (final path in [
       'bin/cache/dart-sdk/bin/dartvm',
       'bin/cache/dart-sdk/bin/snapshots/dartdev_aot.dart.snapshot',
@@ -190,24 +158,26 @@ Future<List<String>> _prepareDesktopPlugins({
       'bin/cache/artifacts/engine/$enginePlatform/icudtl.dat',
       'bin/cache/artifacts/engine/common/flutter_patched_sdk/platform_strong.dill',
     ])
-      File.fromUri(flutterRoot.uri.resolve(path)).path,
+      '${sdk.root}/$path',
   ];
   final tools = await timeBuildStage(
     'build-tool-preparation',
     () => DesktopToolArtifacts.prepare(
       repositoryRoot: repositoryRoot,
       cache: cache,
-      dartExecutable: dart.path,
-      runtimeExecutable: runtime.path,
+      dartExecutable: sdk.dart,
+      runtimeExecutable: sdk.runtime,
+      environment: sdk.environment,
       sdkFiles: sdkFiles,
-      sdkVersion: version,
+      sdkVersion: sdk.version,
     ),
   );
   await timeBuildStage(
     'contract-generation',
     () => runContractCodegen(
       repositoryRoot: repositoryRoot,
-      dartExecutable: runtime.path,
+      dartExecutable: sdk.runtime,
+      environment: sdk.environment,
       snapshot: tools.generator,
       options: [if (incrementalContracts) '--incremental'],
     ),
@@ -216,7 +186,8 @@ Future<List<String>> _prepareDesktopPlugins({
     await tools.validateArtifacts();
     return discoverDesktopBuildInputs(
       repositoryRoot: repositoryRoot,
-      dartExecutable: runtime.path,
+      dartExecutable: sdk.runtime,
+      environment: sdk.environment,
       snapshot: tools.discovery,
     );
   });
@@ -257,7 +228,7 @@ Future<List<String>> _prepareDesktopPlugins({
   final initialHashes = await hashBuildFiles(allPaths);
   reportBuildTiming('build-input-fingerprinting', hashingTimer);
   final sdkIdentity = {
-    'version': version,
+    'version': sdk.version,
     'executables': {for (final path in sdkFiles) path: initialHashes[path]},
   };
   Future<String> identity(
@@ -425,7 +396,8 @@ Future<List<String>> _prepareDesktopPlugins({
       ),
       filename: 'backend.aot',
       build: (artifact) => compileAotSnapshot(
-        dartExecutable: dart.path,
+        dartExecutable: sdk.dart,
+        environment: sdk.environment,
         workingDirectory: repositoryRoot,
         entrypoint: target.entrypoint,
         artifact: artifact,
@@ -445,7 +417,7 @@ Future<List<String>> _prepareDesktopPlugins({
     final ptyHelper = File.fromUri(git.parent.uri.resolve('pty-helper'));
     nativeIdentity = await timeBuildStage(
       'git-pty-toolchain-inspection',
-      () => gitPtyBuildIdentity(repositoryRoot),
+      () => gitPtyBuildIdentity(repositoryRoot, sdk.environment),
     );
     final nativeFiles = nativeIdentity!['inputFiles'] as List<String>;
     nativeStats = await buildInputStats([
@@ -456,14 +428,18 @@ Future<List<String>> _prepareDesktopPlugins({
       name: 'git-pty-helper-compilation',
       identity: await digestJson(nativeIdentity),
       filename: 'pty-helper',
-      build: (artifact) =>
-          prepareGitPtyHelper(repositoryRoot: repositoryRoot, output: artifact),
+      build: (artifact) => prepareGitPtyHelper(
+        repositoryRoot: repositoryRoot,
+        output: artifact,
+        environment: sdk.environment,
+      ),
     );
     await prepared.copy(ptyHelper.path);
   }
   final frontends = await prepareDesktopFrontendArtifacts(
     repositoryRoot: repositoryRoot,
-    flutterExecutable: flutterExecutable,
+    flutterExecutable: sdk.flutter,
+    environment: sdk.environment,
     installationRoot: installations,
     cache: cache,
     identity: (stage, options) =>
@@ -551,7 +527,8 @@ Future<List<String>> _prepareDesktopPlugins({
       'revalidation-discovery',
       () => discoverDesktopBuildInputs(
         repositoryRoot: repositoryRoot,
-        dartExecutable: runtime.path,
+        dartExecutable: sdk.runtime,
+        environment: sdk.environment,
         snapshot: tools.discovery,
       ),
     );
@@ -586,7 +563,12 @@ Future<List<String>> _prepareDesktopPlugins({
                         ]),
                       ) ||
                   jsonEncode(nativeIdentity) !=
-                      jsonEncode(await gitPtyBuildIdentity(repositoryRoot))),
+                      jsonEncode(
+                        await gitPtyBuildIdentity(
+                          repositoryRoot,
+                          sdk.environment,
+                        ),
+                      )),
         )) {
       throw const PluginBuildFailure(
         'Build inputs changed during desktop preparation. Retry.',
@@ -610,7 +592,7 @@ Future<List<String>> _prepareDesktopPlugins({
   });
   reportBuildTiming('installation-assembly', assemblyTimer);
   return <String>[
-    '--dart-define=ADELE_DARTAOTRUNTIME_EXECUTABLE=${runtime.path}',
+    '--dart-define=ADELE_DARTAOTRUNTIME_EXECUTABLE=${sdk.runtime}',
     '--dart-define=ADELE_BACKEND_HOST_ARTIFACT=${publishedHost.path}',
     '--dart-define=ADELE_PLUGIN_INSTALLATION_ROOT=${publishedInstallations.path}',
     '--dart-define=ADELE_PLUGIN_STARTUP_ARGUMENTS_FILE=${argumentsFile.path}',

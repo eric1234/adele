@@ -16,9 +16,8 @@ Neither needs a real account, key, or keyring.
   can run it if its gate is set. [Repository CI](../../../.github/workflows/ci.yaml)
   supplies none of the gates, so the cases skip, including their live AOT setup.
 - Use a trusted checkout and a disposable local environment with no unrelated
-  credentials. Bootstrap **before** supplying a key: put the [pinned Flutter
-  SDK](../toolchain.md#select-the-integrated-sdk) `bin/` on `PATH`, export
-  `FLUTTER_ROOT` to that SDK, and run `dart tools/adele.dart bootstrap` at the
+  credentials. Bootstrap **before** supplying a key: select the [pinned Flutter
+  SDK](../toolchain.md#select-the-integrated-sdk) and run `dart tools/adele.dart bootstrap` at the
   repository root. Then supply only the key and model for the chosen test via a
   short-lived process environment. Set the gate on that command, not in a shell
   profile or CI configuration. Never put secret values in command lines, TOML,

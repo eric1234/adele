@@ -20,6 +20,7 @@ on:
       - "plugins/workspace_demo/**"
       - "plugins/resource_inspector/**"
       - "tools/adele.dart"
+      - "tools/flutter_sdk.dart"
       - "tools/contract_artifacts.dart"
       - "tools/code_editor_dependency.dart"
       - "tools/rich_editor_dependency.dart"

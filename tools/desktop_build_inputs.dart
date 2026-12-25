@@ -9,6 +9,7 @@ import 'build_timing.dart';
 Future<Map<String, List<String>>> discoverDesktopBuildInputs({
   required Directory repositoryRoot,
   required String dartExecutable,
+  Map<String, String>? environment,
   File? snapshot,
 }) async {
   final root = repositoryRoot.absolute;
@@ -23,6 +24,8 @@ Future<Map<String, List<String>>> discoverDesktopBuildInputs({
         dartExecutable,
         [snapshot?.path ?? worker.path, root.path],
         workingDirectory: root.path,
+        environment: environment,
+        includeParentEnvironment: environment == null,
         runInShell: Platform.isWindows,
       ),
     );

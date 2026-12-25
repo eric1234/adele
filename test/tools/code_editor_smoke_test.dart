@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 
 import '../../tools/code_editor_smoke.dart';
 import '../../tools/code_editor_smoke_support.dart';
+import '../../tools/flutter_sdk.dart';
+import 'support/desktop_launcher_fixture.dart';
 
 void main() {
   test('smoke enforces all integrated SDK identities before preparation', () {
@@ -12,20 +14,30 @@ void main() {
         jsonDecode(File('toolchain.json').readAsStringSync())
             as Map<String, Object?>;
     final sdk = <String, Object?>{
+      'channel': 'stable',
       'frameworkVersion': pin['flutter'],
       'frameworkRevision': pin['flutterRevision'],
       'engineRevision': pin['engineRevision'],
       'dartSdkVersion': pin['dart'],
     };
-    validateCodeEditorSmokeToolchain(pin, sdk);
+    final dart = pin['dart'] as String;
+    validateFlutterVersion(pin, sdk, dart);
+    expect(() => validateFlutterVersion(pin, sdk, '3.0.0'), throwsStateError);
+    expect(
+      () => validateFlutterVersion(pin, {
+        ...sdk,
+        'flutterVersion': 'wrong',
+      }, dart),
+      throwsStateError,
+    );
     for (final key in sdk.keys) {
       expect(
-        () => validateCodeEditorSmokeToolchain(pin, {...sdk, key: 'wrong'}),
+        () => validateFlutterVersion(pin, {...sdk, key: 'wrong'}, dart),
         throwsStateError,
         reason: key,
       );
       expect(
-        () => validateCodeEditorSmokeToolchain(pin, {...sdk}..remove(key)),
+        () => validateFlutterVersion(pin, {...sdk}..remove(key), dart),
         throwsStateError,
         reason: key,
       );
@@ -37,12 +49,37 @@ void main() {
       'dart',
     ]) {
       expect(
-        () => validateCodeEditorSmokeToolchain({...pin}..remove(key), sdk),
+        () => validateFlutterVersion({...pin}..remove(key), sdk, dart),
         throwsStateError,
         reason: key,
       );
     }
   });
+
+  for (final workspace in [false, true]) {
+    test(
+      'editor smoke rejects the wrong pin before preparation (workspace: $workspace)',
+      () async {
+        final fixture = await DesktopLauncherFixture.create();
+        final version =
+            jsonDecode(fixture.sdkVersion.readAsStringSync()) as Map;
+        version['frameworkVersion'] = '3.44.0';
+        fixture.sdkVersion.writeAsStringSync(jsonEncode(version));
+        final result = await fixture.invoke([
+          'editor-smoke',
+          'linux',
+          if (workspace) '--workspace',
+        ]);
+        expect(result.exitCode, 1);
+        expect(
+          result.stderr,
+          contains('frameworkVersion: expected 3.38.10, found 3.44.0'),
+        );
+        expect(fixture.commands.readAsLinesSync(), ['inspect-sdk']);
+        expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+      },
+    );
+  }
 
   test(
     'packaged launch cannot use development loader overrides or Cargo PATH',
@@ -278,6 +315,7 @@ CODEFORGE_PROBE_COMPLETE
       'backend_artifacts.dart',
       'code_editor_dependency.dart',
       'code_editor_smoke_support.dart',
+      'flutter_sdk.dart',
     ]);
     expect(source, isNot(contains('buildNativeCodeEditorForTests')));
     expect(source, isNot(contains("'cargo'")));
@@ -302,10 +340,7 @@ CODEFORGE_PROBE_COMPLETE
       expect(runner, contains('bool workspace = false'));
       expect(runner, contains('await prepareDesktopPluginDefines('));
       expect(runner, isNot(contains('incrementalContracts:')));
-      expect(
-        runner,
-        contains('flutterExecutable: \'\$flutterRoot/bin/flutter\''),
-      );
+      expect(runner, contains('sdk: sdk'));
       expect(runner, isNot(contains('dev.adele.plugin.chat-strategy')));
       expect(runner, contains('--target=tool/code_editor_smoke/main.dart'));
       expect(

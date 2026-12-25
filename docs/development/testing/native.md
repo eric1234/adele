@@ -6,8 +6,7 @@ or a desktop session to check focus, paste and input methods. Neither widget
 tests nor automated smokes establish human acceptance or macOS/Windows support.
 
 Start at the repository root with the [pinned Flutter SDK](../toolchain.md#select-the-integrated-sdk) and [native prerequisites](../toolchain/native-dependencies.md#linux-native-prerequisites).
-Export `FLUTTER_ROOT` as the absolute SDK path, put its `bin/` first on `PATH`,
-and run `dart tools/adele.dart bootstrap`. The app's TOML and credential build
+Run `dart tools/adele.dart bootstrap`. The app's TOML and credential build
 hooks need Rust even for tests that do not use CodeForge. Run Flutter commands
 sharing `app/build/` one at a time; do not replace prepared dependencies mid-run.
 
@@ -206,10 +205,11 @@ need no live keyring. To check real protected storage, use **only** the
 [isolated runner](../../../tools/credential_storage_smoke.dart). In addition to the
 [native credential prerequisites](../toolchain/native-dependencies.md#native-credential-storage), install
 `dbus-daemon`, `dbus-run-session`, `gdbus`, `gnome-keyring-daemon` and util-linux
-`setsid`. From the bootstrapped root with the pinned `FLUTTER_ROOT` exported:
+`setsid`. This separate runner requires the absolute pinned SDK root. From the
+bootstrapped repository:
 
 ```sh
-ADELE_CREDENTIAL_STORAGE_SMOKE=1 dart tools/credential_storage_smoke.dart
+FLUTTER_ROOT=/absolute/path/to/flutter ADELE_CREDENTIAL_STORAGE_SMOKE=1 dart tools/credential_storage_smoke.dart
 ```
 
 The runner owns a private bus without service activation, disposable daemon

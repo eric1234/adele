@@ -92,7 +92,10 @@ void main() {
   Future<void> resolveWorkspace() async {
     final result = await fixture.invoke(['resolve-workspace']);
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(fixture.commands.readAsLinesSync(), dependencyCommands);
+    expect(fixture.commands.readAsLinesSync(), [
+      'inspect-sdk',
+      ...dependencyCommands,
+    ]);
     expect(fixture.generationArguments.existsSync(), isFalse);
     expect(
       File(
@@ -221,11 +224,109 @@ void main() {
 
   test('format check remains available before bootstrap', () async {
     fixture.removeBootstrapMetadata();
+    fixture.environment.remove('FLUTTER_ROOT');
     final result = await fixture.invoke(['format', '--check']);
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(fixture.commands.readAsLinesSync(), ['format-check']);
+    expect(fixture.commands.readAsLinesSync(), ['inspect-sdk', 'format-check']);
     expect(fixture.generatedContract.existsSync(), isFalse);
     expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+  });
+
+  test(
+    'standalone Dart is rejected before searching PATH or preparing sources',
+    () async {
+      final dart = File('${fixture.sdkBin.path}/dart');
+      final standalone = dart.renameSync(
+        '${fixture.root.path}/standalone dart',
+      );
+      Link(dart.path).createSync(standalone.path);
+      final result = await fixture.invoke(['bootstrap']);
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains(standalone.path));
+      expect(result.stderr, contains('bundled Dart'));
+      expect(fixture.commands.existsSync(), isFalse);
+      expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+    },
+  );
+
+  test('missing Flutter does not fall back to PATH', () async {
+    final flutter = File('${fixture.flutterRoot}/bin/flutter')..deleteSync();
+    final result = await fixture.invoke(['resolve-workspace']);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains(flutter.path));
+    expect(fixture.commands.existsSync(), isFalse);
+  });
+
+  test('a failed Flutter inspection is not a reason to use PATH', () async {
+    writeExecutableScript(
+      File('${fixture.flutterRoot}/bin/flutter'),
+      'exit 42',
+    );
+    final result = await fixture.invoke(['bootstrap']);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains('flutter --version --machine exited 42'));
+    expect(fixture.commands.existsSync(), isFalse);
+    expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+  });
+
+  test('an AOT runtime outside the bundle cannot be selected', () async {
+    final runtime = File('${fixture.sdkBin.path}/dartaotruntime')..deleteSync();
+    Link(runtime.path).createSync('${fixture.root.path}/bin/dartaotruntime');
+    final result = await fixture.invoke(['build', 'linux']);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains(runtime.path));
+    expect(fixture.commands.readAsLinesSync(), ['inspect-sdk']);
+    expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+  });
+
+  test('malformed pins fail before inspection and generation', () async {
+    File('${fixture.root.path}/toolchain.json').writeAsStringSync('{');
+    final result = await fixture.invoke(['generate']);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains('toolchain.json: invalid JSON'));
+    expect(fixture.commands.existsSync(), isFalse);
+  });
+
+  test('accepts an alias for the same reported SDK root', () async {
+    final alias = Link('${fixture.root.path}/sdk link')
+      ..createSync(fixture.flutterRoot);
+    final version = jsonDecode(fixture.sdkVersion.readAsStringSync()) as Map;
+    version['flutterRoot'] = alias.path;
+    fixture.sdkVersion.writeAsStringSync(jsonEncode(version));
+    await resolveWorkspace();
+  });
+
+  for (final (data, diagnostic) in [
+    ('{', 'invalid JSON'),
+    ('[]', 'JSON object'),
+    ('{}', 'flutterRoot'),
+    ('{"flutterRoot": 5}', 'flutterRoot'),
+    ('{"flutterRoot":"flutter sdk"}', 'flutterRoot'),
+    ('{"flutterRoot":"/"}', 'flutterRoot'),
+  ]) {
+    test('bad machine response $data stops before native tests', () async {
+      fixture.sdkVersion.writeAsStringSync(data);
+      final result = await fixture.invoke([
+        'test',
+        '--target',
+        'adele_desktop',
+      ]);
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains(diagnostic));
+      expect(result.stderr, contains('toolchain.json'));
+      expect(result.stderr, isNot(contains('Unhandled exception')));
+      expect(fixture.commands.readAsLinesSync(), ['inspect-sdk']);
+      expectNoNativeBuild();
+      expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+    });
+  }
+
+  test('failed discovery precedes SDK inspection even for check', () async {
+    Directory('${fixture.root.path}/test/tools').deleteSync(recursive: true);
+    final result = await fixture.invoke(['check']);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains('adele_tools'));
+    expect(fixture.commands.existsSync(), isFalse);
   });
 
   test('invalid test target fails before generation or workers', () async {
@@ -268,6 +369,9 @@ void main() {
     ['editor-smoke', 'linux', '--invalid'],
     ['bootstrap', '--invalid'],
     ['resolve-workspace', '--invalid'],
+    ['format', '--invalid'],
+    ['generate', '--check', '--check'],
+    ['check', '--invalid'],
     ['analyze', '--invalid'],
     ['analyze', '--target', 'adele_contract', '--target=$interactions'],
     ['analyze', '--target=git', '--list'],
@@ -319,7 +423,7 @@ void main() {
           final result = await fixture.invoke(arguments);
           expect(result.exitCode, 1);
           expect(result.stderr, contains('Stale or altered'));
-          expect(fixture.commands.existsSync(), isFalse);
+          expect(fixture.commands.readAsLinesSync(), ['inspect-sdk']);
         },
       );
     }
@@ -336,7 +440,10 @@ void main() {
       ]);
       expect(result.exitCode, 1);
       expect(result.stderr, contains('CodeForge rustup failed (35)'));
-      expect(fixture.commands.readAsLinesSync(), ['generate|path']);
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'generate|dart',
+      ]);
       expect(result.stdout, isNot(contains('START test:')));
     },
   );
@@ -345,8 +452,9 @@ void main() {
     final result = await fixture.invoke(['bootstrap']);
     expect(result.exitCode, 0, reason: result.stderr.toString());
     expect(fixture.commands.readAsLinesSync(), [
+      'inspect-sdk',
       ...dependencyCommands,
-      'generate|path',
+      'generate|dart',
     ]);
     fixture.expectGenerationArguments();
     expect(
@@ -362,6 +470,7 @@ void main() {
         final result = await fixture.invoke([command]);
         expect(result.exitCode, 19);
         expect(fixture.commands.readAsLinesSync(), [
+          'inspect-sdk',
           'pub-get',
           if (dependency == 'workspace-list') 'workspace-list',
         ]);
@@ -385,8 +494,10 @@ void main() {
       ]);
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
         ...dependencyCommands,
-        'generate|path',
+        'inspect-sdk',
+        'generate|dart',
         'test|dart|${fixture.root.path}',
       ]);
       fixture.expectGenerationArguments();
@@ -418,8 +529,10 @@ void main() {
       final result = await fixture.invoke(['analyze']);
       expect(result.exitCode, 0, reason: result.stderr.toString());
       expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
         ...dependencyCommands,
-        'generate|path',
+        'inspect-sdk',
+        'generate|dart',
         ...fullAnalysis(),
       ]);
       fixture.expectGenerationArguments();
@@ -443,7 +556,8 @@ void main() {
         final result = await fixture.invoke(['analyze', ...arguments]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(fixture.commands.readAsLinesSync(), [
-          'generate|path',
+          'inspect-sdk',
+          'generate|dart',
           for (final name in names)
             if (name == 'adele_tools')
               ...toolsAnalysis()
@@ -474,7 +588,8 @@ void main() {
       expect(result.stderr, contains('analyzer diagnostic'));
       expect(result.stderr, contains('FAILED: $frontend exited with code 42.'));
       expect(fixture.commands.readAsLinesSync(), [
-        'generate|path',
+        'inspect-sdk',
+        'generate|dart',
         packageAnalysis(contract),
         packageAnalysis(frontend),
       ]);
@@ -493,8 +608,10 @@ void main() {
       ]);
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
         ...dependencyCommands,
-        'generate|path',
+        'inspect-sdk',
+        'generate|dart',
         'test|flutter|${fixture.root.path}/app',
       ]);
       expect(fixture.appTestInvocations(), [
@@ -527,7 +644,8 @@ void main() {
           reason: '${result.stdout}\n${result.stderr}',
         );
         expect(fixture.commands.readAsLinesSync(), [
-          'generate|path',
+          'inspect-sdk',
+          'generate|dart',
           'test|flutter|${fixture.root.path}/app',
         ]);
         expect(fixture.appTestInvocations(), [
@@ -557,7 +675,10 @@ void main() {
         contains('  $stockPortable\n  $capture\n  $retry\n  $added\n'),
       );
       expect(result.stderr, contains('CodeForge rustup failed (35)'));
-      expect(fixture.commands.readAsLinesSync(), ['generate|path']);
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'generate|dart',
+      ]);
       expect(result.stdout, isNot(contains('START test:')));
     },
   );
@@ -643,7 +764,8 @@ void main() {
     }
     expect(fixture.commands.readAsLinesSync(), [
       for (final _ in shards) ...[
-        'generate|path',
+        'inspect-sdk',
+        'generate|dart',
         'test|dart|${fixture.root.path}',
       ],
     ]);
@@ -672,7 +794,8 @@ void main() {
     ]);
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
     expect(fixture.commands.readAsLinesSync(), [
-      'generate|path',
+      'inspect-sdk',
+      'generate|dart',
       'test|flutter|${app.path}',
     ]);
     expect(fixture.appTestInvocations(), [
@@ -694,7 +817,8 @@ void main() {
         ]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(fixture.commands.readAsLinesSync(), [
-          'generate|path',
+          'inspect-sdk',
+          'generate|dart',
           'test|flutter|${fixture.root.path}/plugins/$plugin/packages/frontend',
         ]);
         expectNoNativeBuild();
@@ -713,7 +837,8 @@ void main() {
         ]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(fixture.commands.readAsLinesSync(), [
-          'generate|path',
+          'inspect-sdk',
+          'generate|dart',
           'test|flutter|${fixture.root.path}/$gitHostedPath',
         ]);
         expect(fixture.gitHostedArguments.readAsLinesSync(), [
@@ -748,9 +873,9 @@ void main() {
           ? tooling.testTargets
           : [tooling.lookupTestTarget(targetName)];
       final recorded = fixture.commands.readAsLinesSync();
-      expect(recorded.first, 'generate|path');
+      expect(recorded.take(2), ['inspect-sdk', 'generate|dart']);
       expect(
-        recorded.skip(1),
+        recorded.skip(2),
         unorderedEquals([
           for (final target in targets)
             'test|${target.executable}|${fixture.root.path}${target.path == '.' ? '' : '/${target.path}'}'
@@ -793,9 +918,9 @@ void main() {
       'FAILED TEST TARGETS:\n  adele_credential_store_native (exit 37)\n',
     );
     final recorded = fixture.commands.readAsLinesSync();
-    expect(recorded.first, 'generate|path');
+    expect(recorded.take(2), ['inspect-sdk', 'generate|dart']);
     expect(
-      recorded.skip(1),
+      recorded.skip(2),
       unorderedEquals([
         for (final target in tooling.testTargets)
           'test|${target.executable}|${fixture.root.path}${target.path == '.' ? '' : '/${target.path}'}'
@@ -832,6 +957,12 @@ void main() {
         expect(result.stdout, contains('==> PASS test: adele_desktop ('));
         expect(
           fixture.commands.readAsLinesSync().where(
+            (line) => line == 'inspect-sdk',
+          ),
+          hasLength(1),
+        );
+        expect(
+          fixture.commands.readAsLinesSync().where(
             (line) => line.startsWith('analyze|'),
           ),
           fullAnalysis(),
@@ -854,10 +985,15 @@ void main() {
   ]) {
     test('mock dart rejects ${arguments.join(' ')}', () async {
       final result = await Process.run(
-        '${fixture.root.path}/bin/dart',
+        '${fixture.sdkBin.path}/dart',
         arguments,
         workingDirectory: fixture.root.path,
-        environment: fixture.environment,
+        environment: {
+          ...fixture.environment,
+          'FLUTTER_ROOT': fixture.flutterRoot,
+          'PATH': '${fixture.flutterRoot}/bin:${fixture.environment['PATH']}',
+        }..remove('FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR'),
+        includeParentEnvironment: false,
       );
       expect(result.exitCode, code);
       expect(fixture.commands.existsSync(), isFalse);
@@ -870,7 +1006,10 @@ void main() {
     () async {
       final result = await fixture.invoke(['generate']);
       expect(result.exitCode, 0, reason: result.stderr.toString());
-      expect(fixture.commands.readAsLinesSync(), ['generate|path']);
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'generate|dart',
+      ]);
       fixture.expectGenerationArguments();
       expect(
         fixture.generatedContract.readAsStringSync(),
@@ -882,8 +1021,10 @@ void main() {
       final checked = await fixture.invoke(['generate', '--check']);
       expect(checked.exitCode, 0, reason: checked.stderr.toString());
       expect(fixture.commands.readAsLinesSync(), [
-        'generate|path',
-        'generate|path|--check',
+        'inspect-sdk',
+        'generate|dart',
+        'inspect-sdk',
+        'generate|dart|--check',
       ]);
       fixture.expectGenerationArguments(['--check']);
       expect(
@@ -911,7 +1052,10 @@ void main() {
             result.stderr,
             contains('contract outputs are missing or stale'),
           );
-          expect(fixture.commands.readAsLinesSync(), ['generate|path|--check']);
+          expect(fixture.commands.readAsLinesSync(), [
+            'inspect-sdk',
+            'generate|dart|--check',
+          ]);
           fixture.expectGenerationArguments(['--check']);
           if (stale) {
             expect(
@@ -932,7 +1076,10 @@ void main() {
       fixture.generatedContract.writeAsStringSync('stale contract');
       final result = await fixture.invoke(['clean-contracts']);
       expect(result.exitCode, 0, reason: result.stderr.toString());
-      expect(fixture.commands.readAsLinesSync(), ['generate|path|--clean']);
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'generate|dart|--clean',
+      ]);
       fixture.expectGenerationArguments(['--clean']);
       expect(fixture.generatedContract.existsSync(), isFalse);
     },
@@ -940,21 +1087,25 @@ void main() {
 
   for (final target in ['macos', 'windows']) {
     for (final command in ['run', 'build']) {
-      test('$command $target generates once on PATH before Flutter', () async {
-        final result = await fixture.invoke([command, target]);
-        expect(result.exitCode, 0, reason: result.stderr.toString());
-        expect(fixture.commands.readAsLinesSync(), [
-          'generate|path',
-          'flutter-launch',
-        ]);
-        fixture.expectGenerationArguments();
-        expect(fixture.launchArguments.readAsLinesSync(), [
-          command,
-          if (command == 'run') '-d',
-          target,
-          '--debug',
-        ]);
-      });
+      test(
+        '$command $target generates once with bundled Dart before Flutter',
+        () async {
+          final result = await fixture.invoke([command, target]);
+          expect(result.exitCode, 0, reason: result.stderr.toString());
+          expect(fixture.commands.readAsLinesSync(), [
+            'inspect-sdk',
+            'generate|dart',
+            'flutter-launch',
+          ]);
+          fixture.expectGenerationArguments();
+          expect(fixture.launchArguments.readAsLinesSync(), [
+            command,
+            if (command == 'run') '-d',
+            target,
+            '--debug',
+          ]);
+        },
+      );
     }
   }
 
@@ -999,11 +1150,12 @@ void main() {
           contains('contract-generation failed with exit code 29'),
         );
         expect(fixture.commands.readAsLinesSync(), [
+          'inspect-sdk',
           if (arguments.first == 'bootstrap' || resolveFirst)
             ...dependencyCommands,
-          if (arguments.contains('linux')) 'inspect-sdk',
+          if (resolveFirst) 'inspect-sdk',
           if (incremental) ...toolCompilationEvents,
-          incremental ? 'generate|aot|--incremental' : 'generate|path',
+          incremental ? 'generate|aot|--incremental' : 'generate|dart',
         ]);
         fixture.expectGenerationArguments([
           if (incremental) '--incremental',
@@ -1032,6 +1184,7 @@ exit 27
       await runContractCodegen(
         repositoryRoot: fixture.root,
         dartExecutable: dart.path,
+        environment: fixture.environment,
         options: ['--check'],
       );
       fail('Expected generation to fail.');
@@ -1060,6 +1213,7 @@ exit 27
       runContractCodegen(
         repositoryRoot: fixture.root,
         dartExecutable: '${fixture.root.path}/missing-dart',
+        environment: fixture.environment,
       ),
       throwsA(
         isA<PluginBuildFailure>().having(
@@ -1095,13 +1249,16 @@ exit 27
         writeExecutableScript(executable, '''
 test "\$PWD" = '${fixture.root.path}' || exit 98
 test "\$#" = 0 || exit 97
+test -z "\${FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR+x}" || exit 96
+test "\$FLUTTER_ROOT" = '${fixture.flutterRoot}' || exit 95
+test "\$PATH" = '${fixture.flutterRoot}/bin:${fixture.environment['PATH']}' || exit 94
 printf 'smoke-runtime|$mode\n' >> '${fixture.commands.path}'
 ''');
         final result = await fixture.invoke(['smoke', 'linux', ?flag]);
         expect(result.exitCode, 0, reason: result.stderr.toString());
         expect(fixture.commands.readAsLinesSync(), [
           'inspect-sdk',
-          'generate|path',
+          'generate|dart',
           'flutter-launch',
           'smoke-runtime|$mode',
         ]);
@@ -1113,9 +1270,9 @@ printf 'smoke-runtime|$mode\n' >> '${fixture.commands.path}'
           '--target=tool/development_runtime_smoke/main.dart',
           for (final entry in developmentEnvironment.entries)
             '--dart-define=${entry.key}=${entry.value}',
-          '--dart-define=ADELE_DEVELOPMENT_DART_EXECUTABLE=${fixture.root.path}/bin/dart',
+          '--dart-define=ADELE_DEVELOPMENT_DART_EXECUTABLE=${fixture.sdkBin.path}/dart',
           '--dart-define=ADELE_DEVELOPMENT_DARTAOTRUNTIME_EXECUTABLE=${fixture.sdkBin.path}/dartaotruntime',
-          '--dart-define=ADELE_DEVELOPMENT_FLUTTER_EXECUTABLE=${fixture.root.path}/bin/flutter',
+          '--dart-define=ADELE_DEVELOPMENT_FLUTTER_EXECUTABLE=${fixture.flutterRoot}/bin/flutter',
         ]);
         fixture.commands.deleteSync();
       }
