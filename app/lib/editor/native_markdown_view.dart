@@ -13,11 +13,13 @@ class NativeMarkdownView extends StatelessWidget {
     super.key,
     required this.source,
     required this.copySelection,
+    required this.buildCopyCode,
     required this.fallback,
   });
 
   final String source;
   final ValueChanged<String> copySelection;
+  final Widget Function(String code) buildCopyCode;
   final Widget fallback;
 
   @override
@@ -179,13 +181,53 @@ class _DocumentState extends State<_Document> {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final node in state.document.root.children)
-            wrapRichDocumentBlock(
-              context,
-              node: node,
-              child: state.renderer.build(context, node),
-            ),
+            _block(context, state, node),
         ],
       ),
+    );
+  }
+
+  Widget _block(BuildContext context, EditorState state, Node node) {
+    final body = state.renderer.build(context, node);
+    if (node.type != RichDocumentMarkdown.codeBlockType) return body;
+
+    // Only the node participates in document selection. Its delta already
+    // accounts for fence indentation, LF normalization and the closing line.
+    final code = node.delta!.toPlainText();
+    final language = node.attributes['language'] as String?;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: wrapRichDocumentBlock(
+        context,
+        node: node,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (code.isNotEmpty) _codeHeader(context, code, language),
+            body,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _codeHeader(BuildContext context, String code, String? language) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        if (language != null)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Text(
+                language,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            ),
+          ),
+        widget.view.buildCopyCode(code),
+      ],
     );
   }
 }

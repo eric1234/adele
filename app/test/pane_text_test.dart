@@ -57,6 +57,54 @@ void main() {
     );
   }
 
+  testWidgets('code feedback rejects NUL and ignores superseded writes', (
+    tester,
+  ) async {
+    final writes = <String>[];
+    final first = Completer<void>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes.add(call.arguments['text'] as String);
+          if (writes.length == 1) {
+            await first.future;
+          } else if (writes.length == 2) {
+            throw PlatformException(code: 'private');
+          }
+        }
+        return null;
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PaneSelectableText(
+            text:
+                '```\nsame\n```\n\n```\nsame\n```\n\n```\nbefore\u0000after\n```',
+            isActive: () => true,
+            markdown: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final buttons = find.byType(IconButton);
+    String? status(int index) =>
+        tester.widget<IconButton>(buttons.at(index)).tooltip;
+    expect(buttons, findsNWidgets(3));
+    for (final index in [0, 0, 1, 2]) {
+      await tester.tap(buttons.at(index));
+      await tester.pump();
+    }
+    first.complete();
+    await tester.pump();
+    expect(writes, ['same', 'same', 'same']);
+    expect(status(0), 'Copy failed. Try again.');
+    expect(status(1), 'Copied');
+    expect(status(2), 'Cannot copy text containing a NUL character.');
+  });
+
   testWidgets('replacement text cannot inherit selection or copy feedback', (
     tester,
   ) async {

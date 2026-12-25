@@ -54,6 +54,14 @@ class MainContentDeclarations implements EvalPlugin {
           const [BridgeParameter('text', string, false)],
         ),
       (
+        'buildPaneActionGroup',
+        const BridgeTypeAnnotation($Widget.$type),
+        const [
+          BridgeParameter('label', string, false),
+          BridgeParameter('child', BridgeTypeAnnotation($Widget.$type), false),
+        ],
+      ),
+      (
         'buildPaneCopyButton',
         const BridgeTypeAnnotation($Widget.$type),
         const [
@@ -320,6 +328,16 @@ final class MainContentBridge extends MainContentDeclarations
         _library,
         'readMainContentPaneId',
         (_, _, _) => $String(readPaneId()),
+      )
+      ..registerBridgeFunc(
+        _library,
+        'buildPaneActionGroup',
+        (_, _, args) => $Widget.wrap(
+          PaneActionGroup(
+            label: args[0]!.$value as String,
+            child: args[1]!.$value as Widget,
+          ),
+        ),
       )
       ..registerBridgeFunc(
         _library,

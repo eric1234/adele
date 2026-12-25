@@ -77,6 +77,12 @@ class _PaneSelectableTextState extends State<PaneSelectableText> {
       ? NativeMarkdownView(
           source: widget.text,
           copySelection: _copySelection,
+          buildCopyCode: (code) => PaneCopyButton(
+            text: code,
+            tooltip: 'Copy code',
+            isActive: () => widget.isActive(),
+            alwaysVisible: true,
+          ),
           fallback: _plainText(),
         )
       : _plainText();
@@ -114,6 +120,51 @@ class _PaneSelectableTextState extends State<PaneSelectableText> {
   );
 }
 
+/// Groups a pane's content and actions without adding a traversal stop.
+class PaneActionGroup extends StatefulWidget {
+  const PaneActionGroup({super.key, required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  State<PaneActionGroup> createState() => _PaneActionGroupState();
+}
+
+class _PaneActionGroupState extends State<PaneActionGroup> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    explicitChildNodes: true,
+    label: widget.label,
+    child: MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (value) => setState(() => _focused = value),
+        child: _ActionVisibility(
+          visible: _hovered || _focused,
+          child: widget.child,
+        ),
+      ),
+    ),
+  );
+}
+
+class _ActionVisibility extends InheritedWidget {
+  const _ActionVisibility({required this.visible, required super.child});
+
+  final bool visible;
+
+  @override
+  bool updateShouldNotify(_ActionVisibility oldWidget) =>
+      visible != oldWidget.visible;
+}
+
 /// Copies the supplied source independently of any rendered text or selection.
 class PaneCopyButton extends StatefulWidget {
   const PaneCopyButton({
@@ -121,11 +172,13 @@ class PaneCopyButton extends StatefulWidget {
     required this.text,
     required this.tooltip,
     required this.isActive,
+    this.alwaysVisible = false,
   });
 
   final String text;
   final String tooltip;
   final bool Function() isActive;
+  final bool alwaysVisible;
 
   @override
   State<PaneCopyButton> createState() => _PaneCopyButtonState();
@@ -173,15 +226,23 @@ class _PaneCopyButtonState extends State<PaneCopyButton> {
       _CopyResult.copied => (Icons.check, colors.primary),
       _ => (Icons.error_outline, colors.error),
     };
+    final group = context
+        .dependOnInheritedWidgetOfExactType<_ActionVisibility>();
+    final visible =
+        widget.alwaysVisible || _result != null || group?.visible != false;
     return Semantics(
       liveRegion: true,
-      child: IconButton(
-        tooltip: _result?.label ?? widget.tooltip,
-        onPressed: _copyAll,
-        icon: Icon(icon),
-        iconSize: 16,
-        color: color,
-        visualDensity: VisualDensity.compact,
+      child: Opacity(
+        opacity: visible ? 1 : 0,
+        alwaysIncludeSemantics: true,
+        child: IconButton(
+          tooltip: _result?.label ?? widget.tooltip,
+          onPressed: _copyAll,
+          icon: Icon(icon),
+          iconSize: 16,
+          color: color,
+          visualDensity: VisualDensity.compact,
+        ),
       ),
     );
   }

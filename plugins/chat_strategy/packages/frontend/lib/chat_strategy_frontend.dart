@@ -616,6 +616,42 @@ class _ChatFrontendState extends State<ChatFrontend> {
     );
   }
 
+  Widget messageOccurrence(ChatEntry entry) {
+    final user = entry.role == 'user';
+    final body = buildPaneMarkdown(entry.content);
+    return Padding(
+      key: Key('message-${entry.id}'),
+      padding: EdgeInsets.only(left: user ? 32.0 : 0.0, top: 8, bottom: 12),
+      child: Align(
+        alignment: user ? Alignment.centerRight : Alignment.centerLeft,
+        child: buildPaneActionGroup(
+          user ? 'You' : 'ADELE',
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: user
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: <Widget>[
+              if (user)
+                Card(
+                  margin: EdgeInsets.all(0),
+                  elevation: 0.0,
+                  semanticContainer: false,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: body,
+                  ),
+                )
+              else
+                body,
+              buildPaneCopyButton(entry.content, 'Copy message'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = snapshot;
@@ -638,36 +674,7 @@ class _ChatFrontendState extends State<ChatFrontend> {
         if (feedback != null) {
           children.add(feedbackOccurrence(entry, feedback));
         } else {
-          children.add(
-            Padding(
-              key: Key('message-${entry.id}'),
-              padding: EdgeInsets.only(bottom: 16),
-              child: Align(
-                alignment: entry.role == 'user'
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: entry.role == 'user'
-                      ? CrossAxisAlignment.end
-                      : CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          entry.role == 'user' ? 'You' : 'ADELE',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        buildPaneCopyButton(entry.content, 'Copy message'),
-                      ],
-                    ),
-                    buildPaneMarkdown(entry.content),
-                  ],
-                ),
-              ),
-            ),
-          );
+          children.add(messageOccurrence(entry));
         }
         final runHandle = runs[entry.id];
         if (runHandle != null) {
