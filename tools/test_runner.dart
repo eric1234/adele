@@ -4,6 +4,28 @@ import 'dart:math' as math;
 
 const defaultTestDirectory = 'test';
 
+final class TestNameFilter {
+  const TestNameFilter.plain(this.value) : option = '--plain-name';
+  const TestNameFilter.regex(this.value) : option = '--name';
+
+  final String option;
+  final String value;
+
+  List<String> get arguments {
+    // Both SDKs inspect standalone flags before the test runner sees them.
+    // package:args 2.7.0 only accepts CR/LF in a separate value, though.
+    if (!value.contains('\r') && !value.contains('\n')) {
+      return ['$option=$value'];
+    }
+    if (!value.startsWith('--')) return [option, value];
+
+    // Dart also strips some flag prefixes, even with a multiline suffix.
+    // A zero-width prefix keeps the pattern out of option position.
+    final pattern = option == '--plain-name' ? RegExp.escape(value) : value;
+    return ['--name', '(?:)$pattern'];
+  }
+}
+
 final class TestTarget {
   const TestTarget({
     required this.name,
@@ -37,13 +59,21 @@ final class TestTarget {
   final String testDirectory;
   final int? testConcurrency;
 
+  bool get supportsTestFilters =>
+      (executable == 'dart' || executable == 'flutter') &&
+      arguments.firstOrNull == 'test';
+
   bool requiresNativeCodeEditor(List<String>? testFiles) =>
       nativeCodeEditor &&
       (testFiles == null ||
           testFiles.isEmpty ||
           !testFiles.every(nativeCodeEditorExemptFiles.contains));
 
-  List<String> argumentsFor({bool ci = false, List<String>? testFiles}) {
+  List<String> argumentsFor({
+    bool ci = false,
+    List<String>? testFiles,
+    TestNameFilter? nameFilter,
+  }) {
     if (testFiles != null && testFiles.isEmpty) {
       throw ArgumentError('An explicit test file selection must not be empty.');
     }
@@ -53,6 +83,7 @@ final class TestTarget {
     return <String>[
       ...arguments,
       if (concurrency != null) ...<String>['--concurrency', '$concurrency'],
+      if (nameFilter != null) ...nameFilter.arguments,
       if (testFiles != null)
         ...testFiles
       else if (testDirectory != defaultTestDirectory)
@@ -62,10 +93,36 @@ final class TestTarget {
 }
 
 /// Matches Flutter's recursive directory discovery, returning package-relative
-/// paths with '/' separators. Without [costs], FNV-1a keeps existing assignments
-/// stable when files are added. With costs, longest-processing-time-first (LPT)
-/// assigns whole files by descending cost, then path, to the least-loaded shard
-/// (lowest shard id breaks ties). Unlisted files cost 1; hints never filter files.
+/// paths with '/' separators.
+List<String> discoverTestFiles(
+  Directory packageRoot, {
+  String testDirectory = defaultTestDirectory,
+}) {
+  final root = packageRoot.absolute;
+  final directory = Directory.fromUri(
+    root.uri.resolveUri(Uri.directory(testDirectory)),
+  );
+  return directory
+      // Flutter does not traverse linked directories, but accepts file symlinks.
+      .listSync(recursive: true, followLinks: false)
+      .where(
+        (file) =>
+            file.path.endsWith('_test.dart') &&
+            FileSystemEntity.isFileSync(file.path),
+      )
+      .map(
+        (file) => file.uri.pathSegments
+            .skip(root.uri.pathSegments.length - 1)
+            .join('/'),
+      )
+      .toList()
+    ..sort();
+}
+
+/// Without [costs], FNV-1a keeps existing assignments stable when files are
+/// added. With costs, longest-processing-time-first (LPT) assigns whole files by
+/// descending cost, then path, to the least-loaded shard (lowest shard id breaks
+/// ties). Unlisted files cost 1; hints never filter files.
 List<List<String>> partitionTestFiles(
   Directory packageRoot,
   int shardCount, {
@@ -78,26 +135,7 @@ List<List<String>> partitionTestFiles(
   if (costs != null && costs.values.any((cost) => cost < 1)) {
     throw ArgumentError.value(costs, 'costs', 'must be positive');
   }
-  final root = packageRoot.absolute;
-  final directory = Directory.fromUri(
-    root.uri.resolveUri(Uri.directory(testDirectory)),
-  );
-  final files =
-      directory
-          // Flutter does not traverse linked directories, but accepts file symlinks.
-          .listSync(recursive: true, followLinks: false)
-          .where(
-            (file) =>
-                file.path.endsWith('_test.dart') &&
-                FileSystemEntity.isFileSync(file.path),
-          )
-          .map(
-            (file) => file.uri.pathSegments
-                .skip(root.uri.pathSegments.length - 1)
-                .join('/'),
-          )
-          .toList()
-        ..sort();
+  final files = discoverTestFiles(packageRoot, testDirectory: testDirectory);
   final shards = List.generate(shardCount, (_) => <String>[]);
   if (costs == null) {
     for (final path in files) {
@@ -126,7 +164,8 @@ List<List<String>> partitionTestFiles(
   for (var index = 0; index < shards.length; index++) {
     if (shards[index].isEmpty) {
       throw StateError(
-        'Test shard ${index + 1}/$shardCount is empty under ${directory.path}.',
+        'Test shard ${index + 1}/$shardCount is empty under '
+        '${packageRoot.absolute.path}/$testDirectory.',
       );
     }
   }

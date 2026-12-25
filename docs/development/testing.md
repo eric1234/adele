@@ -39,7 +39,7 @@ alternatives for different tasks, not a checklist:
 | `format --check` | Check repository Dart formatting without rewriting files. |
 | `generate` / `generate --check` | Materialize configured outputs after editing declarations / compare fresh generation against local outputs without writing. Missing output fails the check. |
 | `analyze [--target NAME]...` | Regenerate once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
-| `test --target NAME` | Regenerate, prepare required native editor support, then run one maintained test target. |
+| `test --target NAME` | Regenerate, prepare required native editor support, then run one maintained target or [focus on files or cases](#focus-on-files-or-cases). |
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
 
@@ -116,6 +116,36 @@ directory containing tests. When changing workspace wiring, compare
 with the [registry tests](../../test/tools/adele_test.dart) and
 [dependency boundary tests](../../test/tools/app_plugin_boundary_test.dart).
 
+### Focus on files or cases
+
+After bootstrap, keep the target's preparation and runner settings while
+narrowing the run from the repository root:
+
+```sh
+dart tools/adele.dart test --target adele_contract \
+  --file packages/contract/test/configuration_context_router_test.dart \
+  --name '^retirement fences admission'
+```
+
+- Choose exactly one `dart test` or `flutter test` target, not a custom command
+  such as `adele_credential_store_native`. Do not combine filters with `--shard`
+  or `--target` with `--jobs`. Add `--ci` for the target's CI runner settings
+  (including serial desktop tests), not to reproduce a matrix shard.
+- Repeat `--file` for exact repository-relative `*_test.dart` entrypoints.
+  Use `/` and the owner's test directory (`test/tools` for `adele_tools`,
+  separate [app roots](#application-level-test-ownership) below). The launcher
+  passes each path once in request order. A wrong owner, directory, helper, missing path or
+  runner query rejects the whole request before preparation.
+- Use one `--plain-name` (literal substring) **or** `--name` (Dart regex).
+  The runner matches across the selected files, or its normal discovery scope
+  if no file is given. Quote the value; filters also accept `--option=value`.
+  A failed match does not retry a wider selection.
+
+`SELECT` lists explicit files **relative to the worker's package**. A focused
+pass covers only that selection. See [native editor examples](testing/native.md#focused-editor-checks)
+for multiple files and the Chat paste cases. A name alone never reduces native
+preparation.
+
 ### Application-level test ownership
 
 Choose the owner by the assertion, not by how many plugins are in its fixture:
@@ -152,9 +182,9 @@ The maintained runner serializes such targets **within one invocation**, not
 across processes. `test --jobs N` changes concurrent targets, not workers
 inside a suite; it cannot be combined with `--target`.
 
-Compiling a widget is not the same as loading native code. A direct CodeForge
-test needs a separately built library and loader environment; prefer the
-maintained target or follow [direct editor setup](testing/native.md#focused-editor-checks).
+Compiling a widget is not the same as loading native code. For CodeForge,
+prefer the [focused launcher](testing/native.md#focused-editor-checks) over
+setting up a test library and loader yourself.
 An editor-free selection can still require the pinned Rust toolchain for
 [native TOML](toolchain/native-dependencies.md#native-toml-documents) or [credential storage](toolchain/native-dependencies.md#native-credential-storage).
 Use the [CI reproduction guide](testing/ci.md) for a failed shard, its selected

@@ -24,10 +24,10 @@ dart tools/adele.dart resolve-workspace
 dart tools/adele.dart test --target adele_plugin_interactions --ci --shard 2
 ```
 
-If `shard` is null, omit `--shard`. Omitting it on a sharded target also works,
-but runs the **whole target**. `--ci` requires `--target` and applies its CI
-runner arguments; it does not clear inherited environment variables. Leave live
-provider gates unset to reproduce ordinary CI without making paid calls.
+If `shard` is null, omit `--shard`. Without a shard or [local filters](../testing.md#focus-on-files-or-cases),
+the **whole target** runs. Filters cannot accompany `--shard` and are not part
+of the matrix. `--ci` requires `--target` and applies its CI runner arguments.
+It does not clear live-provider gates; leave them unset to avoid paid calls.
 `--target=NAME` and `--shard=N` are equivalent forms. Use a 1-based integer,
 not `2/3`; invalid selections fail before the test command prepares anything.
 
@@ -63,10 +63,10 @@ executable name, to determine what to install:
   linter; they do not need a live keyring.
 - The test command verifies both editor sources and generates contracts before
   workers. It builds CodeForge once per invocation if needed and supplies the
-  loader directory to the workers that need it. An interaction shard skips
-  that build **only if every selected path** is in `nativeCodeEditorExemptFiles`.
-  The whole interaction target or any selection containing an unaudited path
-  still needs the library. Compare `SELECT` with the registry, not a shard number.
+  loader directory to the workers that need it. An interaction shard or explicit
+  `--file` selection skips that build **only if every selected path** is in
+  `nativeCodeEditorExemptFiles`. The whole target, a name alone or any unaudited
+  path still needs the library. Compare `SELECT` with the registry, not a shard number.
   Before adding an exemption, trace shared setup and run the file without a
   native library; remove it if the suite or its fixtures start using CodeForge.
   See [SDK selection](../toolchain.md#select-the-integrated-sdk) and the [CodeForge test library](../toolchain/native-dependencies.md#codeforge-native-library)

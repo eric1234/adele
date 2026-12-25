@@ -86,8 +86,8 @@ explains the compatibility/correctness patches and remaining editor limits.
   Direct Flutter tests that load CodeForge need `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR`
   set to that **directory**, not the file. The [launcher](../../../tools/adele.dart)
   builds it once per invocation if required and sets the variable for the workers
-  that need it. An interaction shard can skip it only if **every** selected file
-  is exempt; the whole target cannot. See [focused editor checks](../testing/native.md#focused-editor-checks).
+  that need it. Only [audited file selections](../testing/ci.md#match-the-runners-prerequisites)
+  can waive it for an editor target, not a name alone. See [focused editor checks](../testing/native.md#focused-editor-checks).
 - **Packaged app:** Flutter builds the prepared package through CMake/Cargokit
   with the pinned Rust toolchain, Cargo lock and enforced runner lock, not the
   test loader. Use the [integrated editor smoke](../testing/native.md#integrated-editor-smoke)

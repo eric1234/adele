@@ -338,6 +338,54 @@ void main() {
     expect(result.stdout, isNot(contains('START test:')));
   });
 
+  test(
+    'invalid focus rejects the entire request before SDK inspection',
+    () async {
+      const desktop = 'app/test/nested/example_test.dart';
+      const tools = 'test/tools/nested/example_test.dart';
+      const helper = 'test/tools/nested/helper.dart';
+      const query = '$tools?name=other_test.dart';
+      const outside = 'test/outside_test.dart';
+      for (final path in [helper, query, outside]) {
+        File('${fixture.root.path}/$path').createSync();
+      }
+      Link('${fixture.root.path}/test/tools/link').createSync('nested');
+      for (final (target, path) in [
+        (interactions, desktop),
+        ('adele_desktop', 'app/$workbench'),
+        ('adele_contract', 'packages/contract/test/missing_test.dart'),
+        for (final invalid in [
+          'test/tools/nested',
+          helper,
+          outside,
+          'test/tools/missing_test.dart',
+          'test/tools/link/example_test.dart',
+          './$tools',
+          '${fixture.root.path}/$tools',
+          'test/tools/../tools/nested/example_test.dart',
+          '$tools?line=5',
+          query,
+        ])
+          ('adele_tools', invalid),
+      ]) {
+        final result = await fixture.invoke([
+          'test',
+          '--target=$target',
+          if (target == 'adele_tools') '--file=$tools',
+          '--file',
+          path,
+        ]);
+        expect(result.exitCode, 64, reason: '$path: ${result.stderr}');
+        expect(result.stderr, contains('--file'));
+        expect(result.stderr, contains(target));
+        expect(result.stdout, isNot(contains('START test:')));
+      }
+      expect(fixture.commands.existsSync(), isFalse);
+      expect(fixture.generatedContract.existsSync(), isFalse);
+      expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
+    },
+  );
+
   test('unknown commands remain SDK-only', () async {
     fixture.removeBootstrapMetadata();
     // Unknown commands must not prepare dependencies or invoke external tools.
@@ -379,6 +427,16 @@ void main() {
     ['build', 'linux', '--invalid'],
     ['test', '--jobs', '0'],
     ['test', '--target=$interactions', '--ci', '--shard=4'],
+    ['test', '--file=app/$workbench'],
+    ['test', '--target=$interactions', '--name=['],
+    ['test', '--target=$interactions', '--plain-name', '--ci'],
+    ['test', '--target=$interactions', '--ci', '--shard=1', '--name=x'],
+    ['test', '--target=adele_credential_store_native', '--plain-name=x'],
+    [
+      'test',
+      '--target=adele_credential_store_native',
+      '--file=test/tools/nested/example_test.dart',
+    ],
   ]) {
     test(
       '${arguments.join(' ')} never prepares source or invokes tools',
@@ -616,6 +674,199 @@ void main() {
       ]);
       expect(fixture.appTestInvocations(), [
         ['test', '--concurrency', '1', 'plugin_interactions_test'],
+      ]);
+    },
+  );
+
+  test(
+    'focused tools pass a file link and regex once, without retry on failure',
+    () async {
+      const linked = 'test/tools/linked suite_test.dart';
+      Link(
+        '${fixture.root.path}/$linked',
+      ).createSync('nested/example_test.dart');
+      const pattern = r'^no match (a|b)={1,2}$';
+      fixture.environment['ADELE_TEST_FAIL_TOOLS'] = '1';
+      final result = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '--file',
+        linked,
+        '--name=$pattern',
+      ]);
+      expect(result.exitCode, 39, reason: '${result.stderr}');
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'generate|dart',
+        'test|dart|${fixture.root.path}',
+      ]);
+      expect(fixture.toolsTestArguments.readAsLinesSync(), [
+        'test',
+        '--name=$pattern',
+        linked,
+      ]);
+      expect(result.stdout, contains('==> FAIL test: adele_tools (focused)'));
+      expect(
+        result.stderr,
+        'FAILED TEST TARGETS:\n  adele_tools (focused) (exit 39)\n',
+      );
+      expectNoNativeBuild();
+    },
+  );
+
+  for (final flag in ['--plain-name', '--name']) {
+    test('$flag keeps SDK options attached before explicit files', () async {
+      const tools = 'test/tools/nested/example_test.dart';
+      final dart = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '$flag=--suppress-analytics',
+        '--file=$tools',
+      ]);
+      expect(dart.exitCode, 0, reason: '${dart.stderr}');
+      expect(fixture.toolsTestArguments.readAsLinesSync(), [
+        'test',
+        '$flag=--suppress-analytics',
+        tools,
+      ]);
+
+      final flutter = await fixture.invoke([
+        'test',
+        '--target=$interactions',
+        '--ci',
+        '$flag=--enable-analytics',
+        '--file=app/$workbench',
+        '--file=app/$retry',
+      ]);
+      expect(flutter.exitCode, 0, reason: '${flutter.stderr}');
+      expect(fixture.appTestInvocations(), [
+        [
+          'test',
+          '--concurrency',
+          '1',
+          '$flag=--enable-analytics',
+          workbench,
+          retry,
+        ],
+      ]);
+    });
+  }
+
+  test(
+    'focused desktop CI keeps serial execution and first-requested order',
+    () async {
+      const first = 'test/z_test.dart';
+      const second = 'test/nested/example_test.dart';
+      File('${fixture.root.path}/app/$first').createSync();
+      final result = await fixture.invoke([
+        'test',
+        '--target',
+        'adele_desktop',
+        '--ci',
+        '--file=app/$first',
+        '--file',
+        'app/$second',
+        '--file',
+        'app/$first',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(fixture.appTestInvocations(), [
+        ['test', '--concurrency', '1', first, second],
+      ]);
+      const label = 'adele_desktop (focused)';
+      expect(
+        result.stdout,
+        contains('==> SELECT test: $label (2 files)\n  $first\n  $second\n'),
+      );
+      expect(result.stdout, contains('==> PASS test: $label'));
+      expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
+    },
+  );
+
+  test(
+    'name-only focus keeps alternate discovery roots and full native requirements',
+    () async {
+      // Even when every discovered file is exempt, a name is not a file audit.
+      for (final file in [review, workbench]) {
+        File('${fixture.root.path}/app/$file').deleteSync();
+      }
+      for (final (target, root) in [
+        (interactions, 'plugin_interactions_test'),
+        ('adele_tools', 'test/tools'),
+      ]) {
+        final result = await fixture.invoke([
+          'test',
+          '--target=$target',
+          '--name',
+          '^case',
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(result.stdout, contains('==> START test: $target (focused)'));
+        final expected = ['test', '--name=^case', root];
+        if (target == interactions) {
+          expect(fixture.appTestInvocations(), [expected]);
+        } else {
+          expect(fixture.toolsTestArguments.readAsLinesSync(), expected);
+        }
+      }
+      expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
+    },
+  );
+
+  for (final needsEditor in [false, true]) {
+    test(
+      'focused interaction files and literal (CodeForge=$needsEditor)',
+      () async {
+        const literal = r'  paste: a=[b, c? $  ';
+        final files = [retry, needsEditor ? workbench : capture];
+        if (!needsEditor) {
+          fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
+          fixture.environment['ADELE_TEST_EXPECT_NO_CODEFORGE'] = '1';
+        }
+        final result = await fixture.invoke([
+          'test',
+          '--target=$interactions',
+          '--plain-name',
+          literal,
+          for (final file in files) '--file=app/$file',
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(fixture.commands.readAsLinesSync(), [
+          'inspect-sdk',
+          'generate|dart',
+          'test|flutter|${fixture.root.path}/app',
+        ]);
+        expect(fixture.appTestInvocations(), [
+          ['test', '--plain-name=$literal', ...files],
+        ]);
+        expect(result.stdout, contains('  --plain-name "$literal"'));
+        if (!needsEditor) expectNoNativeBuild();
+      },
+    );
+  }
+
+  test(
+    'focused workbench stops on native failure and preserves worker exit',
+    () async {
+      const arguments = [
+        'test',
+        '--target=$interactions',
+        '--file=app/$workbench',
+        '--plain-name=one Run',
+      ];
+      fixture.environment['ADELE_TEST_FAIL_CODEFORGE_NATIVE'] = '1';
+      final failed = await fixture.invoke(arguments);
+      expect(failed.exitCode, 1);
+      expect(failed.stderr, contains('CodeForge rustup failed (35)'));
+      expect(failed.stdout, isNot(contains('START test:')));
+      expect(fixture.appTestInvocations(), isEmpty);
+
+      fixture.environment.remove('ADELE_TEST_FAIL_CODEFORGE_NATIVE');
+      fixture.environment['ADELE_TEST_FAIL_INTERACTION'] = '1';
+      final result = await fixture.invoke(arguments);
+      expect(result.exitCode, 36, reason: '${result.stderr}');
+      expect(fixture.appTestInvocations(), [
+        ['test', '--plain-name=one Run', workbench],
       ]);
     },
   );
