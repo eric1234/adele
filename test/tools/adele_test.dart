@@ -400,8 +400,7 @@ void main() {
               '4m',
               '--concurrency',
               '1',
-              flag,
-              value,
+              '$flag=$value',
               'test/z_test.dart',
               'test/a=b_test.dart',
             ],
@@ -421,8 +420,47 @@ void main() {
         lookupTestTarget(
           options.target!,
         ).argumentsFor(nameFilter: options.nameFilter),
-        ['test', '--timeout', '10s', '--plain-name', '--ci'],
+        ['test', '--timeout', '10s', '--plain-name=--ci'],
       );
+    });
+
+    test('multiline filters stay separate without exposing SDK flags', () {
+      final target = lookupTestTarget('adele_contract');
+      const file = 'test/example_test.dart';
+      for (final flag in ['--plain-name', '--name']) {
+        for (final newline in ['\r', '\n', '\r\n']) {
+          final value = '  first$newline second=a.b  ';
+          final options = parseTestOptions([
+            '--target=adele_contract',
+            flag,
+            value,
+          ]);
+          expect(
+            target.argumentsFor(
+              nameFilter: options.nameFilter,
+              testFiles: [file],
+            ),
+            ['test', flag, value, file],
+          );
+        }
+
+        const value = '--enable-experiment=a.b\nx=y';
+        final options = parseTestOptions([
+          '--target=adele_contract',
+          '$flag=$value',
+        ]);
+        final args = target.argumentsFor(
+          nameFilter: options.nameFilter,
+          testFiles: [file],
+        );
+        expect(args, ['test', '--name', isNot(startsWith('-')), file]);
+        final pattern = RegExp(args[2]);
+        expect(pattern.hasMatch(value), isTrue);
+        expect(
+          pattern.hasMatch('--enable-experiment=axb\nx=y'),
+          flag == '--name',
+        );
+      }
     });
 
     test('filters require a test runner and unambiguous, nonblank values', () {

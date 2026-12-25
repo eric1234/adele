@@ -702,8 +702,7 @@ void main() {
       ]);
       expect(fixture.toolsTestArguments.readAsLinesSync(), [
         'test',
-        '--name',
-        pattern,
+        '--name=$pattern',
         linked,
       ]);
       expect(result.stdout, contains('==> FAIL test: adele_tools (focused)'));
@@ -714,6 +713,44 @@ void main() {
       expectNoNativeBuild();
     },
   );
+
+  for (final flag in ['--plain-name', '--name']) {
+    test('$flag keeps SDK options attached before explicit files', () async {
+      const tools = 'test/tools/nested/example_test.dart';
+      final dart = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '$flag=--suppress-analytics',
+        '--file=$tools',
+      ]);
+      expect(dart.exitCode, 0, reason: '${dart.stderr}');
+      expect(fixture.toolsTestArguments.readAsLinesSync(), [
+        'test',
+        '$flag=--suppress-analytics',
+        tools,
+      ]);
+
+      final flutter = await fixture.invoke([
+        'test',
+        '--target=$interactions',
+        '--ci',
+        '$flag=--enable-analytics',
+        '--file=app/$workbench',
+        '--file=app/$retry',
+      ]);
+      expect(flutter.exitCode, 0, reason: '${flutter.stderr}');
+      expect(fixture.appTestInvocations(), [
+        [
+          'test',
+          '--concurrency',
+          '1',
+          '$flag=--enable-analytics',
+          workbench,
+          retry,
+        ],
+      ]);
+    });
+  }
 
   test(
     'focused desktop CI keeps serial execution and first-requested order',
@@ -765,7 +802,7 @@ void main() {
         ]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(result.stdout, contains('==> START test: $target (focused)'));
-        final expected = ['test', '--name', '^case', root];
+        final expected = ['test', '--name=^case', root];
         if (target == interactions) {
           expect(fixture.appTestInvocations(), [expected]);
         } else {
@@ -800,7 +837,7 @@ void main() {
           'test|flutter|${fixture.root.path}/app',
         ]);
         expect(fixture.appTestInvocations(), [
-          ['test', '--plain-name', literal, ...files],
+          ['test', '--plain-name=$literal', ...files],
         ]);
         expect(result.stdout, contains('  --plain-name "$literal"'));
         if (!needsEditor) expectNoNativeBuild();
@@ -829,7 +866,7 @@ void main() {
       final result = await fixture.invoke(arguments);
       expect(result.exitCode, 36, reason: '${result.stderr}');
       expect(fixture.appTestInvocations(), [
-        ['test', '--plain-name', 'one Run', workbench],
+        ['test', '--plain-name=one Run', workbench],
       ]);
     },
   );

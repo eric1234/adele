@@ -10,6 +10,20 @@ final class TestNameFilter {
 
   final String option;
   final String value;
+
+  List<String> get arguments {
+    // Both SDKs inspect standalone flags before the test runner sees them.
+    // package:args 2.7.0 only accepts CR/LF in a separate value, though.
+    if (!value.contains('\r') && !value.contains('\n')) {
+      return ['$option=$value'];
+    }
+    if (!value.startsWith('--')) return [option, value];
+
+    // Dart also strips some flag prefixes, even with a multiline suffix.
+    // A zero-width prefix keeps the pattern out of option position.
+    final pattern = option == '--plain-name' ? RegExp.escape(value) : value;
+    return ['--name', '(?:)$pattern'];
+  }
 }
 
 final class TestTarget {
@@ -69,7 +83,7 @@ final class TestTarget {
     return <String>[
       ...arguments,
       if (concurrency != null) ...<String>['--concurrency', '$concurrency'],
-      if (nameFilter != null) ...[nameFilter.option, nameFilter.value],
+      if (nameFilter != null) ...nameFilter.arguments,
       if (testFiles != null)
         ...testFiles
       else if (testDirectory != defaultTestDirectory)
