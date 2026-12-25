@@ -39,9 +39,10 @@ provider retires.
 
 The pattern is a case-sensitive Dart `RegExp` with default flags. Each pipe has
 its own logical lines: stdout first, then stderr, numbered from one in each
-stream. Do not infer chronology across pipes. Only LF separates lines; CR
-(including in CRLF), ANSI escapes and other characters remain literal. Storage
-chunk boundaries do not split a line. A final unterminated line is searchable.
+stream. Do not infer chronology across pipes. LF, standalone CR and CRLF end
+lines, so each CR progress update is searchable. Storage chunks and output on
+the other pipe split neither lines nor CRLF pairs. Matches, excerpts and lengths
+exclude line endings; ANSI escapes and other text remain literal.
 
 Read each row in `lines` using `lineFields`. Count only `hit` rows, once per
 stream and line number. A `context` row can become a hit on a later page.
@@ -50,8 +51,9 @@ For a small sample, set `before` and `after` to zero and lower `maxMatches`.
 `details` gives the first match's `matchStart` and `matchEnd` on hits. A clipped
 excerpt adds `excerptOffset`, original `length` and both truncation flags;
 otherwise the decoded text is the full line. Offsets and lengths are UTF-16
-code units, not escaped JSON bytes. `terminated: false` marks a missing final
-LF. Clipping alone says nothing about [coverage](#coverage).
+code units, not escaped JSON bytes. A final line without a terminator is
+searchable and marked `terminated: false`. Clipping alone says nothing about
+[coverage](#coverage).
 
 ## Coverage
 

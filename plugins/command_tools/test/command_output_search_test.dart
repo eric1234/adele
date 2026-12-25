@@ -166,45 +166,99 @@ void main() {
   );
 
   test(
-    'only LF splits lines; CR, ANSI, NUL, Unicode and final text stay raw',
+    'CRLF pairs only within a pipe and leaves stored events intact',
     () async {
-      final expected = [
-        'crlf\r',
-        'bare\ronly',
-        '\x1b[31mred\x1b[0m\u0000',
-        '\u{1f600}e\u0301\u2028\u2029',
-        '',
-        'tail\r',
-      ];
-      await _capture(store, expected.join('\n'));
+      final writer = await _begin(store);
+      await writer.append(_output('A\r'));
+      await writer.append(_output('\nE\r', stderr: true));
+      await writer.append(_output('\nB\rC\r'));
+      await writer.seal(_completed());
+
+      final result = await search.search(_request(pattern: '^'));
+      expect(
+        result.lines.map(
+          (line) => (
+            line.stream,
+            line.lineNumber,
+            line.chunk,
+            line.offset,
+            line.text,
+          ),
+        ),
+        [
+          ('stdout', 1, 1, 0, 'A'),
+          ('stdout', 2, 3, 1, 'B'),
+          ('stdout', 3, 3, 3, 'C'),
+          ('stderr', 1, 2, 0, ''),
+          ('stderr', 2, 2, 1, 'E'),
+        ],
+      );
+      expect(result.lines.every((line) => line.terminated), isTrue);
+      expect(result.scannedCodeUnits, 20);
+      expect(result.exhaustive, isTrue);
+      final page = await store.readAfter(
+        'session',
+        'run',
+        'invocation',
+        0,
+        commandOutputPageChunks,
+        commandOutputPageCodeUnits,
+      );
+      expect(page.chunks.map((chunk) => (chunk.stream, chunk.text)), [
+        ('stdout', 'A\r'),
+        ('stderr', '\nE\r'),
+        ('stdout', '\nB\rC\r'),
+      ]);
+    },
+  );
+
+  test(
+    'mixed endings preserve empty lines, ANSI, NUL, Unicode and final text',
+    () async {
+      const ansi = '\x1b[31mred\x1b[0m\u0000';
+      const unicode = '\u{1f600}e\u0301\u2028\u2029';
+      const text = 'done\r\nbare\ronly\n$ansi\r$unicode\r\r\r\ntail';
+      const expected = ['done', 'bare', 'only', ansi, unicode, '', '', 'tail'];
+      await _capture(store, text);
       final result = await search.search(_request(pattern: '^'));
       expect(result.lines.map((line) => line.text), expected);
       expect(
         result.lines.map((line) => line.length),
         expected.map((s) => s.length),
       );
-      expect(result.lines.map((line) => line.lineNumber), [1, 2, 3, 4, 5, 6]);
-      expect(result.lines.map((line) => line.terminated), [
-        true,
-        true,
-        true,
-        true,
-        true,
-        false,
+      expect(result.lines.map((line) => line.lineNumber), [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
       ]);
+      expect(result.lines.last.offset, text.indexOf('tail'));
+      expect(
+        result.lines.where((line) => !line.terminated).single.text,
+        'tail',
+      );
       expect(
         result.lines.every(
           (line) => line.matchStart == 0 && line.matchEnd == 0,
         ),
         isTrue,
       );
-      expect(result.matchCount, 6);
+      expect(result.matchCount, expected.length);
       expect(result.exhaustive, isTrue);
 
-      final escaped = await search.search(_request(pattern: r'bare\ronly'));
-      expect(escaped.lines.single.text, 'bare\ronly');
+      final anchored = await search.search(_request(pattern: r'^(done|only)$'));
+      expect(anchored.lines.map((line) => line.text), ['done', 'only']);
+      for (final pattern in [r'\r', r'bare\ronly']) {
+        final escaped = await search.search(_request(pattern: pattern));
+        expect(escaped.lines, isEmpty);
+        expect(escaped.exhaustive, isTrue);
+      }
       final nul = await search.search(_request(pattern: r'\x00'));
-      expect(nul.lines.single.text, expected[2]);
+      expect(nul.lines.single.text, ansi);
     },
   );
 
@@ -221,7 +275,7 @@ void main() {
     test('firstMatch uses default Dart flags for ${example.$1}', () async {
       await _capture(
         store,
-        'hit hit\nHIT\nbefore\rhit\na\u2028b\n\u{1f600}\n\n',
+        'hit hit\nHIT\nbefore\u2028hit\na\u2028b\n\u{1f600}\n\n',
       );
       final result = await search.search(_request(pattern: example.$1));
       expect(
@@ -248,7 +302,7 @@ void main() {
       await writer.append(_output('\n'));
       await writer.seal(_completed());
       final result = await search.search(_request(pattern: '^'));
-      expect(result.lines.map((line) => line.text), ['before\r', '', 'last\r']);
+      expect(result.lines.map((line) => line.text), ['before', '', 'last']);
       expect(result.lines.map((line) => (line.chunk, line.offset)), [
         (1, 0),
         (3, 0),
@@ -336,6 +390,42 @@ void main() {
     expect(next.exhaustive, isTrue);
   });
 
+  test('context replay after CR skips only a paired LF', () async {
+    final writer = await _begin(store);
+    await writer.append(_output('a\r'));
+    await writer.append(_output('\nb\rc\r\n'));
+    await writer.seal(_completed());
+    final pages = <CommandOutputSearchResult>[];
+    String? cursor;
+    do {
+      final page = await search.search(
+        _request(
+          pattern: '^',
+          before: 1,
+          after: 1,
+          maxMatches: 1,
+          cursor: cursor,
+        ),
+      );
+      pages.add(page);
+      cursor = page.cursor;
+      expect(pages.length, lessThanOrEqualTo(4));
+    } while (cursor != null);
+    expect(pages.expand(_hits), [('stdout', 1), ('stdout', 2), ('stdout', 3)]);
+    expect(
+      pages.map((page) => page.lines.map((line) => (line.text, line.isMatch))),
+      <List<(String, bool)>>[
+        [('a', true), ('b', false)],
+        [('a', false), ('b', true), ('c', false)],
+        [('b', false), ('c', true)],
+        [],
+      ],
+    );
+    // Lookahead is charged again on replay; the last call also scans stderr.
+    expect(pages.map((page) => page.scannedCodeUnits), [5, 5, 3, 9]);
+    expect(pages.last.exhaustive, isTrue);
+  });
+
   test(
     '16384-unit text budget preserves outstanding context across continuation',
     () async {
@@ -343,7 +433,8 @@ void main() {
         store,
         List.generate(50, (i) {
           final prefix = i == 10 || i == 31 ? 'hit' : 'row';
-          return '$prefix${'x' * 597}\n';
+          final ending = i == 31 ? '\r\n' : '\n';
+          return '$prefix${'x' * 597}$ending';
         }).join(),
       );
       final first = await search.search(_request(before: 10, after: 10));
@@ -365,6 +456,7 @@ void main() {
         reason: 'Earlier admitted hits must not be repeated.',
       );
       expect(next.exhaustive, isTrue);
+      expect(next.lines.first.text, startsWith('row'));
       final allLines = [
         ...first.lines,
         ...next.lines,
@@ -469,15 +561,15 @@ void main() {
   );
 
   test(
-    'scan-limit continuation retains a previous hit trailing context',
+    'scan-limit continuation pairs CRLF across other-pipe pages for context',
     () async {
       final writer = await _begin(store);
-      await writer.append(_output('before\nhit\n'));
+      await writer.append(_output('before\nhit\r'));
       final filler = '${'x' * 8191}\n' * 2;
       for (var i = 0; i < 128; i++) {
         await writer.append(_output(filler, stderr: true));
       }
-      await writer.append(_output('after\n'));
+      await writer.append(_output('\nafter\n'));
       await writer.seal(_completed());
       final pages = <CommandOutputSearchResult>[];
       String? cursor;
@@ -490,6 +582,10 @@ void main() {
         expect(pages.length, lessThan(5));
       } while (cursor != null);
       expect(pages.first.stop, CommandOutputSearchStop.scanLimit);
+      expect(
+        pages.first.scannedCodeUnits,
+        CommandOutputSearch.maximumScanCodeUnits,
+      );
       expect(pages.first.contextIncomplete, isTrue);
       expect(pages.expand(_hits), [('stdout', 2)]);
       expect(
@@ -500,18 +596,26 @@ void main() {
     },
   );
 
-  test(
-    '16384-unit lines are searched but longer lines are explicitly skipped',
-    () async {
-      await _capture(store, 'hit${'x' * 16381}\nhit${'x' * 16382}\nhit\n');
-      final result = await search.search(_request());
+  for (final ending in ['\n', '\r', '\r\n']) {
+    test('16384-unit limit excludes ${jsonEncode(ending)}', () async {
+      final atLimit = 'hit${'x' * 16381}';
+      await _capture(store, [atLimit, '${atLimit}x', 'hit'].join(ending));
+      final result = await search.search(_request(maxMatches: 2));
       expect(_hits(result), [('stdout', 1), ('stdout', 3)]);
       expect(result.lines.first.length, 16384);
+      expect(result.lines.last.text, 'hit');
       expect(result.unsearchedLongLines, 1);
-      expect(result.reachedEnd, isTrue);
+      expect(result.stop, CommandOutputSearchStop.matchLimit);
       expect(result.exhaustive, isFalse);
-    },
-  );
+      final end = await search.search(
+        _request(maxMatches: 2, cursor: result.cursor),
+      );
+      expect(end.lines, isEmpty);
+      expect(end.unsearchedLongLines, 1);
+      expect(end.reachedEnd, isTrue);
+      expect(end.exhaustive, isFalse);
+    });
+  }
 
   test(
     'long-line omissions remain cumulative while draining across cursors',
@@ -704,7 +808,7 @@ void main() {
 
     final empty = await _begin(store, id: 'empty');
     await empty.seal(_completed());
-    final complete = await search.search(_request(id: 'empty'));
+    final complete = await search.search(_request(id: 'empty', pattern: '^'));
     expect(complete.captureState, 'complete');
     expect(complete.stop, CommandOutputSearchStop.end);
     expect(complete.exhaustive, isTrue);
