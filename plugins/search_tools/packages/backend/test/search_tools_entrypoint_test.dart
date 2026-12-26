@@ -158,9 +158,18 @@ void main() {
       },
     );
 
+    final contextualResult = {
+      ...result,
+      if (content) ...{
+        'context': 1,
+        'contextLines': [
+          {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'provisional'},
+        ],
+      },
+    };
     for (final (reason, invalid) in [
       ('limit', {...result, 'limit': 1}),
-      if (content) ('context', {...result, 'context': 1}),
+      if (content) ('context', contextualResult),
       (
         'scope',
         {
@@ -211,15 +220,7 @@ void main() {
         backend.commands.send({
           'kind': 'hostStreamItem',
           'requestId': id,
-          'payload': {
-            ...result,
-            if (content) ...{
-              'context': 1,
-              'contextLines': [
-                {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'provisional'},
-              ],
-            },
-          },
+          'payload': contextualResult,
         });
         await backend.expectCredit(id);
         backend.commands.send({

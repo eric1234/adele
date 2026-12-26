@@ -405,6 +405,66 @@ void main() {
       },
     );
 
+    test('complete context covers known rows within each file', () {
+      for (final retained in [8, 9]) {
+        expect(
+          () => hits(
+            [line(10)],
+            context: 2,
+            contextLines: [neighbor(0, retained)],
+          ),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => hits(
+          [line(10), line(12)],
+          context: 1,
+          contextLines: [neighbor(0, 9)],
+        ),
+        throwsFormatException,
+      );
+      // A later neighbor alone proves line 2 exists.
+      expect(
+        () => hits([line(1)], context: 2, contextLines: [neighbor(0, 3)]),
+        throwsFormatException,
+      );
+      // A distant hit proves line 2 exists, but only on its own path.
+      for (final path in ['a', 'b']) {
+        final matches = [line(1, path: 'a'), line(10, path: path)];
+        final rows = [neighbor(1, 8), neighbor(1, 9)];
+        expect(
+          () => hits(matches, context: 2, contextLines: rows),
+          path == 'a' ? throwsFormatException : returnsNormally,
+        );
+      }
+      final adjacent = hits(
+        [line(1), line(2)],
+        context: 5,
+        limit: 2,
+        capped: true,
+      );
+      expect(adjacent.contextIncomplete, isFalse);
+    });
+
+    test('complete windows stay bounded at the maximum line number', () {
+      const last = 0x7fffffffffffffff;
+      final matches = [line(1), line(last)];
+      final rows = [
+        for (var n = 2; n <= 6; n++) neighbor(0, n),
+        for (var d = 5; d > 0; d--) neighbor(1, last - d),
+      ];
+      expect(
+        hits(matches, context: 5, contextLines: rows).contextLines,
+        hasLength(10),
+      );
+      rows.removeLast();
+      expect(
+        () => hits(matches, context: 5, contextLines: rows),
+        throwsFormatException,
+      );
+    });
+
     test(
       'aggregate hit and neighbor budget counts UTF-16 units, not scalars',
       () {
@@ -591,7 +651,7 @@ void main() {
     });
 
     test(
-      'provider and reverse decoders reject malformed context before publication',
+      'provider and reverse decoders validate context before publication',
       () async {
         const row = {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'near'};
         const wire = <String, Object?>{
@@ -604,7 +664,40 @@ void main() {
           'contextLines': [row],
           'contextIncomplete': false,
         };
+        List<Stream<EnvironmentContentSearchResult>> decode(
+          Map<String, Object?> payload,
+        ) {
+          final channel = _MalformedChannel(payload);
+          return [
+            EnvironmentProviderServiceClient(
+              channel,
+            ).searchContent(id.value, 'p', 'x', '', false, 100, 1),
+            AuthorizedEnvironmentSingleContentSearchServiceClient(
+              channel,
+            ).searchAuthorizedContent(),
+          ];
+        }
+
+        final separated = {
+          ...wire,
+          'matches': [
+            {'path': 'a', 'lineNumber': 2, 'snippet': 'x'},
+            {'path': 'a', 'lineNumber': 4, 'snippet': 'x'},
+          ],
+        };
+        const middle = {'matchIndex': 1, 'lineNumber': 3, 'snippet': ''};
+        for (final stream in decode({
+          ...separated,
+          'contextLines': [row, middle],
+        })) {
+          expect((await stream.single).contextLines.map((r) => r.lineNumber), [
+            1,
+            3,
+          ]);
+        }
         for (final malformed in [
+          separated, // Missing shared line 3.
+          {...wire, 'contextLines': <Object?>[]}, // Missing leading line 1.
           for (final key in _noContext.keys) {...wire}..remove(key),
           for (final bad in [null, true, 1.0, '1', -1, 6, 0])
             {...wire, 'context': bad},
@@ -626,15 +719,7 @@ void main() {
               'contextLines': [bad],
             },
         ]) {
-          final channel = _MalformedChannel(malformed);
-          for (final stream in [
-            EnvironmentProviderServiceClient(
-              channel,
-            ).searchContent(id.value, 'p', 'x', '', false, 100, 1),
-            AuthorizedEnvironmentSingleContentSearchServiceClient(
-              channel,
-            ).searchAuthorizedContent(),
-          ]) {
+          for (final stream in decode(malformed)) {
             await expectLater(
               stream,
               emitsInOrder([

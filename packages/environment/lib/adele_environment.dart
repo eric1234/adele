@@ -991,8 +991,10 @@ final class EnvironmentContentSearchResult {
 
     var remaining = environmentSearchSnippetBudget;
     final locations = <(String, int)>{};
+    final lastKnown = <String, int>{};
     for (final match in matches) {
       locations.add((match.path, match.lineNumber));
+      lastKnown[match.path] = match.lineNumber;
       remaining -= match.snippet.length;
     }
     String? previousPath;
@@ -1015,12 +1017,27 @@ final class EnvironmentContentSearchResult {
       }
       previousPath = path;
       previousNumber = number;
+      if (number > lastKnown[path]!) lastKnown[path] = number;
       remaining -= row.snippet.length;
     }
     if (remaining < 0) {
       throw const FormatException('Content search snippet budget exceeded.');
     }
-    if (!contextIncomplete) return;
+    if (!contextIncomplete) {
+      for (final hit in matches) {
+        // A returned row proves all earlier lines in this file exist. Bound
+        // the offset before adding it, even at the maximum line number.
+        final knownAfter = lastKnown[hit.path]! - hit.lineNumber;
+        for (var delta = -context; delta <= context; delta++) {
+          if (delta > knownAfter) break;
+          final number = hit.lineNumber + delta;
+          if (number > 0 && !locations.contains((hit.path, number))) {
+            throw const FormatException('Missing line in complete context.');
+          }
+        }
+      }
+      return;
+    }
 
     // File ends are unknown. There must at least be a possible omitted row:
     // either one that could exceed the remaining budget, or a private extra
