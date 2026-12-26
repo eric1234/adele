@@ -136,7 +136,7 @@ void main() {
     final proposals = [
       if (directory != null)
         ('glob', {'path': directory, 'pattern': '*region.dart', 'limit': 5}),
-      ('search', {'path': file, 'pattern': pattern, 'limit': 5}),
+      ('search', {'path': file, 'pattern': pattern, 'limit': 5, 'context': 1}),
       ('read_file', {'path': file}),
     ];
     final execution = await startSearch(
@@ -197,6 +197,9 @@ void main() {
       expect(approval.effects.uncertainty, EffectUncertainty.none);
       expect(approval.effects.targets.single.scope, FileSystemScope.external);
       expect(approval.effects.targets.single.uri, target.uri);
+      if (alias == 'search') {
+        expect(approval.effects.summary, contains('context'));
+      }
       checkOperations();
 
       await execution.resolveApproval(
@@ -232,9 +235,19 @@ void main() {
           contains('Scope: ${jsonEncode(arguments['path'])}\n'),
         );
         if (alias == 'search') {
+          final neighbor = const LineSplitter().convert(text)[1];
+          expect(outcome.hostData['context'], 1);
+          expect(outcome.hostData['contextIncomplete'], false);
+          expect(outcome.hostData['contextLines'], [
+            {'matchIndex': 0, 'lineNumber': 2, 'snippet': neighbor},
+          ]);
           expect(
             outcome.modelContent,
             contains(RegExp('\n1: .*${RegExp.escape(pattern)}')),
+          );
+          expect(
+            outcome.modelContent,
+            contains('\n2- ${jsonEncode(neighbor)}\n'),
           );
           expect(outcome.modelContent, isNot(contains('\nFile: ')));
         }
@@ -274,7 +287,7 @@ void main() {
   }
 
   test(
-    'stock search and read_file require separate approvals for home ~/notes',
+    'stock search with context and read_file require separate approvals for home ~/notes',
     () => checkExternal(file: _homePath, pattern: 'home', text: _homeText),
   );
 
@@ -433,7 +446,9 @@ final class _Files extends ModelToolHostProvider
     EnvironmentContentSearchRequest request,
   ) {
     workspaceQueries.add((environmentId, 'search', request.relativePath));
-    return Stream.value(_match('~/notes', sourceText, request.limit));
+    return Stream.value(
+      _match('~/notes', sourceText, request.limit, request.context),
+    );
   }
 
   @override
@@ -475,6 +490,7 @@ final class _Files extends ModelToolHostProvider
       'pattern': request.pattern,
       'includeIgnored': request.includeIgnored,
       'limit': request.limit,
+      'context': request.context,
     });
     final text = request.scope.render() == _homePath ? _homeText : _regionText;
     return Stream.value(
@@ -482,8 +498,9 @@ final class _Files extends ModelToolHostProvider
         scope: request.scope,
         content: _match(
           request.scope.path,
-          text.split('\n').first.trimRight(),
+          text,
           request.limit,
+          request.context,
         ),
       ),
     );
@@ -491,15 +508,33 @@ final class _Files extends ModelToolHostProvider
 
   EnvironmentContentSearchResult _match(
     String path,
-    String snippet,
+    String text,
     int limit,
-  ) => EnvironmentContentSearchResult(
-    matches: [
-      EnvironmentContentMatch(path: path, lineNumber: 1, snippet: snippet),
-    ],
-    coverage: EnvironmentContentSearchCoverage.complete,
-    limit: limit,
-  );
+    int context,
+  ) {
+    final lines = const LineSplitter().convert(text);
+    return EnvironmentContentSearchResult(
+      matches: [
+        EnvironmentContentMatch(
+          path: path,
+          lineNumber: 1,
+          snippet: lines.first,
+        ),
+      ],
+      coverage: EnvironmentContentSearchCoverage.complete,
+      limit: limit,
+      context: context,
+      contextIncomplete: false,
+      contextLines: [
+        for (final (index, line) in lines.skip(1).take(context).indexed)
+          EnvironmentContentContextLine(
+            matchIndex: 0,
+            lineNumber: index + 2,
+            snippet: line,
+          ),
+      ],
+    );
+  }
 
   @override
   Future<EnvironmentTextFile> readFile(
@@ -566,7 +601,12 @@ final class _DiscoverThenRead implements ModelPort {
                 .substring('Scope: '.length);
       final path = jsonDecode(encoded) as String;
       item = glob && searchFor != null
-          ? _call('search', {'path': path, 'pattern': searchFor, 'limit': 5})
+          ? _call('search', {
+              'path': path,
+              'pattern': searchFor,
+              'limit': 5,
+              'context': 1,
+            })
           : _call('read_file', {'path': path});
     }
     yield ModelOutputItemCompleted(

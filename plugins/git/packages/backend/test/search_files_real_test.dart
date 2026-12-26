@@ -158,6 +158,7 @@ Future<void> main() async {
   Future<EnvironmentContentSearchResult> search(
     String pattern, {
     int limit = environmentContentSearchLimit,
+    int context = 0,
     bool includeIgnored = false,
     String scope = '',
   }) => provider
@@ -167,6 +168,7 @@ Future<void> main() async {
           expectedProfileId: profile.profileId,
           pattern: pattern,
           limit: limit,
+          context: context,
           relativePath: scope,
           includeIgnored: includeIgnored,
         ),
@@ -177,6 +179,7 @@ Future<void> main() async {
     String target, {
     String pattern = 'needle',
     int limit = environmentContentSearchLimit,
+    int context = 0,
     bool includeIgnored = false,
   }) async {
     final scope = EnvironmentSearchScope.parse(target);
@@ -188,6 +191,7 @@ Future<void> main() async {
             scope: scope,
             pattern: pattern,
             limit: limit,
+            context: context,
             includeIgnored: includeIgnored,
           ),
         )
@@ -195,6 +199,52 @@ Future<void> main() async {
     expect(result.scope.origin, scope.origin);
     expect(result.scope.path, scope.path);
     expect(result.content.limit, limit);
+    expect(result.content.context, context);
+    return result;
+  }
+
+  // Run both traversals over the same source. Context must never displace,
+  // re-center or reorder a hit, or change the evidence for matchLimit.
+  Future<EnvironmentContentSearchResult> withContext({
+    int context = 2,
+    int limit = environmentContentSearchLimit,
+    String scope = '',
+    bool includeIgnored = false,
+    bool truncated = false,
+    bool incomplete = false,
+  }) async {
+    Future<EnvironmentContentSearchResult> run(int radius) async {
+      if (scope.startsWith('/') || scope.startsWith('~/')) {
+        return (await external(
+          scope,
+          limit: limit,
+          context: radius,
+          includeIgnored: includeIgnored,
+        )).content;
+      }
+      return search(
+        'needle',
+        scope: scope,
+        limit: limit,
+        context: radius,
+        includeIgnored: includeIgnored,
+      );
+    }
+
+    final zero = await run(0);
+    expect(zero.context, 0);
+    expect(zero.contextLines, isEmpty);
+    expect(zero.contextIncomplete, isFalse);
+    final result = await run(context);
+    expect(result.context, context);
+    expect(result.limit, limit);
+    expect(result.coverage, zero.coverage);
+    expect(result.truncated, truncated);
+    expect(result.contextIncomplete, incomplete);
+    expect(
+      result.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
+      zero.matches.map((m) => (m.path, m.lineNumber, m.snippet)),
+    );
     return result;
   }
 
@@ -1021,6 +1071,234 @@ Future<void> main() async {
         for (final (path, line, text) in retained)
           ('${root.path.substring(1)}/$path', line, text),
       ],
+    );
+  });
+
+  group('surrounding lines', () {
+    test('overlap, adjoining windows, gaps and a private extra file', () async {
+      // Traversal starts with a/b/c, but a/b.txt sorts first among retained
+      // hits. The final a.txt would sort before both if it were retained.
+      const hits = {1, 4, 9, 15};
+      put(
+        'a/b/c',
+        [
+          for (var i = 1; i <= 15; i++)
+            hits.contains(i) ? 'needle needle' : 'row $i',
+        ].join('\n'),
+      );
+      put('a/b.txt', 'before\nneedle\nafter');
+      put('a.txt', 'private\nprivate\nneedle');
+      final result = await withContext(limit: 5, truncated: true);
+      expect(result.matches.map((m) => (m.path, m.lineNumber)), [
+        ('a/b.txt', 2),
+        for (final number in hits) ('a/b/c', number),
+      ]);
+      expect(
+        result.contextLines.map(
+          (r) => (result.matches[r.matchIndex].path, r.lineNumber, r.snippet),
+        ),
+        [
+          ('a/b.txt', 1, 'before'),
+          ('a/b.txt', 3, 'after'),
+          for (var i = 1; i <= 15; i++)
+            if (!hits.contains(i) && i != 12) ('a/b/c', i, 'row $i'),
+        ],
+      );
+    });
+
+    test(
+      'exactly N gets trailing context; stop at a near or distant extra',
+      () async {
+        for (final extra in [null, 3, 4, 5, 11]) {
+          put(
+            'source',
+            [
+              for (var i = 1; i <= 12; i++)
+                i == 2 || i == extra ? 'needle $i' : 'row $i',
+            ].join('\n'),
+          );
+          final result = await withContext(
+            limit: 1,
+            truncated: extra != null,
+            incomplete: extra != null && extra <= 4,
+          );
+          expect(result.matches.single.lineNumber, 2);
+          expect(result.contextLines.map((r) => (r.lineNumber, r.snippet)), [
+            (1, 'row 1'),
+            if (extra != 3) (3, 'row 3'),
+            if (extra == null || extra > 4) (4, 'row 4'),
+          ]);
+        }
+      },
+    );
+
+    test(
+      'clipped prefixes, centered hits, invalid bytes and line endings',
+      () async {
+        final padding = '\u{1d11e}' * 600;
+        File('${root.path}/bytes').writeAsBytesSync([
+          ...utf8.encode(
+            'a$padding\r\n\r\n${padding}needle first ${padding}needle last\r\n',
+          ),
+          0xff,
+          1,
+          9,
+          127,
+          10,
+          ...utf8.encode('unterminated'),
+        ]);
+        final result = await withContext();
+        expect(result.matches.single.snippet, contains('needle first'));
+        expect(result.contextLines.map((r) => (r.lineNumber, r.snippet)), [
+          (1, 'a${'\u{1d11e}' * 249}'),
+          (2, ''),
+          (4, '\ufffd\ufffd\t\ufffd'),
+          (5, 'unterminated'),
+        ]);
+      },
+    );
+
+    test(
+      'file and directory scopes keep ignores and binary detection',
+      () async {
+        for (final path in ['${root.path}/~/src', '${home.path}/src']) {
+          Directory(path).createSync(recursive: true);
+          File('$path/.ignore').writeAsStringSync('ignored\n');
+          File('$path/ignored').writeAsStringSync('before\nneedle\nafter');
+          File('$path/binary').writeAsStringSync('secret\nneedle\n\x00');
+        }
+        for (final prefix in ['./~/src', '${root.path}/~/src', '~/src']) {
+          for (final all in [false, true]) {
+            for (final scope in [prefix, '$prefix/ignored', '$prefix/binary']) {
+              final result = await withContext(
+                scope: scope,
+                includeIgnored: all,
+              );
+              final found = all && scope != '$prefix/binary';
+              expect(result.matches, hasLength(found ? 1 : 0));
+              expect(result.contextLines.map((r) => r.snippet), [
+                if (found) ...['before', 'after'],
+              ]);
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'bounds each event, including leading rows exclusive to an extra',
+      () async {
+        final large = 'x' * 40000;
+        put('source', '$large\nneedle\n$large\n' * 40);
+        final streamed = await withContext(context: 1);
+        expect(streamed.contextLines, hasLength(80));
+        expect(
+          streamed.contextLines.map((r) => r.snippet.length),
+          everyElement(500),
+        );
+        final huge = 'x' * (2 * 1024 * 1024);
+        for (final source in [
+          '$huge\nneedle',
+          'needle\n$huge',
+          'needle\nrow\nrow\n$huge\nneedle',
+        ]) {
+          put('source', source);
+          expect((await search('needle', limit: 1)).matches, hasLength(1));
+          await expectLater(
+            search('needle', context: 1, limit: 1),
+            failure('search_record_overflow'),
+          );
+        }
+      },
+    );
+
+    for (final (radius, total) in [(3, 700), (5, 1100)]) {
+      test(
+        '100 separate hits at context $radius yield $total distinct rows',
+        () async {
+          final width = 2 * radius + 2;
+          put(
+            'source',
+            [
+              for (var i = 0; i < 100 * width; i++)
+                i % width == radius ? 'needle' : '$i',
+            ].join('\n'),
+          );
+          final result = await withContext(context: radius);
+          expect(result.matches, hasLength(100));
+          expect(result.contextLines.length + result.matches.length, total);
+          expect(
+            result.contextLines.map(
+              (r) => (r.matchIndex, r.lineNumber, r.snippet),
+            ),
+            [
+              for (var i = 0; i < 100 * width; i++)
+                if (i % width != radius && i % width != width - 1)
+                  (i ~/ width, i + 1, '$i'),
+            ],
+          );
+        },
+      );
+    }
+
+    final full = 'needle${'m' * 494}';
+    test(
+      'shared Unicode rows count once at exactly 50000 units and one over',
+      () async {
+        final wide = '\u{1d11e}' * 250;
+        final rows = [for (var i = 1; i <= 100; i++) i % 4 == 2 ? full : wide];
+        for (final over in [false, true]) {
+          put('source', [if (over) 'x', ...rows].join('\n'));
+          final result = await withContext(limit: 25, incomplete: over);
+          expect(result.matches, hasLength(25));
+          expect(result.contextLines, hasLength(75));
+          expect(result.contextLines.map((r) => r.lineNumber), [
+            for (var i = 1; i <= 100; i++)
+              if (i % 4 != (over ? 3 : 2)) i,
+          ]);
+        }
+      },
+    );
+
+    test(
+      'reserve hits, then take a distance, raw path and line ordered prefix',
+      () async {
+        // The 99 hits leave 500 units. Line 5 is nearer the second hit than
+        // the first. Line 7 needs two units, so no later one-unit row can fit
+        // in the prefix, even if it was visited earlier in traversal order.
+        const pair = '\u{1d11e}';
+        put('a/b/c', 'x\n$full\ny');
+        put('a/b.txt', 'z\n${'a' * 495}\n$full\n$pair\n$pair\n$full\n$pair');
+        put('z', '$full\n' * 96);
+        for (final extra in [false, true]) {
+          if (extra) put('zz', 'private\nneedle');
+          final result = await withContext(
+            limit: 99,
+            truncated: extra,
+            incomplete: true,
+          );
+          expect(result.matches, hasLength(99));
+          expect(result.matches.map((m) => m.snippet), everyElement(full));
+          expect(result.matches.first.path, 'a/b.txt');
+          expect(result.contextLines.map((r) => (r.matchIndex, r.lineNumber)), [
+            (0, 2),
+            (0, 4),
+            (1, 5),
+          ]);
+        }
+      },
+    );
+
+    test(
+      '100 full-length hits leave no space for nonempty neighbors',
+      () async {
+        put('source', 'before\n$full\nafter\n' * 100);
+        final result = await withContext(incomplete: true);
+        expect(result.matches.map((m) => (m.lineNumber, m.snippet)), [
+          for (var i = 0; i < 100; i++) (3 * i + 2, full),
+        ]);
+        expect(result.contextLines, isEmpty);
+      },
     );
   });
 

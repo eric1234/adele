@@ -95,6 +95,13 @@ void _backendCases(RemoteToolFixture remote) {
               'maximum': 100,
               'default': 100,
             },
+            if (alias == 'search')
+              'context': {
+                'type': 'integer',
+                'minimum': 0,
+                'maximum': 5,
+                'default': 0,
+              },
           },
           'additionalProperties': false,
         });
@@ -229,6 +236,18 @@ void _sessionCases([RemoteToolFixture? remote]) {
           {'pattern': 'needle', 'includeIgnored': 'true'},
           for (final limit in [null, '1', true, 1.0, 0, -1, 101])
             {'pattern': 'needle', 'limit': limit},
+          for (final radius in [
+            null,
+            '1',
+            true,
+            1.0,
+            -1,
+            6,
+            if (!content) ...[0, 1],
+          ])
+            {'pattern': 'needle', 'context': radius},
+          {'pattern': 'needle', 'contextLines': []},
+          {'pattern': 'needle', 'contextIncomplete': false},
           {'pattern': 'needle', 'query': 'needle'},
           {'pattern': 'needle', 'scope': 'external'},
           {'pattern': 'needle', 'path': 'src/../outside'},
@@ -264,16 +283,23 @@ void _sessionCases([RemoteToolFixture? remote]) {
           message: 'Invalid pattern.',
           details: {'reason': 'syntax'},
         );
-        for (final (index, limit) in <int?>[null, 100, 3].indexed) {
+        for (final (index, (limit, requested)) in [
+          (null, null),
+          (100, 0),
+          (3, 5),
+        ].indexed) {
+          final radius = content ? requested : null;
           final invocation = await resolveSearch(tools, context.sessionId, {
             'pattern': '[',
             'limit': ?limit,
+            'context': ?radius,
           }, alias: alias);
           expect(invocation.canonicalArguments, {
             'pattern': '[',
             'path': '',
             'includeIgnored': false,
             'limit': ?limit,
+            'context': ?radius,
           });
           expect(context.provider.requests, hasLength(index));
           if (content) {
@@ -295,6 +321,14 @@ void _sessionCases([RemoteToolFixture? remote]) {
           expect(failure.cause, remote == null ? same(invalid) : isNull);
         }
         expect(context.provider.requests.map(requestLimit), [100, 100, 3]);
+        if (content) {
+          expect(
+            context.provider.requests
+                .cast<EnvironmentContentSearchRequest>()
+                .map((r) => r.context),
+            [0, 0, 5],
+          );
+        }
       },
     );
 
@@ -304,6 +338,8 @@ void _sessionCases([RemoteToolFixture? remote]) {
       required EnvironmentSearchScope scope,
       required int limit,
       bool truncated = false,
+      int radius = 0,
+      bool contextIncomplete = false,
     }) {
       final provider = context.provider;
       if (content) {
@@ -312,7 +348,7 @@ void _sessionCases([RemoteToolFixture? remote]) {
             for (final path in paths)
               EnvironmentContentMatch(
                 path: path,
-                lineNumber: 7,
+                lineNumber: 2,
                 snippet: snippet,
               ),
           ],
@@ -320,6 +356,17 @@ void _sessionCases([RemoteToolFixture? remote]) {
               ? EnvironmentContentSearchCoverage.matchLimit
               : EnvironmentContentSearchCoverage.complete,
           limit: limit,
+          context: radius,
+          contextLines: [
+            if (radius > 0)
+              for (var i = 0; i < paths.length; i++)
+                EnvironmentContentContextLine(
+                  matchIndex: i,
+                  lineNumber: 1,
+                  snippet: 'before "quote"\u2028',
+                ),
+          ],
+          contextIncomplete: contextIncomplete,
         );
         if (scope.origin == EnvironmentFileOrigin.workspace) {
           provider.content = Stream.value(lines);
@@ -349,18 +396,21 @@ void _sessionCases([RemoteToolFixture? remote]) {
       }
     }
 
-    for (final (path, limit, truncated) in [
-      ('', null, false),
-      ('./~/build/ [literal] ', 100, false),
-      ('~/build/ [literal] ', 1, false),
-      ('/build/ [literal] ', 1, true),
-      ('~/', 3, false),
-      ('/', 3, true),
+    for (final (path, limit, truncated, requested) in [
+      ('', null, false, null),
+      ('./~/build/ [literal] ', 100, false, 1),
+      ('~/build/ [literal] ', 1, false, 5),
+      ('/build/ [literal] ', 1, true, 1),
+      ('~/', 3, false, 0),
+      ('/', 3, true, 1),
     ]) {
       final scope = EnvironmentSearchScope.parse(path);
       final workspace = scope.origin == EnvironmentFileOrigin.workspace;
       final effective = limit ?? 100;
       final coverage = truncated ? 'matchLimit' : 'complete';
+      final radius = content ? requested : null;
+      final surrounding = (radius ?? 0) > 0;
+      final contextIncomplete = surrounding && truncated && limit == 1;
       final description = limit == null
           ? '$alias needs only a certain file read; denial and pending approval start nothing'
           : '$alias preserves $path and limit $limit through approval ($coverage)';
@@ -372,6 +422,7 @@ void _sessionCases([RemoteToolFixture? remote]) {
           if (path.isNotEmpty) 'path': '$path//./',
           'includeIgnored': true,
           'limit': ?limit,
+          'context': ?radius,
         };
         Future<ToolInvocation> resolve() =>
             resolveSearch(tools, context.sessionId, proposed, alias: alias);
@@ -415,6 +466,12 @@ void _sessionCases([RemoteToolFixture? remote]) {
         ]);
         expect(ask.interruption.canonicalArguments, canonical);
         expect(ask.effects.summary, contains('ignores disabled'));
+        expect(
+          ask.effects.summary,
+          surrounding
+              ? contains('context: $radius')
+              : isNot(contains('context:')),
+        );
         final run =
             AgentRun(id: invocation.context.runId, sessionId: context.sessionId)
               ..start()
@@ -444,6 +501,8 @@ void _sessionCases([RemoteToolFixture? remote]) {
           scope: scope,
           limit: effective,
           truncated: truncated,
+          radius: radius ?? 0,
+          contextIncomplete: contextIncomplete,
         );
         final rendered = path.isEmpty || path.endsWith('/') ? path : '$path/';
         final paths = [for (final name in names) '$rendered$name'];
@@ -463,12 +522,23 @@ void _sessionCases([RemoteToolFixture? remote]) {
               {
                 'path': file,
                 if (content) ...{
-                  'lineNumber': 7,
+                  'lineNumber': 2,
                   'snippet': snippet,
                 } else
                   'kind': 'file',
               },
           ],
+          if (surrounding) ...{
+            'contextLines': [
+              for (var i = 0; i < paths.length; i++)
+                {
+                  'matchIndex': i,
+                  'lineNumber': 1,
+                  'snippet': 'before "quote"\u2028',
+                },
+            ],
+            'contextIncomplete': contextIncomplete,
+          },
           'coverage': coverage,
           'truncated': truncated,
           'retainedCount': paths.length,
@@ -483,7 +553,8 @@ void _sessionCases([RemoteToolFixture? remote]) {
           for (final file in paths)
             if (content) ...[
               'File: ${jsonEncode(file)}',
-              '7: ${jsonEncode(snippet)}',
+              if (surrounding) r'1- "before \"quote\"\u2028"',
+              '2: ${jsonEncode(snippet)}',
             ] else
               jsonEncode(file),
           if (truncated)
@@ -491,6 +562,8 @@ void _sessionCases([RemoteToolFixture? remote]) {
                 'Raise the limit or narrow the ${content ? 'scope or pattern' : 'pattern'}.'
           else
             'Complete.',
+          if (contextIncomplete)
+            'Context incomplete. Some surrounding lines were omitted.',
         ]);
         expect(provider.descriptions, [context.fixture.environmentId]);
         expect(provider.environments, [context.fixture.environmentId]);
@@ -499,6 +572,7 @@ void _sessionCases([RemoteToolFixture? remote]) {
         if (content && workspace) {
           final r = request as EnvironmentContentSearchRequest;
           expect(r.relativePath, scope.path);
+          expect(r.context, radius ?? 0);
           expect((
             r.expectedProfileId,
             r.pattern,
@@ -508,6 +582,7 @@ void _sessionCases([RemoteToolFixture? remote]) {
         } else if (content) {
           final r = request as EnvironmentExternalContentSearchRequest;
           expect(r.scope.render(), path);
+          expect(r.context, radius ?? 0);
           expect((
             r.expectedProfileId,
             r.pattern,
@@ -550,10 +625,18 @@ void _sessionCases([RemoteToolFixture? remote]) {
         final invocation = await resolveSearch(
           await compose(),
           context.sessionId,
-          {'pattern': pattern, if (content) 'path': path},
+          {
+            'pattern': pattern,
+            if (content) ...{'path': path, 'context': 1},
+          },
           alias: alias,
         );
-        respond([content ? scope.path : file], scope: scope, limit: 100);
+        respond(
+          [content ? scope.path : file],
+          scope: scope,
+          limit: 100,
+          radius: content ? 1 : 0,
+        );
         final outcome = await executeResolvedSearch(invocation);
         expect(outcome.hostData['path'], path);
         final records = outcome.modelContent.split('\n');
@@ -566,6 +649,7 @@ void _sessionCases([RemoteToolFixture? remote]) {
         expect(outcome.hostData['matches'], [containsPair('path', decoded)]);
         final request = context.provider.requests.single;
         if (content) {
+          expect(records, contains(r'1- "before \"quote\"\u2028"'));
           expect(
             (request as EnvironmentExternalContentSearchRequest).scope.render(),
             path,
@@ -576,27 +660,44 @@ void _sessionCases([RemoteToolFixture? remote]) {
       },
     );
 
-    test('$alias rejects a valid response for a different limit', () async {
-      final invocation = await resolveSearch(
-        await compose(),
-        context.sessionId,
-        {'pattern': 'needle', 'limit': 1},
-        alias: alias,
-      );
-      final provider = context.provider;
-      respond(['needle'], scope: EnvironmentSearchScope.parse(), limit: 2);
-      final failure = await executeResolvedSearch(invocation);
-      expect(requestLimit(provider.requests.single), 1);
-      expect(failure.disposition, ToolOutcomeDisposition.failure);
-      expect(failure.failureKind, ToolFailureKind.infrastructure);
-      expect(failure.effectCertainty, EffectCertainty.uncertain);
-      expect(failure.hostData, {
-        ...invocation.canonicalArguments,
-        'environmentId': context.fixture.environmentId.value,
-        'engine': provider.profile.engine,
-        'version': provider.profile.version,
+    for (final field in ['limit', if (content) 'context']) {
+      test('$alias rejects a valid response for a different $field', () async {
+        final invocation = await resolveSearch(
+          await compose(),
+          context.sessionId,
+          {
+            'pattern': 'needle',
+            'limit': 1,
+            if (field == 'context') 'context': 1,
+          },
+          alias: alias,
+        );
+        final provider = context.provider;
+        respond(
+          ['needle'],
+          scope: EnvironmentSearchScope.parse(),
+          limit: field == 'limit' ? 2 : 1,
+        );
+        final failure = await executeResolvedSearch(invocation);
+        expect(requestLimit(provider.requests.single), 1);
+        if (field == 'context') {
+          expect(
+            (provider.requests.single as EnvironmentContentSearchRequest)
+                .context,
+            1,
+          );
+        }
+        expect(failure.disposition, ToolOutcomeDisposition.failure);
+        expect(failure.failureKind, ToolFailureKind.infrastructure);
+        expect(failure.effectCertainty, EffectCertainty.uncertain);
+        expect(failure.hostData, {
+          ...invocation.canonicalArguments,
+          'environmentId': context.fixture.environmentId.value,
+          'engine': provider.profile.engine,
+          'version': provider.profile.version,
+        });
       });
-    });
+    }
   }
 
   test('missing scoped routes never fall back to workspace search', () async {
@@ -723,6 +824,9 @@ void _sessionCases([RemoteToolFixture? remote]) {
           matches: [],
           coverage: EnvironmentContentSearchCoverage.complete,
           limit: 100,
+          context: 0,
+          contextLines: [],
+          contextIncomplete: false,
         ),
       );
       final empty = await executeSearch(fresh, context.sessionId);

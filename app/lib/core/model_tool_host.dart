@@ -271,12 +271,15 @@ final class _SessionEnvironmentAuthority
 
   Stream<EnvironmentContentSearchResult> searchContent(
     EnvironmentContentSearchRequest request,
-  ) => _performStream(
-    _StreamKind.search,
-    () => _searchProvider
+  ) => _performStream(_StreamKind.search, () {
+    // Only the one-shot callback binds a radius to an authorized query.
+    if (request.context != 0) {
+      throw StateError('Search context requires an authorized single search.');
+    }
+    return _searchProvider
         .searchContent(environmentId, request)
-        .map(request.validateResult),
-  );
+        .map(request.validateResult);
+  });
 
   EnvironmentShellProvider get _shellProvider {
     final provider = _materialization.provider;

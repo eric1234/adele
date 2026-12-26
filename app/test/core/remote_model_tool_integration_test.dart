@@ -27,6 +27,15 @@ void main() {
 
   final lines = EnvironmentContentSearchResult(
     limit: 1,
+    context: 1,
+    contextIncomplete: false,
+    contextLines: [
+      EnvironmentContentContextLine(
+        matchIndex: 0,
+        lineNumber: 1,
+        snippet: 'preceding line',
+      ),
+    ],
     matches: [
       EnvironmentContentMatch(
         path: 'src/a.txt',
@@ -51,6 +60,7 @@ void main() {
         'pattern': 'needle.*',
         'path': 'src/a.txt',
         'limit': 1,
+        'context': 1,
       }, runId: RunId('forged-run'));
       final executable = invocation.tool.executable;
       final wrongSession = ToolExecutionContext(
@@ -85,8 +95,16 @@ void main() {
       final outcome = await executeResolvedSearch(invocation);
       expect(outcome.hostData['environmentId'], environment.value);
       expect(outcome.hostData['limit'], 1);
+      expect(outcome.hostData['context'], 1);
+      expect(outcome.modelContent, contains('preceding line'));
       expect(outcome.modelContent, contains('needle first'));
+      expect(
+        (context.provider.requests.single as EnvironmentContentSearchRequest)
+            .context,
+        1,
+      );
       expect(context.provider.environments, [environment]);
+      expect(context.provider.fileEnvironmentIds, isEmpty);
       expect(other.provider.requests, isEmpty);
     },
   );
@@ -108,12 +126,12 @@ void main() {
           final activation = await remote.start(RemoteToolBackend.search);
           final context = await SearchContext.create();
           final tools = await context.compose(remote.extensions);
-          Future<ToolInvocation> resolve() => resolveSearch(
-            tools,
-            context.sessionId,
-            {'pattern': pattern, 'limit': 1},
-            alias: alias,
-          );
+          Future<ToolInvocation> resolve() =>
+              resolveSearch(tools, context.sessionId, {
+                'pattern': pattern,
+                'limit': 1,
+                if (alias == 'search') 'context': 1,
+              }, alias: alias);
           final started = Completer<void>();
           final cancelled = Completer<void>();
           final producer = StreamController<T>(

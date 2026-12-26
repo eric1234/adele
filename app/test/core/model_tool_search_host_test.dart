@@ -47,6 +47,9 @@ void main() {
   );
   final lines = EnvironmentContentSearchResult(
     limit: content.limit,
+    context: 0,
+    contextIncomplete: false,
+    contextLines: const [],
     matches: [
       EnvironmentContentMatch(
         path: '${content.relativePath}/a.dart',
@@ -158,6 +161,48 @@ void main() {
       }
     });
 
+    test(
+      'parameterized search refuses context before provider access',
+      () async {
+        final request = EnvironmentContentSearchRequest(
+          expectedProfileId: content.expectedProfileId,
+          pattern: content.pattern,
+          relativePath: content.relativePath,
+          context: 1,
+        );
+        final stream = search.searchContent(request);
+        expect(provider.requests, isEmpty);
+        await expectLater(stream.single, throwsStateError);
+        expect(provider.requests, isEmpty);
+        expect(provider.descriptions, isEmpty);
+        expect(provider.fileEnvironmentIds, isEmpty);
+      },
+    );
+
+    test('parameterized search cannot publish unsolicited context', () async {
+      provider.content = Stream.value(
+        EnvironmentContentSearchResult(
+          matches: lines.matches,
+          coverage: lines.coverage,
+          limit: content.limit,
+          context: 1,
+          contextIncomplete: false,
+          contextLines: [
+            EnvironmentContentContextLine(
+              matchIndex: 0,
+              lineNumber: 6,
+              snippet: 'before',
+            ),
+          ],
+        ),
+      );
+      await expectLater(
+        search.searchContent(content),
+        emitsInOrder([emitsError(isA<AdeleProtocolException>()), emitsDone]),
+      );
+      expect(provider.requests, [content]);
+    });
+
     test('a result for another limit fails before publication', () async {
       provider.files = Stream.value(
         EnvironmentFileDiscoveryResult(
@@ -171,6 +216,9 @@ void main() {
           matches: lines.matches,
           coverage: EnvironmentContentSearchCoverage.complete,
           limit: 2,
+          context: 0,
+          contextIncomplete: false,
+          contextLines: const [],
         ),
       );
       for (final stream in [

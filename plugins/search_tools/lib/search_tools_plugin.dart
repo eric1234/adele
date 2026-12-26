@@ -93,8 +93,11 @@ final class SearchExecutable extends _SearchTool {
           'can crowd out relevant matches. $_scopeGuidance '
           'Returns paths, line numbers and bounded snippets; read relevant '
           'source before editing. $_readGuidance Limit counts matching lines globally. '
+          'For examples, pair a small limit with context (0..$environmentSearchContextLimit '
+          'lines before and after each match, default 0). N: marks a match; '
+          'N- marks a context line; -- separates gaps in a file. '
           '$_limitGuidance $_ignorePolicy',
-      argumentsSchema: _schema(_maximum),
+      argumentsSchema: _schema(_maximum, content: true),
     ),
     executable: this,
   );
@@ -130,7 +133,7 @@ final class GlobExecutable extends _SearchTool {
   );
 }
 
-Map<String, Object?> _schema(int maximum) => {
+Map<String, Object?> _schema(int maximum, {bool content = false}) => {
   'type': 'object',
   'required': ['pattern'],
   'properties': {
@@ -147,6 +150,13 @@ Map<String, Object?> _schema(int maximum) => {
       'maximum': maximum,
       'default': maximum,
     },
+    if (content)
+      'context': {
+        'type': 'integer',
+        'minimum': 0,
+        'maximum': environmentSearchContextLimit,
+        'default': 0,
+      },
   },
   'additionalProperties': false,
 };
@@ -226,11 +236,13 @@ sealed class _SearchTool implements SingleSearchTool {
     final target = path.isEmpty ? location : '$location ${_resultString(path)}';
     final args = query.arguments.snapshot;
     final pattern = _resultString(args['pattern']);
+    final radius = args['context'] as int? ?? 0;
+    final surrounding = radius > 0 ? ' (context: $radius per side)' : '';
     final summary = switch (searchOperation) {
       ToolSearchOperation.discovery =>
         'Discover files in $target matching glob $pattern',
       ToolSearchOperation.content =>
-        'Search content in $target for regex $pattern',
+        'Search content in $target for regex $pattern$surrounding',
     };
     return EffectDescription(
       effects: const [ToolEffect.fileRead],
@@ -339,28 +351,60 @@ sealed class _SearchTool implements SingleSearchTool {
     ToolContentSearch query,
     EnvironmentContentSearchResult result,
   ) {
+    if (result.context != (query.arguments.snapshot['context'] ?? 0)) {
+      throw const FormatException('Search result context mismatch.');
+    }
     final lines = <String>[];
     final matches = <Map<String, Object?>>[];
     final scope = query.scope;
     final exact =
         result.matches.isNotEmpty && result.matches.first.path == scope.path;
+    int? previousLine;
+    void writeLine(int number, String marker, String snippet) {
+      final previous = previousLine;
+      if (result.context > 0 && previous != null && number > previous + 1) {
+        lines.add('--');
+      }
+      lines.add('$number$marker ${_resultString(snippet)}');
+      previousLine = number;
+    }
+
+    // Merge in provider order, not rendered path or matchIndex order: a row
+    // in overlapping windows can refer to either nearby match.
+    var next = 0;
+    void writeContext(String path, {int? before}) {
+      while (next < result.contextLines.length) {
+        final row = result.contextLines[next];
+        if (result.matches[row.matchIndex].path != path ||
+            (before != null && row.lineNumber >= before)) {
+          break;
+        }
+        writeLine(row.lineNumber, '-', row.snippet);
+        next++;
+      }
+    }
+
     String? previousPath;
     for (final match in result.matches) {
       if (exact != (match.path == scope.path)) {
         throw const FormatException('Mixed file and directory results.');
       }
       final path = scope.fileAddress(match.path).render();
-      if (!exact && previousPath != path) {
-        lines.add('File: ${_resultString(path)}');
+      if (previousPath != match.path) {
+        if (previousPath != null) writeContext(previousPath);
+        if (!exact) lines.add('File: ${_resultString(path)}');
+        previousPath = match.path;
+        previousLine = null;
       }
-      previousPath = path;
-      lines.add('${match.lineNumber}: ${_resultString(match.snippet)}');
+      writeContext(match.path, before: match.lineNumber);
+      writeLine(match.lineNumber, ':', match.snippet);
       matches.add({
         'path': path,
         'lineNumber': match.lineNumber,
         'snippet': match.snippet,
       });
     }
+    if (previousPath != null) writeContext(previousPath);
     return _success(
       query,
       limit: result.limit,
@@ -368,6 +412,8 @@ sealed class _SearchTool implements SingleSearchTool {
       truncated: result.truncated,
       matchLines: lines,
       matches: matches,
+      contextLines: result.context > 0 ? result.contextLines : null,
+      contextIncomplete: result.contextIncomplete,
     );
   }
 
@@ -376,6 +422,8 @@ sealed class _SearchTool implements SingleSearchTool {
     'path': args['path'],
     'includeIgnored': args['includeIgnored'],
     'limit': ?args['limit'],
+    if (searchOperation == ToolSearchOperation.content)
+      'context': ?args['context'],
     'environmentId': _authority.environmentId.value,
     'engine': _profile.engine,
     'version': _profile.version,
@@ -388,6 +436,8 @@ sealed class _SearchTool implements SingleSearchTool {
     required bool truncated,
     required Iterable<String> matchLines,
     required List<Map<String, Object?>> matches,
+    List<EnvironmentContentContextLine>? contextLines,
+    bool contextIncomplete = false,
   }) {
     final args = query.arguments.snapshot;
     if (limit != (args['limit'] ?? _maximum)) {
@@ -410,12 +460,27 @@ sealed class _SearchTool implements SingleSearchTool {
         if (truncated)
           'Results truncated: match limit ($limit). '
               '${limit < _maximum ? 'Raise the limit or narrow' : 'Narrow'} the ${glob ? 'pattern' : 'scope or pattern'}.'
+        else if (contextIncomplete)
+          'All matches returned.'
         else
           'Complete.',
+        if (contextIncomplete)
+          'Context incomplete. Some surrounding lines were omitted.',
       ].join('\n'),
       hostData: {
         ..._metadata(args),
         'matches': matches,
+        if (contextLines != null) ...{
+          'contextLines': [
+            for (final row in contextLines)
+              {
+                'matchIndex': row.matchIndex,
+                'lineNumber': row.lineNumber,
+                'snippet': row.snippet,
+              },
+          ],
+          'contextIncomplete': contextIncomplete,
+        },
         'coverage': coverage,
         'truncated': truncated,
         'retainedCount': matches.length,

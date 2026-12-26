@@ -1,8 +1,8 @@
 part of 'foreground_process.dart';
 
-/// Sorted, single-threaded rg JSON: (begin match+ end)* summary. The bound
-/// applies to one encoded event (including repeated submatches), not the file
-/// or the total stream. Never skip an oversized line and claim completeness.
+/// Sorted, single-threaded rg JSON: (begin (context* match)+ context* end)*
+/// summary. Bound each encoded event (including repeated submatches), not the
+/// file or the total stream. Never skip an oversized line and claim completeness.
 final class _ContentRecords
     extends _SearchRecords<EnvironmentContentSearchResult> {
   _ContentRecords(EnvironmentContentSearchRequest request)
@@ -10,6 +10,7 @@ final class _ContentRecords
       pattern = request.pattern,
       includeIgnored = request.includeIgnored,
       limit = request.limit,
+      context = request.context,
       super(
         request.relativePath.isEmpty
             ? null
@@ -24,6 +25,7 @@ final class _ContentRecords
       pattern = request.pattern,
       includeIgnored = request.includeIgnored,
       limit = request.limit,
+      context = request.context,
       super(request.scope);
 
   static const _recordLimit = 2 * 1024 * 1024;
@@ -33,13 +35,18 @@ final class _ContentRecords
   final bool includeIgnored;
   final String pattern;
   final int limit;
+  final int context;
   final _matches = <EnvironmentContentMatch>[];
+  final _neighbors = <(String, int), String>{};
+  bool _contextIncomplete = false;
   late final _record = Uint8List(_recordLimit);
   int _length = 0;
   String? _path;
   int _first = 0;
   int _lastLine = 0;
-  int _nextOffset = 0;
+  int? _nextOffset;
+  int _lastHit = 0;
+  int _leading = 0;
   bool _summary = false;
 
   static bool invalidPattern(List<int> stderr) {
@@ -104,15 +111,19 @@ final class _ContentRecords
       }
       _path = path;
       _first = _matches.length;
-      _lastLine = _nextOffset = 0;
+      _lastLine = _lastHit = _leading = 0;
+      _nextOffset = 0;
       return;
     }
     if (path != _path) throw const FormatException('Unexpected file.');
     switch (type) {
       case 'match':
-        _match(path, data);
+      case 'context':
+        _line(_path!, data, hit: type == 'match');
       case 'end':
-        if (_lastLine == 0) throw const FormatException('Missing match.');
+        if (_lastHit == 0 || _leading != 0) {
+          throw const FormatException('Missing match.');
+        }
         _checkCount(data, _matches.length - _first);
         _path = null;
       default:
@@ -127,22 +138,72 @@ final class _ContentRecords
     }
   }
 
-  void _match(String path, Map<String, Object?> data) {
+  void _line(String path, Map<String, Object?> data, {required bool hit}) {
     final number = data['line_number'] as int;
     final offset = data['absolute_offset'] as int;
     final bytes = _bytes(data['lines']);
     final newline = bytes.indexOf(10);
+    final minimumOffset = _nextOffset;
+    final end = offset + bytes.length;
     if (number <= _lastLine ||
-        offset < _nextOffset ||
+        minimumOffset == null ||
+        offset < minimumOffset ||
+        end < offset ||
         bytes.isEmpty ||
         (newline >= 0 && newline != bytes.length - 1)) {
-      throw const FormatException('Invalid matching line.');
+      throw const FormatException('Invalid search line.');
+    }
+    // A gap is possible only after a full trailing window. Start a new
+    // contiguous group, which must itself have a match after its leading rows.
+    if (_lastLine != 0 && number != _lastLine + 1) {
+      if (_lastHit == 0 || _lastLine - _lastHit != context) {
+        throw const FormatException('Unexpected gap in search output.');
+      }
+      _lastHit = 0;
     }
     _lastLine = number;
-    _nextOffset = offset + bytes.length;
+    // An unterminated final line cannot be followed by another source row.
+    _nextOffset = newline < 0 ? null : end;
+    final submatches = data['submatches'] as List<Object?>;
+    final trailing = _lastHit != 0 && number - _lastHit <= context;
+    if (!hit) {
+      if (context == 0 || submatches.isNotEmpty) {
+        throw const FormatException('Unexpected context.');
+      }
+      // Only rows beyond the last hit's window need a future hit. Bound
+      // even malformed streams to C provisional rows plus 2C per retained hit.
+      if (!trailing) _leading++;
+      if (_leading > context) {
+        throw const FormatException('Unrelated context.');
+      }
+      _neighbors[(path, number)] = _snippet(bytes, 0);
+      return;
+    }
+    if (_lastHit == 0 && _leading != min(number - 1, context)) {
+      throw const FormatException('Missing leading context.');
+    }
+    final first = _validateSubmatches(bytes, submatches);
+    sawHit = true;
+    if (_matches.length == limit) {
+      extraPath = path;
+      _contextIncomplete = trailing;
+      return;
+    }
+    _lastHit = number;
+    _leading = 0;
+    _matches.add(
+      EnvironmentContentMatch(
+        path: path,
+        lineNumber: number,
+        snippet: _snippet(bytes, first),
+      ),
+    );
+  }
+
+  static int _validateSubmatches(Uint8List bytes, List<Object?> submatches) {
     int? first;
     var previousEnd = 0;
-    for (final item in data['submatches'] as List<Object?>) {
+    for (final item in submatches) {
       final sub = item as Map<String, Object?>;
       final start = sub['start'] as int;
       final end = sub['end'] as int;
@@ -161,18 +222,7 @@ final class _ContentRecords
       first ??= start;
     }
     if (first == null) throw const FormatException('Missing submatch.');
-    sawHit = true;
-    if (_matches.length == limit) {
-      extraPath = path;
-      return;
-    }
-    _matches.add(
-      EnvironmentContentMatch(
-        path: path,
-        lineNumber: number,
-        snippet: _snippet(bytes, first),
-      ),
-    );
+    return first;
   }
 
   static Uint8List _bytes(Object? field) {
@@ -216,6 +266,42 @@ final class _ContentRecords
         .replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f]'), '\ufffd');
   }
 
+  int _compareLocation(
+    EnvironmentContentContextLine a,
+    EnvironmentContentContextLine b,
+  ) {
+    final path = _matches[a.matchIndex].path.compareTo(
+      _matches[b.matchIndex].path,
+    );
+    return path == 0 ? a.lineNumber.compareTo(b.lineNumber) : path;
+  }
+
+  // Claim each location once, nearest hit first, using final match indexes.
+  // Leading rows exclusive to the private extra hit are never claimed.
+  Iterable<EnvironmentContentContextLine> _prioritizedNeighbors() sync* {
+    for (var distance = 1; distance <= context; distance++) {
+      final rows = <EnvironmentContentContextLine>[];
+      for (final (index, match) in _matches.indexed) {
+        for (final number in [
+          match.lineNumber - distance,
+          match.lineNumber + distance,
+        ]) {
+          final snippet = _neighbors.remove((match.path, number));
+          if (snippet != null) {
+            rows.add(
+              EnvironmentContentContextLine(
+                matchIndex: index,
+                lineNumber: number,
+                snippet: snippet,
+              ),
+            );
+          }
+        }
+      }
+      yield* rows..sort(_compareLocation);
+    }
+  }
+
   @override
   EnvironmentContentSearchResult finish() {
     if (!capped && (!_summary || _length != 0)) {
@@ -226,9 +312,25 @@ final class _ContentRecords
           ? a.lineNumber.compareTo(b.lineNumber)
           : a.path.compareTo(b.path),
     );
+    var remaining = environmentSearchSnippetBudget;
+    for (final match in _matches) {
+      remaining -= match.snippet.length;
+    }
+    final lines = <EnvironmentContentContextLine>[];
+    for (final row in _prioritizedNeighbors()) {
+      if (row.snippet.length > remaining) {
+        _contextIncomplete = true;
+        break;
+      }
+      lines.add(row);
+      remaining -= row.snippet.length;
+    }
     return EnvironmentContentSearchResult(
       matches: _matches,
       limit: limit,
+      context: context,
+      contextLines: lines..sort(_compareLocation),
+      contextIncomplete: _contextIncomplete,
       coverage: capped
           ? EnvironmentContentSearchCoverage.matchLimit
           : EnvironmentContentSearchCoverage.complete,

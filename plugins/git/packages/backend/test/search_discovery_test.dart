@@ -89,12 +89,14 @@ void main() {
   EnvironmentContentSearchRequest query(
     EnvironmentSearchProfile profile, {
     int limit = environmentContentSearchLimit,
+    int context = 0,
     bool includeIgnored = false,
     String scope = '',
   }) => EnvironmentContentSearchRequest(
     expectedProfileId: profile.profileId,
     pattern: '--version',
     limit: limit,
+    context: context,
     includeIgnored: includeIgnored,
     relativePath: scope,
   );
@@ -484,12 +486,19 @@ void main() {
 
     Future<EnvironmentContentSearchResult> search({
       int limit = environmentContentSearchLimit,
+      int context = 0,
       bool all = false,
       String scope = '',
     }) => provider
         .searchContent(
           id,
-          query(profile, limit: limit, includeIgnored: all, scope: scope),
+          query(
+            profile,
+            limit: limit,
+            context: context,
+            includeIgnored: all,
+            scope: scope,
+          ),
         )
         .single;
 
@@ -532,6 +541,8 @@ void main() {
       test(
         'generated cancellation reaps a held search (external: $external)',
         () async {
+          await File('${temp.path}/context').writeAsString('2');
+          await records.writeAsString(_content(1, neighbors: {1, 3}));
           if (external) {
             await File('${temp.path}/cwd').writeAsString(home.path);
             await File('${home.path}/ok').create();
@@ -554,6 +565,7 @@ void main() {
             'expectedProfileId': profile.profileId,
             'pattern': '--version',
             'limit': 1,
+            'context': 2,
             'includeIgnored': false,
           };
           await send('streamOpen', {
@@ -589,6 +601,123 @@ void main() {
       expect((await search(all: true)).matches.last.lineNumber, 2);
       expect((await search()).matches.single.path, 'ok');
     });
+
+    test('only positive content searches pass the requested radius', () async {
+      await action.writeAsString('s');
+      final output = _content(1, neighbors: {1, 3, 4});
+      await rootFile('content-all').writeAsString(output);
+      await expectLater(
+        search(all: true, context: 0),
+        throwsA(_failure('search_invalid_output')),
+      );
+      await File('${temp.path}/context').writeAsString('5');
+      final result = await search(scope: 'ok', all: true, limit: 1, context: 5);
+      expect(result.context, 5);
+      expect(result.matches.single.lineNumber, 2);
+      expect(result.complete, isTrue);
+      expect(result.contextIncomplete, isFalse);
+      expect(
+        result.contextLines.map((r) => (r.matchIndex, r.lineNumber, r.snippet)),
+        [(0, 1, 'row 1'), (0, 3, 'row 3'), (0, 4, 'row 4')],
+      );
+    });
+
+    test('checks context groups, matching-line counts and every row', () async {
+      await File('${temp.path}/context').writeAsString('2');
+      final valid = _content(1, neighbors: {1, 3});
+      final [begin, before, hit, after, end, summary, _] = valid.split('\n');
+      const count = '"matched_lines":1';
+      for (final bad in [
+        _content(0, neighbors: {1}),
+        _content(1, neighbors: {1, 2, 3}), // too many leading rows
+        _content(1, neighbors: {2, 3, 4}), // unclaimed after the last hit
+        valid.replaceFirst('$before\n', ''),
+        valid.replaceFirst('"line_number":3', '"line_number":4'),
+        valid.replaceFirst('"line_number":2', '"line_number":1'),
+        valid.replaceFirst('"absolute_offset":6', '"absolute_offset":5'),
+        valid.replaceFirst('"absolute_offset":18', '"absolute_offset":17'),
+        valid.replaceFirst(
+          '"absolute_offset":18',
+          '"absolute_offset":9223372036854775807',
+        ),
+        valid.replaceFirst('"absolute_offset":0', '"absolute_offset":-1'),
+        valid.replaceFirst('"submatches":[]', '"submatches":null'),
+        valid.replaceFirst('"submatches":[]', '"submatches":[{}]'),
+        valid.replaceFirst('"type":"match"', '"type":"context"'),
+        valid.replaceFirst('"type":"context"', '"type":"match"'),
+        valid.replaceFirst('b2s=', base64.encode(utf8.encode('other'))),
+        for (final data in [
+          {'text': ''},
+          {'text': 'no LF'},
+          {'text': 'two\nlines'},
+          {'bytes': '%%%'},
+          {'bytes': 'YQ'},
+          {'text': 'a', 'bytes': 'YQ=='},
+        ])
+          valid.replaceFirst(
+            jsonEncode({'bytes': base64.encode(utf8.encode('row 1\n'))}),
+            jsonEncode(data),
+          ),
+        valid.replaceFirst(count, '"matched_lines":3'),
+        valid.replaceFirst(
+          summary,
+          summary.replaceFirst(count, '"matched_lines":3'),
+        ),
+        '$begin\n$before\n$hit\n$after\n$after\n$end\n$summary\n',
+      ]) {
+        expect(bad, isNot(valid));
+        await records.writeAsString(bad);
+        await expectLater(
+          search(context: 2),
+          throwsA(_failure('search_invalid_output')),
+          reason: bad,
+        );
+      }
+    });
+
+    test(
+      'validates provisional context and stops at the first valid extra',
+      () async {
+        await File('${temp.path}/context').writeAsString('2');
+        await rootFile('hold').create();
+        // Hits at 2 and 6. Row 4 is shared, row 5 only belongs to the extra.
+        final valid = _content(2, neighbors: {1, 3, 4, 5}, complete: false);
+        final rows = valid.split('\n');
+        final provisional = rows[5];
+        final extra = rows[6];
+        for (final bad in [
+          valid.replaceFirst(
+            provisional,
+            provisional.replaceFirst('b2s=', '/w=='),
+          ),
+          valid.replaceFirst(
+            provisional,
+            provisional.replaceFirst('[]', '[{}]'),
+          ),
+          valid.replaceFirst(
+            extra,
+            extra.replaceFirst('--version', '--invalid'),
+          ),
+          valid.replaceFirst('"line_number":6', '"line_number":9'),
+          _content(2, neighbors: {1, 3, 4, 5, 6, 7}, complete: false),
+        ]) {
+          expect(bad, isNot(valid));
+          await records.writeAsString(bad);
+          await expectLater(
+            search(limit: 1, context: 2),
+            throwsA(_failure('search_invalid_output')),
+          );
+        }
+        await records.writeAsString('${valid}not another record\n');
+        final result = await afterCleanup(
+          provider.searchContent(id, query(profile, limit: 1, context: 2)),
+        );
+        expect(result.truncated, isTrue);
+        expect(result.matches.single.lineNumber, 2);
+        expect(result.contextLines.map((r) => r.lineNumber), [1, 3, 4]);
+        expect(result.contextIncomplete, isFalse);
+      },
+    );
 
     test(
       'rejects incomplete, inconsistent and malformed JSON events',
@@ -734,6 +863,7 @@ void main() {
       Stream<EnvironmentExternalContentSearchResult> external(
         String target, {
         bool all = false,
+        int context = 0,
       }) => provider.searchExternalContent(
         id,
         EnvironmentExternalContentSearchRequest(
@@ -742,6 +872,7 @@ void main() {
           pattern: '--version',
           includeIgnored: all,
           limit: 1,
+          context: context,
         ),
       );
 
@@ -823,6 +954,18 @@ void main() {
         await expectLater(
           external(lib.path).single,
           throwsA(_failure('path_alias_unsupported')),
+        );
+        await File('${temp.path}/context').writeAsString('1');
+        final leading = _content(
+          1,
+          name: 'private',
+          neighbors: {1},
+          complete: false,
+        );
+        await records.writeAsString('$first\n$leading');
+        await expectLater(
+          external('~/pkg/lib', context: 1).single,
+          invalidExtraHit,
         );
       });
 
@@ -1455,28 +1598,38 @@ void main() {
 TypeMatcher<EnvironmentFailure> _failure(String code) =>
     isA<EnvironmentFailure>().having((error) => error.code, 'code', code);
 
-String _content(int count, {bool complete = true, String name = 'ok'}) {
+String _content(
+  int count, {
+  bool complete = true,
+  String name = 'ok',
+  Set<int> neighbors = const {},
+}) {
   final output = StringBuffer();
   void event(String type, Map<String, Object?> data) =>
       output.writeln(jsonEncode({'type': type, 'data': data}));
   final path = {'text': './$name'};
   final stats = {'matched_lines': count};
-  if (count > 0) {
+  if (count > 0 || neighbors.isNotEmpty) {
     event('begin', {'path': path});
-    for (var i = 0; i < count; i++) {
-      event('match', {
+    var offset = 0;
+    for (var i = 1; i <= count + neighbors.length; i++) {
+      final neighbor = neighbors.contains(i);
+      final bytes = utf8.encode(neighbor ? 'row $i\n' : 'é--version\n');
+      event(neighbor ? 'context' : 'match', {
         'path': {'bytes': base64.encode(utf8.encode(name))},
-        'line_number': i + 1,
-        'absolute_offset': i * 12,
-        'lines': {'bytes': base64.encode(utf8.encode('é--version\n'))},
+        'line_number': i,
+        'absolute_offset': offset,
+        'lines': {'bytes': base64.encode(bytes)},
         'submatches': [
-          {
-            'match': {'text': '--version'},
-            'start': 2,
-            'end': 11,
-          },
+          if (!neighbor)
+            {
+              'match': {'text': '--version'},
+              'start': 2,
+              'end': 11,
+            },
         ],
       });
+      offset += bytes.length;
     }
     if (complete) {
       event('end', {'path': path, 'binary_offset': null, 'stats': stats});

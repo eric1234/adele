@@ -48,6 +48,10 @@ sealed class _SearchRecords<T extends Object> {
       ..._searchFlags,
       if (includeIgnored) '--no-ignore',
       if (this is _PathRecords) ..._fileFlags else ..._contentFlags,
+      if (this case _ContentRecords(:final context) when context > 0) ...[
+        '--context',
+        '$context',
+      ],
       if (restriction.isNotEmpty)
         ...await _exclusions(Directory(directory), restriction, requireLive),
       if (this case final _ContentRecords content) ...[

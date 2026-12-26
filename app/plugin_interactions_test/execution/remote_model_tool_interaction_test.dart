@@ -1021,7 +1021,7 @@ void main() {
   });
 
   test(
-    'real Git searches the Task worktree or a separately approved external scope; '
+    'real Git searches the Task worktree or an approved external scope with context; '
     'Search and Environment generations retire independently',
     () async {
       final container = await Directory.systemTemp.createTemp(
@@ -1213,7 +1213,9 @@ Future<void> _expectExternalGitSearch(
   final outside = await Directory('${container.path}/external').create();
   final scope = await outside.resolveSymbolicLinks();
   final file = '$scope/fixture.txt';
-  await File(file).writeAsString('Header\nneedle external source\n');
+  await File(
+    file,
+  ).writeAsString('Header\nneedle external source\nFooter\nOutside radius\n');
   await Directory('$scope/nested').create();
   await File('$scope/nested/other.txt').writeAsString('Not a direct child.\n');
 
@@ -1226,7 +1228,11 @@ Future<void> _expectExternalGitSearch(
     final invocation = await resolveSearch(
       tools,
       run.sessionId,
-      {'path': '$scope//./', 'pattern': pattern},
+      {
+        'path': '$scope//./',
+        'pattern': pattern,
+        if (alias == 'search') 'context': 1,
+      },
       alias: alias,
       runId: run.id,
     );
@@ -1244,6 +1250,7 @@ Future<void> _expectExternalGitSearch(
       'path': scope,
       'pattern': pattern,
       'includeIgnored': false,
+      if (alias == 'search') 'context': 1,
     });
     expect(approval.effects.effects, {ToolEffect.fileRead});
     expect(approval.effects.uncertainty, EffectUncertainty.none);
@@ -1295,10 +1302,18 @@ Future<void> _expectExternalGitSearch(
   expect(search.hostData['matches'], [
     {'path': file, 'lineNumber': 2, 'snippet': 'needle external source'},
   ]);
+  expect(search.hostData['retainedCount'], 1);
+  expect(search.hostData['context'], 1);
+  expect(search.hostData['contextIncomplete'], false);
+  expect(search.hostData['contextLines'], [
+    {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'Header'},
+    {'matchIndex': 0, 'lineNumber': 3, 'snippet': 'Footer'},
+  ]);
   expect(
     search.modelContent,
     'Search results:\nScope: ${jsonEncode(scope)}\nLocal ignores: applied.\n'
-    'File: ${jsonEncode(file)}\n2: "needle external source"\nComplete.',
+    'File: ${jsonEncode(file)}\n1- "Header"\n2: "needle external source"\n'
+    '3- "Footer"\nComplete.',
   );
   run.complete();
 }

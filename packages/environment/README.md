@@ -124,7 +124,7 @@ authorized operation per call and omits both tools only for absent baseline
 support. Its `glob` uses `discoverFiles` at workspace root and scoped discovery
 elsewhere. Its `search` uses `searchContent` for all workspace scopes and
 external content search elsewhere. Parameterized Session services stay
-workspace-only.
+workspace-only with zero surrounding lines.
 
 `discoverFiles` takes a case-sensitive POSIX glob over the workspace root and
 returns regular-file paths. `searchContent` takes a single-line regular expression
@@ -137,9 +137,12 @@ Missing or unsupported scopes fail. Project ignores still apply to explicit
 scopes unless `includeIgnored` is true. An empty result means no eligible match,
 not that the scope was missing or necessarily ignored.
 
-Matching lines retain origin-relative paths in path and line-number order.
-Snippets are bounded display context, not exact source or file revisions. Read
-the file before editing.
+Content providers must honor and echo `context` or fail. Matching lines retain
+origin-relative paths in path and line-number order. Nonmatching lines reference
+a nearby hit by zero-based index in that order. See
+[`EnvironmentContentSearchResult`](lib/adele_environment.dart) for bounds and
+[Search Tools](../../plugins/search_tools/README.md#search-semantics) for usage.
+Snippets are not exact source or file revisions. Read the file before editing.
 
 Require exactly one bounded result and clean EOF. Check `coverage`: `matchLimit`
 means an additional path or matching line was observed. Other failures invalidate

@@ -74,11 +74,12 @@ follow links. It owns `.gitignore`, `.ignore` and `.rgignore` precedence. The
 [pathname matcher](packages/backend/lib/src/search_files.dart) narrows its NUL-delimited
 output. Content search uses ripgrep's standard case-sensitive, line-oriented
 regex engine and native binary detection. The [JSON reader](packages/backend/lib/src/search_content.dart)
-keeps one snippet per matching line. Invalid UTF-8 in display text is replaced;
+keeps one snippet per matching line and, on request, nearby nonmatching lines
+from the same traversal. Invalid UTF-8 in display text is replaced;
 unrepresentable paths, diagnostics and events over 2 MiB fail the call. This is
 not a file-size limit. Searches retain the first eligible hits in traversal
-order up to the requested limit, stop on the next eligible hit and sort only
-the retained hits.
+order up to the requested limit, stop on the next eligible hit and sort the
+retained results. The snippet budget never displaces hits.
 
 Git inspects the literal target before choosing the traversal and ignore root:
 

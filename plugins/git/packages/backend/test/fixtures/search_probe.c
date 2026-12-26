@@ -77,6 +77,10 @@ int main(int argc, char **argv, char **envp) {
       if (!all || argc - n != 2 || strcmp(argv[n++], "--glob=!/{probe}") ||
           strcmp(argv[n], "--version")) return 11;
     } else {
+      const char radius[] = {read_mode(FIXTURE "/context"), 0};
+      if (*radius && (*radius < '1' || *radius > '5' || argc - n < 2 ||
+                      strcmp(argv[n++], "--context") || strcmp(argv[n++], radius)))
+        return 11;
       FILE *exclusions = fopen(FIXTURE "/exclusions", "wb");
       if (!exclusions) return 12;
       while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) {

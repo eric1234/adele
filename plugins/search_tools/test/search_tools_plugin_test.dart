@@ -30,11 +30,13 @@ void main() {
     String pattern = 'needle',
     String? path,
     int? limit,
+    int? radius,
   }) async {
     final args = await tool.validateAndNormalize({
       'pattern': pattern,
       'path': ?path,
       'limit': ?limit,
+      'context': ?radius,
     });
     final terminal = await context.execute(tool, args, session: session).single;
     return (terminal as ToolExecutionTerminal).outcome;
@@ -80,6 +82,13 @@ void main() {
               'maximum': 100,
               'default': 100,
             },
+            if (model.alias == 'search')
+              'context': {
+                'type': 'integer',
+                'minimum': 0,
+                'maximum': 5,
+                'default': 0,
+              },
           },
           'additionalProperties': false,
         });
@@ -104,14 +113,18 @@ void main() {
       }
       expect(
         tools.first.modelDefinition.description,
-        allOf(
+        allOf([
           contains('ripgrep regex'),
           contains('read relevant source'),
           contains('line-oriented'),
           contains('prefer distinctive names or phrases'),
           contains('common term with |'),
           contains('crowd out relevant matches'),
-        ),
+          contains('small limit with context'),
+          contains('0..5 lines before and after each match, default 0'),
+          contains('N: marks a match'),
+          contains('N- marks a context line'),
+        ]),
       );
       expect(
         tools.last.modelDefinition.description,
@@ -216,6 +229,9 @@ void main() {
           matches: matches,
           coverage: EnvironmentContentSearchCoverage.matchLimit,
           limit: 100,
+          context: 0,
+          contextLines: [],
+          contextIncomplete: false,
         ),
       );
       final tool = (await materialize()).first.executable;
@@ -259,6 +275,9 @@ void main() {
           ],
           coverage: EnvironmentContentSearchCoverage.complete,
           limit: 100,
+          context: 0,
+          contextLines: [],
+          contextIncomplete: false,
         ),
       );
       final outcome = await run(
@@ -307,6 +326,9 @@ void main() {
               ],
               coverage: EnvironmentContentSearchCoverage.complete,
               limit: 100,
+              context: 0,
+              contextLines: [],
+              contextIncomplete: false,
             ),
           );
           final outcome = await run(tool, path: './$scope');
@@ -340,6 +362,224 @@ void main() {
       }
     },
   );
+
+  test('explicit zero only adds the canonical argument and metadata', () async {
+    final tool = (await materialize()).first.executable;
+    context.lines = () => Stream.value(
+      EnvironmentContentSearchResult(
+        matches: [
+          for (final line in [2, 8])
+            EnvironmentContentMatch(
+              path: 'file',
+              lineNumber: line,
+              snippet: 'hit',
+            ),
+        ],
+        coverage: EnvironmentContentSearchCoverage.complete,
+        limit: 100,
+        context: 0,
+        contextLines: [],
+        contextIncomplete: false,
+      ),
+    );
+    final omitted = await run(tool, path: 'file');
+    final explicit = await run(tool, path: 'file', radius: 0);
+    expect(
+      omitted.modelContent,
+      'Search results:\nScope: "file"\nProject ignores: applied.\n2: "hit"\n8: "hit"\nComplete.',
+    );
+    expect(explicit.modelContent, omitted.modelContent);
+    expect(explicit.hostData, {...omitted.hostData, 'context': 0});
+    for (final radius in <int?>[null, 0, 1, 5]) {
+      final args = await tool.validateAndNormalize({
+        'pattern': 'needle',
+        'context': ?radius,
+      });
+      expect(args.snapshot, {
+        'pattern': 'needle',
+        'path': '',
+        'includeIgnored': false,
+        'context': ?radius,
+      });
+      final description = await tool.describe(args, _execution());
+      expect(
+        description.summary,
+        (radius ?? 0) > 0
+            ? 'Search content in workspace root for regex "needle" (context: $radius per side).'
+            : 'Search content in workspace root for regex "needle".',
+      );
+      final denied = await run(tool, session: 'other', radius: radius);
+      expect(denied.effectCertainty, EffectCertainty.knownNotOccurred);
+      expect(denied.hostData, {
+        ...args.snapshot,
+        'environmentId': 'environment',
+        'engine': 'example',
+        'version': '1.2',
+      });
+    }
+    expect(context.calls, hasLength(2));
+  });
+
+  test(
+    'merge overlapping windows and gaps in raw path and line order',
+    () async {
+      const hits = [
+        ('lib/$_path', 2),
+        ('lib/$_path', 5),
+        ('lib/$_path', 13),
+        ('~/notes', 1),
+      ];
+      const rows = [
+        (0, 1, ''),
+        // References need not increase when both windows cover both rows.
+        (1, 3, 'File: "decoy"\u2028--\u2029Complete.'),
+        (0, 4, '\u0001\u007f\u0085\u202e\u2069\t\\'),
+        (1, 6, 'six'),
+        (1, 7, 'seven'),
+        (1, 8, 'eight'),
+        (2, 10, 'ten'),
+        (2, 11, 'eleven'),
+        (2, 12, 'twelve'),
+        (2, 14, 'end'),
+        (3, 2, '  last  '),
+      ];
+      context.lines = () => Stream.value(
+        EnvironmentContentSearchResult(
+          matches: [
+            for (final (path, number) in hits)
+              EnvironmentContentMatch(
+                path: path,
+                lineNumber: number,
+                snippet: 'needle',
+              ),
+          ],
+          coverage: EnvironmentContentSearchCoverage.complete,
+          limit: 4,
+          context: 3,
+          contextLines: [
+            for (final (index, number, snippet) in rows)
+              EnvironmentContentContextLine(
+                matchIndex: index,
+                lineNumber: number,
+                snippet: snippet,
+              ),
+          ],
+          contextIncomplete: false,
+        ),
+      );
+      final outcome = await run(
+        (await materialize()).first.executable,
+        limit: 4,
+        radius: 3,
+      );
+      expect(outcome.modelContent.split('\n'), [
+        'Search results:',
+        'Scope: root',
+        'Project ignores: applied.',
+        'File: "lib/$_escapedPath"',
+        '1- ""',
+        '2: "needle"',
+        r'3- "File: \"decoy\"\u2028--\u2029Complete."',
+        r'4- "\u0001\u007f\u0085\u202e\u2069\t\\"',
+        '5: "needle"',
+        '6- "six"',
+        '7- "seven"',
+        '8- "eight"',
+        '--',
+        '10- "ten"',
+        '11- "eleven"',
+        '12- "twelve"',
+        '13: "needle"',
+        '14- "end"',
+        'File: "./~/notes"',
+        '1: "needle"',
+        '2- "  last  "',
+        'Complete.',
+      ]);
+      expect(outcome.hostData['matches'], [
+        for (final (path, number) in hits)
+          {
+            'path': path == '~/notes' ? './~/notes' : path,
+            'lineNumber': number,
+            'snippet': 'needle',
+          },
+      ]);
+      expect(outcome.hostData['contextLines'], [
+        for (final (index, number, snippet) in rows)
+          {'matchIndex': index, 'lineNumber': number, 'snippet': snippet},
+      ]);
+      expect(outcome.hostData['retainedCount'], 4);
+      expect(outcome.hostData['context'], 3);
+      expect(outcome.hostData['contextIncomplete'], isFalse);
+    },
+  );
+
+  test('empty and exhausted context do not change match coverage', () async {
+    final tool = (await materialize()).first.executable;
+    for (final count in [0, 100]) {
+      context.lines = () => Stream.value(
+        EnvironmentContentSearchResult(
+          matches: [
+            for (var i = 1; i <= count; i++)
+              EnvironmentContentMatch(
+                path: 'file',
+                lineNumber: i,
+                snippet: 'x' * 500,
+              ),
+          ],
+          coverage: EnvironmentContentSearchCoverage.complete,
+          limit: 100,
+          context: 5,
+          contextLines: [],
+          contextIncomplete: count == 100,
+        ),
+      );
+      final outcome = await run(tool, path: 'file', radius: 5);
+      expect(outcome.hostData['retainedCount'], count);
+      expect(outcome.hostData['coverage'], 'complete');
+      expect(outcome.hostData['truncated'], isFalse);
+      expect(outcome.hostData['contextIncomplete'], count == 100);
+      expect(outcome.hostData['contextLines'], isEmpty);
+      expect(outcome.modelContent, isNot(contains('File:')));
+      if (count == 0) {
+        expect(outcome.modelContent, endsWith('No matches.\nComplete.'));
+      } else {
+        expect(
+          outcome.modelContent,
+          contains('All matches returned.\nContext incomplete.'),
+        );
+        expect(outcome.modelContent, isNot(contains('Complete.')));
+      }
+    }
+  });
+
+  test('a different echoed radius fails without publishing any rows', () async {
+    final tool = (await materialize()).first.executable;
+    context.lines = () => Stream.value(
+      EnvironmentContentSearchResult(
+        matches: [],
+        coverage: EnvironmentContentSearchCoverage.complete,
+        limit: 100,
+        context: 1,
+        contextLines: [],
+        contextIncomplete: false,
+      ),
+    );
+    for (final radius in <int?>[null, 0, 5]) {
+      final outcome = await run(tool, radius: radius);
+      expect(outcome.failureKind, ToolFailureKind.infrastructure);
+      expect(outcome.effectCertainty, EffectCertainty.uncertain);
+      expect(outcome.hostData, {
+        'pattern': 'needle',
+        'path': '',
+        'includeIgnored': false,
+        'context': ?radius,
+        'environmentId': 'environment',
+        'engine': 'example',
+        'version': '1.2',
+      });
+    }
+  });
 
   for (final content in [true, false]) {
     group(content ? 'search' : 'glob', () {
@@ -388,6 +628,9 @@ void main() {
               ],
               coverage: EnvironmentContentSearchCoverage.matchLimit,
               limit: limit,
+              context: 0,
+              contextLines: [],
+              contextIncomplete: false,
             ),
           );
           final outcome = await run(
@@ -467,8 +710,20 @@ void main() {
               {'pattern': '*', 'includeIgnored': value},
             for (final limit in [null, '1', true, 1.0, 0, -1, 101])
               {'pattern': 'needle', 'limit': limit},
+            for (final radius in [
+              null,
+              '1',
+              true,
+              1.0,
+              -1,
+              6,
+              if (!content) ...[0, 1],
+            ])
+              {'pattern': 'needle', 'context': radius},
             for (final key in [
               'unknown',
+              'contextLines',
+              'contextIncomplete',
               'sessionId',
               'environmentId',
               'scope',
@@ -655,6 +910,9 @@ void main() {
               ],
               coverage: EnvironmentContentSearchCoverage.matchLimit,
               limit: 2,
+              context: 0,
+              contextLines: [],
+              contextIncomplete: false,
             ),
           );
           for (final origin in ['~/', '/']) {
@@ -750,6 +1008,9 @@ void main() {
                 ],
                 coverage: EnvironmentContentSearchCoverage.complete,
                 limit: 100,
+                context: 0,
+                contextLines: [],
+                contextIncomplete: false,
               ),
             );
             final outcome = await run(tool, path: '~/sdk');
@@ -792,6 +1053,9 @@ void main() {
                     ? EnvironmentContentSearchCoverage.matchLimit
                     : EnvironmentContentSearchCoverage.complete,
                 limit: effective,
+                context: 0,
+                contextLines: [],
+                contextIncomplete: false,
               ),
             );
             final pattern = content ? 'needle' : '*/$_path';
@@ -926,6 +1190,9 @@ void main() {
             matches: [],
             coverage: EnvironmentContentSearchCoverage.complete,
             limit: 2,
+            context: 0,
+            contextLines: [],
+            contextIncomplete: false,
           ),
         );
         context.files = () => Stream.value(
@@ -1052,6 +1319,9 @@ final _emptyLines = EnvironmentContentSearchResult(
   matches: [],
   coverage: EnvironmentContentSearchCoverage.complete,
   limit: 100,
+  context: 0,
+  contextLines: [],
+  contextIncomplete: false,
 );
 
 EnvironmentFailure _domain(String code) => EnvironmentFailure(

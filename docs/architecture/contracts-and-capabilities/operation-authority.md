@@ -157,7 +157,7 @@ with literal workspace components (including `~/sdk` for `./~/sdk`), otherwise
 No missing extension, changed profile or failed attempt permits fallback.
 
 Calling reserves the attempt before I/O. Listening checks both bindings and
-starts one provider stream. A result stays provisional until scope and limit
+starts one provider stream. A result stays provisional until scope, limit and context
 checks, exactly one item, clean EOF and live bindings; failures also require
 live bindings. The [enclosing lifetime](#native-single-file-reads) cancels even
 an idle, paused or abandoned subscription and fences late replies without
@@ -227,7 +227,8 @@ omit. The host rejects a search descriptor without a profile or with services
 beyond search and separately declared file reads. Before policy it requires
 exactly one certain `fileRead` effect, not command execution.
 
-The service offers only file discovery and scoped content search. The host checks
+The service offers only file discovery and scoped content search without
+surrounding lines. The host checks
 the expected ID against the exact materialization's immutable observation; the
 provider checks its live installation. Neither mismatch refreshes the catalog or
 retries the call. Discovery and execution revalidate captured bindings at

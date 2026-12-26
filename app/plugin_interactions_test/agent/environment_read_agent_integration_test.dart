@@ -329,6 +329,9 @@ void main() {
       expect(search.outcome.hostData['limit'], 1);
       expect(search.outcome.hostData['coverage'], 'complete');
       expect(search.outcome.hostData['retainedCount'], 1);
+      expect(search.outcome.hostData, isNot(contains('context')));
+      expect(search.outcome.hostData, isNot(contains('contextLines')));
+      expect(search.outcome.hostData, isNot(contains('contextIncomplete')));
       expect(model.discoveredPath, _sourceRelativePath);
       expect(model.receivedRealSource, isTrue);
       expect(model.requests, hasLength(3));
@@ -411,6 +414,99 @@ void main() {
         same(topology.session),
       );
       expect(topology.session.strategyId, chatStrategyId);
+    },
+    skip: stockSearchSkipReason,
+    timeout: const Timeout(Duration(minutes: 4)),
+  );
+
+  test(
+    'agent answers a usage question from one Git search with context and no read_file',
+    () async {
+      const identity = 'search-usage';
+      final topology = await SourceCodingLiveHarness.start(
+        artifacts: SourceCodingLiveArtifacts(
+          repository: repository,
+          dartAotRuntime: dartaotruntime,
+          hostArtifact: hostArtifact,
+          backends: {
+            chatStrategyPluginId.value: chatStrategyArtifact,
+            _gitPluginId: gitArtifact,
+            'dev.adele.plugin.search-tools': searchToolsArtifact,
+            'dev.adele.plugin.filesystem-tools': filesystemToolsArtifact,
+          },
+        ),
+        identity: identity,
+        taskTitle: 'Inspect Source Editor usage',
+        maxModelInvocations: 2,
+      );
+      addTearDown(topology.close);
+      const path = 'plugins/source_editor/usage.dart';
+      await File('${topology.taskWorktreePath}/$path').writeAsString(
+        'void showSettings() {\n'
+        '  openSourceEditor(\n'
+        '    mode: EditorMode.preview,\n'
+        '  );\n'
+        '}\n',
+      );
+      final result = await topology.run(
+        identity: identity,
+        userPrompt: 'Which mode does showSettings pass to openSourceEditor?',
+        developmentInstructions: 'Answer from the Task source.',
+        model: _SearchUsageModel(),
+      );
+
+      final run = result.run;
+      expect(run.state, RunState.completed, reason: run.failure?.toString());
+      final events = run.journal.records.map((record) => record.event);
+      final invocation = events
+          .whereType<ToolInvocationPrepared>()
+          .single
+          .invocation;
+      expect(
+        invocation.tool.definition.id.value,
+        'dev.adele.plugin.search-tools.search',
+      );
+      expect(invocation.canonicalArguments, {
+        'path': 'plugins/source_editor',
+        'pattern': r'openSourceEditor\(',
+        'includeIgnored': false,
+        'limit': 1,
+        'context': 1,
+      });
+      expect(
+        events.whereType<ToolExecutionStarted>().single.invocationId,
+        invocation.id,
+      );
+      final completed = events.whereType<ToolExecutionCompleted>().single;
+      expect(completed.invocationId, invocation.id);
+      expect(completed.outcome.disposition, ToolOutcomeDisposition.success);
+      final data = completed.outcome.hostData;
+      expect(data['environmentId'], topology.authority.environmentId.value);
+      expect(data['engine'], 'ripgrep');
+      expect(data['matches'], [
+        {'path': path, 'lineNumber': 2, 'snippet': '  openSourceEditor('},
+      ]);
+      expect(data['retainedCount'], 1);
+      expect(data['coverage'], 'complete');
+      expect(data['truncated'], false);
+      expect(data['context'], 1);
+      expect(data['contextIncomplete'], false);
+      expect(data['contextLines'], [
+        {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'void showSettings() {'},
+        {
+          'matchIndex': 0,
+          'lineNumber': 3,
+          'snippet': '    mode: EditorMode.preview,',
+        },
+      ]);
+      expect(
+        completed.outcome.modelContent,
+        'Search results:\nScope: "plugins/source_editor"\nProject ignores: applied.\n'
+        'File: "$path"\n1- "void showSettings() {"\n2: "  openSourceEditor("\n'
+        '3- "    mode: EditorMode.preview,"\nComplete.',
+      );
+      expect(result.session.entries.last.role, 'assistant');
+      expect(result.session.entries.last.content, 'EditorMode.preview');
     },
     skip: stockSearchSkipReason,
     timeout: const Timeout(Duration(minutes: 4)),
@@ -1401,6 +1497,42 @@ void main() {
   );
 }
 
+final class _SearchUsageModel implements ModelPort {
+  @override
+  Stream<ModelEvent> invoke(SemanticModelRequest request) async* {
+    final outcomes = request.input.whereType<SemanticToolOutcomeInput>();
+    final ModelOutputItem item;
+    if (outcomes.isEmpty) {
+      expect(request.tools.byAlias('read_file'), isNotNull);
+      item = ModelToolProposalOutput(
+        ProviderToolProposal(
+          providerCallId: 'usage',
+          alias: 'search',
+          arguments: const {
+            'path': 'plugins/source_editor',
+            'pattern': r'openSourceEditor\(',
+            'limit': 1,
+            'context': 1,
+          },
+        ),
+      );
+    } else {
+      // Only a nonmatching, model-visible row can supply the answer.
+      final content = outcomes.single.outcome.modelContent;
+      final mode = RegExp(
+        r'^\d+- " +mode: (EditorMode\.\w+),"$',
+        multiLine: true,
+      ).allMatches(content).single;
+      item = ModelTextOutput(mode[1]!);
+    }
+    yield ModelOutputItemCompleted(
+      invocationId: request.invocationId,
+      item: item,
+    );
+    yield ModelInvocationSettledEvent(invocationId: request.invocationId);
+  }
+}
+
 final class _SearchReadModel implements ModelPort {
   _SearchReadModel({this.scope});
 
@@ -1419,30 +1551,28 @@ final class _SearchReadModel implements ModelPort {
         .toList(growable: false);
     if (outcomes.isEmpty) {
       final MaterializedTool search = request.tools.byAlias('search')!;
-      final MaterializedTool readFile = request.tools.byAlias('read_file')!;
-      final Object? searchProperties =
-          search.modelDefinition.argumentsSchema['properties'];
-      final Object? readProperties =
-          readFile.modelDefinition.argumentsSchema['properties'];
-      if (searchProperties is! Map<String, Object?> ||
-          searchProperties.keys.toSet().difference(<String>{
-            'pattern',
-            'path',
-            'includeIgnored',
-            'limit',
-          }).isNotEmpty ||
-          searchProperties.length != 4 ||
-          readProperties is! Map<String, Object?> ||
-          readProperties.keys.toSet().difference(<String>{
-            'path',
-            'startLine',
-            'lineCount',
-          }).isNotEmpty ||
-          readProperties.length != 3) {
-        throw StateError(
-          'Stock tools exposed Environment selection to the model.',
-        );
-      }
+      const common = {'pattern', 'path', 'includeIgnored', 'limit'};
+      _requireModelSchema(
+        search,
+        expectedProperties: const {...common, 'context'},
+      );
+      _requireModelSchema(
+        request.tools.byAlias('glob')!,
+        expectedProperties: common,
+      );
+      _requireModelSchema(
+        request.tools.byAlias('read_file')!,
+        expectedProperties: const {'path', 'startLine', 'lineCount'},
+      );
+      final schema = search.modelDefinition.argumentsSchema;
+      expect(schema['required'], ['pattern']);
+      final properties = schema['properties']! as Map<String, Object?>;
+      expect(properties['context'], {
+        'type': 'integer',
+        'minimum': 0,
+        'maximum': environmentSearchContextLimit,
+        'default': 0,
+      });
       yield ModelOutputItemCompleted(
         invocationId: request.invocationId,
         item: ModelToolProposalOutput(

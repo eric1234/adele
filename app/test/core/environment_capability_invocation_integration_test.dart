@@ -141,7 +141,11 @@ void main() {
         relativePath: 'primary/[literal] file',
         includeIgnored: true,
       );
-      final match = (await search.searchContent(request).single).matches.single;
+      final result = await search.searchContent(request).single;
+      expect(result.context, 0);
+      expect(result.contextLines, isEmpty);
+      expect(result.contextIncomplete, isFalse);
+      final match = result.matches.single;
       expect(match.path, request.relativePath);
       expect(match.snippet, '${request.pattern}:true');
       final other = await primary
