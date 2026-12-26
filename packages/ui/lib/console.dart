@@ -192,8 +192,9 @@ abstract interface class ConsoleTabRegistration {
 
 abstract interface class ConsolePresentationAccess {
   /// Resident observation/projection lifetime, including current eligibility in
-  /// the exact presented Session. Observed eligibility loss, eviction, collapse,
-  /// Session departure, unmount, or retirement permanently ends this access.
+  /// the exact presented Session. Observed eligibility loss, eviction, hiding
+  /// the Console, Session departure, unmount, or retirement permanently ends
+  /// this access.
   bool get isActive;
 
   /// Synchronous notification when interaction or resident authority changes.

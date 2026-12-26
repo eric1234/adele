@@ -191,7 +191,13 @@ void main() {
     WidgetTester tester,
   ) async {
     final extensions = ExtensionRegistry();
-    final controller = ConsoleController(extensions);
+    final controller = ConsoleController(
+      extensions,
+      readVisibility: (_) => true,
+      writeVisibility: (_, _) =>
+          fail('Tab selection must not change visibility.'),
+      reportError: fail,
+    );
     extensions.register(
       point: consoleContributions,
       id: ExtensionId('test.output'),

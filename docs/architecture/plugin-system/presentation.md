@@ -140,6 +140,14 @@ another's tabs. Terminal uses the [Session's canonical Environment](../product-m
 not a Task-primary guess. Read-only command output is separate content, not a
 Terminal child.
 
+On committed Session entry the desktop reads only the Console visibility Boolean
+from [Session presentation preferences](../../../app/lib/core/session_presentation_preferences.dart).
+Missing means hidden, with no layout space. Each window keeps its live choice
+until the next entry. Toggle, hide and explicit reveals persist changes before
+altering the view or admitting work, rechecking the initiating context and owner
+after synchronous observers. A failed read disables the Console for this entry;
+a failed write leaves the live view unchanged and prevents dependent work.
+
 Creation captures the exact owner, action and host-selected Session. An admitted
 creation can finish across navigation only in its original scope, without stealing
 the new selection. Access ends on settlement, owner retirement or host close;
@@ -160,8 +168,9 @@ Distinguish three lifetimes:
   view to remain in one bounded working set for the current Session. The selected
   view counts; evict least-recently-selected hidden residents first. Eviction,
   observed loss of eligibility, content removal or retirement ends the affected
-  resident. Collapse, Session change (including null), unmount or host close ends
-  the whole set. Keeping tabs does not mean keeping executable views per Session.
+  resident. Hiding the Console, changing Session (including null), unmounting or
+  closing the host ends the whole set. Retaining tabs does not keep executable
+  views per Session.
 - **Selected interaction:** each selection grants a fresh epoch. A hidden resident
   can retain its evaluator, bounded renderer and allowlisted reads/watch, not
   pointer, focus, keyboard, selection or copy. Reselecting never revives a stale

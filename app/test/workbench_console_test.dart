@@ -8,20 +8,23 @@ import 'package:adele_ui/adele_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/test_console_controller.dart';
+
 void main() {
   late ExtensionRegistry registry;
   late ConsoleController controller;
 
   setUp(() {
     registry = ExtensionRegistry();
-    controller = ConsoleController(registry)
+    controller = testConsoleController(registry)
       ..setSession(
         Session(
           id: SessionId('session'),
           taskId: TaskId('task'),
           strategyId: OrchestrationStrategyId('test.strategy'),
         ),
-      );
+      )
+      ..setVisible(true);
   });
 
   tearDown(() async {
@@ -68,7 +71,7 @@ void main() {
   }
 
   testWidgets(
-    'zero contributions and hidden console have sensible native chrome',
+    'empty Console hides all chrome and stale Hide cannot close a new view',
     (tester) async {
       await tester.pumpWidget(host());
       expect(
@@ -77,13 +80,24 @@ void main() {
       );
       expect(find.byTooltip('New console'), findsNothing);
       expect(find.byType(Scaffold), findsOneWidget);
+      final hide = tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.expand_more),
+          )
+          .onPressed!;
       await tester.tap(find.byTooltip('Hide console'));
       await tester.pump();
       expect(
         find.text('No console contributions are available.'),
         findsNothing,
       );
-      expect(find.byTooltip('Show console'), findsOneWidget);
+      expect(find.text('Console'), findsNothing);
+      expect(find.byTooltip('Hide console'), findsNothing);
+      expect(find.byTooltip('Show console'), findsNothing);
+      controller.toggleVisibility();
+      hide();
+      await tester.pump();
+      expect(find.byTooltip('Hide console'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -122,7 +136,7 @@ void main() {
       one.registration.updateMetadata(
         ConsoleMetadata(title: 'One', status: ConsoleStatus.completed),
       );
-      await tester.tap(find.byTooltip('Show console'));
+      controller.toggleVisibility();
       await tester.pump();
       expect(one.mounts, hasLength(3));
       expect(find.widgetWithText(TextButton, 'One'), findsOneWidget);
@@ -217,14 +231,15 @@ void main() {
   ) async {
     await controller.close();
     controller.dispose();
-    controller = ConsoleController(registry, presentationLimit: 2)
+    controller = testConsoleController(registry, presentationLimit: 2)
       ..setSession(
         Session(
           id: SessionId('session'),
           taskId: TaskId('task'),
           strategyId: OrchestrationStrategyId('test.strategy'),
         ),
-      );
+      )
+      ..setVisible(true);
     final contents = List.generate(
       4,
       (index) => _Evidence('Tab $index', keepAlive: true),
@@ -519,8 +534,9 @@ void main() {
           case 'unmount':
             await tester.pumpWidget(host(showConsole: false));
           case 'replacement':
-            final replacement = ConsoleController(registry)
-              ..setSession(originalSession);
+            final replacement = testConsoleController(registry)
+              ..setSession(originalSession)
+              ..setVisible(true);
             addTearDown(replacement.dispose);
             await tester.pumpWidget(host(console: replacement));
           case 'retirement':

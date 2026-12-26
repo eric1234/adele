@@ -72,11 +72,15 @@ Neither document nor work items are a Chat transcript or a core Task/Session fie
 
 ## Shared Console
 
-Use the Console for a concrete resource or an output stream, not as a single permanent “Terminal” panel. The window hosts the tabs, selection, visibility, creation menu and close confirmation. Contributors own what each tab displays, where it is eligible and what closing it means. The bottom strip is available only while a Session is presented: selecting a Task in Task Browser does not reveal a Console or create a shell.
+Use the Console for a concrete resource or an output stream, not as a single permanent “Terminal” panel. The window hosts the tabs, selection, visibility, creation menu and close confirmation. Contributors own what each tab displays, where it is eligible and what closing it means. Task Browser has no Console.
+
+A new Session starts with the Console hidden, even if another Session in the same Environment has it open. In the Command Palette, choose **Toggle Console** to show or hide the whole strip, even when it has no tabs. **Hide console** in the header also returns the space to the workbench. Neither action starts a shell. **New Terminal** and **Show more** reveal the Console and remember that choice for the current Session.
+
+Only visibility is remembered across a durable Project reopen. A visible Console can be empty after restarting ADELE; it does not recreate tabs or shells. A volatile Project loses the choice when the Project closes.
 
 | | Interactive Terminal | Command Output |
 | --- | --- | --- |
-| How it opens | Choose **New Terminal** in the Console **+** menu or Command Palette. The palette can reveal a collapsed Console and invokes the same creation action. | Inspect a `run_command` occurrence, then choose **Show more**. Neither Agent execution nor opening the card creates a tab on its own. |
+| How it opens | Choose **New Terminal** in the Console **+** menu or Command Palette. The palette can reveal a hidden Console and invokes the same creation action. | Inspect a `run_command` occurrence, then choose **Show more**. Neither Agent execution nor opening the card creates a tab on its own. |
 | Whose work it is | A writable shell in the presented Session's **canonical Environment**, never a fallback to its Task's primary Environment. The provider chooses the interactive shell and its startup. | A read-only reader for the **originating Session, Run and tool invocation**, whether the command used literal arguments or a shell script. It is not a child of Terminal. |
 | Where to find it again | Sessions sharing that Environment can revisit the same live shell. Hiding the Console or visiting Task Browser doesn't stop it; restarting ADELE doesn't restore it. | Reopen the output from the original invocation. Two identical commands can have separate transcripts; sharing an Environment doesn't share the output tab. |
 | What close means | Ask before closing an opening or running shell: an idle-looking prompt doesn't prove its work is done. If cleanup is uncertain, say so rather than claim the process stopped. | Dismiss the card and the tab can stay open. Closing the tab does not send input, stop the command or delete retained output. |

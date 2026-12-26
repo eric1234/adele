@@ -76,9 +76,10 @@ adapters grant no native services and never turn a local action ID into a global
 
 - **Console creation** uses the sibling action's label. Hidden without canonical
   Session context or a live target; disabled without the Session's Environment
-  authority or while that exact owner/action is pending. A collapsed Console is
-  still eligible. *New Terminal* reveals it, then checks fresh admission to the
-  same action as the `+` menu without redirecting to another Session during reveal.
+  authority, when Console visibility is unavailable or while that exact owner/action
+  is pending. A hidden Console is still eligible. *New Terminal* reveals it and
+  invokes the same action as the `+` menu. Admission rechecks the original
+  Session and owner after the preference write.
   [Console](presentation.md#shared-console) owns creation, resources and safe warnings.
 - **Main Content input** uses the sibling action's label and the same single
   window-local input route as its button. Hidden without a current Session host

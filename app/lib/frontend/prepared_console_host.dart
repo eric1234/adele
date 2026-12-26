@@ -262,7 +262,8 @@ base class PreparedConsoleHost {
           !_canonical(session)) {
         return CommandAvailability.hidden;
       }
-      if (environmentForSession(session) == null ||
+      if (!controller.canChangeVisibility ||
+          environmentForSession(session) == null ||
           controller.isExactActionPending(owner, action)) {
         return CommandAvailability.disabled;
       }
@@ -277,7 +278,11 @@ base class PreparedConsoleHost {
         if (availability() != CommandAvailability.enabled) {
           throw CommandUnavailable(descriptor.commandId);
         }
-        return controller.invokeExactAction(owner, action);
+        return controller.invokeExactAction(
+          owner,
+          action,
+          isActive: () => availability() == CommandAvailability.enabled,
+        );
       },
     );
   }
@@ -304,7 +309,8 @@ base class PreparedConsoleHost {
         bindings[binding.id.value] = binding;
       }
     }
-    return ConsoleBridge(
+    late final ConsoleBridge bridge;
+    bridge = ConsoleBridge(
       isActive: () =>
           !_closed && isActive() && session != null && _canonical(session),
       open: (id, content) {
@@ -319,9 +325,11 @@ base class PreparedConsoleHost {
           owner: binding,
           session: session,
           descriptor: content,
+          isActive: () => bridge.isActive,
         );
       },
     );
+    return bridge;
   }
 
   Future<void> close() async {

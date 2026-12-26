@@ -21,7 +21,6 @@ import 'package:adele_desktop/frontend/session_accessory_bridge.dart';
 import 'package:adele_desktop/frontend/tool_activity_inspection_bridge.dart';
 import 'package:adele_desktop/terminal/environment_terminal_owner.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
-import 'package:adele_desktop/ui/console/console_controller.dart';
 import 'package:adele_orchestration/adele_orchestration.dart';
 import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
@@ -35,6 +34,8 @@ import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_eval/widgets.dart' show $StatelessWidget$bridge;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+
+import 'support/test_console_controller.dart';
 
 const _library = 'package:installed_probe/main.dart';
 final _toolId = ToolId('dev.example.tool');
@@ -229,7 +230,7 @@ Future<void> delayedCommand() async {
         retainEnvironment: store.replaceEnvironment,
       ),
     );
-    final controller = ConsoleController(extensions);
+    final controller = testConsoleController(extensions);
     owner = ApplicationFrontendBootstrap(
       extensions: extensions,
       consoleHost: PreparedConsoleHost(

@@ -5,6 +5,8 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:adele_core_extensions/adele_core_extensions.dart';
+import 'package:adele_desktop/application.dart'
+    show consoleVisibilityPreference;
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
 import 'package:adele_desktop/terminal/environment_terminal_owner.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
@@ -1551,6 +1553,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
           .widget<WorkbenchConsole>(find.byType(WorkbenchConsole))
           .controller;
       expect(console.eligibleTabs, isEmpty);
+      expect(console.visible, isFalse);
       await sendChat(
         tester,
         'Run the same controlled command twice and report both exit codes.',
@@ -1678,6 +1681,14 @@ printf '%s\n' 'S2B_SHELL_DONE'
         );
         final consoleHost = find.byType(WorkbenchConsole);
         await _projectionText(tester, consoleHost, 'T3B_PART');
+        expect(console.visible, isTrue);
+        expect(
+          runtime.lifecycle.presentationPreferences.readBool(
+            session,
+            consoleVisibilityPreference,
+          ),
+          isTrue,
+        );
         final tab = console.selectedTab!;
         final initialEngine = _projectionEngine(tester, consoleHost);
         final initialMount = tester.state<TerminalViewState>(
@@ -1795,8 +1806,26 @@ printf '%s\n' 'S2B_SHELL_DONE'
           child.release('hidden');
           await child.stage('hidden');
           await _projectionText(tester, inspection, 'T3B_HIDDEN');
-          await terminalTap(tester, find.byTooltip('Show console'));
+          expect(console.visible, isFalse);
+          expect(
+            runtime.lifecycle.presentationPreferences.readBool(
+              session,
+              consoleVisibilityPreference,
+            ),
+            isFalse,
+          );
+          await _showConsole(tester);
           await _projectionText(tester, consoleHost, 'T3B_MIDDLE');
+          expect(console.selectedTab, same(tab));
+          expect(
+            console.residentPresentations.single.access,
+            isNot(same(collapsedResident.access)),
+          );
+          expect(collapsedResident.access.isActive, isFalse);
+          expect(
+            tester.widget<TerminalView>(_projectionView(consoleHost)).readOnly,
+            isTrue,
+          );
           expect(
             _projectionEngine(tester, consoleHost),
             isNot(same(collapsedEngine)),
@@ -2225,7 +2254,11 @@ printf '%s\n' 'S2B_SHELL_DONE'
       final freshConsole = tester
           .widget<WorkbenchConsole>(find.byType(WorkbenchConsole))
           .controller;
+      expect(freshConsole.visible, isTrue);
+      expect(find.byTooltip('Hide console'), findsOneWidget);
       expect(freshConsole.eligibleTabs, isEmpty);
+      expect(freshConsole.selectedTab, isNull);
+      expect(fresh.terminals.forEnvironment(environment.id), isEmpty);
       final replacement = fresh.plugins.backends.singleWhere(
         (backend) => backend.installation.metadata.id.value == commandPluginId,
       );
@@ -2440,9 +2473,11 @@ printf '%s\n' 'S2B_SHELL_DONE'
           .controller;
       expect(console.session, same(session));
       expect(console.eligibleTabs, isEmpty);
-      expect(console.actions.single.label, 'New Terminal');
       expect(newTerminal.availability, CommandAvailability.enabled);
-
+      expect(console.visible, isFalse);
+      await _showConsole(tester);
+      expect(console.actions.single.label, 'New Terminal');
+      expect(runtime.terminals.forEnvironment(environment.id), isEmpty);
       await terminalTap(tester, find.byTooltip('Hide console'));
       expect(console.visible, isFalse);
       expect(console.actions, isEmpty);
@@ -2470,6 +2505,13 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(find.byType(CommandPalette), findsNothing);
       expect(console.visible, isTrue);
       expect(console.selectedTab, same(firstTab));
+      expect(
+        runtime.lifecycle.presentationPreferences.readBool(
+          session,
+          consoleVisibilityPreference,
+        ),
+        isTrue,
+      );
       expect(firstTab.metadata.title, 'Terminal 1');
       expect(first.environmentId, environment.id);
       expect(
@@ -2603,21 +2645,37 @@ printf '%s\n' 'S2B_SHELL_DONE'
       );
       expect(_terminalEngine(tester), same(secondEngine));
 
+      final oldAccess = console.residentPresentations.single.access;
+      final oldInput = oldAccess.interaction!;
       await terminalTap(tester, find.byTooltip('Hide console'));
+      expect(oldInput.isActive, isFalse);
+      expect(oldAccess.isActive, isFalse);
       expect(find.byType(TerminalView), findsNothing);
       await File(
         '$worktree/t2-title-2',
       ).writeAsString('2\n').timeout(const Duration(seconds: 15));
       await _terminalText(tester, firstEngine, 'HIDDEN_FIRST=2');
       expect(first.title, 'First title 2');
-      await terminalTap(tester, find.byTooltip('Show console'));
+      expect(console.visible, isFalse);
+      await _showConsole(tester);
       await terminalUntil(
         tester,
         () => find.byType(TerminalView).evaluate().isNotEmpty,
         'show retained console',
       );
       expect(_terminalEngine(tester), same(secondEngine));
-      expect(_terminalTab('First title 2'), findsOneWidget);
+      expect(
+        console.residentPresentations.single.access.interaction!.isActive,
+        isTrue,
+      );
+      expect(oldInput.isActive, isFalse);
+      await terminalTap(tester, _terminalTab('First title 2'));
+      expect(_terminalEngine(tester), same(firstEngine));
+      expect(_terminalBuffer(firstEngine), contains('FIRST_READY'));
+      expect(_terminalBuffer(firstEngine), contains('HIDDEN_FIRST=2'));
+      await _terminalCommand(tester, r'''printf '\nREOPENED_PID=%s\n' "$$"''');
+      await _terminalText(tester, firstEngine, 'REOPENED_PID=$firstPid');
+      await terminalTap(tester, _terminalTab('Terminal 2'));
 
       await breadcrumb(tester, 'task-breadcrumb');
       await terminalUntil(
@@ -2647,17 +2705,33 @@ printf '%s\n' 'S2B_SHELL_DONE'
         'browse sibling Session',
       );
       await terminalTap(tester, find.text('New Chat Session'));
+      await pumpUntil(tester, () => composer().evaluate().isNotEmpty);
+      final sibling = currentSession(tester);
+      expect(sibling.id, isNot(session.id));
+      expect(console.visible, isFalse);
+      expect(find.byType(TerminalView), findsNothing);
+      expect(
+        runtime.lifecycle.presentationPreferences.readBool(
+          sibling,
+          consoleVisibilityPreference,
+        ),
+        isNull,
+      );
+      await _showConsole(tester);
       await terminalUntil(
         tester,
         () => find.byType(TerminalView).evaluate().isNotEmpty,
         'same Environment sibling Session console',
       );
-      final sibling = currentSession(tester);
-      expect(sibling.id, isNot(session.id));
       expect(_terminalTab('First title 2'), findsOneWidget);
       expect(_terminalTab('Terminal 2'), findsOneWidget);
       await terminalTap(tester, _terminalTab('First title 2'));
       expect(_terminalEngine(tester), same(firstEngine));
+      expect(_terminalBuffer(firstEngine), contains('FIRST_READY'));
+      expect(_terminalBuffer(firstEngine), contains('HIDDEN_FIRST=2'));
+      await _terminalCommand(tester, r'''printf '\nSIBLING_PID=%s\n' "$$"''');
+      await _terminalText(tester, firstEngine, 'SIBLING_PID=$firstPid');
+      await terminalTap(tester, find.byTooltip('Hide console'));
 
       await breadcrumb(tester, 'project-breadcrumb');
       await terminalUntil(
@@ -2800,6 +2874,7 @@ printf '%s\n' 'S2B_SHELL_DONE'
       expect(_terminalTab('Terminal 2'), findsNothing);
       expect(runtime.terminals.forEnvironment(environment.id), isEmpty);
       expect(console.eligibleTabs, isEmpty);
+      expect(console.visible, isTrue);
       expect(runtime.registry.providersFor(modelProviderCapability), isEmpty);
       expect(fixture.runIds.values, isEmpty);
       for (final retained in [session, sibling, otherSession]) {
@@ -2964,6 +3039,21 @@ extension on NormalProductFixture {
     expect(chmod.exitCode, 0, reason: chmod.stderr.toString());
     return launcher.path;
   }
+}
+
+Future<void> _showConsole(WidgetTester tester) async {
+  expect(tester.getSize(find.byType(WorkbenchConsole)).height, 0);
+  expect(find.byTooltip('Hide console'), findsNothing);
+  expect(find.byTooltip('Show console'), findsNothing);
+  await terminalTap(
+    tester,
+    find.byKey(const ValueKey('command-palette-button')),
+  );
+  final toggle = find.widgetWithText(ListTile, 'Toggle Console');
+  expect(tester.widget<ListTile>(toggle).enabled, isTrue);
+  await terminalTap(tester, toggle);
+  expect(find.byType(CommandPalette), findsNothing);
+  expect(find.byTooltip('Hide console'), findsOneWidget);
 }
 
 Future<void> _newTerminal(WidgetTester tester) async {

@@ -8,6 +8,7 @@ import 'package:adele_desktop/core/credential_service.dart';
 import 'package:adele_desktop/core/global_settings_service.dart';
 import 'package:adele_desktop/core/native_credential_storage_adapter.dart';
 import 'package:adele_desktop/core/prepared_settings.dart';
+import 'package:adele_desktop/core/presentation_preference_key.dart';
 import 'package:adele_desktop/core/product_lifecycle.dart';
 import 'package:adele_desktop/core/record_apply_coordinator.dart';
 import 'package:adele_desktop/core/resource_cleanup.dart';
@@ -46,6 +47,10 @@ import 'package:plugin_runtime/plugin_runtime.dart';
 
 final showCommandPaletteCommandId = CommandId('dev.adele.command.show-palette');
 final toggleConsoleCommandId = CommandId('dev.adele.command.toggle-console');
+final consoleVisibilityPreference = PresentationPreferenceKey(
+  'dev.adele.application',
+  'console-visible',
+);
 
 final class AdeleApplication extends StatefulWidget {
   const AdeleApplication({
@@ -171,8 +176,18 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
     _runtime = widget.createRuntime();
     _credentials = widget.createCredentials();
     _createCredentialAssociations = widget.createCredentialAssociations;
+    final preferences = _runtime.lifecycle.presentationPreferences;
     _console = ConsoleController(
       _runtime.extensions,
+      readVisibility: (session) =>
+          preferences.readBool(session, consoleVisibilityPreference),
+      writeVisibility: (session, visible) =>
+          preferences.writeBool(session, consoleVisibilityPreference, visible),
+      reportError: _showCommandFeedback,
+      canInteract: () =>
+          _commandsInteractive &&
+          _workbench != null &&
+          identical(_console.session, _session),
       cleanupTimeout: const Duration(seconds: 3),
     );
     _commands = CommandResolver(_runtime.extensions);
@@ -201,10 +216,7 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
           label: 'Toggle Console',
           availability: () => _session == null
               ? CommandAvailability.hidden
-              : _commandsInteractive &&
-                    _workbench != null &&
-                    !_console.isClosed &&
-                    identical(_console.session, _session)
+              : _console.canChangeVisibility
               ? CommandAvailability.enabled
               : CommandAvailability.disabled,
           invoke: _console.toggleVisibility,
