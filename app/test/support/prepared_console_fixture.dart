@@ -10,6 +10,8 @@ import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 
+import 'test_console_controller.dart';
+
 final _providerId = ProviderId('test.console-environment');
 
 Future<void> nextEventTurn() => Future<void>.delayed(Duration.zero);
@@ -71,7 +73,7 @@ final class PreparedConsoleFixture {
       environmentRuntime: environmentRuntime,
       cleanupTimeout: const Duration(milliseconds: 100),
     );
-    controller = ConsoleController(
+    controller = testConsoleController(
       extensions,
       cleanupTimeout: const Duration(milliseconds: 200),
       presentationLimit: presentationLimit,
@@ -111,6 +113,7 @@ final class PreparedConsoleFixture {
       terminals.forEnvironment(additional.id);
   Future<void> createTerminal() async {
     controller.setSession(sessionA);
+    controller.setVisible(true);
     await controller.invoke(
       controller.actions.singleWhere((action) => action.id == 'new-terminal'),
     );

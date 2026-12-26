@@ -82,9 +82,16 @@ final class ConsoleCloseRequest {
 final class ConsoleController extends ChangeNotifier {
   ConsoleController(
     this._extensions, {
+    required bool? Function(Session) readVisibility,
+    required void Function(Session, bool) writeVisibility,
+    required void Function(String) reportError,
+    bool Function()? canInteract,
     this.cleanupTimeout = const Duration(seconds: 2),
     this.presentationLimit = 4,
-  }) {
+  }) : _readVisibility = readVisibility,
+       _writeVisibility = writeVisibility,
+       _reportError = reportError,
+       _canInteract = canInteract {
     if (cleanupTimeout <= Duration.zero) {
       throw ArgumentError.value(cleanupTimeout, 'cleanupTimeout');
     }
@@ -96,6 +103,10 @@ final class ConsoleController extends ChangeNotifier {
   }
 
   final ExtensionRegistry _extensions;
+  final bool? Function(Session) _readVisibility;
+  final void Function(Session, bool) _writeVisibility;
+  final void Function(String) _reportError;
+  final bool Function()? _canInteract;
   final Duration cleanupTimeout;
 
   /// Includes selected-only and initializing presentations, not unvisited tabs.
@@ -111,7 +122,9 @@ final class ConsoleController extends ChangeNotifier {
   List<ConsoleActionBinding> _actions = [];
   Session? _session;
   ConsoleTab? _selected;
-  bool _visible = true;
+  // Null means no committed Session or an unavailable preference, not hidden.
+  bool? _visibility;
+  bool _writingVisibility = false;
   bool _closed = false;
   bool _disposed = false;
   Object _context = Object();
@@ -127,7 +140,12 @@ final class ConsoleController extends ChangeNotifier {
   Future<void>? _closing;
 
   Session? get session => _session;
-  bool get visible => _visible;
+  bool get visible => _visibility == true;
+  bool get canChangeVisibility =>
+      !_closed &&
+      _visibility != null &&
+      !_writingVisibility &&
+      (_canInteract?.call() ?? true);
   bool get isClosed => _closed;
   String? get warning => _warning;
 
@@ -148,33 +166,73 @@ final class ConsoleController extends ChangeNotifier {
 
   void setSession(Session? session) {
     if (_closed || identical(_session, session)) return;
-    _revokePresentation();
+    final context = _context = Object();
+    _visibility = null;
     _session = session;
-    _context = Object();
+    _revokePresentation();
+    if (!identical(context, _context)) return;
+    if (session != null) {
+      try {
+        // Sample once on entry. Other windows don't control this live view.
+        _visibility = _readVisibility(session) ?? false;
+      } on Object {
+        _reportError('Could not load Console visibility for this Session.');
+      }
+    }
     _refreshActions();
     _restoreSelection();
     _notify();
   }
 
-  void setVisible(bool visible) {
-    if (_changeVisibility(visible)) _notify();
+  void setVisible(bool requested) {
+    if (requested != visible && _changeVisibility(requested)) _notify();
   }
 
-  bool _changeVisibility(bool visible) {
-    if (_closed || _visible == visible) return false;
-    _visible = visible;
+  void toggleVisibility() => setVisible(!visible);
+
+  /// A retained header callback cannot hide a later view, even on re-entry.
+  VoidCallback get hideAction {
+    final context = _context;
+    return () {
+      if (identical(context, _context)) setVisible(false);
+    };
+  }
+
+  // Do not publish a reveal until the caller has admitted its exact action.
+  bool _changeVisibility(bool requested, {bool Function()? stillActive}) {
+    final session = _session;
+    final context = _context;
+    final view = _view;
+    bool valid() =>
+        canChangeVisibility &&
+        identical(context, _context) &&
+        identical(view, _view) &&
+        (stillActive?.call() ?? true);
+    if (session == null || !valid()) return false;
+    if (requested == visible) return true;
+    _writingVisibility = true;
+    try {
+      _writeVisibility(session, requested);
+    } on Object {
+      _reportError('Could not save Console visibility for this Session.');
+      return false;
+    } finally {
+      _writingVisibility = false;
+    }
+    // Committed-change observers can synchronously navigate (even away and
+    // back), unmount a view, close this window or retire the initiating owner.
+    if (!valid()) return false;
+    _visibility = requested;
     _context = Object();
     _revokePresentation();
     _refreshActions();
     return true;
   }
 
-  void toggleVisibility() => setVisible(!_visible);
-
   void select(ConsoleTab tab) {
     final context = _context;
     if (_closed ||
-        !_visible ||
+        !visible ||
         !_tabs.contains(tab) ||
         !_eligible(tab, _session) ||
         !identical(context, _context)) {
@@ -192,16 +250,17 @@ final class ConsoleController extends ChangeNotifier {
     _notify();
   }
 
+  bool _owns(ExtensionBinding<ConsoleContribution> owner) =>
+      !_closed &&
+      _isLive(owner) &&
+      _extensions.discover(consoleContributions).any(owner.isSameRegistration);
+
   /// Exact contribution membership, independent of the current view or Session.
   bool isExactActionLive(
     ExtensionBinding<ConsoleContribution> owner,
     ConsoleCreationAction action,
   ) =>
-      !_closed &&
-      _isLive(owner) &&
-      _extensions
-          .discover(consoleContributions)
-          .any(owner.isSameRegistration) &&
+      _owns(owner) &&
       owner.value.actions.any((candidate) => identical(candidate, action));
 
   bool isExactActionPending(
@@ -223,15 +282,20 @@ final class ConsoleController extends ChangeNotifier {
 
   Future<void> invokeExactAction(
     ExtensionBinding<ConsoleContribution> owner,
-    ConsoleCreationAction action,
-  ) {
+    ConsoleCreationAction action, {
+    bool Function()? isActive,
+  }) {
     final session = _session;
-    if (session == null || !isExactActionLive(owner, action)) {
+    final revealed = !visible;
+    if (!_changeVisibility(
+      true,
+      stillActive: () =>
+          isExactActionLive(owner, action) && (isActive?.call() ?? true),
+    )) {
       return Future.error(StateError('Console action is unavailable.'));
     }
     // Reveal changes the UI context. Acquire its binding afterward, and enter
     // invoke before publishing reveal so listeners cannot retarget admission.
-    final revealed = _changeVisibility(true);
     if (!revealed) _refreshActions();
     final binding = _actions
         .where(
@@ -274,22 +338,25 @@ final class ConsoleController extends ChangeNotifier {
     required ExtensionBinding<ConsoleContribution> owner,
     required Session session,
     required ConsoleContentDescriptor descriptor,
+    bool Function()? isActive,
   }) {
-    if (_closed ||
-        !identical(session, _session) ||
-        !_isLive(owner) ||
-        !_extensions
-            .discover(consoleContributions)
-            .any(owner.isSameRegistration)) {
+    if (!_owns(owner)) {
       return Future.error(StateError('Prepared console is unavailable.'));
     }
     final create = owner.value.openPrepared;
-    if (create == null) {
+    final revealed = !visible;
+    if (create == null ||
+        !_changeVisibility(
+          true,
+          stillActive: () =>
+              identical(session, _session) &&
+              _owns(owner) &&
+              (isActive?.call() ?? true),
+        )) {
       return Future.error(StateError('Prepared console is unavailable.'));
     }
     // Capture/admit before publishing reveal, as invoke does. A synchronous
     // listener may retire the owner or navigate, including back to this Session.
-    final revealed = _changeVisibility(true);
     final existing = _prepared
         .where(
           (entry) =>
@@ -360,7 +427,7 @@ final class ConsoleController extends ChangeNotifier {
 
   bool _canInvoke(ConsoleActionBinding action) =>
       !_closed &&
-      _visible &&
+      visible &&
       _session != null &&
       identical(action._controller, this) &&
       identical(action._context, _context) &&
@@ -392,7 +459,7 @@ final class ConsoleController extends ChangeNotifier {
     if (identical(access._prepared?.context ?? access._context, _context) &&
         (access._prepared == null ||
             identical(access._prepared!.view, _view)) &&
-        _visible &&
+        visible &&
         _eligible(tab, _session)) {
       _endSelection();
       _selected = tab;
@@ -414,7 +481,7 @@ final class ConsoleController extends ChangeNotifier {
     if (tab._removal case final removal?) return removal;
     final context = _context;
     if (_closed ||
-        !_visible ||
+        !visible ||
         !_tabs.contains(tab) ||
         !_eligible(tab, _session) ||
         !identical(context, _context)) {
@@ -468,7 +535,7 @@ final class ConsoleController extends ChangeNotifier {
         !identical(tab._confirmation, request) ||
         !identical(request._context, _context) ||
         !identical(request._view, _view) ||
-        !_visible ||
+        !visible ||
         !_tabs.contains(tab) ||
         !_eligible(tab, _session)) {
       return;
@@ -547,7 +614,7 @@ final class ConsoleController extends ChangeNotifier {
     final session = _session;
     final context = _context;
     if (_closed ||
-        !_visible ||
+        !visible ||
         tab == null ||
         session == null ||
         !identical(admission, _presentationAdmission)) {
@@ -647,7 +714,7 @@ final class ConsoleController extends ChangeNotifier {
     final tab = _selected;
     if (tab == null) return;
     tab._lastSelected = ++_selectionSequence;
-    if (_visible) _residents[tab]?._access._select();
+    if (visible) _residents[tab]?._access._select();
   }
 
   bool _eligible(ConsoleTab tab, Session? session) {
@@ -757,7 +824,7 @@ final class ConsoleController extends ChangeNotifier {
   void _refreshActions() {
     final previous = _actions;
     _actions = [];
-    if (_closed || !_visible || _session == null) return;
+    if (_closed || !visible || _session == null) return;
     final owners = _extensions.discover(consoleContributions).toList()
       ..sort((a, b) => a.id.value.compareTo(b.id.value));
     for (final owner in owners) {
@@ -935,7 +1002,7 @@ final class _PresentationAccess extends ChangeNotifier
       _active &&
       _controller._presentationAdmission != null &&
       _tab.isActive &&
-      _controller._visible &&
+      _controller.visible &&
       identical(_controller._session, _session) &&
       identical(_controller._residents[_tab]?._access, this);
 

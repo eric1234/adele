@@ -2310,7 +2310,16 @@ void inspect(String sessionId) {
           .controller;
       expect(console.session, same(sessionA));
       expect(toggleConsole.availability, CommandAvailability.enabled);
-      expect(console.visible, isTrue);
+      final preferences = runtime.lifecycle.presentationPreferences;
+      bool? saved(Session session) =>
+          preferences.readBool(session, consoleVisibilityPreference);
+      expect(saved(sessionA), isNull);
+      expect(console.visible, isFalse);
+      final workbench = find.byType(MainContentHost);
+      final strip = find.byType(WorkbenchConsole);
+      final fullHeight = tester.getSize(workbench).height;
+      expect(tester.getSize(strip).height, 0);
+      expect(find.text('Console'), findsNothing);
       final input = find.byKey(const ValueKey('session-input'));
       await tester.enterText(input, 'ordinary text');
       final editable = tester.widget<EditableText>(
@@ -2328,11 +2337,28 @@ void inspect(String sessionId) {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Toggle Console'));
       await tester.pumpAndSettle();
+      expect(console.visible, isTrue);
+      expect(saved(sessionA), isTrue);
+      expect(
+        find.text('No console contributions are available.'),
+        findsOneWidget,
+      );
+      expect(tester.getSize(strip).height, greaterThan(0));
+      expect(tester.getSize(workbench).height, lessThan(fullHeight));
+      await tester.tap(find.byTooltip('Hide console'));
+      await tester.pumpAndSettle();
       expect(console.visible, isFalse);
-      expect(find.byTooltip('Show console'), findsOneWidget);
-      await toggleConsole.invoke();
+      expect(saved(sessionA), isFalse);
+      expect(tester.getSize(strip).height, 0);
+      expect(tester.getSize(workbench).height, fullHeight);
+      expect(find.text('Console'), findsNothing);
+      expect(find.byTooltip('Show console'), findsNothing);
+      await sendPaletteShortcut(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Toggle Console'));
       await tester.pumpAndSettle();
       expect(console.visible, isTrue);
+      expect(console.eligibleTabs, isEmpty);
       // Start departure on the trigger key, after both modifiers are down, to
       // exercise the synchronous interaction fence before settlement/rebuild.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -2355,7 +2381,8 @@ void inspect(String sessionId) {
       await tester.pumpAndSettle();
       expect(find.byType(CommandPalette), findsNothing);
       expect(toggleConsole.availability, CommandAvailability.hidden);
-      expect(console.visible, isTrue);
+      expect(console.visible, isFalse);
+      expect(saved(sessionA), isTrue);
       expect(find.byType(WorkbenchConsole), findsNothing);
       expect(find.byType(MainContentHost), findsNothing);
       expect(console.session, isNull);
@@ -2371,6 +2398,14 @@ void inspect(String sessionId) {
       expect(preparedCommand.availability, CommandAvailability.enabled);
       await preparedCommand.invoke();
       expect(console.session, same(sessionB));
+      expect(console.visible, isFalse);
+      expect(saved(sessionB), isNull);
+      await toggleConsole.invoke();
+      await tester.pumpAndSettle();
+      expect(console.visible, isTrue);
+      await toggleConsole.invoke();
+      await tester.pumpAndSettle();
+      expect(saved(sessionB), isFalse);
       expect(
         tester
             .widget<WorkbenchConsole>(find.byType(WorkbenchConsole))
@@ -2392,6 +2427,21 @@ void inspect(String sessionId) {
         same(sessionA),
       );
       expect(console.session, same(sessionA));
+      expect(console.visible, isTrue);
+      tester.widget<AdeleShell>(find.byType(AdeleShell)).onTask!();
+      await tester.pumpAndSettle();
+      final rowB = find.ancestor(
+        of: find.textContaining('Session: ${sessionB.id.value}\n'),
+        matching: find.byType(ListTile),
+      );
+      await tester.ensureVisible(rowB);
+      await tester.pumpAndSettle();
+      await tester.tap(rowB);
+      await tester.pumpAndSettle();
+      expect(console.session, same(sessionB));
+      expect(console.visible, isFalse);
+      expect(saved(sessionA), isTrue);
+      expect(saved(sessionB), isFalse);
       await tester.runAsync(tester.binding.handleRequestAppExit);
       expect(preparedCommand.availability, CommandAvailability.disabled);
       expect(console.isClosed, isTrue);

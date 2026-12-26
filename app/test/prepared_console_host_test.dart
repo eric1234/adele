@@ -616,6 +616,7 @@ void main() {
         await PreparedPluginCatalog.discover(damaged.path),
       );
       isolated.controller.setSession(isolated.sessionA);
+      isolated.controller.setVisible(true);
       expect(
         isolated.frontends.generations.single.state,
         InstalledFrontendState.failed,
@@ -700,6 +701,8 @@ void main() {
         expect(command.availability, CommandAvailability.enabled);
         fixture.controller.setSession(fixture.sessionB);
         expect(fixture.controller.eligibleTabs, hasLength(1));
+        expect(fixture.controller.visible, isFalse);
+        fixture.controller.setVisible(true);
         expect(fixture.controller.actions.single.isPending, isFalse);
       } finally {
         if (!fixture.provider.openGate!.isCompleted) {
@@ -886,6 +889,8 @@ void main() {
       );
       expect(fixture.controller.actions, isEmpty);
       fixture.controller.setSession(fixture.sessionA);
+      expect(fixture.controller.visible, isFalse);
+      fixture.controller.setVisible(true);
       expect(fixture.controller.actions.single.label, 'New Terminal');
       expect(fixture.provider.requests, isEmpty);
       expect(fixture.provider.restores, 0);
@@ -1042,6 +1047,7 @@ void main() {
     () async {
       fixture.provider.openGate = Completer<void>();
       fixture.controller.setSession(fixture.sessionA);
+      fixture.controller.setVisible(true);
       final opening = fixture.controller.invoke(
         fixture.controller.actions.single,
       );
@@ -1062,6 +1068,7 @@ void main() {
   test('forced shutdown during opening fences late native owner', () async {
     fixture.provider.openGate = Completer<void>();
     fixture.controller.setSession(fixture.sessionA);
+    fixture.controller.setVisible(true);
     final opening = fixture.controller.invoke(
       fixture.controller.actions.single,
     );

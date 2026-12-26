@@ -7,6 +7,8 @@ import 'package:adele_ui/adele_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/test_console_controller.dart';
+
 void main() {
   late ExtensionRegistry registry;
   late ConsoleController controller;
@@ -17,10 +19,13 @@ void main() {
     registry = ExtensionRegistry();
     first = _session('first');
     second = _session('second');
-    controller = ConsoleController(
-      registry,
-      cleanupTimeout: const Duration(milliseconds: 10),
-    )..setSession(first);
+    controller =
+        testConsoleController(
+            registry,
+            cleanupTimeout: const Duration(milliseconds: 10),
+          )
+          ..setSession(first)
+          ..setVisible(true);
   });
 
   tearDown(() async {
@@ -89,6 +94,102 @@ void main() {
     return registry
         .discover(consoleContributions)
         .singleWhere((entry) => entry.id.value == id);
+  }
+
+  test('a toggle cannot follow a committed write into another Session', () {
+    final saved = <SessionId, bool>{};
+    late final ConsoleController window;
+    window = ConsoleController(
+      registry,
+      readVisibility: (session) => saved[session.id],
+      writeVisibility: (session, value) {
+        saved[session.id] = value;
+        window.setSession(second);
+      },
+      reportError: fail,
+    );
+    addTearDown(window.dispose);
+    window.setSession(first);
+    window.toggleVisibility();
+    expect(window.session, same(second));
+    expect(window.visible, isFalse);
+    expect(saved, {first.id: true});
+    window.setSession(first);
+    expect(window.visible, isTrue);
+  });
+
+  for (final exact in [false, true]) {
+    for (final change in ['round trip', 'close', 'retire', 'caller']) {
+      test(
+        'write observer invalidates $change before reveal admission (exact: $exact)',
+        () async {
+          var calls = 0;
+          var callerActive = true;
+          final registration = registry.register(
+            point: consoleContributions,
+            id: ExtensionId('test.reveal'),
+            value: ConsoleContribution(
+              actions: [
+                ConsoleCreationAction(
+                  id: 'new',
+                  label: 'New',
+                  create: (_) async {
+                    calls++;
+                  },
+                ),
+              ],
+              openPrepared: (_, _) async {
+                calls++;
+              },
+            ),
+          );
+          final owner = registry.discover(consoleContributions).single;
+          final action = owner.value.actions.single;
+          final saved = <SessionId, bool>{};
+          late final ConsoleController window;
+          window = ConsoleController(
+            registry,
+            readVisibility: (session) => saved[session.id],
+            writeVisibility: (session, visible) {
+              saved[session.id] = visible;
+              switch (change) {
+                case 'round trip':
+                  window.setSession(second);
+                  window.setSession(first);
+                case 'close':
+                  unawaited(window.close());
+                case 'retire':
+                  unawaited(registration.close());
+                case 'caller':
+                  callerActive = false;
+              }
+            },
+            reportError: fail,
+          );
+          addTearDown(window.dispose);
+          window.setSession(first);
+          final result = exact
+              ? window.invokeExactAction(
+                  owner,
+                  action,
+                  isActive: () => callerActive,
+                )
+              : window.openOrFocus(
+                  owner: owner,
+                  session: first,
+                  descriptor: descriptor('one'),
+                  isActive: () => callerActive,
+                );
+          await expectLater(result, throwsStateError);
+          expect(calls, 0);
+          expect(saved, {first.id: true});
+          // Only actual re-entry samples the newly committed preference.
+          expect(window.visible, change == 'round trip');
+          expect(window.eligibleTabs, isEmpty);
+          expect(window.isExactActionPending(owner, action), isFalse);
+        },
+      );
+    }
   }
 
   test(
@@ -819,6 +920,7 @@ void main() {
       expect(revealed.isPending, isTrue);
       expect(controller.invoke(revealed), same(pending));
       controller.setSession(second);
+      controller.setVisible(true);
       final navigated = controller.actions.single;
       expect(navigated, isNot(same(revealed)));
       expect(navigated.isPending, isTrue);
@@ -921,6 +1023,7 @@ void main() {
     final tabs = controller.eligibleTabs;
     controller.select(tabs.first);
     controller.setSession(second);
+    controller.setVisible(true);
     controller.select(tabs.last);
     controller.setSession(null);
     expect(controller.actions, isEmpty);
@@ -943,6 +1046,7 @@ void main() {
       await controller.invoke(controller.actions.single);
       final selected = controller.selectedTab;
       controller.setSession(second);
+      controller.setVisible(true);
       expect(controller.selectedTab, same(selected));
       controller.select(controller.eligibleTabs.first);
       controller.setSession(first);
@@ -964,6 +1068,7 @@ void main() {
       await controller.invoke(controller.actions.single);
       await controller.invoke(controller.actions.single);
       controller.setSession(second);
+      controller.setVisible(true);
       await controller.invoke(controller.actions.single);
       await controller.invoke(controller.actions.single);
       controller.setSession(first);
@@ -991,6 +1096,7 @@ void main() {
       final afterHide = content.mounts.last;
       expect(afterHide, isNot(same(initial)));
       controller.setSession(second);
+      controller.setVisible(true);
       expect(afterHide.isActive, isFalse);
       controller.selectedPresentation;
       final afterContext = content.mounts.last;
@@ -1008,8 +1114,9 @@ void main() {
     () async {
       await controller.close();
       controller.dispose();
-      controller = ConsoleController(registry, presentationLimit: 2)
-        ..setSession(first);
+      controller = testConsoleController(registry, presentationLimit: 2)
+        ..setSession(first)
+        ..setVisible(true);
       final contents = [
         _Content('A', keepAlive: true),
         _Content('B', keepAlive: true),
@@ -1296,8 +1403,9 @@ void main() {
   test('eligibility pruning does not change healthy LRU recency', () async {
     await controller.close();
     controller.dispose();
-    controller = ConsoleController(registry, presentationLimit: 3)
-      ..setSession(first);
+    controller = testConsoleController(registry, presentationLimit: 3)
+      ..setSession(first)
+      ..setVisible(true);
     var valid = true;
     final contents = [
       _Content('A', keepAlive: true, eligible: (_) => valid),
@@ -1398,8 +1506,9 @@ void main() {
   test('eviction listener cannot construct in a departed context', () async {
     await controller.close();
     controller.dispose();
-    controller = ConsoleController(registry, presentationLimit: 1)
-      ..setSession(first);
+    controller = testConsoleController(registry, presentationLimit: 1)
+      ..setSession(first)
+      ..setVisible(true);
     final a = _Content('A', keepAlive: true);
     final b = _Content('B', keepAlive: true);
     var next = 0;
@@ -1422,8 +1531,9 @@ void main() {
   test('reentrant eviction constructs requested resident only once', () async {
     await controller.close();
     controller.dispose();
-    controller = ConsoleController(registry, presentationLimit: 1)
-      ..setSession(first);
+    controller = testConsoleController(registry, presentationLimit: 1)
+      ..setSession(first)
+      ..setVisible(true);
     final a = _Content('A', keepAlive: true);
     final b = _Content('B', keepAlive: true);
     var next = 0;
@@ -1596,8 +1706,9 @@ void main() {
     () async {
       await controller.close();
       controller.dispose();
-      controller = ConsoleController(registry, presentationLimit: 1)
-        ..setSession(first);
+      controller = testConsoleController(registry, presentationLimit: 1)
+        ..setSession(first)
+        ..setVisible(true);
       final a = _Content('A', keepAlive: true);
       final b = _Content('B', keepAlive: true);
       var next = 0;
@@ -1763,7 +1874,9 @@ void main() {
 
   test('foreign host choices and tabs cannot confer authority', () async {
     final content = await open();
-    final other = ConsoleController(registry)..setSession(first);
+    final other = testConsoleController(registry)
+      ..setSession(first)
+      ..setVisible(true);
     addTearDown(other.dispose);
     await other.invoke(controller.actions.single);
     other.select(controller.selectedTab!);

@@ -98,6 +98,7 @@ class _WorkbenchConsoleState extends State<WorkbenchConsole> {
     listenable: widget.controller,
     builder: (context, _) {
       final controller = widget.controller;
+      if (!controller.visible) return const SizedBox.shrink();
       final tabs = controller.eligibleTabs;
       final actions = controller.actions;
       final residents = controller.residentPresentations;
@@ -124,75 +125,68 @@ class _WorkbenchConsoleState extends State<WorkbenchConsole> {
                                 padding: EdgeInsets.symmetric(horizontal: 12),
                                 child: Text('Console'),
                               ),
-                              if (controller.visible)
-                                for (final tab in tabs)
-                                  Container(
-                                    key: ObjectKey(tab),
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 240,
-                                    ),
-                                    color:
-                                        identical(tab, controller.selectedTab)
-                                        ? colors.secondaryContainer
-                                        : null,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Flexible(
-                                          child: Tooltip(
-                                            message:
-                                                tab.metadata.description ??
-                                                tab.metadata.title,
-                                            child: TextButton(
-                                              onPressed: () =>
-                                                  controller.select(tab),
-                                              child: Semantics(
-                                                label:
-                                                    '${tab.metadata.title} (${tab.metadata.status.name})',
-                                                selected: identical(
-                                                  tab,
-                                                  controller.selectedTab,
-                                                ),
-                                                excludeSemantics: true,
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Flexible(
-                                                      child: Text(
-                                                        tab.metadata.title,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
+                              for (final tab in tabs)
+                                Container(
+                                  key: ObjectKey(tab),
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 240,
+                                  ),
+                                  color: identical(tab, controller.selectedTab)
+                                      ? colors.secondaryContainer
+                                      : null,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Tooltip(
+                                          message:
+                                              tab.metadata.description ??
+                                              tab.metadata.title,
+                                          child: TextButton(
+                                            onPressed: () =>
+                                                controller.select(tab),
+                                            child: Semantics(
+                                              label:
+                                                  '${tab.metadata.title} (${tab.metadata.status.name})',
+                                              selected: identical(
+                                                tab,
+                                                controller.selectedTab,
+                                              ),
+                                              excludeSemantics: true,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      tab.metadata.title,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                     ),
-                                                    const SizedBox(width: 8),
-                                                    Text(
-                                                      tab.metadata.status.name,
-                                                      style: Theme.of(
-                                                        context,
-                                                      ).textTheme.labelSmall,
-                                                    ),
-                                                  ],
-                                                ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    tab.metadata.status.name,
+                                                    style: Theme.of(
+                                                      context,
+                                                    ).textTheme.labelSmall,
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ),
                                         ),
-                                        IconButton(
-                                          tooltip:
-                                              'Close ${tab.metadata.title}',
-                                          onPressed: () => unawaited(
-                                            controller.closeTab(tab, _confirm),
-                                          ),
-                                          icon: const Icon(
-                                            Icons.close,
-                                            size: 16,
-                                          ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Close ${tab.metadata.title}',
+                                        onPressed: () => unawaited(
+                                          controller.closeTab(tab, _confirm),
                                         ),
-                                      ],
-                                    ),
+                                        icon: const Icon(Icons.close, size: 16),
+                                      ),
+                                    ],
                                   ),
+                                ),
                             ],
                           ),
                         ),
@@ -217,80 +211,73 @@ class _WorkbenchConsoleState extends State<WorkbenchConsole> {
                           ],
                         ),
                       IconButton(
-                        tooltip: controller.visible
-                            ? 'Hide console'
-                            : 'Show console',
+                        tooltip: 'Hide console',
                         onPressed: controller.isClosed
                             ? null
-                            : controller.toggleVisibility,
-                        icon: Icon(
-                          controller.visible
-                              ? Icons.expand_more
-                              : Icons.expand_less,
-                        ),
+                            : controller.hideAction,
+                        icon: const Icon(Icons.expand_more),
                       ),
                     ],
                   ),
                 ),
-                if (controller.visible)
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 320),
-                      child: SizedBox(
-                        height: 320,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (controller.warning case final warning?)
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxHeight: (constraints.maxHeight - 48)
-                                      .clamp(0, 56)
-                                      .toDouble(),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Text(
-                                    warning,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: colors.error),
-                                  ),
-                                ),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: SizedBox(
+                      height: 320,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (controller.warning case final warning?)
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight: (constraints.maxHeight - 48)
+                                    .clamp(0, 56)
+                                    .toDouble(),
                               ),
-                            Expanded(
-                              child: ClipRect(
-                                child: residents.isEmpty
-                                    ? Center(
-                                        child: Text(
-                                          tabs.isNotEmpty
-                                              ? 'Select a console tab.'
-                                              : actions.isEmpty
-                                              ? 'No console contributions are available.'
-                                              : 'Create a console from the + menu.',
-                                        ),
-                                      )
-                                    : Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          for (final resident in residents)
-                                            _ResidentView(
-                                              key: ObjectKey(resident),
-                                              resident: resident,
-                                              selected: identical(
-                                                resident.tab,
-                                                controller.selectedTab,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Text(
+                                  warning,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: colors.error),
+                                ),
                               ),
                             ),
-                          ],
-                        ),
+                          Expanded(
+                            child: ClipRect(
+                              child: residents.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                        tabs.isNotEmpty
+                                            ? 'Select a console tab.'
+                                            : actions.isEmpty
+                                            ? 'No console contributions are available.'
+                                            : 'Create a console from the + menu.',
+                                      ),
+                                    )
+                                  : Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        for (final resident in residents)
+                                          _ResidentView(
+                                            key: ObjectKey(resident),
+                                            resident: resident,
+                                            selected: identical(
+                                              resident.tab,
+                                              controller.selectedTab,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
+                ),
               ],
             ),
           ),

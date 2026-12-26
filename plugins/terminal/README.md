@@ -2,11 +2,13 @@
 
 In a Session, choose **New Terminal** from the Console **+** menu or the
 [Command Palette](../../app/README.md#command-palette). The palette works even
-when the Console is collapsed: it reveals the Console and invokes the **same
+when the Console is hidden: it reveals the Console and invokes the **same
 creation action** as the menu. Both open a new, numbered tab in the admitted
 Session's canonical Environment, never a Task-primary fallback. Without a
 presented canonical Session the Command is hidden; if the Session's Environment
-association is unavailable or the action is already pending, it is disabled.
+association or Console visibility is unavailable or the action is already pending,
+it is disabled. Use **Toggle Console** to revisit an eligible shell without
+starting a new one.
 
 Terminal supplies interactive content and its title and close policy. It has no
 backend or model tool. The [frontend](packages/frontend/README.md) requests the

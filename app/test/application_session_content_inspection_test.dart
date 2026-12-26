@@ -18,6 +18,7 @@ import 'package:adele_desktop/frontend/session_content_inspection_bridge.dart';
 import 'package:adele_desktop/frontend/session_presentation_lifecycle_bridge.dart';
 import 'package:adele_desktop/frontend/task_browser_bridge.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
+import 'package:adele_desktop/ui/console/workbench_console.dart';
 import 'package:adele_desktop/ui/inspection/activity_inspection_selection.dart';
 import 'package:adele_desktop/ui/inspection/inspection_host.dart';
 import 'package:adele_desktop/ui/main_content/main_content_host.dart';
@@ -34,6 +35,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_eval/flutter_eval.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import 'support/gated_credential_storage.dart';
 import 'support/project_provider.dart';
@@ -175,6 +177,126 @@ void main() {
   );
 
   testWidgets(
+    'Console storage failures fence reveals, not Session navigation',
+    (tester) => tester.runAsync(() async {
+      final f = await mount(tester);
+      final database = sqlite3.open(
+        f.runtime.lifecycle.databaseForSession(f.session.id)!.path,
+      );
+      try {
+        final console = tester
+            .widget<WorkbenchConsole>(find.byType(WorkbenchConsole))
+            .controller;
+        final toggle = CommandResolver(
+          f.runtime.extensions,
+        ).resolve(toggleConsoleCommandId);
+        var creations = 0;
+        f.registrations.add(
+          f.runtime.extensions.register(
+            point: consoleContributions,
+            id: ExtensionId('test.storage'),
+            value: ConsoleContribution(
+              actions: [
+                ConsoleCreationAction(
+                  id: 'new',
+                  label: 'New',
+                  create: (_) async {
+                    creations++;
+                  },
+                ),
+              ],
+              openPrepared: (_, _) async {
+                creations++;
+              },
+            ),
+          ),
+        );
+        final owner = f.runtime.extensions
+            .discover(consoleContributions)
+            .single;
+        Future<void> expectUnavailable() async {
+          await expectLater(
+            console.invokeExactAction(owner, owner.value.actions.single),
+            throwsStateError,
+          );
+          await expectLater(
+            console.openOrFocus(
+              owner: owner,
+              session: f.session,
+              descriptor: ConsoleContentDescriptor(
+                key: 'output',
+                metadata: ConsoleMetadata(title: 'Output'),
+                data: const {},
+              ),
+            ),
+            throwsStateError,
+          );
+          expect(creations, 0);
+          expect(console.visible, isFalse);
+          expect(console.residentPresentations, isEmpty);
+        }
+
+        const table = 'adele_presentation_preferences';
+        database.execute('''
+          CREATE TRIGGER reject_visibility BEFORE INSERT ON $table BEGIN
+            SELECT RAISE(ABORT, 'PRIVATE-SQLITE-ERROR');
+          END;
+        ''');
+        await toggle.invoke();
+        await expectUnavailable();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Could not save Console visibility for this Session.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('PRIVATE-SQLITE-ERROR'), findsNothing);
+        expect(database.select('SELECT * FROM $table'), isEmpty);
+        database.execute('DROP TRIGGER reject_visibility');
+        await toggle.invoke();
+        await tester.pumpAndSettle();
+        expect(console.visible, isTrue);
+        database.execute(
+          'PRAGMA ignore_check_constraints = ON; UPDATE $table SET value = 2',
+        );
+        await tester.tap(find.byTooltip('Hide console'));
+        await tester.pumpAndSettle();
+        expect(console.visible, isTrue);
+        expect(find.byTooltip('Hide console'), findsOneWidget);
+
+        Future<void> reenter() async {
+          tester.widget<AdeleShell>(find.byType(AdeleShell)).onTask!();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.tap(find.text('Leave now'));
+          await tester.pumpAndSettle();
+          expect(find.byType(WorkbenchConsole), findsNothing);
+          await tester.tap(find.text('Open canonical Session'));
+          await tester.pumpAndSettle();
+          expect(f.selectedSession(tester), same(f.session));
+        }
+
+        await reenter();
+        expect(
+          find.text('Could not load Console visibility for this Session.'),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('Hide console'), findsNothing);
+        expect(toggle.availability, CommandAvailability.disabled);
+        await expectUnavailable();
+        database.execute('UPDATE $table SET value = 1');
+        await reenter();
+        expect(toggle.availability, CommandAvailability.enabled);
+        expect(console.visible, isTrue);
+        expect(creations, 0);
+        f.expectNoExecution();
+      } finally {
+        database.close();
+        await f.close(tester);
+      }
+    }),
+  );
+
+  testWidgets(
     'application content Inspection rejects pending navigation, survives cancellation and clears on departure',
     (tester) => tester.runAsync(() async {
       final f = await mount(tester);
@@ -202,6 +324,19 @@ void main() {
           isNull,
         );
 
+        final console = tester
+            .widget<WorkbenchConsole>(find.byType(WorkbenchConsole))
+            .controller;
+        console.toggleVisibility();
+        await tester.pumpAndSettle();
+        expect(console.visible, isTrue);
+        // A different window changes the next entry, not this live view.
+        f.runtime.lifecycle.presentationPreferences.writeBool(
+          f.session,
+          consoleVisibilityPreference,
+          false,
+        );
+
         // Invoke the captured EVC callback before IgnorePointer or the pane host
         // can reconcile. Only the application's live admission gate can deny it.
         tester.widget<AdeleShell>(find.byType(AdeleShell)).onTask!();
@@ -225,6 +360,14 @@ void main() {
           isFalse,
         );
         expect(first.content!.isActive, isTrue);
+        expect(console.visible, isTrue);
+        expect(
+          f.runtime.lifecycle.presentationPreferences.readBool(
+            f.session,
+            consoleVisibilityPreference,
+          ),
+          isFalse,
+        );
         expect(
           tester.element(find.text('Producer session')),
           same(producerElement),
@@ -256,6 +399,7 @@ void main() {
         await tester.tap(find.text('Open canonical Session'));
         await tester.pumpAndSettle();
         expect(f.selectedSession(tester), same(f.session));
+        expect(console.visible, isFalse);
         cachedOpen();
         await tester.pumpAndSettle();
         expect(find.byType(InspectionStackHost), findsNothing);
