@@ -61,7 +61,23 @@ class _Environment implements EnvironmentProvider {
 
 final class _BufferedEnvironment extends _Environment
     implements EnvironmentBufferedProcessProvider {
-  _BufferedEnvironment(super.state, super.id);
+  _BufferedEnvironment(super.state, super.id) {
+    final only = state.options['onlyExecutable'] as String?;
+    if (only != null && !File(only).isAbsolute) {
+      throw ArgumentError('onlyExecutable must be an absolute path.');
+    }
+    _allowedPrograms = only == null
+        ? const {
+            '/bin/sh',
+            '/usr/bin/git',
+            '/usr/bin/stat',
+            '/usr/bin/head',
+            '/bin/pwd',
+          }
+        : {only};
+  }
+
+  late final Set<String> _allowedPrograms;
 
   @override
   Future<EnvironmentBufferedProcessResult> runBufferedProcess(
@@ -72,13 +88,7 @@ final class _BufferedEnvironment extends _Environment
     if (root == null || request.relativeWorkingDirectory != '') {
       throw StateError('Only the exact restored Environment root is allowed.');
     }
-    if (!const {
-      '/bin/sh',
-      '/usr/bin/git',
-      '/usr/bin/stat',
-      '/usr/bin/head',
-      '/bin/pwd',
-    }.contains(request.program)) {
+    if (!_allowedPrograms.contains(request.program)) {
       throw StateError('Unexpected executable in the portable Linux profile.');
     }
     if (id == 'a' && state.options['unavailable'] == true) {
