@@ -71,8 +71,9 @@ observation. Only `search_unavailable` means absent support.
 - Return `ToolSearchQuery.normalize(operation, profile, proposed).arguments`.
   Supply a verbatim string `pattern`, optional literal string `path` (default
   workspace root), optional boolean `includeIgnored` (default false) and optional
-  integer `limit`. Leave an omitted limit out of the snapshot; the request uses
-  the [Environment default and bounds](../environment/README.md#search-discovery).
+  integer `limit`. Only `content` accepts optional integer `context`. Keep
+  both integers out of the snapshot when omitted; the request applies the
+  [Environment defaults and bounds](../environment/README.md#search-discovery).
 - In `describe`, use `ToolSearchQuery.canonical(operation, profile, arguments)`
   and its `target(environmentId)` as the only target of one certain `fileRead`.
   The host checks the normalized proposal, snapshot and prediction independently.

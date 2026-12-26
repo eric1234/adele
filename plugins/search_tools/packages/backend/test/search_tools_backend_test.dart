@@ -105,6 +105,14 @@ void main() {
         {'pattern': 'needle', 'path': 'a\u0000b'},
         for (final limit in [0, 101, 1.0])
           {'pattern': 'needle', 'limit': limit},
+        for (final radius in [
+          null,
+          0.0,
+          -1,
+          6,
+          if (descriptor.modelAlias == 'glob') 0,
+        ])
+          {'pattern': 'needle', 'context': radius},
       ]) {
         await expectLater(
           client.validateAndNormalize(route, proposed),

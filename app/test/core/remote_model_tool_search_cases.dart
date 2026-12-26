@@ -37,6 +37,9 @@ void _searchCases(
   const scope = 'src/[literal] * ';
   final lines = EnvironmentContentSearchResult(
     limit: 1,
+    context: 0,
+    contextIncomplete: false,
+    contextLines: const [],
     matches: [
       EnvironmentContentMatch(
         path: '$scope/file',
@@ -724,6 +727,21 @@ void _searchCases(
           'invalid_request',
         );
       }
+      _expectDenied(
+        await _control(connection, 'searchReplay', {
+          'token': live,
+          'method': authorizedEnvironmentSearchServiceSearchContentId,
+          'payload': {
+            'expectedProfileId': 'first',
+            'pattern': 'alpha',
+            'relativePath': scope,
+            'includeIgnored': false,
+            'limit': 1,
+            'context': 1,
+          },
+        }),
+        'invalid_request',
+      );
       final foreign = await start(
         pluginId: 'dev.adele.test.foreign',
         extensionId: 'dev.adele.test.foreign.tools',
@@ -820,6 +838,7 @@ void _searchCases(
             expect(request.relativePath, scope);
             expect(request.includeIgnored, isTrue);
             expect(request.limit, 1);
+            expect(request.context, 0);
             expect(observed.outcome.hostData, {
               'matches': [
                 ['$scope/file', 7, 'alpha'],

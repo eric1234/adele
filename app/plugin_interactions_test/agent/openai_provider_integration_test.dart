@@ -389,6 +389,7 @@ void main() {
         source: sourceRepository,
       );
       final List<Map<String, Object?>> outbound = <Map<String, Object?>>[];
+      const searchArguments = {'pattern': sourceCodingSettingId, 'context': 0};
       String? discoveredPath;
       final HttpServer responses = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
@@ -450,7 +451,7 @@ void main() {
                   'id': 'fc_search',
                   'call_id': 'call_search',
                   'name': 'search',
-                  'arguments': jsonEncode({'pattern': sourceCodingSettingId}),
+                  'arguments': jsonEncode(searchArguments),
                   'status': 'completed',
                 }),
               );
@@ -469,6 +470,12 @@ void main() {
                 ],
               );
               expect(input[1], _reasoning('rs_search', 'encrypted-search'));
+              expect(
+                jsonDecode(
+                  (input[2]! as Map<String, Object?>)['arguments']! as String,
+                ),
+                searchArguments,
+              );
               expect(
                 (input[3]! as Map<String, Object?>)['call_id'],
                 'call_search',
@@ -670,13 +677,17 @@ void main() {
           remote.modelDefinition.argumentsSchema,
           definition.argumentsSchema,
         );
-        expect(sentTools.singleWhere((tool) => tool['name'] == alias), {
+        final sent = sentTools.singleWhere((tool) => tool['name'] == alias);
+        expect(sent, {
           'type': 'function',
           'name': alias,
           'description': definition.description,
           'parameters': definition.argumentsSchema,
           'strict': false,
         });
+        final schema = sent['parameters']! as Map<String, Object?>;
+        final properties = schema['properties']! as Map<String, Object?>;
+        expect(properties.containsKey('context'), alias == 'search');
       }
       expect(
         session.snapshot().entries.last.content,
@@ -696,6 +707,7 @@ void main() {
         'dev.adele.plugin.search-tools.search',
       );
       expect(prepared[0].invocation.tool.modelDefinition.alias, 'search');
+      expect(prepared[0].invocation.canonicalArguments['context'], 0);
       expect(
         prepared[1].invocation.tool.definition.id.value,
         'dev.adele.plugin.filesystem-tools.read-file',
@@ -717,6 +729,12 @@ void main() {
       expect(
         completed[0].outcome.hostData['environmentId'],
         authority.environmentId.value,
+      );
+      expect(completed[0].outcome.hostData['context'], 0);
+      expect(completed[0].outcome.hostData, isNot(contains('contextLines')));
+      expect(
+        completed[0].outcome.hostData,
+        isNot(contains('contextIncomplete')),
       );
       expect(
         completed[1].outcome.hostData['environmentId'],

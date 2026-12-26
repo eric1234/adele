@@ -18,6 +18,7 @@ import '../support/model_tool_host_fixture.dart';
 const _discovery = ToolSearchOperation.discovery;
 const _content = ToolSearchOperation.content;
 const _args = {'path': '~/sdk/lib', 'pattern': 'SelectableRegion', 'limit': 5};
+const _contentArgs = {..._args, 'context': 2};
 const _unusual = 'lib/\u96ea %2F?#';
 const _bound = Duration(seconds: 3);
 const _failure = EnvironmentFailure(
@@ -73,7 +74,7 @@ void main() {
   Future<SessionOrchestrationRun> session({
     ToolAuthorizationDecision? decision = ToolAuthorizationDecision.allow,
     ToolSearchOperation operation = _content,
-    Map<String, Object?> arguments = _args,
+    Map<String, Object?>? arguments,
   }) async {
     if (decision != null) {
       addTearDown(
@@ -115,7 +116,7 @@ void main() {
 
   Future<ToolExecutionStart> start({
     ToolSearchOperation operation = _content,
-    Map<String, Object?> arguments = _args,
+    Map<String, Object?>? arguments,
     SessionId? sessionId,
   }) async {
     final run = AgentRun(
@@ -138,17 +139,18 @@ void main() {
   }
 
   for (final op in ToolSearchOperation.values) {
-    for (final path in [
-      null,
-      './~//sdk',
-      '~/',
-      '/',
-      '~/sdk/lib',
-      '/$_unusual',
-      _unusual,
+    for (final (path, radius) in [
+      (null, 1),
+      ('./~//sdk', 5),
+      ('~/', 0),
+      ('/', null),
+      ('~/sdk/lib', 2),
+      ('/$_unusual', 1),
+      (_unusual, 0),
     ]) {
+      final context = op == _content ? radius : null;
       test(
-        'Session $op at $path dispatches exactly the checkpointed query',
+        'Session $op at $path dispatches the checkpointed query (context $context)',
         () async {
           await prepare();
           final tool = op == _content ? content : files;
@@ -162,6 +164,7 @@ void main() {
           final args = {
             'pattern': pattern,
             'path': ?path,
+            'context': ?context,
             if (explicit) 'limit': 1,
             if (explicit) 'includeIgnored': true,
           };
@@ -179,7 +182,7 @@ void main() {
               : environmentFileDiscoveryLimit;
           final file = scope.path.isEmpty ? 'a' : '${scope.path}/a';
           final result = _files(file, limit);
-          final lines = _lines([file], limit);
+          final lines = _lines([file], limit, context: context ?? 0);
           provider.files = Stream.value(result);
           provider.scoped = Stream.value(
             EnvironmentScopedFileDiscoveryResult(scope: scope, files: result),
@@ -204,6 +207,7 @@ void main() {
             'path': scope.render(),
             'includeIgnored': explicit,
           });
+          expect(request.effects.effects, {ToolEffect.fileRead});
           expect(
             request.effects.targets.single.scope,
             workspace ? FileSystemScope.workspace : FileSystemScope.external,
@@ -238,18 +242,29 @@ void main() {
           );
           expect(provider.environments, [host.environmentId]);
           expect(provider.descriptions, [host.environmentId]);
+          expect(provider.fileEnvironmentIds, isEmpty);
+          expect(provider.directoryEnvironmentIds, isEmpty);
+          expect(provider.processEnvironmentIds, isEmpty);
           expect(decisions, hasLength(1));
           expect(tool.descriptions, 1);
           expect(tool.results.single, same(op == _content ? lines : result));
           expect(tool.operations, [op]);
           final actual = provider.requests.single;
-          final (profile, query, ignored, count, rendered) = switch (actual) {
+          final (
+            profile,
+            query,
+            ignored,
+            count,
+            rendered,
+            actualContext,
+          ) = switch (actual) {
             EnvironmentScopedFileDiscoveryRequest r => (
               r.expectedProfileId,
               r.pattern,
               r.includeIgnored,
               r.limit,
               r.scope.render(),
+              null,
             ),
             EnvironmentFileDiscoveryRequest r => (
               r.expectedProfileId,
@@ -257,6 +272,7 @@ void main() {
               r.includeIgnored,
               r.limit,
               '',
+              null,
             ),
             EnvironmentExternalContentSearchRequest r => (
               r.expectedProfileId,
@@ -264,6 +280,7 @@ void main() {
               r.includeIgnored,
               r.limit,
               r.scope.render(),
+              r.context,
             ),
             EnvironmentContentSearchRequest r => (
               r.expectedProfileId,
@@ -271,6 +288,7 @@ void main() {
               r.includeIgnored,
               r.limit,
               r.relativePath,
+              r.context,
             ),
             _ => throw StateError('Unexpected route'),
           };
@@ -278,6 +296,7 @@ void main() {
             (profile, query, ignored, count),
             ('first', pattern, explicit, limit),
           );
+          expect(actualContext, op == _content ? context ?? 0 : null);
           expect(
             rendered,
             workspace && op == _content ? scope.path : scope.render(),
@@ -321,8 +340,9 @@ void main() {
           request.pattern,
           request.includeIgnored,
           request.limit,
+          request.context,
         ),
-        ('first', '~/sdk/lib', 'SelectableRegion', false, 5),
+        ('first', '~/sdk/lib', 'SelectableRegion', false, 5, 2),
       );
       expect(
         execution.lastToolOutcome!.cause,
@@ -406,7 +426,7 @@ void main() {
           _ => ToolOutcomeDisposition.failure,
         });
       }
-      expect(decisions, hasLength(1));
+      expect(decisions.single.canonicalArguments['context'], 2);
       expect(content.attempts, isEmpty);
       expect(provider.requests, isEmpty);
     });
@@ -424,7 +444,7 @@ void main() {
     test('reject $mismatch before policy', () async {
       await prepare();
       content.mismatch = mismatch;
-      final execution = await session();
+      final execution = await session(arguments: _args);
       await execution.start();
       expect(execution.lastToolOutcome!.cause, isA<FormatException>());
       expect(decisions, isEmpty);
@@ -444,37 +464,56 @@ void main() {
     expect(provider.requests, isEmpty);
   });
 
-  for (final change in [
-    'selector',
-    'limit',
-    'ignored',
-    'pattern',
-    'path',
-    'canonical',
+  Future<void> expectRejected(
+    ToolSearchOperation op,
+    Map<String, Object?> args,
+  ) async {
+    final execution = await session(operation: op, arguments: args);
+    await execution.start();
+    final rejected = execution.run.journal.records
+        .map((r) => r.event)
+        .whereType<ToolProposalRejected>()
+        .single;
+    expect(rejected.failure.kind, ToolProposalFailureKind.invalidArguments);
+    expect(files.descriptions + content.descriptions, 0);
+    expect(decisions, isEmpty);
+    expect(provider.requests, isEmpty);
+  }
+
+  for (final (op, radius) in [
+    for (final invalid in <Object?>[-1, 6, null, true, '1', 1.0, 0.5])
+      (_content, invalid),
+    (_discovery, 0),
+    (_discovery, 1),
+  ]) {
+    test('$op rejects context $radius before delegate validation', () async {
+      await prepare();
+      await expectRejected(op, {..._args, 'context': radius});
+      expect(files.validations + content.validations, 0);
+    });
+  }
+
+  const canonical = {..._args, 'includeIgnored': false};
+  const withContext = {..._contentArgs, 'includeIgnored': false};
+  for (final (change, args, rewritten) in [
+    ('selector', {..._args, 'provider': 'other'}, canonical),
+    ('limit', _args, {...canonical, 'limit': 6}),
+    ('double limit', _contentArgs, {...withContext, 'limit': 5.0}),
+    ('context', _contentArgs, {...canonical, 'context': 1}),
+    ('double context', _contentArgs, {...canonical, 'context': 2.0}),
+    ('omitted context', _contentArgs, canonical),
+    ('added context', _args, withContext),
+    ('removed zero', {..._args, 'context': 0}, canonical),
+    ('ignored', _args, {...canonical, 'includeIgnored': true}),
+    ('pattern', _args, {...canonical, 'pattern': '.*'}),
+    ('path', _args, {...canonical, 'path': '~/sdk'}),
+    ('canonical', _args, {...canonical, 'path': '~/sdk/./lib'}),
   ]) {
     test('permissive or rewriting delegate cannot smuggle $change', () async {
       await prepare();
-      content.rewritten = {
-        ..._args,
-        'includeIgnored': change == 'ignored',
-        if (change == 'limit') 'limit': 6,
-        if (change == 'pattern') 'pattern': '.*',
-        if (change == 'path') 'path': '~/sdk',
-        if (change == 'canonical') 'path': '~/sdk/./lib',
-      };
-      final execution = await session(
-        arguments: {..._args, if (change == 'selector') 'provider': 'other'},
-      );
-      await execution.start();
-      expect(
-        execution.run.journal.records
-            .map((r) => r.event)
-            .whereType<ToolProposalRejected>(),
-        hasLength(1),
-      );
-      expect(content.descriptions, 0);
-      expect(decisions, isEmpty);
-      expect(provider.requests, isEmpty);
+      content.rewritten = rewritten;
+      await expectRejected(_content, args);
+      expect(content.validations, change == 'selector' ? 0 : 1);
     });
   }
 
@@ -564,7 +603,10 @@ void main() {
       StreamSubscription<ToolExecutionEvent> subscription,
     })
   >
-  open({Map<String, Object?> arguments = _args, List<Object>? errors}) async {
+  open({
+    Map<String, Object?> arguments = _contentArgs,
+    List<Object>? errors,
+  }) async {
     final listening = Completer<void>();
     final outer = StreamController<ToolExecutionEvent>(
       onListen: listening.complete,
@@ -675,7 +717,7 @@ void main() {
       expect(second.hasListener, isTrue);
       subscription.resume();
       expect(second.isPaused, isFalse);
-      final other = _external(path: '/other');
+      final other = _external(path: '/other', context: 0);
       second.add(other);
       expect(received, isEmpty);
       await second.close();
@@ -683,9 +725,9 @@ void main() {
       expect(received.single, same(other.content));
       expect(
         provider.requests.cast<EnvironmentExternalContentSearchRequest>().map(
-          (r) => (r.scope.render(), r.pattern),
+          (r) => (r.scope.render(), r.pattern, r.context),
         ),
-        [('~/sdk/lib', 'SelectableRegion'), ('/other', 'other')],
+        [('~/sdk/lib', 'SelectableRegion', 2), ('/other', 'other', 0)],
       );
       await first.close();
       await b.outer.close();
@@ -793,12 +835,47 @@ void main() {
             );
           }
           expect(content.attempts.single!, throwsStateError);
-          expect(provider.requests, hasLength(1));
+          expect(
+            (provider.requests.single
+                    as EnvironmentExternalContentSearchRequest)
+                .context,
+            2,
+          );
           await producer.close();
           await outer.close();
         },
       );
     }
+  }
+
+  for (final (path, requested, echoed) in [
+    ('./~/sdk', 2, 0),
+    ('src', 0, 1),
+    ('~/sdk', 2, 3),
+    ('/sdk', 2, 1),
+  ]) {
+    test('$path rejects context $echoed instead of $requested', () async {
+      await prepare();
+      final scope = EnvironmentSearchScope.parse(path);
+      if (scope.origin == EnvironmentFileOrigin.workspace) {
+        provider.content = Stream.value(
+          _lines([scope.path], 5, context: echoed),
+        );
+      } else {
+        provider.external = Stream.value(
+          _external(path: path, context: echoed),
+        );
+      }
+      final execution = await session(
+        arguments: {..._args, 'path': path, 'context': requested},
+      );
+      await execution.start();
+      expect(execution.lastToolOutcome!.cause, isA<AdeleProtocolException>());
+      expect(content.results, isEmpty);
+      expect(content.attempts.single!, throwsStateError);
+      expect(provider.requests, hasLength(1));
+      expect(provider.fileEnvironmentIds, isEmpty);
+    });
   }
 
   for (final problem in [
@@ -820,7 +897,9 @@ void main() {
       final workspace = problem == 'sibling' || problem == 'mixed';
       final execution = await session(
         operation: discovery ? _discovery : _content,
-        arguments: {..._args, if (workspace) 'path': 'sdk'},
+        arguments: discovery
+            ? _args
+            : {..._contentArgs, if (workspace) 'path': 'sdk'},
       );
       final listening = Completer<void>();
       final producer = StreamController<EnvironmentExternalContentSearchResult>(
@@ -890,11 +969,11 @@ ToolApprovalResolution _resolution(
 
 ProviderToolProposal _proposal(
   ToolSearchOperation op,
-  Map<String, Object?> args,
+  Map<String, Object?>? args,
 ) => ProviderToolProposal(
   providerCallId: 'call',
   alias: op.name,
-  arguments: args,
+  arguments: args ?? (op == _content ? _contentArgs : _args),
 );
 
 final class _Model implements ModelPort {
@@ -924,28 +1003,44 @@ EnvironmentFileDiscoveryResult _files(String path, int limit) =>
           : EnvironmentFileDiscoveryCoverage.complete,
     );
 
-EnvironmentContentSearchResult _lines(List<String> paths, int limit) =>
-    EnvironmentContentSearchResult(
-      matches: [
-        for (final path in paths)
-          EnvironmentContentMatch(
-            path: path,
-            lineNumber: 7,
-            snippet: 'match \u96ea',
+EnvironmentContentSearchResult _lines(
+  List<String> paths,
+  int limit, {
+  int context = 2,
+}) => EnvironmentContentSearchResult(
+  matches: [
+    for (final path in paths)
+      EnvironmentContentMatch(
+        path: path,
+        lineNumber: 7,
+        snippet: 'match \u96ea',
+      ),
+  ],
+  limit: limit,
+  context: context,
+  contextIncomplete: false,
+  contextLines: [
+    for (var i = 0; i < paths.length; i++)
+      for (var n = 7 - context; n <= 7 + context; n++)
+        if (n != 7)
+          EnvironmentContentContextLine(
+            matchIndex: i,
+            lineNumber: n,
+            snippet: 'line $n',
           ),
-      ],
-      limit: limit,
-      coverage: EnvironmentContentSearchCoverage.complete,
-    );
+  ],
+  coverage: EnvironmentContentSearchCoverage.complete,
+);
 
 EnvironmentExternalContentSearchResult _external({
   String path = '~/sdk/lib',
   int limit = 5,
+  int context = 2,
 }) {
   final scope = EnvironmentSearchScope.parse(path);
   return EnvironmentExternalContentSearchResult(
     scope: scope,
-    content: _lines([scope.path], limit),
+    content: _lines([scope.path], limit, context: context),
   );
 }
 
@@ -970,6 +1065,7 @@ class _Probe implements ModelToolContribution, SingleSearchTool {
   late ModelToolHostContext context;
   late EnvironmentSearchProfile profile;
   late EnvironmentId environment;
+  int validations = 0;
   int descriptions = 0;
   String? mismatch;
   Map<String, Object?>? rewritten;
@@ -1013,13 +1109,16 @@ class _Probe implements ModelToolContribution, SingleSearchTool {
   @override
   CanonicalToolArguments validateAndNormalize(
     Map<String, Object?> proposedArguments,
-  ) => rewritten == null
-      ? ToolSearchQuery.normalize(
-          searchOperation,
-          profile,
-          proposedArguments,
-        ).arguments
-      : CanonicalToolArguments(rewritten!);
+  ) {
+    validations++;
+    return rewritten == null
+        ? ToolSearchQuery.normalize(
+            searchOperation,
+            profile,
+            proposedArguments,
+          ).arguments
+        : CanonicalToolArguments(rewritten!);
+  }
 
   @override
   Future<EffectDescription> describe(

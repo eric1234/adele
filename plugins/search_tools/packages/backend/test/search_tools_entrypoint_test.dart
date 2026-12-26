@@ -4,6 +4,8 @@ import 'dart:isolate';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/remote_model_tool.dart';
+import 'package:plugin_runtime/plugin_runtime.dart';
+import 'package:search_tools_plugin/search_tools_plugin.dart';
 import 'package:test/test.dart';
 
 import '../bin/search_tools_backend.dart' as entrypoint;
@@ -62,18 +64,35 @@ void main() {
     final content = alias == 'search';
     final pattern = content ? 'needle' : '*.txt';
     final result = {
-      if (content)
+      if (content) ...{
         'matches': [
           {'path': 'build/file.txt', 'lineNumber': 2, 'snippet': 'needle'},
-        ]
-      else
+        ],
+        'context': 0,
+        'contextLines': <Object?>[],
+        'contextIncomplete': false,
+      } else
         'paths': ['build/file.txt'],
       'coverage': 'complete',
       'limit': 100,
     };
 
-    Future<int> open({int credit = 2, bool root = false}) async {
-      final operation = await backend.operation(alias, pattern, root: root);
+    Future<int> open({
+      int credit = 2,
+      bool root = false,
+      String directory = 'build',
+      String? regex,
+      int? limit,
+      int? radius,
+    }) async {
+      final operation = await backend.operation(
+        alias,
+        regex ?? pattern,
+        root: root,
+        directory: directory,
+        limit: limit,
+        radius: radius,
+      );
       backend.execute(operation, credit: credit);
       final request = await backend.next();
       expect(request, {
@@ -115,6 +134,9 @@ void main() {
         expect(data['environmentId'], 'captured-environment');
         expect(data['path'], '~/build');
         expect(data, isNot(contains('limit')));
+        expect(data, isNot(contains('context')));
+        expect(data, isNot(contains('contextLines')));
+        expect(data, isNot(contains('contextIncomplete')));
         expect(data['matches'], [
           {
             'path': '~/build/file.txt',
@@ -138,6 +160,7 @@ void main() {
 
     for (final (reason, invalid) in [
       ('limit', {...result, 'limit': 1}),
+      if (content) ('context', {...result, 'context': 1}),
       (
         'scope',
         {
@@ -164,6 +187,9 @@ void main() {
         final data = outcome['hostData']! as Map;
         expect(data, isNot(contains('matches')));
         expect(data, isNot(contains('coverage')));
+        expect(data, isNot(contains('context')));
+        expect(data, isNot(contains('contextLines')));
+        expect(data, isNot(contains('contextIncomplete')));
         expect(await backend.next(), {
           'kind': 'hostStreamCancel',
           'requestId': id,
@@ -181,11 +207,19 @@ void main() {
     test(
       '$alias cannot publish a provisional item when the reverse stream fails',
       () async {
-        final id = await open();
+        final id = await open(radius: content ? 1 : null);
         backend.commands.send({
           'kind': 'hostStreamItem',
           'requestId': id,
-          'payload': result,
+          'payload': {
+            ...result,
+            if (content) ...{
+              'context': 1,
+              'contextLines': [
+                {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'provisional'},
+              ],
+            },
+          },
         });
         await backend.expectCredit(id);
         backend.commands.send({
@@ -210,6 +244,10 @@ void main() {
         expect(data['code'], 'search_traversal_failed');
         expect(data['details'], {'scope': 'build'});
         expect(data, isNot(contains('limit')));
+        if (content) expect(data['context'], 1);
+        expect(data, isNot(contains('contextLines')));
+        expect(data, isNot(contains('contextIncomplete')));
+        expect(outcome['modelContent'], isNot(contains('provisional')));
         expect(data, isNot(contains('matches')));
         expect(data, isNot(contains('coverage')));
         expect(await backend.next(), {'kind': 'streamDone', 'requestId': 7});
@@ -241,6 +279,112 @@ void main() {
     );
 
     if (content) {
+      for (final scoped in [false, true]) {
+        test(
+          'full search terminal fits host frame and node budgets (scoped: $scoped)',
+          () async {
+            // Six-byte JSON escapes in host data, seven bytes in JSON-encoded
+            // model text. Vary two escaped bytes to keep all 100 paths distinct.
+            const control = '\u0001';
+            const width = environmentDiscoveryPathByteLimit;
+            const count = environmentContentSearchLimit;
+            const radius = environmentSearchContextLimit;
+            const line = 9223372036854775807 - radius;
+            final directory = scoped ? control * (width - 3) : '';
+            final prefix = scoped ? '$directory/' : control * (width - 2);
+            final id = await open(
+              directory: directory,
+              regex: control * 512,
+              limit: count,
+              radius: radius,
+            );
+            final matches = [
+              for (var i = 0; i < count; i++)
+                {
+                  'path':
+                      prefix +
+                      String.fromCharCodes([16 + i ~/ 10, 16 + i % 10]),
+                  'lineNumber': line,
+                  'snippet': control * 490,
+                },
+            ];
+            final neighbors = [
+              for (var i = 0; i < count; i++)
+                for (var offset = -radius; offset <= radius; offset++)
+                  if (offset != 0)
+                    {
+                      'matchIndex': i,
+                      'lineNumber': line + offset,
+                      'snippet': control,
+                    },
+            ];
+            expect(
+              matches.length * 490 + neighbors.length,
+              environmentSearchSnippetBudget,
+            );
+            backend.commands.send({
+              'kind': 'hostStreamItem',
+              'requestId': id,
+              'payload': {
+                'matches': matches,
+                'coverage': 'matchLimit',
+                'limit': count,
+                'context': radius,
+                'contextLines': neighbors,
+                'contextIncomplete': false,
+              },
+            });
+            await backend.expectCredit(id);
+            backend.commands.send({'kind': 'hostStreamDone', 'requestId': id});
+            expect(await backend.next(), {
+              'kind': 'hostStreamAck',
+              'requestId': id,
+            });
+            final item = await backend.next();
+            expect(item['kind'], 'streamItem');
+            final payload = item['payload']! as Map;
+            expect(payload['kind'], 'terminal');
+            final outcome = payload['outcome']! as Map;
+            expect(outcome['disposition'], 'success');
+            final model = outcome['modelContent']! as String;
+            expect('File: '.allMatches(model), hasLength(100));
+            expect('- "'.allMatches(model), hasLength(1000));
+            expect(model, contains(r'\u0001' * (width - 3)));
+            final data = outcome['hostData']! as Map;
+            expect(data['matches'], [
+              for (final hit in matches) {...hit, 'path': '~/${hit['path']}'},
+            ]);
+            expect(data['contextLines'], neighbors);
+
+            // Wrap the generated stream item exactly as the shared host does,
+            // with a full-width outer ID. The byte limit excludes the header.
+            final frame = {
+              'protocolVersion': backendHostProtocolVersion,
+              'pluginId': searchToolsPluginId.value,
+              ...item,
+              'requestId': 9223372036854775807,
+            };
+            final bytes = encodeBackendHostFrame(frame).length - 4;
+            final nodes = _nodes(frame);
+            printOnFailure(
+              'Search terminal (scoped: $scoped): $bytes bytes, $nodes nodes.',
+            );
+            expect(bytes, lessThanOrEqualTo(maximumBackendHostFrameLength));
+            expect(nodes, lessThanOrEqualTo(adelePluginBackendJsonMaxNodes));
+            adeleSnapshotJsonMap(frame, maxNodes: nodes);
+            expect(
+              () => adeleSnapshotJsonMap(frame, maxNodes: nodes - 1),
+              throwsFormatException,
+            );
+            expect(await backend.next(), {
+              'kind': 'streamDone',
+              'requestId': 7,
+            });
+            await backend.shutdown();
+          },
+        );
+      }
+
       test(
         'shutdown cancels blocked search before draining execution',
         () async {
@@ -274,6 +418,14 @@ void main() {
     },
   );
 }
+
+int _nodes(Object? value) =>
+    1 +
+    switch (value) {
+      Map() => value.values.fold<int>(0, (sum, item) => sum + _nodes(item)),
+      List() => value.fold<int>(0, (sum, item) => sum + _nodes(item)),
+      _ => 0,
+    };
 
 final class _RunningBackend {
   _RunningBackend(this.isolate, this.responses, this.messages, this.ready)
@@ -350,6 +502,9 @@ final class _RunningBackend {
     String alias,
     String pattern, {
     bool root = false,
+    String directory = 'build',
+    int? limit,
+    int? radius,
   }) async {
     final content = alias == 'search';
     final descriptor = (await materialize()).singleWhere(
@@ -362,15 +517,19 @@ final class _RunningBackend {
         'routeId': route,
         'proposedArguments': {
           'pattern': pattern,
-          if (!root) 'path': '~/./build//.',
+          if (!root) 'path': '~/./$directory//.',
+          'limit': ?limit,
+          'context': ?radius,
         },
       },
     );
     expect(arguments, {
       'snapshot': {
         'pattern': pattern,
-        'path': root ? '' : '~/build',
+        'path': root ? '' : '~/$directory',
         'includeIgnored': false,
+        'limit': ?limit,
+        'context': ?radius,
       },
     });
     final operation = {
@@ -390,7 +549,7 @@ final class _RunningBackend {
           'uri':
               'adele-search:/environment:captured-environment/'
               '${content ? 'content' : 'discovery'}/'
-              '${root ? 'workspace/' : 'home/build'}',
+              '${root ? 'workspace/' : 'home/${Uri.encodeComponent(directory)}'}',
           'scope': root ? 'workspace' : 'external',
         },
       ],

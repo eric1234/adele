@@ -1330,12 +1330,19 @@ void main() {
                     pattern: r'^library\s+sample',
                     includeIgnored: false,
                     limit: 1,
+                    context: 1,
                   ),
                 )
                 .single;
             expect(result.scope.render(), target);
             expect(result.content.limit, 1);
             expect(result.content.complete, isTrue);
+            expect(result.content.context, 1);
+            expect(result.content.contextIncomplete, isFalse);
+            final neighbor = result.content.contextLines.single;
+            expect(neighbor.matchIndex, 0);
+            expect(neighbor.lineNumber, 1);
+            expect(neighbor.snippet, '// Package source');
             final hit = result.content.matches.single;
             expect(hit.path, address.path);
             expect(hit.lineNumber, 2);
@@ -1351,6 +1358,9 @@ void main() {
             .single;
         expect(result.complete, isTrue);
         expect(result.truncated, isFalse);
+        expect(result.context, 0);
+        expect(result.contextLines, isEmpty);
+        expect(result.contextIncomplete, isFalse);
         final match = result.matches.single;
         expect(match.path, 'README.md');
         expect(match.lineNumber, 1);

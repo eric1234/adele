@@ -277,6 +277,7 @@ final class _EnvironmentService implements EnvironmentProviderService {
     String relativePath,
     bool includeIgnored,
     int limit,
+    int context,
   ) async* {
     final profile = await describeSearch(environmentId);
     if (expectedProfileId != profile.profileId) {
@@ -288,6 +289,16 @@ final class _EnvironmentService implements EnvironmentProviderService {
     }
     yield EnvironmentContentSearchResult(
       limit: limit,
+      context: context,
+      contextIncomplete: false,
+      contextLines: [
+        if (context > 0)
+          EnvironmentContentContextLine(
+            matchIndex: 0,
+            lineNumber: 2,
+            snippet: 'before',
+          ),
+      ],
       matches: [
         EnvironmentContentMatch(
           path: relativePath,

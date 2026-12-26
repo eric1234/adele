@@ -2,8 +2,8 @@
 
 Use `glob` to **find regular files** and `search` to **find matching lines** in
 the Session's [selected Environment](../../packages/environment/README.md#search-discovery).
-Both require a string `pattern`. The only other arguments are a literal string
-`path`, boolean `includeIgnored` and integer `limit`.
+Both require a string `pattern` and accept a literal string `path`, boolean
+`includeIgnored` and integer `limit`. Only `search` accepts integer `context`.
 
 | `path` | Starting point | [Conservative](../conservative_tool_policy/README.md) |
 | --- | --- | --- |
@@ -38,8 +38,13 @@ To find class declarations under `plugins/search_tools/lib`, pass `search`:
 `path` can name one regular file or a directory. Prefer distinctive terms:
 adding a common alternative with `|` can crowd out relevant matches.
 
-Each matching line gives a file path, one-based line number and bounded
-display snippet. Snippets can be clipped or lossy. Use
+`context` (0–5, default 0) requests up to that many lines on **each side**
+of each hit in the same file. `N:` marks a match and `N-` a neighbor; `--`
+separates gaps with context enabled. Overlapping windows share rows. For
+examples, try `"limit": 3, "context": 1`: the limit counts hits, so three
+matches can return up to nine rows.
+
+Snippets can be clipped or lossy. Use
 [`read_file`](../filesystem_tools/README.md#read-a-file) for exact source and a
 revision before editing.
 
@@ -88,12 +93,18 @@ are eligible unless ignored; Git metadata stays excluded. There is no fixed
 list of excluded dependency or build directories.
 
 Optional `limit` (1–100, default 100) counts matching lines for `search` or
-regular-file paths for `glob` across the whole call. Only an explicit limit
-appears in canonical arguments. `complete` covers all
+regular-file paths for `glob` across the whole call. Only explicitly supplied
+`limit` and `context` appear in canonical arguments. `complete` covers all
 eligible matches, possibly none. `matchLimit` means an extra match was observed:
 raise a small limit or narrow the query. Errors invalidate the whole call.
 Host data includes canonical arguments, ordered matches, coverage, `truncated`,
 `retainedCount`, Environment identity and observed engine/version.
+
+With positive `context`, `contextLines` are separate from matches. Check
+`contextIncomplete` independently: the snippet budget can omit neighbors even
+with complete hit coverage, and the first extra hit ends collection. Reduce
+`context` for a shorter reply or narrow the scope or pattern to see more around
+each match.
 
 ## Validation
 

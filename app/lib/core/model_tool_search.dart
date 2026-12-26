@@ -100,24 +100,9 @@ final class _SessionSearch extends _SessionFileRead
     final id = _authority.environmentId;
     final workspace = query.workspaceRequest;
     if (workspace != null) {
-      return provider.searchContent(id, workspace).map((result) {
-        workspace.validateResult(result);
-        // Workspace replies have no scope echo. Like an external result, they
-        // can name the file itself or descendants of a directory, never both.
-        final path = workspace.relativePath;
-        final matches = result.matches;
-        if (path.isNotEmpty && matches.isNotEmpty) {
-          final exact = matches.first.path == path;
-          for (final match in matches) {
-            if (exact ? match.path != path : !match.path.startsWith('$path/')) {
-              throw const AdeleProtocolException(
-                'Content search scope mismatch.',
-              );
-            }
-          }
-        }
-        return result;
-      });
+      return provider
+          .searchContent(id, workspace)
+          .map(workspace.validateResult);
     }
     if (provider is! EnvironmentExternalContentSearchProvider) {
       throw const EnvironmentFailure(

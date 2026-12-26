@@ -36,7 +36,12 @@ const String environmentSearchProfileChangedCode = 'search_profile_changed';
 const int environmentFileDiscoveryLimit = 100;
 const int environmentDiscoveryPathByteLimit = 4096;
 const int environmentContentSearchLimit = 100;
+const int environmentSearchContextLimit = 5;
 const int environmentSearchSnippetLimit = 500;
+
+/// Shared UTF-16 display budget, independent of the requested hit limit.
+const int environmentSearchSnippetBudget =
+    environmentContentSearchLimit * environmentSearchSnippetLimit;
 
 /// Failure code when the selected Environment has no usable shell support.
 const String environmentShellUnavailableCode = 'shell_unavailable';
@@ -794,13 +799,20 @@ final class EnvironmentContentSearchRequest {
     String relativePath = '',
     this.includeIgnored = false,
     this.limit = environmentContentSearchLimit,
+    this.context = 0,
   }) : relativePath = _scope(relativePath) {
-    _validate(expectedProfileId, pattern, limit);
+    _validate(expectedProfileId, pattern, limit, context);
   }
 
-  static void _validate(String expectedProfileId, String pattern, int limit) {
+  static void _validate(
+    String expectedProfileId,
+    String pattern,
+    int limit,
+    int context,
+  ) {
     _requireProfileId('Search', expectedProfileId);
     _requireSearchLimit(limit, environmentContentSearchLimit);
+    _requireContext(context);
     if (pattern.isEmpty ||
         pattern.length > 512 ||
         pattern.contains('\r') ||
@@ -819,11 +831,15 @@ final class EnvironmentContentSearchRequest {
   final bool includeIgnored;
   final int limit;
 
+  /// Maximum nonmatching lines on each side of a retained match.
+  final int context;
+
   EnvironmentContentSearchResult validateResult(
     EnvironmentContentSearchResult result,
   ) {
-    if (result.limit != limit) {
-      throw const AdeleProtocolException('Content search limit mismatch.');
+    result._validateBounds(limit, context);
+    if (!result._withinScope(relativePath)) {
+      throw const AdeleProtocolException('Content search scope mismatch.');
     }
     return result;
   }
@@ -847,6 +863,26 @@ final class EnvironmentContentSearchRequest {
   }
 }
 
+void _requireContext(int context) {
+  if (context < 0 || context > environmentSearchContextLimit) {
+    throw const FormatException(
+      'Expected a search context of 0..$environmentSearchContextLimit.',
+    );
+  }
+}
+
+void _requireContentLine(int lineNumber, String snippet) {
+  if (lineNumber < 1 ||
+      snippet.length > environmentSearchSnippetLimit ||
+      snippet.contains('\n') ||
+      snippet.contains('\r')) {
+    throw const FormatException(
+      'Expected a one-based line and bounded snippet.',
+    );
+  }
+  _requireProcessText('Content search snippet', snippet);
+}
+
 @AdeleValue('environment.contentMatch')
 final class EnvironmentContentMatch {
   EnvironmentContentMatch({
@@ -855,15 +891,7 @@ final class EnvironmentContentMatch {
     required this.snippet,
   }) {
     validateEnvironmentDiscoveryPath(path);
-    if (lineNumber < 1 ||
-        snippet.length > environmentSearchSnippetLimit ||
-        snippet.contains('\n') ||
-        snippet.contains('\r')) {
-      throw const FormatException(
-        'Expected a one-based line and bounded snippet.',
-      );
-    }
-    _requireProcessText('Content match snippet', snippet);
+    _requireContentLine(lineNumber, snippet);
   }
 
   final String path;
@@ -871,6 +899,26 @@ final class EnvironmentContentMatch {
 
   /// Display context around the first match, possibly clipped or lossy.
   /// Read the file for exact source before editing.
+  final String snippet;
+}
+
+/// A nonmatching row borrows its path from a nearby hit in the sorted result.
+@AdeleValue('environment.contentContextLine')
+final class EnvironmentContentContextLine {
+  EnvironmentContentContextLine({
+    required this.matchIndex,
+    required this.lineNumber,
+    required this.snippet,
+  }) {
+    if (matchIndex < 0 || matchIndex >= environmentContentSearchLimit) {
+      throw const FormatException('Invalid content match index.');
+    }
+    _requireContentLine(lineNumber, snippet);
+  }
+
+  /// Zero-based index into [EnvironmentContentSearchResult.matches].
+  final int matchIndex;
+  final int lineNumber;
   final String snippet;
 }
 
@@ -884,8 +932,13 @@ final class EnvironmentContentSearchResult {
     required List<EnvironmentContentMatch> matches,
     required this.coverage,
     required this.limit,
-  }) : matches = List.unmodifiable(matches) {
+    required this.context,
+    required List<EnvironmentContentContextLine> contextLines,
+    required this.contextIncomplete,
+  }) : matches = List.unmodifiable(matches),
+       contextLines = List.unmodifiable(contextLines) {
     _requireSearchLimit(limit, environmentContentSearchLimit);
+    _requireContext(context);
     if (this.matches.length > limit ||
         (coverage == EnvironmentContentSearchCoverage.matchLimit &&
             this.matches.length != limit)) {
@@ -903,11 +956,91 @@ final class EnvironmentContentSearchResult {
       }
       previous = match;
     }
+    _validateContext();
   }
 
   final List<EnvironmentContentMatch> matches;
   final EnvironmentContentSearchCoverage coverage;
   final int limit;
+  final int context;
+  final List<EnvironmentContentContextLine> contextLines;
+
+  /// Only the snippet budget or stopping at an extra hit can cut a window short.
+  final bool contextIncomplete;
+
+  void _validateBounds(int expectedLimit, int expectedContext) {
+    if (limit != expectedLimit || context != expectedContext) {
+      throw const AdeleProtocolException('Content search bounds mismatch.');
+    }
+  }
+
+  bool _withinScope(String path) {
+    if (path.isEmpty || matches.isEmpty) return true;
+    final exact = matches.first.path == path;
+    return matches.every(
+      (m) => exact ? m.path == path : m.path.startsWith('$path/'),
+    );
+  }
+
+  void _validateContext() {
+    final maximum = matches.length * 2 * context;
+    if (contextLines.length > maximum || (contextIncomplete && maximum == 0)) {
+      throw const FormatException('Inconsistent context count.');
+    }
+    if (context == 0) return;
+
+    var remaining = environmentSearchSnippetBudget;
+    final locations = <(String, int)>{};
+    for (final match in matches) {
+      locations.add((match.path, match.lineNumber));
+      remaining -= match.snippet.length;
+    }
+    String? previousPath;
+    var previousNumber = 0;
+    for (final row in contextLines) {
+      if (row.matchIndex >= matches.length) {
+        throw const FormatException('Missing context reference.');
+      }
+      final hit = matches[row.matchIndex];
+      final path = hit.path;
+      final number = row.lineNumber;
+      if ((number - hit.lineNumber).abs() > context ||
+          !locations.add((path, number)) ||
+          (previousPath != null &&
+              (previousPath.compareTo(path) > 0 ||
+                  (previousPath == path && previousNumber >= number)))) {
+        throw const FormatException(
+          'Expected distinct, sorted nearby context lines.',
+        );
+      }
+      previousPath = path;
+      previousNumber = number;
+      remaining -= row.snippet.length;
+    }
+    if (remaining < 0) {
+      throw const FormatException('Content search snippet budget exceeded.');
+    }
+    if (!contextIncomplete) return;
+
+    // File ends are unknown. There must at least be a possible omitted row:
+    // either one that could exceed the remaining budget, or a private extra
+    // hit beyond the final retained row of a file.
+    final budgetTight = remaining < environmentSearchSnippetLimit;
+    String? nextPath;
+    for (final hit in matches.reversed) {
+      final canStop = truncated && nextPath != hit.path;
+      nextPath = hit.path;
+      for (var delta = -context; delta <= context; delta++) {
+        final number = hit.lineNumber + delta;
+        if (number > 0 &&
+            (budgetTight || (canStop && delta > 0)) &&
+            !locations.contains((hit.path, number))) {
+          return;
+        }
+      }
+    }
+    throw const FormatException('Inconsistent incomplete context.');
+  }
 }
 
 extension EnvironmentContentSearchStatus on EnvironmentContentSearchResult {
@@ -925,12 +1058,14 @@ final class EnvironmentExternalContentSearchRequest {
     required this.pattern,
     required this.includeIgnored,
     required this.limit,
+    required this.context,
   }) {
     scope._requireExternal();
     EnvironmentContentSearchRequest._validate(
       expectedProfileId,
       pattern,
       limit,
+      context,
     );
   }
 
@@ -939,14 +1074,13 @@ final class EnvironmentExternalContentSearchRequest {
   final String pattern;
   final bool includeIgnored;
   final int limit;
+  final int context;
 
   EnvironmentExternalContentSearchResult validateResult(
     EnvironmentExternalContentSearchResult result,
   ) {
     scope._validateEcho(result.scope);
-    if (result.content.limit != limit) {
-      throw const AdeleProtocolException('Content search limit mismatch.');
-    }
+    result.content._validateBounds(limit, context);
     return result;
   }
 }
@@ -960,13 +1094,8 @@ final class EnvironmentExternalContentSearchResult {
     required this.content,
   }) {
     scope._requireExternal();
-    final matches = content.matches;
-    if (matches.isEmpty) return;
-    final exact = matches.first.path == scope.path;
-    for (final match in matches) {
-      if (exact ? match.path != scope.path : !scope._isDescendant(match.path)) {
-        throw const FormatException('Inconsistent content search scope.');
-      }
+    if (!content._withinScope(scope.path)) {
+      throw const FormatException('Inconsistent content search scope.');
     }
   }
 
@@ -1358,6 +1487,8 @@ abstract interface class AuthorizedEnvironmentSearchFacet
     EnvironmentFileDiscoveryRequest request,
   );
 
+  /// This parameterized route requires zero context. Only a single search
+  /// can authorize surrounding lines as part of its fixed query.
   Stream<EnvironmentContentSearchResult> searchContent(
     EnvironmentContentSearchRequest request,
   );
@@ -1515,6 +1646,7 @@ abstract interface class EnvironmentProviderService {
     String relativePath,
     bool includeIgnored,
     int limit,
+    int context,
   );
 
   @AdeleMethod('discoverScopedFiles')
@@ -1934,6 +2066,7 @@ final class GeneratedEnvironmentProvider
           request.relativePath,
           request.includeIgnored,
           request.limit,
+          request.context,
         )
         .map(request.validateResult),
   );
@@ -2205,6 +2338,7 @@ final class EnvironmentProviderServiceAdapter
     String relativePath,
     bool includeIgnored,
     int limit,
+    int context,
   ) async* {
     yield* _search.searchContent(
       _environmentId(environmentId),
@@ -2214,6 +2348,7 @@ final class EnvironmentProviderServiceAdapter
         relativePath: relativePath,
         includeIgnored: includeIgnored,
         limit: limit,
+        context: context,
       ),
     );
   }
@@ -2387,6 +2522,8 @@ abstract interface class EnvironmentSearchProvider {
   );
 
   /// Restrict eligible regular files to the direct file or directory scope.
+  /// Honor and echo the requested context even for empty results. Fail if
+  /// unsupported; context must never displace or count as a hit.
   /// Invalid or missing scopes fail; an empty result does not establish why
   /// nothing matched. Same termination and cancellation as [discoverFiles].
   Stream<EnvironmentContentSearchResult> searchContent(

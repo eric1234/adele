@@ -39,11 +39,14 @@ sealed class ToolSearchQuery {
             'path' => entry.value is! String,
             'includeIgnored' => entry.value is! bool,
             'limit' => entry.value is! int,
+            'context' when operation == ToolSearchOperation.content =>
+              entry.value is! int,
             _ => true,
           },
         )) {
-      throw const ToolArgumentValidationException(
-        'Expected string pattern and optional string path, boolean includeIgnored and integer limit.',
+      throw ToolArgumentValidationException(
+        'Expected string pattern and optional string path, boolean includeIgnored, '
+        'integer limit${operation == ToolSearchOperation.content ? ' and integer context' : ''}.',
       );
     }
     final scope = EnvironmentSearchScope.parse(
@@ -51,11 +54,13 @@ sealed class ToolSearchQuery {
     );
     final includeIgnored = proposed['includeIgnored'] as bool? ?? false;
     final limit = proposed['limit'] as int?;
+    final context = proposed['context'] as int?;
     final arguments = CanonicalToolArguments({
       'path': scope.render(),
       'pattern': pattern,
       'includeIgnored': includeIgnored,
       'limit': ?limit,
+      'context': ?context,
     });
     return switch (operation) {
       ToolSearchOperation.discovery => ToolFileDiscovery._(
@@ -77,6 +82,7 @@ sealed class ToolSearchQuery {
           relativePath: scope.path,
           includeIgnored: includeIgnored,
           limit: limit ?? environmentContentSearchLimit,
+          context: context ?? 0,
         ),
       ),
     };
@@ -104,9 +110,11 @@ sealed class ToolSearchQuery {
   void validateSnapshot(CanonicalToolArguments candidate) {
     final values = candidate.snapshot;
     if (values.length != arguments.snapshot.length ||
-        (values.containsKey('limit') && values['limit'] is! int) ||
+        // Dart numeric equality alone would also accept doubles from a delegate.
         arguments.snapshot.entries.any(
-          (entry) => entry.value != values[entry.key],
+          (entry) =>
+              entry.value != values[entry.key] ||
+              (entry.value is int && values[entry.key] is! int),
         )) {
       throw const FormatException('Inconsistent canonical search arguments.');
     }
@@ -183,5 +191,6 @@ final class ToolContentSearch extends ToolSearchQuery {
         pattern: _request.pattern,
         includeIgnored: _request.includeIgnored,
         limit: _request.limit,
+        context: _request.context,
       );
 }

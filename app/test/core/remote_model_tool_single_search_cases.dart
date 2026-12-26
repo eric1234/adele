@@ -3,6 +3,7 @@ part of 'remote_model_tool_host_test.dart';
 const _discovery = authorizedEnvironmentSingleFileDiscoveryServiceId;
 const _content = authorizedEnvironmentSingleContentSearchServiceId;
 const _query = {'path': '~/sdk/lib', 'pattern': 'SelectableRegion', 'limit': 5};
+const _contentQuery = {..._query, 'context': 2};
 
 void _singleSearchCases(
   Future<PluginBackendActivation> Function({
@@ -64,7 +65,7 @@ void _singleSearchCases(
       );
 
   Future<SessionOrchestrationRun> session({
-    Map<String, Object?> arguments = _query,
+    Map<String, Object?> arguments = _contentQuery,
     ToolAuthorizationDecision decision = ToolAuthorizationDecision.allow,
   }) async {
     final policy = host.extensions.register(
@@ -104,6 +105,7 @@ void _singleSearchCases(
     final pending =
         run.run.interruptions.values.single as ToolApprovalInterruption;
     expect(pending.effects, same(decisions.single.effects));
+    expect(pending.canonicalArguments, decisions.single.canonicalArguments);
     expect(provider.requests, isEmpty);
     return run.resolveApproval(
       ToolApprovalResolution(
@@ -117,7 +119,7 @@ void _singleSearchCases(
   // Use kernel dispatch when the test needs control of the outer subscription.
   Future<Stream<ToolExecutionEvent>> events({
     int index = 0,
-    Map<String, Object?> arguments = _query,
+    Map<String, Object?> arguments = _contentQuery,
     SessionId? sessionId,
     ToolCatalog? tools,
   }) async {
@@ -172,18 +174,21 @@ void _singleSearchCases(
     expect(host.provider.creations, isEmpty);
   }
 
-  for (final (service, path) in [
-    (_discovery, null),
-    (_discovery, './~/sdk'),
-    (_discovery, '~/sdk'),
-    (_discovery, '/'),
-    (_content, './~//sdk'),
-    (_content, '~/sdk/lib'),
-    (_content, '~/'),
-    (_content, '/src/\u96ea %2F?#.dart'),
+  for (final (service, path, radius) in [
+    (_discovery, null, null),
+    (_discovery, './~/sdk', null),
+    (_discovery, '~/sdk', null),
+    (_discovery, '/', null),
+    (_content, null, 1),
+    (_content, './~//sdk', 2),
+    (_content, 'src/a.dart', 0),
+    (_content, '~/sdk/lib', 2),
+    (_content, '~/', null),
+    (_content, '/src/\u96ea %2F?#.dart', 1),
+    (_content, '/', 0),
   ]) {
     test(
-      '$service at $path forwards the retained query and origin-relative result',
+      '$service at $path forwards the retained query and result (context $radius)',
       () async {
         await prepare(services: [service]);
         final scope = EnvironmentSearchScope.parse(path ?? '');
@@ -199,6 +204,7 @@ void _singleSearchCases(
         final args = {
           'path': ?path,
           'pattern': pattern,
+          'context': ?radius,
           if (explicit) 'limit': limit,
           if (explicit) 'includeIgnored': true,
         };
@@ -218,6 +224,14 @@ void _singleSearchCases(
               ? EnvironmentFileDiscoveryCoverage.matchLimit
               : EnvironmentFileDiscoveryCoverage.complete,
         );
+        final context = radius ?? 0;
+        // In the two-line window the private extra hit at 9 cuts off the tail.
+        final neighbors = [
+          if (context == 2) (0, 1),
+          if (context > 0) ...[(0, 2), (0, 4)],
+          if (context == 2) (0, 5),
+          if (context > 0) ...[(1, 6), (1, 8)],
+        ];
         final lines = EnvironmentContentSearchResult(
           matches: [
             for (final n in [3, 7])
@@ -228,6 +242,16 @@ void _singleSearchCases(
               ),
           ],
           limit: limit,
+          context: context,
+          contextIncomplete: context == 2,
+          contextLines: [
+            for (final (index, n) in neighbors)
+              EnvironmentContentContextLine(
+                matchIndex: index,
+                lineNumber: n,
+                snippet: 'context $n \u96ea',
+              ),
+          ],
           coverage: explicit
               ? EnvironmentContentSearchCoverage.matchLimit
               : EnvironmentContentSearchCoverage.complete,
@@ -297,6 +321,8 @@ void _singleSearchCases(
           expect(record['environmentId'], host.environmentId.value);
           expect(record['sessionId'], host.sessionId.value);
         }
+        expect(records[1]['arguments'], args);
+        expect(records[2]['arguments'], request.canonicalArguments);
         expect(records.last['arguments'], request.canonicalArguments);
         expect(
           records.last['toolInvocationId'],
@@ -305,11 +331,18 @@ void _singleSearchCases(
         expect(run.lastToolOutcome!.hostData, {
           if (discovery)
             'paths': paths
-          else
+          else ...{
             'matches': [
               [file, 3, 'line 3 \u96ea'],
               [file, 7, 'line 7 \u96ea'],
             ],
+            'context': context,
+            'contextIncomplete': context == 2,
+            'contextLines': [
+              for (final (index, n) in neighbors)
+                [index, n, 'context $n \u96ea'],
+            ],
+          },
           'limit': limit,
           'truncated': explicit,
           'coverage': explicit ? 'matchLimit' : 'complete',
@@ -321,6 +354,7 @@ void _singleSearchCases(
           actualPattern,
           ignored,
           actualLimit,
+          actualContext,
         ) = switch (provider.requests.single) {
           EnvironmentFileDiscoveryRequest r => (
             'root',
@@ -329,6 +363,7 @@ void _singleSearchCases(
             r.pattern,
             r.includeIgnored,
             r.limit,
+            null,
           ),
           EnvironmentScopedFileDiscoveryRequest r => (
             'scoped',
@@ -337,6 +372,7 @@ void _singleSearchCases(
             r.pattern,
             r.includeIgnored,
             r.limit,
+            null,
           ),
           EnvironmentContentSearchRequest r => (
             'workspace',
@@ -345,6 +381,7 @@ void _singleSearchCases(
             r.pattern,
             r.includeIgnored,
             r.limit,
+            r.context,
           ),
           EnvironmentExternalContentSearchRequest r => (
             'external',
@@ -353,6 +390,7 @@ void _singleSearchCases(
             r.pattern,
             r.includeIgnored,
             r.limit,
+            r.context,
           ),
           _ => fail('Unexpected provider request'),
         };
@@ -374,6 +412,7 @@ void _singleSearchCases(
           (id, actualPattern, ignored, actualLimit),
           ('first', pattern, explicit, limit),
         );
+        expect(actualContext, discovery ? null : context);
         expect(provider.descriptions, [host.environmentId]);
         expect(provider.environments, [host.environmentId]);
         _expectDenied(
@@ -424,11 +463,9 @@ void _singleSearchCases(
         environmentSearchProfileChangedCode,
       );
       expect(decisions, hasLength(1));
-      expect(
-        (provider.requests.single as EnvironmentExternalContentSearchRequest)
-            .expectedProfileId,
-        'first',
-      );
+      final approved =
+          provider.requests.single as EnvironmentExternalContentSearchRequest;
+      expect((approved.expectedProfileId, approved.context), ('first', 2));
       provider.external = Stream.value(_externalLines());
       final result = await collectToolExecution(await events(tools: fresh));
       expect(result.outcome.disposition, ToolOutcomeDisposition.success);
@@ -498,7 +535,7 @@ void _singleSearchCases(
           _ => ToolOutcomeDisposition.failure,
         });
       }
-      expect(decisions, hasLength(1));
+      expect(decisions.single.canonicalArguments['context'], 2);
       expect((await _records(connection)).map((r) => r['operation']), [
         'materialize',
         'validate',
@@ -508,20 +545,66 @@ void _singleSearchCases(
     });
   }
 
+  test('invalid radius never reaches backend validation', () async {
+    await prepare();
+    final tools = catalog.materialize();
+    for (final (index, radius) in [
+      for (final invalid in <Object?>[-1, 6, null, true, '1', 2.0, 0.5])
+        (0, invalid),
+      (1, 0),
+      (1, 1),
+    ]) {
+      final resolution = await const ToolInvocationResolver().resolve(
+        invocationId: ToolInvocationId('invalid'),
+        proposal: proposal(index, {..._query, 'context': radius}),
+        tools: tools,
+        runId: RunId('run'),
+        sessionId: host.sessionId,
+      );
+      expect(
+        (resolution as RejectedToolProposal).failure.kind,
+        ToolProposalFailureKind.invalidArguments,
+        reason: 'probe_$index context $radius',
+      );
+    }
+    expect((await _records(connection)).single['operation'], 'materialize');
+    expect(provider.requests, isEmpty);
+  });
+
+  for (final (radius, key, value) in [
+    (2, 'pattern', 'other'),
+    (2, 'path', './~/sdk/lib'),
+    (2, 'includeIgnored', true),
+    (2, 'limit', 4),
+    (2, 'limit', 5.0),
+    (2, 'limit', null),
+    (2, 'context', 1),
+    (2, 'context', 2.0),
+    (2, 'context', null),
+    (0, 'context', null),
+    (null, 'context', 0),
+  ]) {
+    test(
+      'rejects $key rewrite to $value with context $radius before description',
+      () async {
+        await prepare(
+          options: {
+            if (value == null) 'omit': key else 'rewrite': {key: value},
+          },
+        );
+        final run = await session(arguments: {..._query, 'context': ?radius});
+        await run.start();
+        expect((await _records(connection)).map((r) => r['operation']), [
+          'materialize',
+          'validate',
+        ]);
+        expect(decisions, isEmpty);
+        expect(provider.requests, isEmpty);
+      },
+    );
+  }
+
   for (final bad in [
-    {
-      'rewrite': {'pattern': 'other'},
-    },
-    {
-      'rewrite': {'path': './~/sdk/lib'},
-    },
-    {
-      'rewrite': {'includeIgnored': true},
-    },
-    {
-      'rewrite': {'limit': 4},
-    },
-    {'omitLimit': true},
     {'effectOperation': 'discovery'},
     {'effectEnvironment': 'another'},
     {'effectPath': '/sdk/lib'},
@@ -533,14 +616,12 @@ void _singleSearchCases(
   ]) {
     test('rejects $bad before permissive policy', () async {
       await prepare(options: bad);
-      final run = await session();
+      final run = await session(arguments: _query);
       await run.start();
-      final rewrite =
-          bad.containsKey('rewrite') || bad.containsKey('omitLimit');
       expect((await _records(connection)).map((r) => r['operation']), [
         'materialize',
         'validate',
-        if (!rewrite) 'describe',
+        'describe',
       ]);
       expect(decisions, isEmpty);
       expect(provider.requests, isEmpty);
@@ -677,12 +758,14 @@ void _singleSearchCases(
         );
         provider.external = first.stream;
         provider.scoped = files.stream;
-        final pending = collectToolExecution(await events());
+        final pending = collectToolExecution(
+          await events(arguments: content ? _contentQuery : _query),
+        );
         await started.future.timeout(_bound);
         final live = await token();
         _expectDenied(await replay(live, service: service), 'internal_error');
         expect(provider.requests, hasLength(1));
-        provider.external = Stream.value(_externalLines());
+        provider.external = Stream.value(_externalLines(context: 0));
         provider.scoped = Stream.value(discovery);
         final other = await collectToolExecution(
           await events(arguments: {..._query, 'pattern': 'other'}),
@@ -690,6 +773,12 @@ void _singleSearchCases(
         expect(other.outcome.disposition, ToolOutcomeDisposition.success);
         expect(await token('execute:2'), isNot(live));
         if (content) {
+          expect(
+            provider.requests
+                .cast<EnvironmentExternalContentSearchRequest>()
+                .map((r) => r.context),
+            [2, 0],
+          );
           first.add(_externalLines());
           await first.close();
         } else {
@@ -723,7 +812,9 @@ void _singleSearchCases(
           baseline: baseline,
           options: {'hold': 'done'},
         );
-        final pending = collectToolExecution(await events());
+        final pending = collectToolExecution(
+          await events(arguments: service == _content ? _contentQuery : _query),
+        );
         final live = await token('done');
         _expectDenied(await replay(live, service: service), 'internal_error');
         await control('release', 'done');
@@ -741,11 +832,39 @@ void _singleSearchCases(
     );
   }
 
+  test('workspace result must echo radius even without hits', () async {
+    await prepare();
+    provider.content = Stream.value(
+      EnvironmentContentSearchResult(
+        matches: const [],
+        limit: 5,
+        coverage: EnvironmentContentSearchCoverage.complete,
+        context: 0,
+        contextIncomplete: false,
+        contextLines: const [],
+      ),
+    );
+    await expectLater(
+      collectToolExecution(
+        await events(arguments: {..._contentQuery, 'path': './~/sdk'}),
+      ),
+      throwsA(isA<PluginRemoteFailure>()),
+    );
+    expect((await _records(connection)).last.containsKey('published'), isFalse);
+    expect(
+      (provider.requests.single as EnvironmentContentSearchRequest).context,
+      2,
+    );
+    noOtherAccess();
+  });
+
   for (final problem in [
     'missing',
     'duplicate',
     'wrong scope',
     'over limit',
+    'wider context',
+    'narrower context',
     'late failure',
   ]) {
     test('$problem never publishes a provisional item', () async {
@@ -772,6 +891,10 @@ void _singleSearchCases(
           source.add(_externalLines(path: '/sdk/lib'));
         case 'over limit':
           source.add(_externalLines(limit: 6));
+        case 'wider context':
+          source.add(_externalLines(context: 3));
+        case 'narrower context':
+          source.add(_externalLines(context: 1));
         case 'late failure':
           source
             ..add(_externalLines())
@@ -791,6 +914,7 @@ void _singleSearchCases(
         isFalse,
       );
       expect(provider.requests, hasLength(1));
+      noOtherAccess();
     });
   }
 
@@ -806,6 +930,11 @@ void _singleSearchCases(
       });
       await terminal.future.timeout(_bound);
       final live = await token('done');
+      expect(provider.requests, isEmpty);
+      _expectDenied(
+        await replay(live, payload: {'context': 1}),
+        'invalid_request',
+      );
       expect(provider.requests, isEmpty);
       expect((await replay(live) as Map)['ok'], isTrue);
       _expectDenied(await replay(live), 'internal_error');
@@ -932,7 +1061,11 @@ void _singleSearchCases(
           });
         }
         if (end != 'lost') _expectDenied(await replay(live));
-        expect(provider.requests, hasLength(1));
+        expect(
+          (provider.requests.single as EnvironmentExternalContentSearchRequest)
+              .context,
+          2,
+        );
         if (end == 'EOF') {
           provider.external = Stream.value(_externalLines());
           final another = await collectToolExecution(
@@ -949,6 +1082,7 @@ void _singleSearchCases(
 EnvironmentExternalContentSearchResult _externalLines({
   String path = '~/sdk/lib',
   int limit = 5,
+  int context = 2,
 }) {
   final scope = EnvironmentSearchScope.parse(path);
   return EnvironmentExternalContentSearchResult(
@@ -963,6 +1097,16 @@ EnvironmentExternalContentSearchResult _externalLines({
           ),
       ],
       limit: limit,
+      context: context,
+      contextIncomplete: false,
+      contextLines: [
+        for (var i = 1; i <= context; i++)
+          EnvironmentContentContextLine(
+            matchIndex: limit - 1,
+            lineNumber: limit + i,
+            snippet: 'after $i',
+          ),
+      ],
       coverage: EnvironmentContentSearchCoverage.complete,
     ),
   );

@@ -1,10 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:test/test.dart';
+
+const _noContext = {
+  'context': 0,
+  'contextLines': <Object?>[],
+  'contextIncomplete': false,
+};
 
 void main() {
   final id = EnvironmentId('environment-two');
@@ -173,13 +180,28 @@ void main() {
     String snippet = 'found',
   }) =>
       EnvironmentContentMatch(path: path, lineNumber: number, snippet: snippet);
+  EnvironmentContentContextLine neighbor(
+    int index,
+    int number, [
+    String snippet = 'near',
+  ]) => EnvironmentContentContextLine(
+    matchIndex: index,
+    lineNumber: number,
+    snippet: snippet,
+  );
   EnvironmentContentSearchResult hits(
     List<EnvironmentContentMatch> matches, {
     bool capped = false,
     int limit = environmentContentSearchLimit,
+    int context = 0,
+    List<EnvironmentContentContextLine> contextLines = const [],
+    bool contextIncomplete = false,
   }) => EnvironmentContentSearchResult(
     matches: matches,
     limit: limit,
+    context: context,
+    contextLines: contextLines,
+    contextIncomplete: contextIncomplete,
     coverage: capped
         ? EnvironmentContentSearchCoverage.matchLimit
         : EnvironmentContentSearchCoverage.complete,
@@ -243,10 +265,12 @@ void main() {
       String pattern, {
       String profile = 'expected',
       String relativePath = '',
+      int context = 0,
     }) => EnvironmentContentSearchRequest(
       expectedProfileId: profile,
       pattern: pattern,
       relativePath: relativePath,
+      context: context,
     );
 
     test('canonical literal scopes and explicit root on the wire', () async {
@@ -257,12 +281,14 @@ void main() {
       final provider = _Search()..content = Stream.value(hits([]));
       expect(root.relativePath, isEmpty);
       expect(root.limit, 100);
+      expect(root.context, 0);
       expect(
         (await _host(provider).searchContent(id, root).single).complete,
         isTrue,
       );
       expect(provider.query!.relativePath, isEmpty);
       expect(provider.query!.limit, 100);
+      expect(provider.query!.context, 0);
       String scope(String path) => query('x', relativePath: path).relativePath;
       expect(scope('././/'), '');
       expect(scope('./src//./ui/'), 'src/ui');
@@ -314,6 +340,126 @@ void main() {
     });
 
     test(
+      'context rows have immutable, unique locations near their referenced hit',
+      () {
+        final matches = [line(2), line(4), line(2, path: 'b')];
+        final rows = [
+          neighbor(0, 1),
+          neighbor(1, 3),
+          neighbor(1, 5),
+          neighbor(2, 1),
+        ];
+        final found = hits(matches, context: 1, contextLines: rows);
+        rows.clear();
+        expect(found.contextLines, hasLength(4));
+        expect(() => found.contextLines.clear(), throwsUnsupportedError);
+        for (final bad in [-1, 6]) {
+          expect(() => query('x', context: bad), throwsFormatException);
+          expect(() => hits([], context: bad), throwsFormatException);
+        }
+        for (final bad in ['a\nb', 'a\rb', '\x00', '\ud800', 'a' * 501]) {
+          expect(() => neighbor(0, 1, bad), throwsFormatException);
+        }
+        expect(() => neighbor(-1, 1), throwsFormatException);
+        expect(() => neighbor(0, 0), throwsFormatException);
+        for (final invalid in [
+          [neighbor(3, 1)], // No corresponding match.
+          [neighbor(0, 5)], // Near another hit, not the referenced hit.
+          [neighbor(0, 4)], // Collision with a different hit.
+          [neighbor(0, 3), neighbor(1, 3)],
+          [neighbor(1, 5), neighbor(0, 3)],
+          [neighbor(2, 1), neighbor(0, 1)],
+        ]) {
+          expect(
+            () => hits(matches, context: 2, contextLines: invalid),
+            throwsFormatException,
+          );
+        }
+        expect(
+          () => hits(matches, contextLines: [neighbor(0, 1)]),
+          throwsFormatException,
+        );
+        expect(
+          () => hits(matches, contextIncomplete: true),
+          throwsFormatException,
+        );
+        expect(
+          () => hits([], context: 1, contextIncomplete: true),
+          throwsFormatException,
+        );
+        expect(
+          () => hits(matches, context: 2, contextIncomplete: true),
+          throwsFormatException,
+        );
+        expect(
+          () => hits(
+            [line(1)],
+            limit: 1,
+            capped: true,
+            context: 1,
+            contextLines: [neighbor(0, 2)],
+            contextIncomplete: true,
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'aggregate hit and neighbor budget counts UTF-16 units, not scalars',
+      () {
+        final matches = List.generate(
+          99,
+          (i) => line(i + 2, snippet: 'x' * 500),
+        );
+        final full = neighbor(0, 1, '\u{10400}' * 250);
+        final exact = hits(
+          matches,
+          context: 1,
+          contextLines: [full],
+          contextIncomplete: true,
+        );
+        expect(exact.complete, isTrue);
+        expect(
+          () => hits(
+            matches,
+            context: 1,
+            contextLines: [full, neighbor(98, 101, 'x')],
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'workspace provider cannot change radius or mix file and directory results',
+      () async {
+        for (final result in [
+          hits([]),
+          hits([], context: 2),
+          hits([line(1, path: 'src2/x')], context: 1),
+          hits([line(1, path: 'src'), line(1, path: 'src/x')], context: 1),
+        ]) {
+          final host = _host(_Search()..content = Stream.value(result));
+          await expectLater(
+            host.searchContent(id, query('x', relativePath: 'src', context: 1)),
+            emitsInOrder([
+              emitsError(isA<AdeleProtocolException>()),
+              emitsDone,
+            ]),
+          );
+        }
+        final host = _host(
+          _Search()..content = Stream.value(hits([], context: 1)),
+        );
+        await expectLater(
+          host.searchContent(id, query('x')).single,
+          throwsA(isA<AdeleProtocolException>()),
+        );
+      },
+    );
+
+    test(
       'generated transport reconstructs lines and observed coverage',
       () async {
         final provider = _Search();
@@ -323,11 +469,15 @@ void main() {
           relativePath: './a b//\né',
           includeIgnored: true,
           limit: 3,
+          context: 2,
         );
         final result = hits(
           List.generate(3, (i) => line(i + 1)),
           limit: 3,
           capped: true,
+          context: 2,
+          contextLines: [neighbor(2, 4)],
+          contextIncomplete: true,
         );
         provider.content = Stream.value(result);
         final stream = _host(provider).searchContent(id, sent);
@@ -340,6 +490,10 @@ void main() {
         expect(provider.query!.relativePath, 'a b/\né');
         expect(provider.query!.includeIgnored, isTrue);
         expect(provider.query!.limit, 3);
+        expect(provider.query!.context, 2);
+        expect(received.context, 2);
+        expect(received.contextLines.single.matchIndex, 2);
+        expect(received.contextIncomplete, isTrue);
         expect(received.limit, 3);
         expect(received.truncated, isTrue);
         final last = received.matches.last;
@@ -392,6 +546,39 @@ void main() {
       );
     });
 
+    test(
+      'workspace provider requires an explicit bounded integer on the wire',
+      () async {
+        final provider = _Search();
+        final dispatcher = EnvironmentProviderServiceDispatcher(
+          EnvironmentProviderServiceAdapter(provider),
+        );
+        addTearDown(dispatcher.close);
+        final channel = _Channel(dispatcher);
+        final fields = <String, Object?>{
+          'environmentId': id.value,
+          'expectedProfileId': 'p',
+          'pattern': 'x',
+          'relativePath': '',
+          'includeIgnored': false,
+          'limit': 100,
+        };
+        for (final invalid in [
+          fields,
+          for (final radius in [null, true, 1.0, '1', -1, 6])
+            {...fields, 'context': radius},
+        ]) {
+          await expectLater(
+            channel
+                .stream(environmentProviderServiceSearchContentId, invalid)
+                .toList(),
+            throwsA(isA<AdeleRemoteFailure>()),
+          );
+          expect(provider.observed, isNull);
+        }
+      },
+    );
+
     test('invalid wire lines fail reconstruction', () async {
       final host = GeneratedEnvironmentProvider(
         providerId: _Provider().providerId,
@@ -403,6 +590,64 @@ void main() {
       );
     });
 
+    test(
+      'provider and reverse decoders reject malformed context before publication',
+      () async {
+        const row = {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'near'};
+        const wire = <String, Object?>{
+          'matches': [
+            {'path': 'a', 'lineNumber': 2, 'snippet': 'x'},
+          ],
+          'coverage': 'complete',
+          'limit': 100,
+          'context': 1,
+          'contextLines': [row],
+          'contextIncomplete': false,
+        };
+        for (final malformed in [
+          for (final key in _noContext.keys) {...wire}..remove(key),
+          for (final bad in [null, true, 1.0, '1', -1, 6, 0])
+            {...wire, 'context': bad},
+          {...wire, 'contextIncomplete': true},
+          {
+            ...wire,
+            'contextLines': [row, row],
+          },
+          for (final bad in [
+            {...row, 'path': 'forged'},
+            {...row, 'lineNumber': 2},
+            {...row, 'lineNumber': 4},
+            {...row, 'matchIndex': 1},
+            {...row, 'matchIndex': 0.0},
+            {...row, 'snippet': '\n'},
+          ])
+            {
+              ...wire,
+              'contextLines': [bad],
+            },
+        ]) {
+          final channel = _MalformedChannel(malformed);
+          for (final stream in [
+            EnvironmentProviderServiceClient(
+              channel,
+            ).searchContent(id.value, 'p', 'x', '', false, 100, 1),
+            AuthorizedEnvironmentSingleContentSearchServiceClient(
+              channel,
+            ).searchAuthorizedContent(),
+          ]) {
+            await expectLater(
+              stream,
+              emitsInOrder([
+                emitsError(isA<AdeleProtocolException>()),
+                emitsDone,
+              ]),
+              reason: '$malformed',
+            );
+          }
+        }
+      },
+    );
+
     test('cancels the exact open provider stream', () async {
       final opened = Completer<void>();
       final cancelled = Completer<void>();
@@ -412,10 +657,11 @@ void main() {
       );
       final provider = _Search()..content = held.stream;
       final subscription = _host(provider)
-          .searchContent(id, query('x', relativePath: 'src/'))
+          .searchContent(id, query('x', relativePath: 'src/', context: 5))
           .listen((_) => fail('Late result'));
       await opened.future;
       expect(provider.query!.relativePath, 'src');
+      expect(provider.query!.context, 5);
       await subscription.cancel();
       expect(cancelled.isCompleted, isTrue);
       await held.close();
@@ -437,12 +683,14 @@ void main() {
     );
     EnvironmentExternalContentSearchRequest search([
       EnvironmentSearchScope? target,
+      int context = 0,
     ]) => EnvironmentExternalContentSearchRequest(
       expectedProfileId: profile,
       scope: target ?? scope,
       pattern: r'\bSelectableRegion\b',
       includeIgnored: false,
       limit: 2,
+      context: context,
     );
     final emptyFiles = EnvironmentScopedFileDiscoveryResult(
       scope: scope,
@@ -522,11 +770,16 @@ void main() {
           ('/', 'a.dart', '/a.dart'),
         ]) {
           final target = EnvironmentSearchScope.parse(input);
-          final sent = search(target);
-          final lines = hits([
-            line(1, path: path, snippet: 'SelectableRegion('),
-            line(7, path: path, snippet: 'SelectableRegion('),
-          ], limit: 2);
+          final sent = search(target, 1);
+          final lines = hits(
+            [
+              line(1, path: path, snippet: 'SelectableRegion('),
+              line(7, path: path, snippet: 'SelectableRegion('),
+            ],
+            limit: 2,
+            context: 1,
+            contextLines: [neighbor(0, 2), neighbor(1, 6)],
+          );
           final provider = _Both(id)
             ..lines = Stream.value(
               EnvironmentExternalContentSearchResult(
@@ -545,6 +798,9 @@ void main() {
           expect(request.pattern, r'\bSelectableRegion\b');
           expect(request.includeIgnored, isFalse);
           expect(request.limit, 2);
+          expect(request.context, 1);
+          expect(received.content.context, 1);
+          expect(received.content.contextLines.last.lineNumber, 6);
           expect(received.content.complete, isTrue);
           final last = received.content.matches.last;
           expect(last, isNot(same(lines.matches.last)));
@@ -683,6 +939,7 @@ void main() {
             'expectedProfileId': profile,
             'includeIgnored': false,
             'limit': 2,
+            if (external) 'context': 1,
           };
           for (final invalid in [
             for (final key in valid.keys) {...valid}..remove(key),
@@ -692,6 +949,16 @@ void main() {
             {...valid, 'includeIgnored': 'true'},
             {...valid, 'limit': 0},
             {...valid, 'limit': 101},
+            for (final radius in [
+              null,
+              true,
+              1.0,
+              '1',
+              -1,
+              6,
+              if (!external) 0,
+            ])
+              {...valid, 'context': radius},
             for (final pattern in [
               '',
               'a' * 513,
@@ -757,6 +1024,7 @@ void main() {
       () async {
         for (final field in ['files', 'content']) {
           final empty = <String, Object?>{
+            if (field == 'content') ..._noContext,
             'limit': 2,
             'coverage': 'complete',
             (field == 'files' ? 'paths' : 'matches'): [],
@@ -775,6 +1043,10 @@ void main() {
             for (final bad in [
               {...empty, 'limit': 1},
               {...empty, 'coverage': 'matchLimit'},
+              if (field == 'content') ...[
+                {...empty, 'context': 1},
+                for (final key in _noContext.keys) {...empty}..remove(key),
+              ],
             ])
               {'scope': wireScope, field: bad},
           ]) {
@@ -829,7 +1101,7 @@ void main() {
         ]) {
           final host = forged({
             'scope': wireScope,
-            'content': {...fields, 'matches': matches},
+            'content': {...fields, ..._noContext, 'matches': matches},
           });
           await expectLater(
             host.searchExternalContent(id, search()),
@@ -1020,7 +1292,12 @@ void main() {
         String field,
         List<Object> items,
       ) => AuthorizedEnvironmentSearchServiceClient(
-        _MalformedChannel({'coverage': 'complete', 'limit': 100, field: items}),
+        _MalformedChannel({
+          'coverage': 'complete',
+          'limit': 100,
+          if (field == 'matches') ..._noContext,
+          field: items,
+        }),
       );
       final files = malformed(
         'paths',
@@ -1059,6 +1336,7 @@ void main() {
           });
           final lines = _MalformedChannel({
             ...fields,
+            ..._noContext,
             'matches': [
               {'path': 'a', 'lineNumber': 1, 'snippet': 'x'},
             ],
@@ -1075,7 +1353,7 @@ void main() {
             ).discoverFiles(id.value, 'p', '*', false, 2),
             EnvironmentProviderServiceClient(
               lines,
-            ).searchContent(id.value, 'p', 'x', '', false, 2),
+            ).searchContent(id.value, 'p', 'x', '', false, 2, 0),
           ]) {
             await expectLater(
               stream,
@@ -1110,6 +1388,7 @@ void main() {
           (authorizedEnvironmentSearchServiceSearchContentId, contentPayload),
         ]) {
           for (final payload in [
+            {...valid, 'context': 0},
             for (final key in valid.keys) ...[
               {...valid}..remove(key),
               {...valid, key: key == 'limit' ? '1' : 1},
@@ -1253,7 +1532,12 @@ void main() {
     );
 
     test('empty content open preserves matching lines and coverage', () async {
-      final found = hits([line(7, snippet: '  café\t')], limit: 1);
+      final found = hits(
+        [line(7, snippet: '  café\t')],
+        limit: 1,
+        context: 1,
+        contextLines: [neighbor(0, 6)],
+      );
       service.content = Stream.value(found);
       final stream = lines.searchAuthorizedContent();
       expect(content.payload, isNull);
@@ -1263,6 +1547,8 @@ void main() {
         'authorizedEnvironmentSingleContentSearch.searchAuthorizedContent',
       );
       expect(content.payload, isEmpty);
+      expect(received.context, 1);
+      expect(received.contextLines.single.snippet, 'near');
       expect(service.calls, 1);
       expect(received, isNot(same(found)));
       expect(received.limit, 1);
@@ -1275,6 +1561,99 @@ void main() {
       );
       expect(() => received.matches.clear(), throwsUnsupportedError);
     });
+
+    test(
+      'maximal escaped paths, rows and text fit provider and reverse frames',
+      () async {
+        // Each one-byte control expands to six JSON bytes. Use distinct paths
+        // with a shared long scope so the external provider echoes that too.
+        final directory = '\x01' * 4093;
+        final scope = EnvironmentSearchScope.parse('~/$directory');
+        const number = 1000000000000000000;
+        final found = hits(
+          [
+            for (var i = 0; i < 100; i++)
+              line(
+                number,
+                path:
+                    '$directory/${String.fromCharCodes([14 + i ~/ 10, 14 + i % 10])}',
+                snippet: '\x01' * 50,
+              ),
+          ],
+          context: 5,
+          contextLines: [
+            for (var i = 0; i < 100; i++)
+              for (var n = -5; n <= 5; n++)
+                if (n != 0) neighbor(i, number + n, '\x01' * 45),
+          ],
+        );
+        final provider = _Both(id)
+          ..content = Stream.value(found)
+          ..lines = Stream.value(
+            EnvironmentExternalContentSearchResult(
+              scope: scope,
+              content: found,
+            ),
+          );
+        final channel = _Channel(
+          EnvironmentProviderServiceDispatcher(
+            EnvironmentProviderServiceAdapter(provider),
+          ),
+        );
+        addTearDown(channel.dispatcher.close);
+        final client = EnvironmentProviderServiceClient(channel);
+        void checkFrame(String name, _Channel channel, {bool reverse = false}) {
+          final frame = adeleSnapshotJsonMap({
+            'protocolVersion': 1,
+            'kind': reverse ? 'hostStreamItem' : 'streamItem',
+            'requestId': 1,
+            'pluginId': reverse
+                ? 'dev.adele.plugin.search-tools'
+                : 'dev.adele.plugin.git',
+            if (reverse) 'generation': 1,
+            'payload': channel.item,
+          }, maxNodes: adelePluginBackendJsonMaxNodes);
+          final bytes = utf8.encode(jsonEncode(frame));
+          expect(bytes.length, lessThan(8 * 1024 * 1024), reason: name);
+        }
+
+        final received = await client
+            .searchContent(
+              id.value,
+              _profile().profileId,
+              'x',
+              directory,
+              false,
+              100,
+              5,
+            )
+            .single;
+        expect(received.contextLines, hasLength(1000));
+        expect(channel.payload!['context'], 5);
+        checkFrame('workspace', channel);
+        final external = await client
+            .searchExternalContent(
+              id.value,
+              EnvironmentExternalContentSearchRequest(
+                expectedProfileId: _profile().profileId,
+                scope: scope,
+                pattern: 'x',
+                includeIgnored: false,
+                limit: 100,
+                context: 5,
+              ),
+            )
+            .single;
+        expect(external.content.contextLines, hasLength(1000));
+        checkFrame('external', channel);
+        service.content = Stream.value(external.content);
+        expect(
+          (await lines.searchAuthorizedContent().single).contextLines,
+          hasLength(1000),
+        );
+        checkFrame('reverse', content, reverse: true);
+      },
+    );
 
     test('rejects extra fields and other methods before use', () async {
       const discover =
@@ -1309,6 +1688,7 @@ void main() {
           {'expectedProfileId': 'other'},
           {'includeIgnored': true},
           {'limit': 1},
+          {'context': 0},
           {'sessionId': 'other'},
           {'environmentId': 'other'},
           {'providerId': 'other'},
@@ -1619,6 +1999,7 @@ final class _Channel implements AdeleStreamChannel {
   final AdeleBackendDispatcher dispatcher;
   String? method;
   Map<String, Object?>? payload;
+  Object? item;
   int nextId = 0;
 
   @override
@@ -1638,6 +2019,7 @@ final class _Channel implements AdeleStreamChannel {
             case 'streamDone':
               unawaited(controller.close());
             case 'streamItem':
+              item = frame['payload'];
               controller.add(frame['payload']);
           }
         });
@@ -1686,6 +2068,7 @@ final class _RemoteFailure implements AdeleRemoteFailure {
 final class _MalformedChannel implements AdeleStreamChannel {
   _MalformedChannel([
     this.item = const {
+      ..._noContext,
       'coverage': 'complete',
       'limit': 100,
       'matches': [

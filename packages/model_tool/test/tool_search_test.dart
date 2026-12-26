@@ -54,6 +54,51 @@ void main() {
     },
   );
 
+  test(
+    'only supplied context survives normalization and both content routes',
+    () {
+      for (final path in ['', './~/a', '~/a', '/a']) {
+        for (final radius in [null, 0, 1, 5]) {
+          final proposed = {'path': path, 'pattern': 'x', 'context': ?radius};
+          final query =
+              ToolSearchQuery.normalize(
+                    ToolSearchOperation.content,
+                    profile,
+                    proposed,
+                  )
+                  as ToolContentSearch;
+          expect(query.arguments.snapshot, {
+            ...proposed,
+            'includeIgnored': false,
+          });
+          final applied =
+              query.workspaceRequest?.context ?? query.externalRequest.context;
+          expect(applied, radius ?? 0);
+          expect(
+            query.target(environment).uri,
+            ToolSearchQuery.normalize(ToolSearchOperation.content, profile, {
+              'path': path,
+              'pattern': 'x',
+            }).target(environment).uri,
+          );
+          for (final changed in [null, 0, 1, 5, 1.0, 0.0, true]) {
+            if (changed is! double && changed == radius) continue;
+            final candidate = CanonicalToolArguments({
+              'path': path,
+              'pattern': 'x',
+              'includeIgnored': false,
+              'context': ?changed,
+            });
+            expect(
+              () => query.validateSnapshot(candidate),
+              throwsFormatException,
+            );
+          }
+        }
+      }
+    },
+  );
+
   for (final op in ToolSearchOperation.values) {
     ToolSearchQuery normalize(Map<String, Object?> proposed) =>
         ToolSearchQuery.normalize(op, profile, proposed);
@@ -130,6 +175,18 @@ void main() {
           {'includeIgnored': null},
           {'includeIgnored': 'true'},
           for (final limit in [null, 0, -1, 101, 1.0, '1']) {'limit': limit},
+          for (final radius in [
+            null,
+            false,
+            true,
+            -1,
+            6,
+            1.0,
+            0.0,
+            '1',
+            if (op == ToolSearchOperation.discovery) ...[0, 1, 5],
+          ])
+            {'context': radius},
           for (final key in [
             'operation',
             'expectedProfileId',

@@ -494,7 +494,7 @@ final class _Probe implements RemoteModelToolService {
         ...query.arguments.snapshot,
         ...?options['rewrite'] as Map<String, Object?>?,
       };
-      if (options['omitLimit'] == true) snapshot.remove('limit');
+      if (options['omit'] case final String key) snapshot.remove(key);
       return RemoteCanonicalToolArguments(snapshot: snapshot);
     }
     if (proposedArguments['value'] == 'invalid') {
@@ -795,6 +795,12 @@ final class _Probe implements RemoteModelToolService {
               if (single != null) ...{
                 'limit': result.limit,
                 'truncated': result.truncated,
+                'context': result.context,
+                'contextIncomplete': result.contextIncomplete,
+                'contextLines': [
+                  for (final row in result.contextLines)
+                    [row.matchIndex, row.lineNumber, row.snippet],
+                ],
               },
             },
             _ => throw StateError('Unexpected search response.'),
