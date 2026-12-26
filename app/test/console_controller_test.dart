@@ -960,6 +960,8 @@ void main() {
       });
       final pending = controller.invoke(controller.actions.single);
       controller.setSession(second);
+      controller.setVisible(true);
+      expect(controller.visible, isTrue);
       gate.complete();
       await pending;
       expect(controller.eligibleTabs, hasLength(1));

@@ -147,6 +147,14 @@ void main() {
         expect(terminalText(engineB), frozenB);
         expect([host.watches('a'), host.watches('b')], [1, 1]);
         expect(eligibility.values.map((value) => value.presentations), [1, 1]);
+        expect(fixture.controller.visible, isFalse);
+        expect(find.byType(TerminalView, skipOffstage: false), findsNothing);
+        expect(fixture.controller.eligibleTabs, [same(terminalTab)]);
+        expect(fixture.owners.single, same(terminal));
+        expect(terminal.state, EnvironmentTerminalState.running);
+
+        fixture.controller.setVisible(true);
+        await tester.pump();
         expect(find.byType(TerminalView, skipOffstage: false), findsOneWidget);
         expect(fixture.controller.selectedTab, same(terminalTab));
         expect(terminal.state, EnvironmentTerminalState.running);

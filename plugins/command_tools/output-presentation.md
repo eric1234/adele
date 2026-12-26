@@ -60,13 +60,13 @@ no replay; a following hidden reader can consume new output, while one paused
 in history stays put. Hidden controls cannot act, and reselection does not
 revive old callbacks.
 
-**Cold return:** collapse, Session departure or eviction releases the reader,
-not the retained transcript. A surviving tab restores bounded reading intent
-and a native checkpoint of accepted text extent and scroll position. Hiding the
-tab mid-seek saves the intended destination, not just replay progress. The
-retired view cannot overwrite the new view's checkpoint. Cold restoration and
-historical seeks cost time proportional to the prefix; the checkpoint is not a
-durable emulator image.
+**Cold return:** hiding the Console, Session departure or eviction releases
+the reader, not the retained transcript. A surviving tab restores bounded
+reading intent and a native checkpoint of accepted text extent and scroll
+position. Hiding the tab mid-seek saves the intended destination, not just
+replay progress. The retired view cannot overwrite the new view's checkpoint.
+Cold restoration and historical seeks cost time proportional to the prefix;
+the checkpoint is not a durable emulator image.
 
 For changes to these behaviors, start with the [activity presenters](packages/frontend/lib/command_tools_frontend.dart)
 or the [output reader](packages/frontend/lib/command_output_view.dart). The
