@@ -1089,6 +1089,17 @@ void main() {
       await File.fromUri(
         source.uri.resolve('src/project-only.txt'),
       ).writeAsString('Project discovery decoy\n');
+      final tilde = await Directory('${worktree.path}/~').create();
+      const shared = 'before\nneedle one needle\nbetween\nneedle two\n';
+      await File(
+        '${tilde.path}/portable-exact.txt',
+      ).writeAsString('${shared}after\n');
+      await File(
+        '${tilde.path}/portable-extra.txt',
+      ).writeAsString('${shared}needle PRIVATE\nprivate tail\n');
+      final decoy = File('${source.path}/decoy/portable-project.txt');
+      await decoy.parent.create();
+      await decoy.writeAsString('needle Project decoy\n');
 
       Future<MaterializedToolSet> sessionTools() async =>
           (await buildModelToolCatalogForSession(
@@ -1137,6 +1148,7 @@ void main() {
       expect(discovered.hostData['matches'], [
         {'path': 'src/fixture.txt', 'kind': 'file'},
       ]);
+      await _expectWorkspaceSearch(toolsA, session.id, created.environment.id);
       await _expectExternalGitSearch(toolsA, authority, container);
 
       await remote.host.stopPlugin(RemoteToolBackend.search.pluginId);
@@ -1202,6 +1214,200 @@ void main() {
     },
     skip: stockSearchSkipReason,
   );
+}
+
+Future<void> _expectWorkspaceSearch(
+  MaterializedToolSet tools,
+  SessionId sessionId,
+  EnvironmentId environmentId,
+) async {
+  var nextRun = 0;
+  Future<ToolOutcome> invoke(
+    String alias,
+    Map<String, Object?> proposal, {
+    String? file,
+    required Map<String, Object?> expectedData,
+    bool missing = false,
+  }) async {
+    // resolveSearch reuses the invocation ID for each alias.
+    final run = AgentRun(
+      id: RunId('workspace-search-${++nextRun}'),
+      sessionId: sessionId,
+    )..start();
+    final invocation = await resolveSearch(
+      tools,
+      sessionId,
+      proposal,
+      alias: alias,
+      runId: run.id,
+    );
+    final canonical = {
+      ...proposal,
+      'path': file == null ? '' : './~/$file',
+      'includeIgnored': false,
+    };
+    expect(invocation.canonicalArguments, canonical);
+    final allowed = await const ToolPolicyGate()
+        .evaluate(
+          invocation: invocation,
+          policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+          interruptionId: RunInterruptionId('unused'),
+        )
+        .timeout(remoteToolBound);
+    expect(allowed, isA<ToolExecutionAllowed>());
+    expect(allowed.effects.effects, {ToolEffect.fileRead});
+    expect(allowed.effects.uncertainty, EffectUncertainty.none);
+    final target = allowed.effects.targets.single;
+    expect(target.scope, FileSystemScope.workspace);
+    expect(target.uri.scheme, 'adele-search');
+    expect(target.uri.pathSegments, [
+      'environment:${environmentId.value}',
+      alias == 'glob' ? 'discovery' : 'content',
+      'workspace',
+      if (file == null) '' else ...['~', file],
+    ]);
+
+    final observation = await collectToolExecution(
+      run.startToolExecution(allowed as ToolExecutionAllowed).events(),
+    ).timeout(remoteToolBound);
+    run.complete();
+    expect(observation.progress, isEmpty);
+    final outcome = observation.outcome;
+    expect(
+      outcome.disposition,
+      missing ? ToolOutcomeDisposition.failure : ToolOutcomeDisposition.success,
+      reason: outcome.hostDiagnostic,
+    );
+    expect(
+      outcome.effectCertainty,
+      missing ? EffectCertainty.uncertain : EffectCertainty.knownOccurred,
+    );
+    expect(outcome.hostData, {
+      ...canonical,
+      'environmentId': environmentId.value,
+      'engine': 'ripgrep',
+      'version': allOf(isA<String>(), isNotEmpty),
+      ...expectedData,
+    });
+    for (final surface in [
+      outcome.modelContent,
+      jsonEncode(outcome.hostData),
+      outcome.hostDiagnostic ?? '',
+    ]) {
+      expect(surface, isNot(contains('portable-project.txt')));
+      expect(surface, isNot(contains('PRIVATE')));
+      expect(surface, isNot(contains('private tail')));
+    }
+    return outcome;
+  }
+
+  final glob = await invoke(
+    'glob',
+    {'pattern': '*/portable-*.txt'},
+    expectedData: {
+      'matches': [
+        {'path': './~/portable-exact.txt', 'kind': 'file'},
+        {'path': './~/portable-extra.txt', 'kind': 'file'},
+      ],
+      'retainedCount': 2,
+      'coverage': 'complete',
+      'truncated': false,
+    },
+  );
+  final lines = glob.modelContent.split('\n');
+  expect(lines, [
+    'Glob results:',
+    'Scope: root',
+    'Pattern: "*/portable-*.txt"',
+    'Project ignores: applied.',
+    'Files:',
+    '"./~/portable-exact.txt"',
+    '"./~/portable-extra.txt"',
+    'Complete.',
+  ]);
+  final [first, second] = [
+    for (final line in lines)
+      if (line.startsWith('"')) jsonDecode(line) as String,
+  ];
+
+  for (final (path, file, truncated) in [
+    (first, 'portable-exact.txt', false),
+    (second, 'portable-extra.txt', true),
+  ]) {
+    final expectedPath = './~/$file';
+    final search = await invoke(
+      'search',
+      {'path': path, 'pattern': 'needle', 'limit': 2, 'context': 1},
+      file: file,
+      expectedData: {
+        'matches': [
+          {
+            'path': expectedPath,
+            'lineNumber': 2,
+            'snippet': 'needle one needle',
+          },
+          {'path': expectedPath, 'lineNumber': 4, 'snippet': 'needle two'},
+        ],
+        'retainedCount': 2,
+        'coverage': truncated ? 'matchLimit' : 'complete',
+        'truncated': truncated,
+        'contextLines': [
+          {'matchIndex': 0, 'lineNumber': 1, 'snippet': 'before'},
+          {'matchIndex': anyOf(0, 1), 'lineNumber': 3, 'snippet': 'between'},
+          if (!truncated)
+            {'matchIndex': 1, 'lineNumber': 5, 'snippet': 'after'},
+        ],
+        'contextIncomplete': truncated,
+      },
+    );
+    expect(search.modelContent.split('\n'), [
+      'Search results:',
+      'Scope: "$expectedPath"',
+      'Project ignores: applied.',
+      '1- "before"',
+      '2: "needle one needle"',
+      '3- "between"',
+      '4: "needle two"',
+      if (truncated) ...[
+        'Results truncated: match limit (2). Raise the limit or narrow the scope or pattern.',
+        'Context incomplete. Some surrounding lines were omitted.',
+      ] else ...[
+        '5- "after"',
+        'Complete.',
+      ],
+    ]);
+  }
+
+  final empty = await invoke(
+    'search',
+    {'path': first, 'pattern': 'absent'},
+    file: 'portable-exact.txt',
+    expectedData: {
+      'matches': [],
+      'retainedCount': 0,
+      'coverage': 'complete',
+      'truncated': false,
+    },
+  );
+  expect(
+    empty.modelContent,
+    'Search results:\nScope: "./~/portable-exact.txt"\n'
+    'Project ignores: applied.\nNo matches.\nComplete.',
+  );
+
+  final missing = await invoke(
+    'search',
+    {'path': './~/portable-missing.txt', 'pattern': 'needle'},
+    file: 'portable-missing.txt',
+    missing: true,
+    expectedData: {'code': 'not_found', 'details': isA<Map<String, Object?>>()},
+  );
+  expect(missing.failureKind, ToolFailureKind.domain);
+  expect(
+    missing.modelContent,
+    startsWith('Environment search failed (not_found):'),
+  );
+  expect(missing.modelContent, isNot(contains('needle')));
 }
 
 Future<void> _expectExternalGitSearch(
