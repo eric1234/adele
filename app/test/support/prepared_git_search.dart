@@ -7,11 +7,17 @@ String? get stockSearchSkipReason {
   if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
     return 'Stock search requires Linux x64.';
   }
+  return directSystemRipgrep == null
+      ? 'Requires a compatible direct system ripgrep installation.'
+      : null;
+}
+
+String? get directSystemRipgrep {
   for (final path in ['/usr/bin/rg', '/usr/local/bin/rg']) {
     final file = File(path);
     if (file.existsSync() && file.resolveSymbolicLinksSync() == path) {
-      return null;
+      return path;
     }
   }
-  return 'Requires a compatible direct system ripgrep installation.';
+  return null;
 }

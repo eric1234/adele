@@ -20,9 +20,12 @@ import 'package:command_tools_plugin/command_tools_plugin.dart'
     show commandOutputSearchExtensionId, searchCommandOutputToolId;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
+import 'package:search_tools_plugin/search_tools_plugin.dart'
+    show globToolId, searchToolId, searchToolsExtensionId;
 
 import '../../test/support/fixed_tool_policy.dart';
 import '../../test/support/git_worktree_fixture.dart';
+import '../../test/support/independent_process_environment.dart';
 import '../../test/support/model_tool_host_fixture.dart';
 import '../../test/support/prepared_git_search.dart';
 import '../../test/support/remote_command_fixture.dart';
@@ -1089,14 +1092,7 @@ void main() {
       await File.fromUri(
         source.uri.resolve('src/project-only.txt'),
       ).writeAsString('Project discovery decoy\n');
-      final tilde = await Directory('${worktree.path}/~').create();
-      const shared = 'before\nneedle one needle\nbetween\nneedle two\n';
-      await File(
-        '${tilde.path}/portable-exact.txt',
-      ).writeAsString('${shared}after\n');
-      await File(
-        '${tilde.path}/portable-extra.txt',
-      ).writeAsString('${shared}needle PRIVATE\nprivate tail\n');
+      await _writeWorkspaceSearchFiles(worktree);
       final decoy = File('${source.path}/decoy/portable-project.txt');
       await decoy.parent.create();
       await decoy.writeAsString('needle Project decoy\n');
@@ -1214,6 +1210,160 @@ void main() {
     },
     skip: stockSearchSkipReason,
   );
+
+  test(
+    'independent nonprimary Environment runs real ripgrep but stock Search Tools omit search and glob',
+    () async {
+      final executable =
+          directSystemRipgrep ?? fail('Required system ripgrep is missing.');
+      final container = await Directory.systemTemp.createTemp(
+        'adele-search-independent-',
+      );
+      addTearDown(() => container.delete(recursive: true));
+      final source = Directory('${container.path}/source');
+      final primary = Directory('${container.path}/primary');
+      final additional = Directory('${container.path}/additional');
+      await _writeWorkspaceSearchFiles(additional);
+      for (final (root, label) in [(primary, 'primary'), (source, 'Project')]) {
+        final decoy = File('${root.path}/~/portable-exact.txt');
+        await decoy.parent.create(recursive: true);
+        await decoy.writeAsString('needle $label decoy\n');
+      }
+
+      final (
+        :backend,
+        :runtime,
+        :session,
+      ) = await startIndependentProcessEnvironment(
+        remote,
+        source: source,
+        primary: primary,
+        additional: additional,
+        onlyExecutable: executable,
+      );
+      final search = await remote
+          .start(RemoteToolBackend.search)
+          .timeout(remoteToolBound);
+      expect(search.connection, isNot(same(backend.connection)));
+      final contribution = remote.extensions
+          .discover(modelToolContributions)
+          .single;
+      expect(contribution.id, searchToolsExtensionId);
+      contribution.validate();
+      final probe = backend.connection.channelFor(
+        backend.connection.defaultConfigurationContext,
+        'probe',
+      );
+      Future<({List<Map<Object?, Object?>> requests, List<Object?> processes})>
+      snapshot() async {
+        final state =
+            await probe.request('snapshot', {}).timeout(remoteToolBound) as Map;
+        final requests = (state['requests'] as List)
+            .cast<Map<Object?, Object?>>();
+        for (final request in requests) {
+          expect(request['serviceId'], environmentProviderServiceId);
+          expect(request['configurationContext'], 'a');
+        }
+        expect(
+          runtime.currentMaterialization(EnvironmentId('primary')),
+          isNull,
+        );
+        expect(backend.connection.isClosed, isFalse);
+        expect(search.connection.isClosed, isFalse);
+        contribution.validate();
+        return (requests: requests, processes: state['processes'] as List);
+      }
+
+      final catalog = await buildModelToolCatalogForSession(
+        sessionId: session.id,
+        environmentRuntime: runtime,
+        extensions: remote.extensions,
+      ).timeout(remoteToolBound);
+      final tools = catalog.materialize();
+      final before = await snapshot();
+
+      // The adapter reports search_unavailable, so the stock backend has no profile.
+      expect(tools.byAlias('search'), isNull);
+      expect(tools.byAlias('glob'), isNull);
+      final ids = tools.tools.map((tool) => tool.definition.id);
+      expect(ids, isNot(contains(searchToolId)));
+      expect(ids, isNot(contains(globToolId)));
+      expect(before.requests.map((request) => request['method']), [
+        environmentProviderServiceRestoreId,
+        environmentProviderServiceDescribeSearchId,
+      ]);
+      expect(before.requests.last['payload'], {'environmentId': 'additional'});
+      expect(before.processes, isEmpty);
+
+      // Test-only positive control, not an invocation or a grant to Search Tools.
+      final captured = CapturedSessionEnvironment(
+        session: session,
+        environmentRuntime: runtime,
+      );
+      expect(captured.environment.id, EnvironmentId('additional'));
+      final selected = runtime.currentMaterialization(captured.environment.id)!;
+      final live = await captured.materialize().timeout(remoteToolBound);
+      expect(live, same(selected));
+      expect(backend.owns(live.binding), isTrue);
+      const arguments = [
+        '--no-config',
+        '--color=never',
+        '--no-heading',
+        '--no-filename',
+        '--no-line-number',
+        '--fixed-strings',
+        '--',
+        'needle',
+        './~/portable-exact.txt',
+      ];
+      final result = await (live.provider as GeneratedEnvironmentProvider)
+          .runBufferedProcess(
+            captured.environment.id,
+            EnvironmentBufferedProcessRequest(
+              program: executable,
+              arguments: arguments,
+              relativeWorkingDirectory: '',
+              stdinBase64: '',
+              timeoutSeconds: 5,
+            ),
+          )
+          .timeout(remoteToolBound);
+      expect(result.exitCode, 0);
+      expect(result.stderrBase64, isEmpty);
+      expect(
+        base64Decode(result.stdoutBase64),
+        utf8.encode('needle one needle\nneedle two\n'),
+      );
+      final after = await snapshot();
+      expect(after.requests, [
+        ...before.requests,
+        containsPair('method', environmentProviderServiceRunBufferedProcessId),
+      ]);
+      expect(after.processes, [
+        {
+          'providerId': 'test.environment.a',
+          'environmentId': 'additional',
+          'cwd': await additional.resolveSymbolicLinks(),
+          'program': executable,
+          'arguments': arguments,
+          'stdinBase64': '',
+          'exitCode': 0,
+        },
+      ]);
+    },
+    skip: stockSearchSkipReason,
+  );
+}
+
+Future<void> _writeWorkspaceSearchFiles(Directory root) async {
+  final tilde = await Directory('${root.path}/~').create(recursive: true);
+  const shared = 'before\nneedle one needle\nbetween\nneedle two\n';
+  await File(
+    '${tilde.path}/portable-exact.txt',
+  ).writeAsString('${shared}after\n');
+  await File(
+    '${tilde.path}/portable-extra.txt',
+  ).writeAsString('${shared}needle PRIVATE\nprivate tail\n');
 }
 
 Future<void> _expectWorkspaceSearch(
