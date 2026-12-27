@@ -1,0 +1,25 @@
+import 'package:adele_contract/adele_contract.dart';
+
+part 'byte_stream_contract.g.dart';
+
+@AdeleService('test.bytes')
+abstract interface class ByteStreamService {
+  @AdeleMethod('run')
+  Stream<Map<String, Object?>> run();
+
+  @AdeleMethod('status')
+  Future<Map<String, Object?>> status();
+}
+
+@AdeleFailure('test.bytes.failure')
+final class AdmissionFailure implements Exception {
+  const AdmissionFailure({
+    required this.code,
+    required this.message,
+    required this.details,
+  });
+
+  final String code;
+  final String message;
+  final Map<String, Object?> details;
+}

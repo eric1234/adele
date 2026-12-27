@@ -1,0 +1,36 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+Future<void> main() async {
+  if (!await stdin.isEmpty) throw StateError('Expected closed stdin.');
+  final out = stdout.nonBlocking;
+  final err = stderr.nonBlocking;
+  // Neither pipe can finish if the reader drains the other one first.
+  for (var round = 0; round <= 64; round++) {
+    await Future.wait([
+      _write(out, 0x13570000, round, 64 * 1024, 37),
+      _write(err, 0xace00000, round, 32 * 1024, 19),
+    ]);
+  }
+  exitCode = 23;
+}
+
+Future<void> _write(
+  IOSink sink,
+  int seed,
+  int round,
+  int size,
+  int tail,
+) async {
+  final bytes = Uint8List(size);
+  final words = ByteData.sublistView(bytes);
+  for (var i = 0; i < size; i += 4) {
+    words.setUint32(i, seed + (round * size + i) ~/ 4);
+  }
+  if (round == 0) {
+    // BOM, NUL, malformed UTF-8 and a genuine replacement character.
+    bytes.setAll(0, [0xef, 0xbb, 0xbf, 0, 0xff, 0x80, 0xef, 0xbf, 0xbd]);
+  }
+  sink.add(round == 64 ? Uint8List.sublistView(bytes, 0, tail) : bytes);
+  await sink.flush();
+}
