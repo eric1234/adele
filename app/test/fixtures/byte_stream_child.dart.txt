@@ -1,10 +1,28 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   if (!await stdin.isEmpty) throw StateError('Expected closed stdin.');
   final out = stdout.nonBlocking;
   final err = stderr.nonBlocking;
+  if (arguments.isNotEmpty) {
+    // Install the handler before advertising readiness on stdout. Even if the
+    // host disappears, a resistant child cannot outlive this watchdog.
+    final watchdog = Timer(const Duration(seconds: 30), () => exit(99));
+    final term = ProcessSignal.sigterm.watch().firstWhere(
+      (_) => arguments.single == 'late',
+    );
+    out.add('one\ntwo\nthree\ntrailing suffix'.codeUnits);
+    await out.flush();
+    await term;
+    err.add([0xff, 0, 0x80, 0x54, 0x45, 0x52, 0x4d, 0x0a]);
+    await err.flush();
+    watchdog.cancel();
+    exitCode = 47;
+    return;
+  }
+
   // Neither pipe can finish if the reader drains the other one first.
   for (var round = 0; round <= 64; round++) {
     await Future.wait([
