@@ -1,0 +1,184 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'byte_stream_contract.dart';
+import 'prepared_environment_capability_support.dart';
+
+Future<void> main(List<String> arguments, Object? bootstrapMessage) =>
+    runProbeBackend(arguments, bootstrapMessage, (state) {
+      final probe = _Probe(
+        state.options['dart'] as String,
+        state.options['cwd'] as String,
+      );
+      return {
+        'default': {byteStreamServiceId: ByteStreamServiceDispatcher(probe)},
+      };
+    });
+
+// Experimental: ~43 KiB encoded items and at most a quarter of stdout retained.
+// Credit bounds messages, not the size of a single Dart Process pipe read.
+const _itemLimit = 32 * 1024;
+const _pendingLimit = 1024 * 1024;
+
+final class _Pipe {
+  _Pipe(this.name);
+  final String name;
+  final eof = Completer<void>();
+  StreamSubscription<List<int>>? subscription;
+  int admitted = 0;
+}
+
+final class _Probe implements ByteStreamService {
+  _Probe(this.dart, this.cwd);
+  final String dart;
+  final String cwd;
+  final _pipes = [_Pipe('stdout'), _Pipe('stderr')];
+  final _abort = Completer<void>();
+  late Future<void> _work;
+  late final _events = StreamController<Map<String, Object?>>(
+    sync: true,
+    onListen: () => _work = _produce(),
+    onPause: _pause,
+    onResume: _resume,
+    onCancel: () {
+      if (!_abort.isCompleted) _abort.complete();
+      return _work;
+    },
+  );
+
+  Uint8List? _pending;
+  late _Pipe _source;
+  int _peak = 0;
+  int _items = 0;
+  int _pauses = 0;
+  int _launches = 0;
+  int? _exitCode;
+
+  @override
+  Stream<Map<String, Object?>> run() => _events.stream;
+
+  @override
+  Future<Map<String, Object?>> status() async => {
+    'launches': _launches,
+    'exitCode': _exitCode,
+    'items': _items,
+    'pauses': _pauses,
+    'paused': _events.isPaused,
+    for (final pipe in _pipes) ...{
+      pipe.name: pipe.admitted,
+      '${pipe.name}Paused': pipe.subscription?.isPaused,
+      '${pipe.name}Eof': pipe.eof.isCompleted,
+    },
+    'remaining': _pending?.length ?? 0,
+    'pending': _pending?.buffer.lengthInBytes ?? 0,
+    'peak': _peak,
+  };
+
+  Future<void> _produce() async {
+    try {
+      _launches++;
+      final child = await Process.start(dart, const [
+        'byte_stream_child.dart',
+      ], workingDirectory: cwd);
+      try {
+        for (final pipe in _pipes) {
+          final input = pipe.name == 'stdout' ? child.stdout : child.stderr;
+          pipe.subscription = input.listen(
+            (bytes) => _admit(pipe, bytes),
+            onDone: pipe.eof.complete,
+            onError: _fail,
+          );
+        }
+        await Future.any<void>([
+          _abort.future,
+          Future.wait<void>([
+            child.stdin.close(),
+            child.exitCode.then((code) => _exitCode = code),
+            for (final pipe in _pipes) pipe.eof.future,
+          ], eagerError: true),
+        ]).timeout(const Duration(seconds: 45));
+        if (!_abort.isCompleted) {
+          if (_pending != null) throw StateError('EOF with pending bytes.');
+          _events.add({'exitCode': _exitCode!});
+        }
+      } finally {
+        if (_exitCode == null) child.kill(ProcessSignal.sigkill);
+        await Future.wait<void>([
+          child.exitCode,
+          for (final pipe in _pipes)
+            if (pipe.subscription case final sub?) sub.cancel(),
+        ]).timeout(const Duration(seconds: 2));
+        _pending = null;
+      }
+    } on Object catch (error, stack) {
+      _events.addError(error, stack);
+    } finally {
+      unawaited(_events.close());
+    }
+  }
+
+  void _fail(Object error) {
+    if (!_abort.isCompleted) _abort.completeError(error);
+  }
+
+  void _admit(_Pipe pipe, List<int> bytes) {
+    if (_abort.isCompleted) return;
+    // One shared slot. Charge the full backing store, including emitted
+    // prefixes, until the last view goes away. No copies or raw event queue.
+    if (_pending != null ||
+        _events.isPaused ||
+        bytes is! Uint8List ||
+        bytes.buffer.lengthInBytes > _pendingLimit) {
+      _fail(
+        AdmissionFailure(
+          code: 'pipe_admission_failed',
+          message: 'Pipe read exceeded the shared slot or byte limit.',
+          details: {
+            'pipe': pipe.name,
+            'length': bytes.length,
+            'limit': _pendingLimit,
+          },
+        ),
+      );
+      return;
+    }
+    _peak = max(_peak, bytes.buffer.lengthInBytes);
+    _source = pipe;
+    _pending = bytes;
+    pipe.admitted += bytes.length;
+    _emit();
+  }
+
+  void _emit() {
+    if (_abort.isCompleted) return;
+    final bytes = _pending!;
+    // Split even the leading BOM so small native reads also exercise slicing.
+    final first = _source.admitted == bytes.length;
+    final end = min(bytes.length, first ? 1 : _itemLimit);
+    final encoded = base64Encode(Uint8List.sublistView(bytes, 0, end));
+    _pending = end == bytes.length ? null : Uint8List.sublistView(bytes, end);
+    _items++;
+    _events.add({_source.name: encoded});
+  }
+
+  void _pause() {
+    _pauses++;
+    for (final pipe in _pipes) {
+      final sub = pipe.subscription!;
+      if (!sub.isPaused) sub.pause();
+    }
+  }
+
+  void _resume() {
+    if (_pending != null) {
+      scheduleMicrotask(_emit);
+      return;
+    }
+    for (final pipe in _pipes) {
+      pipe.subscription!.resume();
+    }
+  }
+}
