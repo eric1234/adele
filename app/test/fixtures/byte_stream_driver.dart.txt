@@ -1,0 +1,246 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:adele_plugin_api/adele_plugin_api.dart';
+import 'package:plugin_runtime/plugin_runtime.dart';
+
+import 'byte_stream_contract.dart';
+
+const _bound = Duration(seconds: 10);
+typedef _Event = Map<String, Object?>;
+
+final class _Adapter implements RemoteExtensionAdapter<RemoteExtensionContext> {
+  @override
+  final point = ExtensionPoint<RemoteExtensionContext>('test.byte-consumers');
+
+  @override
+  RemoteExtensionContext createContribution(RemoteExtensionContext context) {
+    if (context.exposure.serviceId != consumerServiceId) {
+      throw StateError('Unexpected consumer route.');
+    }
+    return context;
+  }
+}
+
+final class _Relay implements ByteStreamService {
+  _Relay(this.remote, this.provider)
+    : client = ByteStreamServiceClient(
+        provider.channelFor(
+          provider.defaultConfigurationContext,
+          byteStreamServiceId,
+        ),
+      );
+
+  final RemoteExtensionContext remote;
+  final PluginBackendConnection provider;
+  final ByteStreamServiceClient client;
+  PluginHostInvocation? invocation;
+  int entries = 0;
+  int items = 0;
+  int largestEncoded = 0;
+  int terminals = 0;
+  int stops = 0;
+  bool eof = false;
+  _Event? lastStatus;
+  _Event? exitStatus;
+
+  void validate() {
+    remote.validate();
+    if (invocation?.isClosed != false || provider.isClosed) {
+      throw StateError('Inactive byte relay.');
+    }
+  }
+
+  // Entry is after ordinary dispatcher scheduling, not just frame admission.
+  Future<T> _forward<T>(Future<T> Function() operation) async {
+    entries++;
+    validate();
+    try {
+      return await operation().timeout(_bound);
+    } finally {
+      validate();
+    }
+  }
+
+  @override
+  Future<String> stop() => _forward(() {
+    stops++;
+    return client.stop();
+  });
+
+  @override
+  Future<_Event> status(bool waitForExit) => _forward(() async {
+    final state = await client.status(waitForExit);
+    lastStatus = state;
+    if (waitForExit) exitStatus = state;
+    return state;
+  });
+
+  @override
+  Stream<_Event> run() {
+    entries++;
+    validate();
+    // Synchronous one-for-one forwarding: no raw decode or queue. Only the
+    // dispatcher's current encoded item can be held between credits.
+    return client.run().transform(
+      StreamTransformer<_Event, _Event>.fromHandlers(
+        handleData: (item, sink) {
+          validate();
+          if (item.containsKey('terminal')) {
+            terminals++;
+          } else {
+            items++;
+            final encoded = item.values.single as String;
+            largestEncoded = max(largestEncoded, encoded.length);
+          }
+          sink.add(item);
+        },
+        handleError: (error, stack, sink) {
+          validate();
+          sink.addError(error, stack);
+        },
+        handleDone: (sink) {
+          validate();
+          eof = true;
+          sink.close();
+        },
+      ),
+    );
+  }
+}
+
+Future<void> main(List<String> arguments) async {
+  final [runtime, options, outcome] = arguments;
+  final host = await PluginBackendHost.start(
+    dartaotruntimeExecutable: runtime,
+    hostArtifactPath: Platform.script.resolve('host.aot').toFilePath(),
+  );
+  try {
+    final provider = await host
+        .startPlugin(
+          pluginId: 'test.byte-stream',
+          artifactUri: Platform.script.resolve('backend.aot'),
+          arguments: [options],
+        )
+        .timeout(_bound);
+    final consumer = await host
+        .startPlugin(
+          pluginId: 'test.byte-reader',
+          artifactUri: Platform.script.resolve('consumer.aot'),
+        )
+        .timeout(_bound);
+    final registry = ExtensionRegistry();
+    final adapter = _Adapter();
+    final activation = await PluginExtensionActivation.registerAdvertised(
+      connection: consumer,
+      registry: registry,
+      adapters: RemoteExtensionAdapterRegistry([adapter]),
+    ).timeout(_bound);
+    ByteStreamServiceDispatcher? dispatcher;
+    StreamIterator<_Event>? outer;
+    try {
+      final remote = registry.discover(adapter.point).single.value;
+      final relay = _Relay(remote, provider);
+      final client = ConsumerServiceClient(remote.channel);
+      dispatcher = ByteStreamServiceDispatcher(relay);
+      outer = StreamIterator(
+        remote.invokeStream({byteStreamServiceId: dispatcher}, (grant) {
+          relay.invocation = grant;
+          relay.validate();
+          return client.execute(grant.id);
+        }),
+      );
+      final report = await _observe(
+        outer,
+        relay,
+        activation,
+        client,
+        outcome == 'retire',
+      );
+      stdout.writeln(jsonEncode(report));
+    } finally {
+      // Revoke first, including on timeout paths. The invocation does not
+      // own the generated dispatcher. Don't close it as part of the proof.
+      await Future.wait<void>([
+        activation.retire(),
+        if (outer != null) outer.cancel(),
+        if (dispatcher != null) dispatcher.close(),
+      ]).timeout(_bound);
+    }
+  } on Object catch (error, stack) {
+    // Only the consumer's fixed check labels are safe to report.
+    final stage = error is AdmissionFailure && error.code == 'consumer_check'
+        ? error.message
+        : error.runtimeType;
+    stderr.writeln('$stage\n$stack');
+    exitCode = 1;
+  } finally {
+    await host.close().timeout(_bound);
+  }
+}
+
+Future<_Event> _observe(
+  StreamIterator<_Event> outer,
+  _Relay relay,
+  PluginExtensionActivation activation,
+  ConsumerServiceClient client,
+  bool retire,
+) async {
+  Future<bool> advance() => outer.moveNext().timeout(_bound);
+  final idle = await relay.client.status(false).timeout(_bound);
+  if (relay.invocation != null || relay.entries != 0 || idle['launches'] != 0) {
+    throw StateError('Work before listen.');
+  }
+  if (!await advance()) throw StateError('Missing checkpoint.');
+  final checkpoint = outer.current['checkpoint'] as _Event;
+  final grant = relay.invocation!;
+  final paused = await relay.client.status(false).timeout(_bound);
+  relay.validate();
+  final report = <String, Object?>{
+    'checkpoint': checkpoint,
+    'paused': paused,
+    'reversePause': relay.lastStatus,
+    'pausedItems': relay.items,
+    'pausedStops': relay.stops,
+  };
+  final watch = Stopwatch()..start();
+  if (retire) {
+    final retiring = activation.retire();
+    if (!grant.isClosed) throw StateError('Delayed revocation.');
+    report['revokeUs'] = watch.elapsedMicroseconds;
+    await retiring.timeout(_bound);
+    // Reverse cancellation acknowledges dispatch, not provider settlement.
+    report['settled'] = await relay.client.status(true).timeout(_bound);
+    report['cleanupUs'] = watch.elapsedMicroseconds;
+    try {
+      await advance();
+      throw StateError('Expected stale binding.');
+    } on StaleExtensionBinding {
+      report['stale'] = true;
+    }
+  } else {
+    if (!await advance()) throw StateError('Missing summary.');
+    relay.validate();
+    report['summary'] = outer.current['summary'] as _Event;
+    report['exited'] = relay.exitStatus;
+    report['settled'] = relay.lastStatus;
+    if (await advance()) throw StateError('Extra outer item.');
+    report['eofUs'] = watch.elapsedMicroseconds;
+  }
+  if (!grant.isClosed) throw StateError('Grant outlived execution.');
+  final entries = relay.entries;
+  report['late'] = await client.lateStop().timeout(_bound);
+  report['after'] = await relay.client.status(false).timeout(_bound);
+  return {
+    ...report,
+    'lateEntries': relay.entries - entries,
+    'items': relay.items,
+    'largestEncoded': relay.largestEncoded,
+    'terminals': relay.terminals,
+    'reverseEof': relay.eof,
+    'stops': relay.stops,
+    'connected': !relay.provider.isClosed && !activation.connection.isClosed,
+  };
+}

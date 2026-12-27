@@ -14,6 +14,15 @@ abstract interface class ByteStreamService {
   Future<String> stop();
 }
 
+@AdeleService('test.consumer')
+abstract interface class ConsumerService {
+  @AdeleMethod('execute')
+  Stream<Map<String, Object?>> execute(String invocation);
+
+  @AdeleMethod('lateStop')
+  Future<Map<String, Object?>> lateStop();
+}
+
 @AdeleFailure('test.bytes.failure')
 final class AdmissionFailure implements Exception {
   const AdmissionFailure({
