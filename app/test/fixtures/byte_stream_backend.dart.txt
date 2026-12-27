@@ -9,9 +9,18 @@ import 'prepared_environment_capability_support.dart';
 
 Future<void> main(List<String> arguments, Object? bootstrapMessage) =>
     runProbeBackend(arguments, bootstrapMessage, (state) {
+      final scenario = state.options['scenario'];
       final probe = _Probe(
         state.options['dart'] as String,
         state.options['cwd'] as String,
+        switch (scenario) {
+          'pressure' => const ['byte_stream_child.dart'],
+          'late' => const ['byte_stream_child.dart', 'late'],
+          'resist' => const ['byte_stream_child.dart', 'resist'],
+          _ => throw ArgumentError('Unknown child scenario.'),
+        },
+        // Force record splits without interpreting the bytes here.
+        itemLimit: scenario == 'pressure' ? _itemLimit : 4,
       );
       return {
         'default': {byteStreamServiceId: ByteStreamServiceDispatcher(probe)},
@@ -29,12 +38,19 @@ final class _Pipe {
   final eof = Completer<void>();
   StreamSubscription<List<int>>? subscription;
   int admitted = 0;
+
+  Future<void> release() async {
+    await subscription?.cancel();
+    subscription = null;
+  }
 }
 
 final class _Probe implements ByteStreamService {
-  _Probe(this.dart, this.cwd);
+  _Probe(this.dart, this.cwd, this.argv, {required this.itemLimit});
   final String dart;
   final String cwd;
+  final List<String> argv;
+  final int itemLimit;
   final _pipes = [_Pipe('stdout'), _Pipe('stderr')];
   final _abort = Completer<void>();
   late Future<void> _work;
@@ -43,10 +59,7 @@ final class _Probe implements ByteStreamService {
     onListen: () => _work = _produce(),
     onPause: _pause,
     onResume: _resume,
-    onCancel: () {
-      if (!_abort.isCompleted) _abort.complete();
-      return _work;
-    },
+    onCancel: _cancel,
   );
 
   Uint8List? _pending;
@@ -55,15 +68,77 @@ final class _Probe implements ByteStreamService {
   int _items = 0;
   int _pauses = 0;
   int _launches = 0;
+  Process? _child;
+  late Future<void> _exited;
   int? _exitCode;
+  bool _stopRequested = false;
+  int _termAttempts = 0;
+  int _killAttempts = 0;
+  int _deadlines = 0;
+  Timer? _escalation;
+  bool _cancelled = false;
+  bool _cleaned = false;
+  bool _failed = false;
+  int _terminals = 0;
 
   @override
   Stream<Map<String, Object?>> run() => _events.stream;
 
+  Future<void> _cancel() {
+    // Normal controller close also invokes onCancel.
+    if (!_events.isClosed && !_abort.isCompleted) {
+      _cancelled = true;
+      _abort.complete();
+    }
+    return _work;
+  }
+
   @override
-  Future<Map<String, Object?>> status() async => {
+  Future<String> stop() async {
+    final child = _child;
+    if (child == null || _abort.isCompleted) return 'inactive';
+    // The same stop owns the run through drainage, even if exit won the race.
+    if (_stopRequested) return 'duplicate';
+    if (_exitCode != null) return 'inactive';
+    _stopRequested = true;
+    _termAttempts++;
+    if (!child.kill(ProcessSignal.sigterm)) {
+      _fail(StateError('TERM failed.'));
+    } else {
+      _deadlines++;
+      _escalation = Timer(const Duration(seconds: 1), () => _kill(child));
+    }
+    return 'accepted';
+  }
+
+  void _kill(Process child) {
+    if (_exitCode != null || _killAttempts != 0) return;
+    _killAttempts++;
+    if (!child.kill(ProcessSignal.sigkill)) _fail(StateError('KILL failed.'));
+  }
+
+  @override
+  Future<Map<String, Object?>> status(bool waitForExit) async {
+    // A bounded ordinary observation, never waiting for pipe EOF or credit.
+    if (waitForExit && _stopRequested) {
+      await _exited.timeout(const Duration(seconds: 5));
+    }
+    return _snapshot();
+  }
+
+  Map<String, Object?> _snapshot() => {
     'launches': _launches,
     'exitCode': _exitCode,
+    'stopRequested': _stopRequested,
+    'termAttempts': _termAttempts,
+    'killAttempts': _killAttempts,
+    'deadlines': _deadlines,
+    'escalating': _escalation?.isActive ?? false,
+    'cancelled': _cancelled,
+    'cleaned': _cleaned,
+    'failed': _failed,
+    'subscriptions': _pipes.where((p) => p.subscription != null).length,
+    'terminals': _terminals,
     'items': _items,
     'pauses': _pauses,
     'paused': _events.isPaused,
@@ -80,9 +155,13 @@ final class _Probe implements ByteStreamService {
   Future<void> _produce() async {
     try {
       _launches++;
-      final child = await Process.start(dart, const [
-        'byte_stream_child.dart',
-      ], workingDirectory: cwd);
+      final child = await Process.start(dart, argv, workingDirectory: cwd);
+      _child = child;
+      _exited = child.exitCode.then((code) {
+        _exitCode = code;
+        _escalation?.cancel();
+      });
+      final inputClosed = Future<void>.sync(child.stdin.close);
       try {
         for (final pipe in _pipes) {
           final input = pipe.name == 'stdout' ? child.stdout : child.stderr;
@@ -95,26 +174,33 @@ final class _Probe implements ByteStreamService {
         await Future.any<void>([
           _abort.future,
           Future.wait<void>([
-            child.stdin.close(),
-            child.exitCode.then((code) => _exitCode = code),
+            inputClosed,
+            _exited,
             for (final pipe in _pipes) pipe.eof.future,
           ], eagerError: true),
         ]).timeout(const Duration(seconds: 45));
-        if (!_abort.isCompleted) {
-          if (_pending != null) throw StateError('EOF with pending bytes.');
-          _events.add({'exitCode': _exitCode!});
+        if (!_abort.isCompleted && _pending != null) {
+          throw StateError('EOF with pending bytes.');
         }
       } finally {
-        if (_exitCode == null) child.kill(ProcessSignal.sigkill);
-        await Future.wait<void>([
-          child.exitCode,
-          for (final pipe in _pipes)
-            if (pipe.subscription case final sub?) sub.cancel(),
-        ]).timeout(const Duration(seconds: 2));
+        _child = null;
+        _escalation?.cancel();
+        _kill(child);
         _pending = null;
+        await Future.wait<void>([
+          inputClosed,
+          _exited,
+          for (final pipe in _pipes) pipe.release(),
+        ]).timeout(const Duration(seconds: 2));
+        _cleaned = true;
+      }
+      if (!_abort.isCompleted) {
+        _terminals++;
+        _events.add({'terminal': _snapshot()});
       }
     } on Object catch (error, stack) {
-      _events.addError(error, stack);
+      _failed = true;
+      if (!_cancelled) _events.addError(error, stack);
     } finally {
       unawaited(_events.close());
     }
@@ -157,7 +243,7 @@ final class _Probe implements ByteStreamService {
     final bytes = _pending!;
     // Split even the leading BOM so small native reads also exercise slicing.
     final first = _source.admitted == bytes.length;
-    final end = min(bytes.length, first ? 1 : _itemLimit);
+    final end = min(bytes.length, first ? 1 : itemLimit);
     final encoded = base64Encode(Uint8List.sublistView(bytes, 0, end));
     _pending = end == bytes.length ? null : Uint8List.sublistView(bytes, end);
     _items++;
@@ -165,6 +251,7 @@ final class _Probe implements ByteStreamService {
   }
 
   void _pause() {
+    if (_child == null) return;
     _pauses++;
     for (final pipe in _pipes) {
       final sub = pipe.subscription!;
@@ -173,6 +260,7 @@ final class _Probe implements ByteStreamService {
   }
 
   void _resume() {
+    if (_child == null || _abort.isCompleted) return;
     if (_pending != null) {
       scheduleMicrotask(_emit);
       return;
