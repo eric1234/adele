@@ -56,6 +56,9 @@ const String environmentBufferedProcessUnavailableCode =
 const String environmentSystemProgramObservationUnavailableCode =
     'system_program_observation_unavailable';
 
+const String environmentSystemProgramExecutionUnavailableCode =
+    'system_program_execution_unavailable';
+
 /// Observation is supported, but no eligible installation was found.
 const String environmentSystemProgramUnavailableCode =
     'system_program_unavailable';
@@ -65,6 +68,9 @@ const int environmentBufferedProcessStdinLimit = 1024 * 1024;
 const int environmentBufferedProcessStdoutLimit = 2 * 1024 * 1024;
 const int environmentBufferedProcessStderrLimit = 256 * 1024;
 const int environmentSystemProgramPipeLimit = 8192;
+
+/// Per item, before base64 encoding. Not a whole-stream limit.
+const int environmentSystemProgramChunkLimit = 32 * 1024;
 
 /// Per-message bounds, independent of provider buffering and emulator scrollback.
 const int environmentTerminalTextLimit = 8192;
@@ -1359,6 +1365,109 @@ final class EnvironmentSystemProgramObservation {
   final EnvironmentBufferedProcessResult result;
 }
 
+/// Repeat [probe] for comparison, then use only [arguments] for the payload.
+@AdeleValue('environment.systemProgramExecutionRequest')
+final class EnvironmentSystemProgramExecutionRequest {
+  EnvironmentSystemProgramExecutionRequest({
+    required this.probe,
+    required this.expectedObservationId,
+    required List<String> arguments,
+  }) : arguments = List<String>.unmodifiable(arguments) {
+    _requireProfileId('System program observation', expectedObservationId);
+    if (this.arguments.length > 4096) {
+      throw const FormatException('Too many system program arguments.');
+    }
+    var remaining = 128 * 1024 - this.arguments.length; // Include terminators.
+    for (final argument in this.arguments) {
+      if (argument.length > remaining) {
+        throw const FormatException('Oversized system program arguments.');
+      }
+      _requireProcessText('System program argument', argument);
+      remaining -= convert.utf8.encode(argument).length;
+      if (remaining < 0) {
+        throw const FormatException('Oversized system program arguments.');
+      }
+    }
+  }
+
+  final EnvironmentSystemProgramRequest probe;
+  final String expectedObservationId;
+  final List<String> arguments;
+}
+
+enum EnvironmentSystemProgramStop { accepted, duplicate, inactive }
+
+/// OS acceptance of each attempt, not evidence of what caused the exit.
+@AdeleValue('environment.systemProgramStopEvidence')
+final class EnvironmentSystemProgramStopEvidence {
+  const EnvironmentSystemProgramStopEvidence({
+    required this.initialAccepted,
+    required this.escalationAccepted,
+  });
+
+  final bool initialAccepted;
+
+  /// Null if escalation was not attempted.
+  final bool? escalationAccepted;
+}
+
+enum EnvironmentSystemProgramEventKind { opened, bytes, completed }
+
+@AdeleValue('environment.systemProgramEvent')
+final class EnvironmentSystemProgramEvent {
+  EnvironmentSystemProgramEvent({
+    required this.kind,
+    required this.handle,
+    required this.stream,
+    required this.bytesBase64,
+    required this.exitCode,
+    required this.stop,
+  }) {
+    final bytes = kind == EnvironmentSystemProgramEventKind.bytes;
+    if ((kind == EnvironmentSystemProgramEventKind.opened) !=
+            (handle != null) ||
+        bytes != (stream != null) ||
+        bytes != (bytesBase64 != null) ||
+        (kind == EnvironmentSystemProgramEventKind.completed) !=
+            (exitCode != null) ||
+        (exitCode == null && stop != null)) {
+      throw const FormatException('Invalid system program event payload.');
+    }
+    if (handle case final token?) {
+      _requireProfileId('System program handle', token);
+    }
+    if (bytesBase64 case final encoded?) {
+      if (encoded.isEmpty) throw const FormatException('Empty program output.');
+      _validateEnvironmentProcessBase64(
+        encoded,
+        maximumBytes: environmentSystemProgramChunkLimit,
+      );
+    }
+  }
+
+  final EnvironmentSystemProgramEventKind kind;
+  final String? handle;
+  final EnvironmentProcessOutputStream? stream;
+  final String? bytesBase64;
+  final int? exitCode;
+
+  /// Present only on completion after an accepted stop request.
+  final EnvironmentSystemProgramStopEvidence? stop;
+}
+
+/// Validate control input before lookup, without disclosing the handle.
+void validateEnvironmentSystemProgramHandle(String handle) {
+  try {
+    _requireProfileId('System program handle', handle);
+  } on FormatException {
+    throw const EnvironmentFailure(
+      code: 'invalid_system_program_handle',
+      message: 'Invalid system program handle.',
+      details: {},
+    );
+  }
+}
+
 /// Encodes bytes without text conversion or byte-value normalization.
 String encodeEnvironmentProcessBytes(
   List<int> bytes, {
@@ -1708,6 +1817,18 @@ abstract interface class EnvironmentProviderService {
     EnvironmentSystemProgramRequest request,
   );
 
+  @AdeleMethod('streamSystemProgram')
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    String environmentId,
+    EnvironmentSystemProgramExecutionRequest request,
+  );
+
+  @AdeleMethod('stopSystemProgram')
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    String environmentId,
+    String handle,
+  );
+
   @AdeleMethod('describeSearch')
   Future<EnvironmentSearchProfile> describeSearch(String environmentId);
 
@@ -2010,7 +2131,7 @@ final class GeneratedEnvironmentProvider
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
         EnvironmentBufferedProcessProvider,
-        EnvironmentSystemProgramProvider,
+        EnvironmentSystemProgramExecutionProvider,
         EnvironmentScopedFileDiscoveryProvider,
         EnvironmentExternalContentSearchProvider,
         EnvironmentShellProvider,
@@ -2121,6 +2242,58 @@ final class GeneratedEnvironmentProvider
     product.EnvironmentId environmentId,
     EnvironmentSystemProgramRequest request,
   ) => _service.observeSystemProgram(environmentId.value, request);
+
+  @override
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    product.EnvironmentId environmentId,
+    EnvironmentSystemProgramExecutionRequest request,
+  ) {
+    var needsOpening = true;
+    var completed = false;
+    return _service
+        .streamSystemProgram(environmentId.value, request)
+        .transform(
+          async.StreamTransformer.fromHandlers(
+            handleData: (event, sink) {
+              final opening =
+                  event.kind == EnvironmentSystemProgramEventKind.opened;
+              if (completed || opening != needsOpening) {
+                sink.addError(
+                  const AdeleProtocolException(
+                    'Unexpected system program event.',
+                  ),
+                );
+                sink.close();
+                return;
+              }
+              needsOpening = false;
+              completed =
+                  event.kind == EnvironmentSystemProgramEventKind.completed;
+              sink.add(event);
+            },
+            handleError: (error, stack, sink) {
+              sink.addError(error, stack);
+              sink.close();
+            },
+            handleDone: (sink) {
+              if (!completed) {
+                sink.addError(
+                  const AdeleProtocolException(
+                    'Incomplete system program stream.',
+                  ),
+                );
+              }
+              sink.close();
+            },
+          ),
+        );
+  }
+
+  @override
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    product.EnvironmentId environmentId,
+    String handle,
+  ) => _service.stopSystemProgram(environmentId.value, handle);
 
   @override
   Future<EnvironmentSearchProfile> describeSearch(
@@ -2401,6 +2574,38 @@ final class EnvironmentProviderServiceAdapter
     );
   }
 
+  EnvironmentSystemProgramExecutionProvider get _execution {
+    if (_provider
+        case final EnvironmentSystemProgramExecutionProvider provider) {
+      return provider;
+    }
+    throw const EnvironmentFailure(
+      code: environmentSystemProgramExecutionUnavailableCode,
+      message:
+          'This Environment provider does not support system program execution.',
+      details: {},
+    );
+  }
+
+  @override
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    String environmentId,
+    EnvironmentSystemProgramExecutionRequest request,
+  ) async* {
+    final id = _environmentId(environmentId);
+    yield* _execution.streamSystemProgram(id, request);
+  }
+
+  @override
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    String environmentId,
+    String handle,
+  ) async {
+    final id = _environmentId(environmentId);
+    validateEnvironmentSystemProgramHandle(handle);
+    return _execution.stopSystemProgram(id, handle);
+  }
+
   EnvironmentSearchProvider get _search {
     final provider = _provider;
     if (provider is! EnvironmentSearchProvider) {
@@ -2613,6 +2818,26 @@ abstract interface class EnvironmentSystemProgramProvider {
   Future<EnvironmentSystemProgramObservation> observeSystemProgram(
     product.EnvironmentId environmentId,
     EnvironmentSystemProgramRequest request,
+  );
+}
+
+/// Optional full-provider execution, not a Session grant. On listen, compare a
+/// fresh observation and start at most one payload on that same live binding.
+abstract interface class EnvironmentSystemProgramExecutionProvider
+    implements EnvironmentSystemProgramProvider {
+  /// One opening after launch ownership, ordered bytes per pipe, then one
+  /// completion after drainage and validation. All provisional until clean EOF.
+  /// Cancellation abandons delivery and requests cleanup without further demand.
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    product.EnvironmentId environmentId,
+    EnvironmentSystemProgramExecutionRequest request,
+  );
+
+  /// Request stop of this exact live launch, without waiting for credit or exit.
+  /// The original subscription retains delivery, including late diagnostics.
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    product.EnvironmentId environmentId,
+    String handle,
   );
 }
 

@@ -2,10 +2,10 @@
 
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
-foreground execution. Add external file reads, search, shell, buffered processes,
-system program observation or terminals to **that provider**, not as separately
-selected Capabilities. Consumers use host-authorized
-views. The package neither selects the Session's Environment nor implements its I/O.
+foreground execution. Optional facets for external file reads, search, shell,
+buffered processes, system programs and terminals belong to **that provider**,
+not separately selected Capabilities. Consumers use host-authorized views.
+The package neither selects the Session's Environment nor implements its I/O.
 
 The [public library](lib/adele_environment.dart) owns the interfaces, annotated
 services, DTOs, limits and failure constants. `EnvironmentProviderServiceAdapter`
@@ -206,7 +206,7 @@ exits with code 7 (data, not failure) and only stdout truncated. EOF without
 completion is not success. On a failed drain, preserve known outcome facts in
 `EnvironmentFailure.details` without claiming complete capture.
 
-**For streaming providers:** decode UTF-8 across native reads with an explicit
+**For streamed text:** decode UTF-8 across native reads with an explicit
 malformed-byte policy. Preserve partial lines, ANSI escapes, NUL and carriage
 returns in bounded, well-formed text chunks. Transport credit and per-message
 limits do not bound upstream queues. Propagate pause to production, account for
@@ -231,9 +231,9 @@ supports direct and shell forms under distinct grants.
 
 ## Buffered binary processes
 
-Implement `EnvironmentBufferedProcessProvider` for complete **bytes**, not live
-text. Its unary `runBufferedProcess` takes literal program/argv, relative cwd, bounded timeout
-and finite stdin; no implicit shell or host overrides. Use
+Implement `EnvironmentBufferedProcessProvider` for complete **bytes** in one
+response. Its unary `runBufferedProcess` takes literal program/argv, relative
+cwd, bounded timeout and finite stdin; no implicit shell or host overrides. Use
 `encodeEnvironmentProcessBytes` / `decodeEnvironmentProcessBytes` with the
 matching stdin, stdout or stderr limit. Canonical standard padded base64
 preserves NUL and invalid UTF-8; `''` encodes empty input.
@@ -259,6 +259,31 @@ handle. `system_program_observation_unavailable` means unsupported provider or
 platform; `system_program_unavailable` means no eligible installation. Preserve
 other failures and never substitute ordinary execution. See the [transport and
 byte limits](test/environment_buffered_process_test.dart) and [Git probe](../../plugins/git/packages/backend/lib/src/system_program.dart).
+
+## Streamed system program bytes
+
+`EnvironmentSystemProgramExecutionProvider` requires observation support, but
+observation alone does not imply execution support. Neither operation below is
+a Session or Model Tool grant. Holders of the full provider service must handle
+`system_program_execution_unavailable` even
+on a generated proxy. Pass `streamSystemProgram` the original probe, expected
+observation ID and separate literal execution arguments. The single listen
+triggers a fresh comparison before launch. Stdin is closed; there is no shell
+or caller-selected working directory.
+
+`opened` reports launch ownership, not success. Use its opaque handle with
+`stopSystemProgram` on the same live binding, even while paused. `accepted`
+requests stop once; `duplicate` means already requested and still live;
+`inactive` can include a child that already exited. Resume the original stream
+to drain late output. Cancel instead to abandon delivery and request cleanup
+without more credit. Neither acknowledgement proves termination.
+
+Decode tagged stdout and stderr with `decodeEnvironmentProcessBytes` and
+`environmentSystemProgramChunkLimit`. Preserve order within each pipe, not
+text or record boundaries. Treat everything as provisional until one `completed`
+**and clean EOF**. Completion carries the actual signed exit code and, only for
+a requested stop, OS acceptance of the initial attempt and any escalation.
+Neither result establishes why the program exited.
 
 ## Interactive terminals
 

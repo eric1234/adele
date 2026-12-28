@@ -3,30 +3,14 @@ part of 'foreground_process.dart';
 // Process can aggregate 4 MiB plus one read on the pinned SDK. Charge the
 // entire backing store, even while delivering the last byte of a subview.
 const _maximumPendingBytes = 8 * 1024 * 1024;
-const _maximumChunkBytes = 32 * 1024;
-
-List<String> _executionArguments(List<String> arguments) {
-  if (arguments.length > 4096) {
-    throw const FormatException('Too many system program arguments.');
-  }
-  final frozen = List<String>.unmodifiable(arguments);
-  var remaining = 128 * 1024;
-  for (final argument in frozen) {
-    remaining--; // exec terminator, including for an empty argument.
-    if (argument.length > remaining ||
-        argument.runes.any((r) => r == 0 || (r >= 0xd800 && r <= 0xdfff)) ||
-        (remaining -= utf8.encode(argument).length) < 0) {
-      throw const FormatException(
-        'Invalid or oversized system program arguments.',
-      );
-    }
-  }
-  return frozen;
-}
-
-enum GitSystemProgramStop { accepted, duplicate, inactive }
 
 sealed class GitSystemProgramEvent {}
+
+final class GitSystemProgramOpened extends GitSystemProgramEvent {
+  GitSystemProgramOpened._(this.handle);
+
+  final String handle;
+}
 
 final class GitSystemProgramBytes extends GitSystemProgramEvent {
   GitSystemProgramBytes._(this.pipe, this.bytes);
@@ -47,15 +31,7 @@ final class GitSystemProgramCompleted extends GitSystemProgramEvent {
 
 /// One lazy run. Bytes are provisional until completion AND clean stream EOF.
 final class GitSystemProgramInvocation {
-  GitSystemProgramInvocation._(
-    this._probe,
-    this._expectedObservationId,
-    List<String> arguments,
-  ) : _arguments = _executionArguments(arguments) {
-    if (_expectedObservationId.length > 256 ||
-        !RegExp(r'^[A-Za-z0-9._:-]+$').hasMatch(_expectedObservationId)) {
-      throw const FormatException('Invalid system program observation ID.');
-    }
+  GitSystemProgramInvocation._(this._probe, this._request) {
     _execution = _BufferedProcessExecution.system(_probe, invocation: this);
     _controller = StreamController(
       sync: true,
@@ -70,8 +46,8 @@ final class GitSystemProgramInvocation {
   }
 
   final GitSystemProgramProbe _probe;
-  final String _expectedObservationId;
-  final List<String> _arguments;
+  final EnvironmentSystemProgramExecutionRequest _request;
+  String? _handle;
   late final _BufferedProcessExecution _execution;
   late final StreamController<GitSystemProgramEvent> _controller;
   late final Future<void> _settled;
@@ -89,21 +65,32 @@ final class GitSystemProgramInvocation {
   Stream<GitSystemProgramEvent> get events => _controller.stream;
   int get retainedBytes => _pending?.buffer.lengthInBytes ?? 0;
 
-  GitSystemProgramStop stop() {
-    if (_execution._process == null ||
+  EnvironmentSystemProgramStop stop() {
+    if (_handle == null ||
         _execution._leaderExited ||
         _execution._failure != null ||
         _execution._result.isCompleted) {
-      return GitSystemProgramStop.inactive;
+      return EnvironmentSystemProgramStop.inactive;
     }
-    if (_termSent != null) return GitSystemProgramStop.duplicate;
+    // Control must not depend on when the next stream credit arrives.
+    try {
+      _probe._requireBinding();
+      _execution._requireLive();
+    } on EnvironmentFailure catch (failure) {
+      if (failure.code != 'environment_not_live' &&
+          failure.code != 'process_timed_out') {
+        rethrow;
+      }
+      return EnvironmentSystemProgramStop.inactive;
+    }
+    if (_termSent != null) return EnvironmentSystemProgramStop.duplicate;
     unawaited(
       _execution._observe(
         _execution._terminateProcessGroup(stop: this),
         'process_cleanup_failed',
       ),
     );
-    return GitSystemProgramStop.accepted;
+    return EnvironmentSystemProgramStop.accepted;
   }
 
   Future<void> _run() async {
@@ -232,6 +219,15 @@ final class GitSystemProgramInvocation {
       if (_resumed) {
         _resumed = false;
         await _validate();
+        continue;
+      }
+      if (_handle == null) {
+        // The supervisor owns the process, exit watcher and both pipes. No
+        // bytes (or even an empty run's completion) may precede this event.
+        _probe._requireBinding();
+        final handle = _newProfileGeneration();
+        _handle = handle;
+        _controller.add(GitSystemProgramOpened._(handle));
         continue;
       }
       if (_pending == null) {
