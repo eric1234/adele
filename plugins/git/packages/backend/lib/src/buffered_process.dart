@@ -39,7 +39,7 @@ final class GitBufferedProcessSupervisor {
   final GitBufferedProcessStarter _startProcess;
   final List<String> _systemDirectories;
   final Duration searchDeadline;
-  late final String _searchGeneration = _newProfileGeneration();
+  late final String _generation = _newProfileGeneration();
   final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};
   bool _closing = false;
   Future<void>? _closeFuture;
@@ -190,7 +190,7 @@ final class _BufferedProcessExecution {
     this.owner,
     this.environmentId,
     this.environment,
-    this.request,
+    this.direct,
   ) : probe = null,
       output = null;
 
@@ -199,17 +199,17 @@ final class _BufferedProcessExecution {
       owner = program._owner,
       environmentId = program._environmentId,
       environment = program._environment,
-      request = program._request;
+      direct = null;
 
   final GitBufferedProcessSupervisor owner;
   final EnvironmentId environmentId;
   final WorktreeEnvironment environment;
-  final EnvironmentBufferedProcessRequest request;
+  final EnvironmentBufferedProcessRequest? direct;
   final GitSystemProgramProbe? probe;
   final _SearchOutput<Object>? output;
   GitSystemProgramProbe? _reprobe;
   Duration get _timeout => output == null
-      ? Duration(seconds: request.timeoutSeconds)
+      ? Duration(seconds: direct?.timeoutSeconds ?? 2)
       : owner.searchDeadline;
   final Completer<EnvironmentBufferedProcessResult> _result =
       Completer<EnvironmentBufferedProcessResult>();
@@ -270,7 +270,8 @@ final class _BufferedProcessExecution {
       _requireLive();
       final program = probe;
       final discovery = output;
-      var arguments = request.arguments;
+      final cwd = direct?.relativeWorkingDirectory ?? '';
+      var arguments = program?._request.arguments ?? direct!.arguments;
       if (discovery != null) {
         await environment.validateGitCheckout();
         program!._requireBinding();
@@ -296,7 +297,7 @@ final class _BufferedProcessExecution {
         _requireLive();
       }
       final workingDirectory = await environment.resolveProcessWorkingDirectory(
-        request.relativeWorkingDirectory,
+        cwd,
       );
       _requireLive();
       final childEnvironment = program == null
@@ -304,7 +305,7 @@ final class _BufferedProcessExecution {
           : const {'LC_ALL': 'C'};
       final executable = program == null
           ? await _resolveExecutable(
-              request.program,
+              direct!.program,
               workingDirectory,
               childEnvironment['PATH']!,
             )
@@ -314,9 +315,7 @@ final class _BufferedProcessExecution {
       _requireLive();
       final launcher = await _resolveSetSid();
       _requireLive();
-      final revalidated = await environment.resolveProcessWorkingDirectory(
-        request.relativeWorkingDirectory,
-      );
+      final revalidated = await environment.resolveProcessWorkingDirectory(cwd);
       if (revalidated.path != workingDirectory.path) {
         throw _error(
           'process_working_directory_changed',
@@ -324,7 +323,7 @@ final class _BufferedProcessExecution {
         );
       }
       final input = decodeEnvironmentProcessBytes(
-        request.stdinBase64,
+        direct?.stdinBase64 ?? '',
         maximumBytes: environmentBufferedProcessStdinLimit,
       );
       var childDirectory = revalidated.path;
@@ -376,7 +375,7 @@ final class _BufferedProcessExecution {
         _stdout,
         program == null
             ? environmentBufferedProcessStdoutLimit
-            : GitSystemProgramProbe._pipeLimit,
+            : environmentSystemProgramPipeLimit,
         'stdout',
       );
       final stderrDone = _collect(
@@ -384,7 +383,7 @@ final class _BufferedProcessExecution {
         _stderr,
         program == null
             ? environmentBufferedProcessStderrLimit
-            : GitSystemProgramProbe._pipeLimit,
+            : environmentSystemProgramPipeLimit,
         'stderr',
       );
       // Observe sink errors immediately, not only after awaiting flush/close.

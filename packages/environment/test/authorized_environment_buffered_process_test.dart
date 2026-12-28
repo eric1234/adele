@@ -208,6 +208,8 @@ void main() {
         authorizedEnvironmentMutationServiceCreateTextFileId,
         authorizedEnvironmentProcessServiceRunForegroundProcessId,
         environmentProviderServiceRunBufferedProcessId,
+        environmentProviderServiceObserveSystemProgramId,
+        'authorizedEnvironmentBufferedProcess.observeSystemProgram',
         'authorizedEnvironmentBufferedProcess.openTerminal',
       ]) {
         final response = await dispatcher.dispatch(_envelope(method, {}));

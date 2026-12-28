@@ -52,10 +52,19 @@ const String environmentShellProfileChangedCode = 'shell_profile_changed';
 const String environmentBufferedProcessUnavailableCode =
     'buffered_process_unavailable';
 
+/// The provider or platform does not support trusted program observation.
+const String environmentSystemProgramObservationUnavailableCode =
+    'system_program_observation_unavailable';
+
+/// Observation is supported, but no eligible installation was found.
+const String environmentSystemProgramUnavailableCode =
+    'system_program_unavailable';
+
 /// Whole-operation byte bounds, before base64 encoding.
 const int environmentBufferedProcessStdinLimit = 1024 * 1024;
 const int environmentBufferedProcessStdoutLimit = 2 * 1024 * 1024;
 const int environmentBufferedProcessStderrLimit = 256 * 1024;
+const int environmentSystemProgramPipeLimit = 8192;
 
 /// Per-message bounds, independent of provider buffering and emulator scrollback.
 const int environmentTerminalTextLimit = 8192;
@@ -1213,6 +1222,36 @@ void _requireProfileId(String kind, String value) {
   }
 }
 
+void _requireBoundedProcessText(
+  String program,
+  List<String> arguments, {
+  String relativeWorkingDirectory = '',
+}) {
+  if (program.isEmpty) {
+    throw const FormatException('Process program must not be empty.');
+  }
+  if (arguments.length > 256) {
+    throw const FormatException('Process accepts at most 256 arguments.');
+  }
+  int metadataLength = program.length + relativeWorkingDirectory.length;
+  for (final argument in arguments) {
+    metadataLength += argument.length;
+  }
+  if (metadataLength > 64 * 1024) {
+    throw const FormatException(
+      'Process metadata must not exceed 65536 UTF-16 code units.',
+    );
+  }
+  _requireProcessText('Process program', program);
+  for (final argument in arguments) {
+    _requireProcessText('Process argument', argument);
+  }
+  _requireProcessText(
+    'Process relative working directory',
+    relativeWorkingDirectory,
+  );
+}
+
 /// Finite binary process input, with no implicit shell interpretation.
 @AdeleValue('environment.bufferedProcessRequest')
 final class EnvironmentBufferedProcessRequest {
@@ -1223,30 +1262,10 @@ final class EnvironmentBufferedProcessRequest {
     required this.timeoutSeconds,
     required this.stdinBase64,
   }) : arguments = List<String>.unmodifiable(arguments) {
-    if (program.isEmpty) {
-      throw const FormatException('Process program must not be empty.');
-    }
-    if (this.arguments.length > 256) {
-      throw const FormatException(
-        'Buffered process accepts at most 256 arguments.',
-      );
-    }
-    int metadataLength = program.length + relativeWorkingDirectory.length;
-    for (final argument in this.arguments) {
-      metadataLength += argument.length;
-    }
-    if (metadataLength > 64 * 1024) {
-      throw const FormatException(
-        'Buffered process metadata must not exceed 65536 UTF-16 code units.',
-      );
-    }
-    _requireProcessText('Process program', program);
-    for (final argument in this.arguments) {
-      _requireProcessText('Process argument', argument);
-    }
-    _requireProcessText(
-      'Process relative working directory',
-      relativeWorkingDirectory,
+    _requireBoundedProcessText(
+      program,
+      this.arguments,
+      relativeWorkingDirectory: relativeWorkingDirectory,
     );
     if (timeoutSeconds < 1 || timeoutSeconds > 600) {
       throw const FormatException(
@@ -1298,6 +1317,46 @@ final class EnvironmentBufferedProcessResult {
   final int exitCode;
   final String stdoutBase64;
   final String stderrBase64;
+}
+
+/// One system basename and literal argv. No shell or caller-selected context.
+@AdeleValue('environment.systemProgramRequest')
+final class EnvironmentSystemProgramRequest {
+  EnvironmentSystemProgramRequest({
+    required this.program,
+    required List<String> arguments,
+  }) : arguments = List<String>.unmodifiable(arguments) {
+    _requireBoundedProcessText(program, this.arguments);
+    if (program == '.' ||
+        program == '..' ||
+        program.contains(RegExp(r'[/\\]|^[A-Za-z]:'))) {
+      throw const FormatException('A system program basename is required.');
+    }
+  }
+
+  final String program;
+  final List<String> arguments;
+}
+
+@AdeleValue('environment.systemProgramObservation')
+final class EnvironmentSystemProgramObservation {
+  EnvironmentSystemProgramObservation({
+    required this.observationId,
+    required this.result,
+  }) {
+    _requireProfileId('System program observation', observationId);
+    for (final pipe in [result.stdoutBase64, result.stderrBase64]) {
+      _validateEnvironmentProcessBase64(
+        pipe,
+        maximumBytes: environmentSystemProgramPipeLimit,
+      );
+    }
+  }
+
+  /// Compare a fresh observation on the same live binding. Not a launch handle,
+  /// an executable pin, or permission to execute.
+  final String observationId;
+  final EnvironmentBufferedProcessResult result;
 }
 
 /// Encodes bytes without text conversion or byte-value normalization.
@@ -1643,6 +1702,12 @@ abstract interface class EnvironmentProviderService {
     EnvironmentBufferedProcessRequest request,
   );
 
+  @AdeleMethod('observeSystemProgram')
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    String environmentId,
+    EnvironmentSystemProgramRequest request,
+  );
+
   @AdeleMethod('describeSearch')
   Future<EnvironmentSearchProfile> describeSearch(String environmentId);
 
@@ -1945,6 +2010,7 @@ final class GeneratedEnvironmentProvider
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
         EnvironmentBufferedProcessProvider,
+        EnvironmentSystemProgramProvider,
         EnvironmentScopedFileDiscoveryProvider,
         EnvironmentExternalContentSearchProvider,
         EnvironmentShellProvider,
@@ -2049,6 +2115,12 @@ final class GeneratedEnvironmentProvider
     product.EnvironmentId environmentId,
     EnvironmentBufferedProcessRequest request,
   ) => _service.runBufferedProcess(environmentId.value, request);
+
+  @override
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    product.EnvironmentId environmentId,
+    EnvironmentSystemProgramRequest request,
+  ) => _service.observeSystemProgram(environmentId.value, request);
 
   @override
   Future<EnvironmentSearchProfile> describeSearch(
@@ -2312,6 +2384,23 @@ final class EnvironmentProviderServiceAdapter
     );
   }
 
+  @override
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    String environmentId,
+    EnvironmentSystemProgramRequest request,
+  ) async {
+    final id = _environmentId(environmentId);
+    if (_provider case final EnvironmentSystemProgramProvider provider) {
+      return provider.observeSystemProgram(id, request);
+    }
+    throw const EnvironmentFailure(
+      code: environmentSystemProgramObservationUnavailableCode,
+      message:
+          'This Environment provider does not support system program observation.',
+      details: {},
+    );
+  }
+
   EnvironmentSearchProvider get _search {
     final provider = _provider;
     if (provider is! EnvironmentSearchProvider) {
@@ -2511,6 +2600,19 @@ abstract interface class EnvironmentBufferedProcessProvider {
   Future<EnvironmentBufferedProcessResult> runBufferedProcess(
     product.EnvironmentId environmentId,
     EnvironmentBufferedProcessRequest request,
+  );
+}
+
+/// Optional execution, not a read-only query or a Session grant. Select a trusted
+/// installation on the provider's system, independent of the workspace. Run a
+/// fresh bounded probe with closed stdin and fail rather than truncate either
+/// pipe. Identical evidence on the same live binding must yield the same ID.
+/// Distinguish [environmentSystemProgramObservationUnavailableCode] from
+/// [environmentSystemProgramUnavailableCode] and from operational failures.
+abstract interface class EnvironmentSystemProgramProvider {
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    product.EnvironmentId environmentId,
+    EnvironmentSystemProgramRequest request,
   );
 }
 

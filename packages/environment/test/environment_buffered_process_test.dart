@@ -544,6 +544,332 @@ void main() {
     );
   });
 
+  group('generated system program observation', () {
+    final id = EnvironmentId('environment-one');
+    final request = EnvironmentSystemProgramRequest(
+      program: 'tool',
+      arguments: [],
+    );
+    final encoded = {'program': 'tool', 'arguments': <String>[]};
+    final invalidIds = ['', ' ', 'a/b', 'x\n', '\u00e9', 'x' * 257];
+    late _SystemProvider provider;
+    late EnvironmentProviderServiceDispatcher dispatcher;
+    late _Channel channel;
+    late GeneratedEnvironmentProvider host;
+
+    setUp(() {
+      provider = _SystemProvider();
+      dispatcher = EnvironmentProviderServiceDispatcher(
+        EnvironmentProviderServiceAdapter(provider),
+      );
+      channel = _Channel(dispatcher);
+      host = GeneratedEnvironmentProvider(
+        providerId: provider.providerId,
+        service: EnvironmentProviderServiceClient(channel),
+      );
+    });
+    tearDown(() => dispatcher.close());
+
+    test(
+      'only basename and frozen literal argv cross with the exact ID',
+      () async {
+        const literal = [
+          '',
+          '../path',
+          r'C:\path',
+          r'$HOME | *',
+          '\n\u{1f642}',
+        ];
+        final arguments = [...literal];
+        final probe = EnvironmentSystemProgramRequest(
+          program: 'tool-\u00e9',
+          arguments: arguments,
+        );
+        arguments.clear();
+        expect(probe.arguments, literal);
+        expect(() => probe.arguments.clear(), throwsUnsupportedError);
+        expect(host, isA<EnvironmentSystemProgramProvider>());
+        final observation = await host.observeSystemProgram(id, probe);
+        expect(channel.method, 'environment.observeSystemProgram');
+        expect(channel.payload, {
+          'environmentId': id.value,
+          'request': {'program': probe.program, 'arguments': literal},
+        });
+        expect(provider.calls, 1);
+        expect(provider.id, id);
+        expect(provider.request, isNot(same(probe)));
+        expect(provider.request.program, probe.program);
+        expect(provider.request.arguments, literal);
+        expect(
+          () => provider.request.arguments.clear(),
+          throwsUnsupportedError,
+        );
+        expect(observation, isNot(same(provider.observation)));
+        expect(observation.observationId, 'test:v1.0_1-2');
+        expect(observation.result, isNot(same(provider.observation.result)));
+        expect(observation.result.exitCode, 37);
+        expect(convert.base64.decode(observation.result.stdoutBase64), [
+          0,
+          255,
+        ]);
+        expect(convert.base64.decode(observation.result.stderrBase64), [
+          128,
+          0,
+        ]);
+        expect(channel.response!['payload'], {
+          'observationId': observation.observationId,
+          'result': {
+            'exitCode': 37,
+            'stdoutBase64': 'AP8=',
+            'stderrBase64': 'gAA=',
+          },
+        });
+      },
+    );
+
+    test(
+      'both codecs accept the exact text, argument, ID and pipe limits',
+      () async {
+        expect(environmentSystemProgramPipeLimit, 8192);
+        final full = convert.base64.encode(typed_data.Uint8List(8192));
+        final probe = EnvironmentSystemProgramRequest(
+          program: 'ab',
+          arguments: ['\u{1f642}' * 32767, ...List.filled(255, '')],
+        );
+        provider.observation = EnvironmentSystemProgramObservation(
+          observationId: 'x' * 256,
+          result: EnvironmentBufferedProcessResult(
+            exitCode: 0,
+            stdoutBase64: full,
+            stderrBase64: full,
+          ),
+        );
+        final observation = await host.observeSystemProgram(id, probe);
+        expect(provider.request.arguments, probe.arguments);
+        expect(observation.observationId, 'x' * 256);
+        expect(observation.result.stdoutBase64, full);
+        expect(observation.result.stderrBase64, full);
+      },
+    );
+
+    test('invalid requests fail before provider entry', () async {
+      final payload = {'environmentId': id.value, 'request': encoded};
+      final invalid = [
+        for (final program in [
+          '',
+          '.',
+          '..',
+          './tool',
+          '/bin/tool',
+          r'bin\tool',
+          'C:tool',
+          'x\x00',
+          '\ud800',
+          '\udc00',
+        ])
+          (program, <String>[]),
+        for (final argument in ['x\x00', '\ud800', '\udc00'])
+          ('tool', [argument]),
+        ('tool', List.filled(257, '')),
+        ('abc', ['\u{1f642}' * 32767]),
+      ];
+      for (final (program, arguments) in invalid) {
+        expect(
+          () => EnvironmentSystemProgramRequest(
+            program: program,
+            arguments: arguments,
+          ),
+          throwsFormatException,
+        );
+      }
+      for (final input in <Map<String, Object?>>[
+        {'request': encoded},
+        {'environmentId': id.value},
+        {...payload, 'environmentId': 1},
+        {...payload, 'providerId': 'forged'},
+        for (final value in <Object?>[
+          null,
+          [],
+          {'program': 'tool'},
+          {'arguments': <String>[]},
+          {...encoded, 'program': 1},
+          {
+            ...encoded,
+            'arguments': [null],
+          },
+          for (final (program, arguments) in invalid)
+            {'program': program, 'arguments': arguments},
+          for (final key in [
+            'relativeWorkingDirectory',
+            'environment',
+            'stdinBase64',
+            'timeoutSeconds',
+            'shell',
+            'expectedObservationId',
+            'sessionId',
+            'hostInvocationContext',
+          ])
+            {...encoded, key: 'forged'},
+        ])
+          {...payload, 'request': value},
+      ]) {
+        final response = await dispatcher.dispatch({
+          ..._envelope(input),
+          'method': environmentProviderServiceObserveSystemProgramId,
+        });
+        expect((response['error']! as Map)['code'], 'invalid_request');
+      }
+      await expectLater(
+        EnvironmentProviderServiceClient(
+          channel,
+        ).observeSystemProgram('', request),
+        throwsA(
+          isA<EnvironmentFailure>().having(
+            (e) => e.code,
+            'code',
+            'invalid_environment_id',
+          ),
+        ),
+      );
+      expect(provider.calls, 0);
+      expect(provider.unexpectedCalls, 0);
+    });
+
+    test(
+      'strict ID and smaller raw pipe limits apply on construction and decode',
+      () async {
+        final overflow = convert.base64.encode(typed_data.Uint8List(8193));
+        for (final token in invalidIds) {
+          expect(
+            () => EnvironmentSystemProgramObservation(
+              observationId: token,
+              result: provider.observation.result,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final stdout in [true, false]) {
+          final result = EnvironmentBufferedProcessResult(
+            exitCode: 0,
+            stdoutBase64: stdout ? overflow : '',
+            stderrBase64: stdout ? '' : overflow,
+          );
+          expect(
+            () => EnvironmentSystemProgramObservation(
+              observationId: 'id',
+              result: result,
+            ),
+            throwsFormatException,
+          );
+        }
+        final result = {'exitCode': 0, 'stdoutBase64': '', 'stderrBase64': ''};
+        final valid = {'observationId': 'id', 'result': result};
+        for (final response in <Object?>[
+          null,
+          {},
+          {'result': result},
+          {'observationId': 'id'},
+          {...valid, 'executable': 'private'},
+          for (final token in [null, 1, ...invalidIds])
+            {...valid, 'observationId': token},
+          for (final nested in <Object?>[
+            null,
+            [],
+            {...result, 'exitCode': '0'},
+            {...result, 'truncated': true},
+            for (final key in ['stdoutBase64', 'stderrBase64']) ...[
+              {...result}..remove(key),
+              for (final value in [overflow, ..._malformedBase64])
+                {...result, key: value},
+            ],
+          ])
+            {...valid, 'result': nested},
+        ]) {
+          await expectLater(
+            EnvironmentProviderServiceClient(
+              _ResponseChannel(response),
+            ).observeSystemProgram(id.value, request),
+            throwsA(isA<AdeleProtocolException>()),
+          );
+        }
+      },
+    );
+
+    test(
+      'preserves declared failures, not unexpected provider errors',
+      () async {
+        for (final code in [
+          'system_program_observation_unavailable',
+          'system_program_unavailable',
+          'system_program_inspection_failed',
+          'system_program_launcher_unavailable',
+          'system_program_changed',
+          'process_timed_out',
+          'process_output_overflow',
+          'process_cleanup_failed',
+          'environment_not_live',
+        ]) {
+          provider.failure = EnvironmentFailure(
+            code: code,
+            message: 'Probe failed.',
+            details: const {'complete': false},
+          );
+          await expectLater(
+            host.observeSystemProgram(id, request),
+            throwsA(
+              isA<EnvironmentFailure>()
+                  .having((e) => e.code, 'code', code)
+                  .having((e) => e.details, 'details', {'complete': false})
+                  .having(
+                    (e) => e,
+                    'reconstructed',
+                    isNot(same(provider.failure)),
+                  ),
+            ),
+          );
+        }
+        provider.failure = StateError('private');
+        await expectLater(
+          host.observeSystemProgram(id, request),
+          throwsA(
+            isA<AdeleRemoteFailure>()
+                .having((e) => e.code, 'code', 'internal_error')
+                .having(
+                  (e) => e.message,
+                  'message',
+                  isNot(contains('private')),
+                ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'base-only and buffered providers do not substitute execution',
+      () async {
+        for (final independent in [_Provider(), _BufferedProvider()]) {
+          final service = EnvironmentProviderServiceDispatcher(
+            EnvironmentProviderServiceAdapter(independent),
+          );
+          addTearDown(service.close);
+          final client = EnvironmentProviderServiceClient(_Channel(service));
+          await expectLater(
+            client.observeSystemProgram(id.value, request),
+            throwsA(
+              isA<EnvironmentFailure>().having(
+                (e) => e.code,
+                'code',
+                'system_program_observation_unavailable',
+              ),
+            ),
+          );
+          expect(independent.unexpectedCalls, 0);
+          if (independent is _BufferedProvider) expect(independent.calls, 0);
+        }
+      },
+    );
+  });
+
   test(
     'missing optional facet reports declared unavailability without fallback',
     () async {
@@ -682,6 +1008,35 @@ final class _BufferedProvider extends _Provider
     this.request = request;
     if (failure case final error?) throw error;
     return result;
+  }
+}
+
+final class _SystemProvider extends _Provider
+    implements EnvironmentSystemProgramProvider {
+  int calls = 0;
+  late EnvironmentId id;
+  late EnvironmentSystemProgramRequest request;
+  Object? failure;
+  EnvironmentSystemProgramObservation observation =
+      EnvironmentSystemProgramObservation(
+        observationId: 'test:v1.0_1-2',
+        result: EnvironmentBufferedProcessResult(
+          exitCode: 37,
+          stdoutBase64: 'AP8=',
+          stderrBase64: 'gAA=',
+        ),
+      );
+
+  @override
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    EnvironmentId environmentId,
+    EnvironmentSystemProgramRequest request,
+  ) async {
+    calls++;
+    id = environmentId;
+    this.request = request;
+    if (failure case final error?) throw error;
+    return observation;
   }
 }
 

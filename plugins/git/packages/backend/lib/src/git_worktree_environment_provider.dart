@@ -20,6 +20,7 @@ final class GitWorktreeEnvironmentProvider
         EnvironmentExternalFileReadProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
+        EnvironmentSystemProgramProvider,
         EnvironmentScopedFileDiscoveryProvider,
         EnvironmentExternalContentSearchProvider,
         EnvironmentShellProvider {
@@ -342,20 +343,46 @@ final class GitWorktreeEnvironmentProvider
   );
 
   @override
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    EnvironmentId environmentId,
+    EnvironmentSystemProgramRequest request,
+  ) => _observe(
+    environmentId,
+    'system program observation',
+    (environment, requireBinding) => GitSystemProgramProbe(
+      supervisor: _bufferedProcesses,
+      environmentId: environmentId,
+      environment: environment,
+      requireBinding: requireBinding,
+      request: request,
+    ).observe(),
+  );
+
+  @override
   Future<EnvironmentSearchProfile> describeSearch(
     EnvironmentId environmentId,
+  ) => _observe(
+    environmentId,
+    'search',
+    (environment, requireBinding) => _bufferedProcesses.describeSearch(
+      environmentId: environmentId,
+      environment: environment,
+      requireBinding: requireBinding,
+    ),
+  );
+
+  Future<T> _observe<T>(
+    EnvironmentId environmentId,
+    String operation,
+    Future<T> Function(WorktreeEnvironment, int Function()) observe,
   ) async {
     final environment = _resolve(environmentId);
-    final requireBinding = _bindingGuard(environmentId);
+    final requireBinding = _bindingGuard(environmentId, operation: operation);
 
     await environment.validateGitCheckout();
     requireBinding();
     try {
-      return await _bufferedProcesses.describeSearch(
-        environmentId: environmentId,
-        environment: environment,
-        requireBinding: requireBinding,
-      );
+      return await observe(environment, requireBinding);
     } finally {
       // Absence is just as binding-sensitive as a successful observation.
       await environment.validateGitCheckout();
