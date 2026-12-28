@@ -123,9 +123,8 @@ final class GlobExecutable extends _SearchTool {
           'Discover regular files under a narrow literal directory path. '
           'Use a separate case-sensitive POSIX glob pattern relative to that directory; '
           'only path selects the origin. $_scopeGuidance '
-          '* matches direct files; ** recurses. **/ requires a '
-          'directory level: **/*.dart omits root files; use {*.dart,**/*.dart} '
-          'for both. Limit counts file paths globally; no contents, directories '
+          '*.dart matches direct files; **/*.dart matches direct and nested files. '
+          'Limit counts file paths globally; no contents, directories '
           'or symbolic links. $_readGuidance $_limitGuidance $_ignorePolicy',
       argumentsSchema: _schema(_maximum),
     ),

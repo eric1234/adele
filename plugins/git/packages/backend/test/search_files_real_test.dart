@@ -304,9 +304,8 @@ Future<void> main() async {
         put(path);
       }
       await check('*.dart', direct);
-      // Unlike an rg -g filter, the pinned glob requires a slash after **.
-      await check('**/*.dart', nested);
-      await check('{*.dart,**/*.dart}', [...direct, ...nested]);
+      await check('**/*.dart', [...direct, ...nested]);
+      await check('{src,.hidden}/**/*.dart', nested);
       await check('src/*.dart', ['src/file*.dart', 'src/fileA.dart']);
       await check(r'src/file\*.dart', ['src/file*.dart']);
       await check('SRC/**', []);
@@ -339,7 +338,7 @@ Future<void> main() async {
     for (final path in [...visible, ...ignored]) {
       put(path, 'needle');
     }
-    const pattern = '{*.dart,**/*.dart}';
+    const pattern = '**/*.dart';
     await check(pattern, visible);
     await check('src/local.dart', []);
     await check('.*', ['.gitignore', '.ignore', '.rgignore']);
@@ -377,8 +376,8 @@ Future<void> main() async {
     put('${dir}2/sibling.dart');
     for (final (pattern, expected) in [
       ('*.dart', direct),
-      ('**/*.dart', nested),
-      ('{*.dart,**/*.dart}', [...direct, ...nested]),
+      ('*/*.dart', nested),
+      ('**/*.dart', [...direct, ...nested]),
     ]) {
       final result = await scoped('./$dir//.', pattern, limit: expected.length);
       expect(result.files.complete, isTrue);
@@ -479,7 +478,7 @@ Future<void> main() async {
         for (final all in [false, true]) {
           final result = await scoped(
             '$origin/$dir',
-            '{*.dart,**/*.dart}',
+            '**/*.dart',
             includeIgnored: all,
           );
           final expected = [...visible, if (all) ...ignored]..sort();
@@ -591,7 +590,7 @@ Future<void> main() async {
   });
 
   test('glob limits count only matching paths before sorting', () async {
-    const pattern = '{*.dart,**/*.dart}';
+    const pattern = '**/*.dart';
     const first = 'a/b/c.dart';
     const second = 'a/b.dart';
     put('0.txt');

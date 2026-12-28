@@ -54,10 +54,9 @@ revision before editing.
 directory** named by `path`. Use `path: "plugins"` with `pattern: "*/pubspec.yaml"`
 to find manifests one directory below `plugins`. A pattern cannot select an
 origin: `~/build/**` with no `path` looks under a workspace directory named `~`.
-`*` matches direct files; `**` recurses. In the pinned matcher
-`**/` requires a directory level, so use `{*.dart,**/*.dart}` to include both
-root and nested Dart files. Results identify regular files only, not contents,
-directories or symbolic links.
+`*.dart` matches direct files only. `**/` matches zero or more directory levels,
+so `**/*.dart` includes both direct and nested Dart files. Results identify
+regular files only, not contents, directories or symbolic links.
 
 ## Read a discovered file
 

@@ -130,7 +130,7 @@ void main() {
         tools.last.modelDefinition.description,
         allOf(
           contains('regular files'),
-          contains('**/ requires'),
+          contains('**/*.dart matches direct and nested files'),
           contains('POSIX'),
         ),
       );
