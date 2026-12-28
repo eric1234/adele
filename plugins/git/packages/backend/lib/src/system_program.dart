@@ -23,8 +23,9 @@ final class GitSystemProgramProbe {
   late final _BufferedProcessExecution _execution;
   late final String _executable;
   late final FileStat _stat;
+  String? _launcher;
 
-  Future<EnvironmentSystemProgramObservation> observe() async {
+  static void _requireObservationPlatform() {
     if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
       throw const EnvironmentFailure(
         code: environmentSystemProgramObservationUnavailableCode,
@@ -32,6 +33,10 @@ final class GitSystemProgramProbe {
         details: {},
       );
     }
+  }
+
+  Future<EnvironmentSystemProgramObservation> observe() async {
+    _requireObservationPlatform();
     final result = await _run();
     return EnvironmentSystemProgramObservation(
       observationId: _identity('git-system-program-v1', [
@@ -47,7 +52,7 @@ final class GitSystemProgramProbe {
 
   Future<EnvironmentBufferedProcessResult> _run() {
     _execution = _BufferedProcessExecution.system(this);
-    return _owner._admit(_execution);
+    return _owner._buffer(_execution);
   }
 
   // Keep the installation and binding private. The domain determines the
@@ -124,6 +129,7 @@ final class GitSystemProgramProbe {
   }
 
   Future<void> _validate(String launcher) async {
+    _launcher = launcher;
     if (_projectPath(launcher) ||
         await File(launcher).resolveSymbolicLinks() != launcher) {
       throw const EnvironmentFailure(
@@ -141,7 +147,7 @@ final class GitSystemProgramProbe {
         await File(_executable).resolveSymbolicLinks() != _executable) {
       throw const EnvironmentFailure(
         code: 'system_program_changed',
-        message: 'The system installation changed during observation.',
+        message: 'The system installation changed.',
         details: {},
       );
     }
