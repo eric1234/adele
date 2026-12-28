@@ -7,12 +7,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:adele_contract/adele_contract.dart';
-import 'package:contract_codegen/contract_codegen.dart';
-import 'package:plugin_builder/plugin_builder.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:test/test.dart';
 
 import 'support/backend_test_sdk.dart';
+import 'support/byte_stream.dart';
 
 const _service = 'test.bytes';
 const _bound = Duration(seconds: 10);
@@ -191,7 +190,9 @@ void main() {
 
 final class _Run {
   _Run(this.channel, this.out, this.err)
-    : events = StreamIterator(channel.stream('$_service.run', {})) {
+    : events = StreamIterator(
+        channel.stream('$_service.run', {'argv': <String>[]}),
+      ) {
     addTearDown(() => events.cancel().timeout(_bound));
   }
 
@@ -427,61 +428,23 @@ final class _ExpectedPipe {
 
 Future<(_Start, _Consume)> _prepare() async {
   final sdk = backendTestSdk();
-  final parent = await Directory('.dart_tool').absolute.create(recursive: true);
-  final build = await parent.createTemp('byte-stream-');
-  addTearDown(() => build.delete(recursive: true).timeout(_bound));
+  final build = await prepareByteStreams();
   final cwd = await Directory('${build.path}/child').create();
-  for (final name in [
-    'byte_stream_contract',
-    'byte_stream_backend',
-    'byte_stream_consumer',
-    'byte_stream_driver',
-    'prepared_environment_capability_support',
-  ]) {
-    await File('test/fixtures/$name.dart.txt').copy('${build.path}/$name.dart');
-  }
   await File(
     'test/fixtures/byte_stream_child.dart.txt',
   ).copy('${cwd.path}/byte_stream_child.dart');
-  const compileBound = Duration(minutes: 1);
-  await ContractGenerator(sdkPath: File(sdk.dart).parent.parent.path)
-      .apply(File('${build.path}/byte_stream_contract.dart'), check: false)
-      .timeout(compileBound);
-  final hostArtifact = File('${build.path}/host.aot');
-  final backend = File('${build.path}/backend.aot');
-  for (final (entrypoint, artifact) in [
-    ('packages/plugin_backend_host/bin/adele_backend_host.dart', hostArtifact),
-    ('${build.path}/byte_stream_backend.dart', backend),
-    (
-      '${build.path}/byte_stream_consumer.dart',
-      File('${build.path}/consumer.aot'),
-    ),
-  ]) {
-    await compileAotSnapshot(
-      dartExecutable: sdk.dart,
-      workingDirectory: Directory.current.parent,
-      entrypoint: entrypoint,
-      artifact: artifact,
-      stage: 'byte-stream-integration',
-    ).timeout(compileBound);
-  }
-
   final host = await PluginBackendHost.start(
     dartaotruntimeExecutable: sdk.aotRuntime,
-    hostArtifactPath: hostArtifact.path,
-  );
+    hostArtifactPath: '${build.path}/host.aot',
+  ).timeout(_bound);
   addTearDown(() => host.close().timeout(_bound));
-  String options(String scenario) => jsonEncode({
-    'dart': sdk.dart,
-    'cwd': cwd.path,
-    'scenario': scenario,
-    'exposures': <Object>[],
-  });
+  String options(String scenario) =>
+      byteStreamOptions(sdk.dart, cwd, scenario: scenario);
   Future<AdeleStreamChannel> start(String scenario) async {
     final connection = await host
         .startPlugin(
           pluginId: 'test.byte-stream',
-          artifactUri: backend.uri,
+          artifactUri: build.uri.resolve('backend.aot'),
           arguments: [options(scenario)],
         )
         .timeout(_bound);
@@ -492,33 +455,8 @@ Future<(_Start, _Consume)> _prepare() async {
     );
   }
 
-  // The generated dispatcher doesn't exist when Flutter compiles this test.
-  // Load it beside the temporary part using the same SDK and workspace.
-  Future<_Status> consume(String outcome) async {
-    final driver = await Process.start(sdk.dart, [
-      '--packages=${Directory.current.parent.path}/.dart_tool/package_config.json',
-      '${build.path}/byte_stream_driver.dart',
-      sdk.aotRuntime,
-      options('late'),
-      outcome,
-    ]).timeout(_bound);
-    const limit = 16 * 1024;
-    Future<List<int>> capture(Stream<List<int>> pipe) =>
-        pipe.expand((chunk) => chunk).take(limit + 1).toList();
-    final output = capture(driver.stdout);
-    final errors = capture(driver.stderr);
-    try {
-      final code = await driver.exitCode.timeout(const Duration(minutes: 1));
-      expect(code, 0, reason: utf8.decode(await errors.timeout(_bound)));
-      final bytes = await output.timeout(_bound);
-      expect(bytes.length, lessThanOrEqualTo(limit));
-      return jsonDecode(utf8.decode(bytes)) as _Status;
-    } on TimeoutException {
-      driver.kill(ProcessSignal.sigkill);
-      await driver.exitCode.timeout(_bound);
-      rethrow;
-    }
-  }
+  Future<_Status> consume(String outcome) =>
+      runByteConsumer(build, options('late'), retire: outcome == 'retire');
 
   return (start, consume);
 }

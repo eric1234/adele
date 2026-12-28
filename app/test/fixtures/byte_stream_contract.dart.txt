@@ -5,7 +5,7 @@ part 'byte_stream_contract.g.dart';
 @AdeleService('test.bytes')
 abstract interface class ByteStreamService {
   @AdeleMethod('run')
-  Stream<Map<String, Object?>> run();
+  Stream<Map<String, Object?>> run(List<String> argv);
 
   @AdeleMethod('status')
   Future<Map<String, Object?>> status(bool waitForExit);

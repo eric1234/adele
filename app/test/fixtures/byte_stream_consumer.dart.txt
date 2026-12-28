@@ -7,6 +7,7 @@ import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 
 import 'byte_stream_contract.dart';
+import 'byte_stream_glob.dart';
 
 Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final bootstrap = bootstrapMessage! as Map;
@@ -16,7 +17,9 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final router = AdeleConfigurationContextRouter.single(
     configurationContext: configuration,
     serviceId: consumerServiceId,
-    dispatcher: ConsumerServiceDispatcher(_Consumer(requests)),
+    dispatcher: ConsumerServiceDispatcher(
+      _Consumer(requests, arguments.singleOrNull),
+    ),
   );
   final commands = ReceivePort();
   try {
@@ -80,8 +83,9 @@ void _same(_Event actual, _Event expected) {
 }
 
 final class _Consumer implements ConsumerService {
-  _Consumer(this.requests);
+  _Consumer(this.requests, this.consumerCase);
   final AdeleHostRequestMultiplexer requests;
+  final String? consumerCase;
   late final ByteStreamServiceClient client;
   final finished = Completer<void>();
   final out = _Pipe('one\ntwo\nthree\ntrailing suffix'.codeUnits);
@@ -107,7 +111,8 @@ final class _Consumer implements ConsumerService {
         serviceId: byteStreamServiceId,
       ),
     );
-    final events = StreamIterator(client.run());
+    final glob = consumerCase == null ? null : _GlobRun(consumerCase!);
+    final events = StreamIterator(client.run(glob?.walk.arguments ?? const []));
     Future<bool> advance() {
       moves++;
       return events.moveNext().timeout(_bound);
@@ -119,8 +124,13 @@ final class _Consumer implements ConsumerService {
       _check(item.length == 1, 'item shape');
       switch (item) {
         case {'stdout': final String chunk}:
-          out.consume(chunk);
+          if (glob == null) {
+            out.consume(chunk);
+          } else {
+            glob.consume(chunk);
+          }
         case {'stderr': final String chunk}:
+          _check(glob == null, 'unexpected process diagnostic');
           err.consume(chunk);
         case {'terminal': final _Event terminal}:
           return terminal;
@@ -131,6 +141,27 @@ final class _Consumer implements ConsumerService {
     }
 
     try {
+      if (glob != null) {
+        _Event? terminal;
+        while ((terminal = await next()) == null) {
+          if (glob.control && glob.items == 1) {
+            final paused = await client.status(false).timeout(_bound);
+            _same(await client.status(false).timeout(_bound), paused);
+            yield {'checkpoint': glob.counts};
+            _same(await client.status(false).timeout(_bound), paused);
+          }
+          if (glob.delayed) {
+            glob.wait.start();
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            glob.wait.stop();
+            glob.waits++;
+          }
+        }
+        _check(!await advance(), 'item after terminal');
+        _same(await client.status(false).timeout(_bound), terminal!);
+        yield {'summary': glob.finish(terminal)};
+        return;
+      }
       while (out.records < 3) {
         _check(await next() == null, 'early terminal');
       }
@@ -208,6 +239,122 @@ final class _Consumer implements ConsumerService {
     } on AdeleRemoteFailure catch (failure) {
       return {'code': failure.code, 'stops': stops, 'moves': moves};
     }
+  }
+}
+
+final class _GlobRun {
+  _GlobRun(this.name) {
+    final (query, paths) = switch (name) {
+      'control' || 'delayed' || 'optimized' => (
+        GlobWalk('*/*.dart', optimize: !control),
+        ['z/last.dart'],
+      ),
+      'literal' => (GlobWalk('*/pubspec.yaml', limit: 2), ['a/pubspec.yaml']),
+      'ignored' => (
+        GlobWalk('*/pubspec.yaml', includeIgnored: true, limit: 2),
+        ['a/pubspec.yaml', 'ignored/pubspec.yaml'],
+      ),
+      'brace' => (
+        GlobWalk('{*.dart,**/*.dart}', limit: 2),
+        ['a/deep/.dart', 'root.dart'],
+      ),
+      'empty' => (GlobWalk('*/*.absent'), <String>[]),
+      'wrong-depth' => (GlobWalk('*/*.dart'), <String>[]),
+      _ => throw StateError('Unknown consumer case.'),
+    };
+    walk = query;
+    expected = paths;
+  }
+
+  final String name;
+  bool get delayed => name == 'delayed';
+  bool get control => name == 'control' || delayed;
+  late final GlobWalk walk;
+  late final List<String> expected;
+  final watch = Stopwatch()..start();
+  final wait = Stopwatch();
+  int waits = 0;
+  int items = 0;
+  int bytes = 0;
+  int encoded = 0;
+  int largest = 0;
+  int rejectedDeep = 0;
+  int? lateUs;
+
+  _Event get counts => {
+    'items': items,
+    'stdout': bytes,
+    'encoded': encoded,
+    'largest': largest,
+    'records': walk.candidates,
+    'peakPath': walk.peak,
+  };
+
+  void consume(String payload) {
+    final chunk = base64Decode(payload);
+    _check(chunk.isNotEmpty && chunk.length <= 32 * 1024, 'item size');
+    if (items == 0) _check(chunk.length == 1, 'first byte split');
+    items++;
+    bytes += chunk.length;
+    encoded += payload.length;
+    largest = max(largest, chunk.length);
+    walk.add(chunk, observe: control || name == 'optimized' ? _ordered : null);
+  }
+
+  // Compare one record at a time, before the matcher accounts for the hit.
+  void _ordered(String path, bool hit) {
+    final index = walk.candidates - 1;
+    final dart = index - (control ? 10001 : 0);
+    if (dart < 0) {
+      _check(
+        !hit && path == '${'a' * 220}/${index.toString().padLeft(5, '0')}',
+        'control order',
+      );
+    } else if (dart < 101) {
+      _check(
+        !hit && path == 'b/deep/${dart.toString().padLeft(3, '0')}.dart',
+        'wrong depth',
+      );
+      rejectedDeep++;
+    } else {
+      _check(dart == 101 && hit && path == 'z/last.dart', 'late hit');
+      lateUs = watch.elapsedMicroseconds;
+    }
+  }
+
+  _Event finish(_Event terminal) {
+    _check(
+      terminal['launches'] == 1 &&
+          terminal['terminals'] == 1 &&
+          terminal['items'] == items &&
+          terminal['encoded'] == encoded &&
+          terminal['stdout'] == bytes &&
+          terminal['stderr'] == 0 &&
+          terminal['stdoutEof'] == true &&
+          terminal['stderrEof'] == true &&
+          terminal['cleaned'] == true &&
+          terminal['failed'] == false &&
+          terminal['stopRequested'] == false &&
+          terminal['cancelled'] == false &&
+          terminal['subscriptions'] == 0 &&
+          terminal['pending'] == 0,
+      'unclean settlement',
+    );
+    final result = walk.finish(terminal['exitCode'] as int);
+    _check(result.paths.length == expected.length, 'result size');
+    for (var i = 0; i < expected.length; i++) {
+      _check(result.paths[i] == expected[i], 'retained result');
+    }
+    return {
+      ...counts,
+      'typed': walk.arguments.contains('--type'),
+      'exact': walk.exact,
+      'coverage': result.coverage.name,
+      'rejectedDeep': rejectedDeep,
+      'lateUs': lateUs,
+      'waits': waits,
+      'waitUs': wait.elapsedMicroseconds,
+    };
   }
 }
 

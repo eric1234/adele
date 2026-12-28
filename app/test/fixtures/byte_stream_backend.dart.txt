@@ -11,23 +11,24 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) =>
     runProbeBackend(arguments, bootstrapMessage, (state) {
       final scenario = state.options['scenario'];
       final probe = _Probe(
-        state.options['dart'] as String,
+        state.options['executable'] as String,
         state.options['cwd'] as String,
         switch (scenario) {
+          null => null,
           'pressure' => const ['byte_stream_child.dart'],
           'late' => const ['byte_stream_child.dart', 'late'],
           'resist' => const ['byte_stream_child.dart', 'resist'],
           _ => throw ArgumentError('Unknown child scenario.'),
         },
         // Force record splits without interpreting the bytes here.
-        itemLimit: scenario == 'pressure' ? _itemLimit : 4,
+        itemLimit: scenario == 'late' || scenario == 'resist' ? 4 : _itemLimit,
       );
       return {
         'default': {byteStreamServiceId: ByteStreamServiceDispatcher(probe)},
       };
     });
 
-// Experimental: ~43 KiB encoded items and at most a quarter of stdout retained.
+// Experimental: ~43 KiB encoded items and one bounded native read.
 // Credit bounds messages, not the size of a single Dart Process pipe read.
 const _itemLimit = 32 * 1024;
 const _pendingLimit = 1024 * 1024;
@@ -46,10 +47,16 @@ final class _Pipe {
 }
 
 final class _Probe implements ByteStreamService {
-  _Probe(this.dart, this.cwd, this.argv, {required this.itemLimit});
-  final String dart;
+  _Probe(
+    this.executable,
+    this.cwd,
+    this.fixedArguments, {
+    required this.itemLimit,
+  });
+  final String executable;
   final String cwd;
-  final List<String> argv;
+  final List<String>? fixedArguments;
+  late final List<String> _argv;
   final int itemLimit;
   final _pipes = [_Pipe('stdout'), _Pipe('stderr')];
   final _abort = Completer<void>();
@@ -66,6 +73,7 @@ final class _Probe implements ByteStreamService {
   late _Pipe _source;
   int _peak = 0;
   int _items = 0;
+  int _encoded = 0;
   int _pauses = 0;
   int _launches = 0;
   Process? _child;
@@ -82,7 +90,15 @@ final class _Probe implements ByteStreamService {
   int _terminals = 0;
 
   @override
-  Stream<Map<String, Object?>> run() => _events.stream;
+  Stream<Map<String, Object?>> run(List<String> argv) {
+    if ((fixedArguments != null && argv.isNotEmpty) ||
+        argv.length > 32 ||
+        argv.any((arg) => arg.length > 1024 || arg.contains('\x00'))) {
+      throw const FormatException('Invalid process arguments.');
+    }
+    _argv = fixedArguments ?? List.unmodifiable(argv);
+    return _events.stream;
+  }
 
   Future<void> _cancel() {
     // Normal controller close also invokes onCancel.
@@ -143,6 +159,7 @@ final class _Probe implements ByteStreamService {
     'subscriptions': _pipes.where((p) => p.subscription != null).length,
     'terminals': _terminals,
     'items': _items,
+    'encoded': _encoded,
     'pauses': _pauses,
     'paused': _events.isPaused,
     for (final pipe in _pipes) ...{
@@ -158,7 +175,13 @@ final class _Probe implements ByteStreamService {
   Future<void> _produce() async {
     try {
       _launches++;
-      final child = await Process.start(dart, argv, workingDirectory: cwd);
+      final child = await Process.start(
+        executable,
+        _argv,
+        workingDirectory: cwd,
+        includeParentEnvironment: false,
+        environment: const {'LC_ALL': 'C'},
+      );
       _child = child;
       _exited = child.exitCode.then((code) {
         _exitCode = code;
@@ -250,6 +273,7 @@ final class _Probe implements ByteStreamService {
     final encoded = base64Encode(Uint8List.sublistView(bytes, 0, end));
     _pending = end == bytes.length ? null : Uint8List.sublistView(bytes, end);
     _items++;
+    _encoded += encoded.length;
     _events.add({_source.name: encoded});
   }
 
