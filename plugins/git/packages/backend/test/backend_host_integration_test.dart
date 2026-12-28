@@ -129,6 +129,20 @@ void main() {
         final root = Directory(
           '${worktree.path}/${established.providerState['sourceRelativePath']}',
         );
+        if (id == primary) {
+          final missing = 'adele-missing-system-program-$pid';
+          await File(Platform.resolvedExecutable).copy('${root.path}/$missing');
+          await expectLater(
+            provider.observeSystemProgram(
+              id,
+              EnvironmentSystemProgramRequest(
+                program: missing,
+                arguments: ['--version'],
+              ),
+            ),
+            throwsA(_failureWithCode('system_program_unavailable')),
+          );
+        }
         final names = ['line\nbreak.txt', 'space name.txt', '${id.value}.txt']
           ..sort();
         for (final name in names) {

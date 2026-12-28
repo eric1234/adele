@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:git_backend/git_backend.dart';
 import 'package:git_backend/src/foreground_process.dart';
+import 'package:plugin_runtime/plugin_runtime.dart' show PluginRemoteFailure;
 import 'package:test/test.dart';
 
 void main() {
@@ -69,6 +71,16 @@ void main() {
   if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
     test('unsupported supervision platform is unavailable', () async {
       await expectLater(provider.describeSearch(id), throwsA(unavailable));
+      await expectLater(
+        _generated(provider).observeSystemProgram(
+          id,
+          EnvironmentSystemProgramRequest(
+            program: 'byte-witness',
+            arguments: [],
+          ),
+        ),
+        throwsA(_failure(environmentSystemProgramObservationUnavailableCode)),
+      );
     });
     return;
   }
@@ -128,10 +140,17 @@ void main() {
 
   group('trusted program observation', () {
     const literal = ['two words', r'$HOME; $(false) | *', ''];
+    const bound = Duration(seconds: 5);
+    final request = EnvironmentSystemProgramRequest(
+      program: 'byte-witness',
+      arguments: literal,
+    );
+    late GeneratedEnvironmentProvider host;
     late GitBufferedProcessSupervisor supervisor;
     late File program;
 
     setUp(() async {
+      host = _generated(provider);
       supervisor = GitBufferedProcessSupervisor(
         searchInstallationDirectories: [installation.path],
       );
@@ -148,24 +167,141 @@ void main() {
       environmentId: id,
       environment: environment,
       requireBinding: () => 1,
-      program: name,
-      arguments: arguments,
+      request: EnvironmentSystemProgramRequest(
+        program: name,
+        arguments: arguments,
+      ),
+    );
+
+    Future<String> witness(
+      GeneratedEnvironmentProvider client,
+      EnvironmentId target,
+    ) async {
+      final observation = await client
+          .observeSystemProgram(target, request)
+          .timeout(bound);
+      final result = observation.result;
+      expect(result.exitCode, 37);
+      expect(base64.decode(result.stdoutBase64), [0, 0xff, 0x41, 0xc3]);
+      expect(base64.decode(result.stderrBase64), [0x80, 0, 0x42, 0xfe]);
+      expect(
+        observation.observationId,
+        matches(r'^git-system-program-v1:[0-9a-f]{64}$'),
+      );
+      return observation.observationId;
+    }
+
+    test(
+      'generated observations repeat the probe and bind installation metadata',
+      () async {
+        final first = await witness(host, id);
+        await started.delete();
+        expect(await witness(host, id), first);
+        expect(await started.exists(), isTrue);
+        await program.setLastModified(DateTime.utc(2001));
+        expect(await witness(host, id), isNot(first));
+      },
     );
 
     test(
-      'freezes literal argv and returns both pipes and nonzero exit',
+      'IDs are local to the Environment, generation and exact binding',
       () async {
-        final arguments = [...literal];
-        final observation = probe(arguments: arguments);
-        arguments.clear();
-        final result = await observation.observe().timeout(
-          const Duration(seconds: 5),
-        );
-        expect(result.exitCode, 37);
-        expect(base64.decode(result.stdoutBase64), [0, 0xff, 0x41, 0xc3]);
-        expect(base64.decode(result.stderrBase64), [0x80, 0, 0x42, 0xfe]);
+        final first = await witness(host, id);
+        provider.liveObjects.bind(other, environment);
+        expect(await witness(host, other), isNot(first));
+        provider.liveObjects.unbind(id);
+        provider.liveObjects.bind(id, environment);
+        expect(await witness(host, id), isNot(first));
+        await provider.close();
+        final replacement = _generated(createProvider([installation.path]));
+        expect(await witness(replacement, id), isNot(first));
       },
     );
+
+    test(
+      'argv order matters even for identical exit and empty output',
+      () async {
+        // The witness returns 11 without writing on any unexpected invocation.
+        Future<String> rejectedArguments(List<String> arguments) async {
+          final observation = await host
+              .observeSystemProgram(
+                id,
+                EnvironmentSystemProgramRequest(
+                  program: request.program,
+                  arguments: arguments,
+                ),
+              )
+              .timeout(bound);
+          expect(observation.result.exitCode, 11);
+          expect(observation.result.stdoutBase64, isEmpty);
+          expect(observation.result.stderrBase64, isEmpty);
+          return observation.observationId;
+        }
+
+        final first = await rejectedArguments(['a', 'b']);
+        expect(await rejectedArguments(['b', 'a']), isNot(first));
+      },
+    );
+
+    test('no workspace substitution or inspection-error fallback', () async {
+      final broken = _generated(
+        createProvider(['${temp.path}/${'x' * 4096}', installation.path]),
+      );
+      await expectLater(
+        broken.observeSystemProgram(id, request),
+        throwsA(_failure('system_program_inspection_failed')),
+      );
+      await program.rename(rootFile(request.program).path);
+      await expectLater(
+        host.observeSystemProgram(id, request),
+        throwsA(
+          _failure(
+            'system_program_unavailable',
+          ).having((e) => e.details, 'details', isEmpty),
+        ),
+      );
+      expect(await started.exists(), isFalse);
+    });
+
+    for (final (invalidation, code) in [
+      ('rebind', 'environment_not_live'),
+      ('retirement', 'environment_not_live'),
+      ('checkout', 'git_checkout_changed'),
+      ('shutdown', 'environment_provider_closed'),
+    ]) {
+      test('generated observation fences $invalidation while held', () async {
+        await hold.create();
+        final rejected = expectLater(
+          host.observeSystemProgram(id, request),
+          throwsA(
+            _failure(
+              code,
+            ).having((e) => e.message, 'message', isNot(contains('search'))),
+          ),
+        );
+        late int pid;
+        try {
+          pid = await waitForStart(started);
+          switch (invalidation) {
+            case 'rebind':
+              provider.liveObjects.unbind(id);
+              provider.liveObjects.bind(id, environment);
+            case 'retirement':
+              provider.liveObjects.unbind(id);
+              // Even an installation failure must pass the settlement guard.
+              await program.delete();
+            case 'checkout':
+              await marker.delete();
+            case 'shutdown':
+              await provider.close().timeout(bound);
+          }
+        } finally {
+          await hold.delete();
+        }
+        await rejected.timeout(bound);
+        expect(await Directory('/proc/$pid').exists(), isFalse);
+      });
+    }
 
     test(
       'rejects paths to a runnable decoy and invalid process text',
@@ -1749,6 +1885,42 @@ void main() {
       });
     }
   });
+}
+
+GeneratedEnvironmentProvider _generated(
+  GitWorktreeEnvironmentProvider provider,
+) {
+  final dispatcher = EnvironmentProviderServiceDispatcher(
+    EnvironmentProviderServiceAdapter(provider),
+  );
+  addTearDown(dispatcher.close);
+  return GeneratedEnvironmentProvider(
+    providerId: provider.providerId,
+    service: EnvironmentProviderServiceClient(_Channel(dispatcher)),
+  );
+}
+
+final class _Channel implements AdeleRequestChannel {
+  _Channel(this.dispatcher);
+  final EnvironmentProviderServiceDispatcher dispatcher;
+
+  @override
+  Future<Object?> request(String method, Map<String, Object?> payload) async {
+    final response = await dispatcher.dispatch({
+      'kind': 'request',
+      'requestId': 1,
+      'method': method,
+      'payload': payload,
+    });
+    if (response['ok'] == true) return response['payload'];
+    final error = response['error']! as Map;
+    throw PluginRemoteFailure(
+      code: error['code'] as String,
+      message: error['message'] as String,
+      details: Map<String, Object?>.from(error['details'] as Map),
+      declaredFailureType: error['declaredFailureType'] as String?,
+    );
+  }
 }
 
 TypeMatcher<EnvironmentFailure> _failure(String code) =>

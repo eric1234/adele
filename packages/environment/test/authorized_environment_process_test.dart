@@ -308,6 +308,7 @@ void main() {
         'createTextFile',
         'runForegroundProcess',
         'runBufferedProcess',
+        'observeSystemProgram',
         'openTerminal',
       ]) {
         await expectLater(
@@ -326,11 +327,13 @@ void main() {
   );
 
   test(
-    'foreground authority does not grant unary buffered processes',
+    'foreground authority grants neither buffered execution nor observation',
     () async {
       for (final method in [
         'authorizedEnvironmentProcess.runBufferedProcess',
         environmentProviderServiceRunBufferedProcessId,
+        'authorizedEnvironmentProcess.observeSystemProgram',
+        environmentProviderServiceObserveSystemProgramId,
       ]) {
         final response = await dispatcher.dispatch({
           'kind': 'request',

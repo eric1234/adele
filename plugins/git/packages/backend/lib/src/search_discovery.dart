@@ -79,7 +79,7 @@ EnvironmentFailure _searchFailure(EnvironmentFailure failure) {
   );
 
   return switch (failure.code) {
-    'system_program_unavailable' => mapped(
+    environmentSystemProgramUnavailableCode => mapped(
       _searchUnavailable.code,
       _searchUnavailable.message,
     ),
@@ -113,15 +113,17 @@ GitSystemProgramProbe _searchProbe(
   environmentId: environmentId,
   environment: environment,
   requireBinding: requireBinding,
-  program: 'rg',
-  arguments: const [
-    ..._searchFlags,
-    '--no-ignore',
-    ..._fileFlags,
-    ..._contentFlags,
-    '--glob=!/{probe}',
-    '--version',
-  ],
+  request: EnvironmentSystemProgramRequest(
+    program: 'rg',
+    arguments: const [
+      ..._searchFlags,
+      '--no-ignore',
+      ..._fileFlags,
+      ..._contentFlags,
+      '--glob=!/{probe}',
+      '--version',
+    ],
+  ),
 );
 
 final _banner = RegExp(
@@ -131,7 +133,7 @@ final _banner = RegExp(
 Future<EnvironmentSearchProfile> _searchProfile(
   GitSystemProgramProbe probe,
 ) async {
-  final result = await probe.observe();
+  final result = await probe._run();
   if (result.exitCode != 0) {
     // rg uses 2 for argument errors. Do not mistake a signal, crash or
     // setsid handoff failure (including 126/127) for incompatibility.
@@ -159,25 +161,8 @@ Future<EnvironmentSearchProfile> _searchProfile(
       result.stderrBase64.isNotEmpty) {
     throw _searchUnavailable;
   }
-  final identity = sha256.convert(
-    utf8.encode(
-      jsonEncode([
-        'git-search-v5',
-        probe._owner._searchGeneration,
-        probe._requireBinding(),
-        probe._environmentId.value,
-        probe._environment.root.path,
-        probe._executable,
-        result.stdoutBase64,
-        probe._stat.mode,
-        probe._stat.size,
-        probe._stat.modified.microsecondsSinceEpoch,
-        probe._stat.changed.microsecondsSinceEpoch,
-      ]),
-    ),
-  );
   return EnvironmentSearchProfile(
-    profileId: 'git-search-v5:$identity',
+    profileId: probe._identity('git-search-v5', [result.stdoutBase64]),
     engine: 'ripgrep',
     version: version,
   );

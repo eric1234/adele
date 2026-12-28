@@ -2,8 +2,9 @@
 
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
-foreground execution. Add external file reads, search, shell, buffered-process or terminal
-support to **that provider**, not as separately selected Capabilities. Consumers use host-authorized
+foreground execution. Add external file reads, search, shell, buffered processes,
+system program observation or terminals to **that provider**, not as separately
+selected Capabilities. Consumers use host-authorized
 views. The package neither selects the Session's Environment nor implements its I/O.
 
 The [public library](lib/adele_environment.dart) owns the interfaces, annotated
@@ -242,6 +243,22 @@ both pipes and return separate outputs with the real exit code (including
 nonzero). Timeout, overflow, incomplete drain or I/O failure fails the whole
 call; never return truncated success. See the [all-byte roundtrip and bounds](test/environment_buffered_process_test.dart)
 and [authorized service fixture](test/authorized_environment_buffered_process_test.dart).
+
+## System program observation
+
+`EnvironmentSystemProgramProvider.observeSystemProgram` **executes a program**.
+The provider selects a trusted installation on its own system for a basename
+and literal arguments. Neither installation checks nor output bounds make this
+read-only. Callers with the full provider service can invoke it; no Session or
+Model Tool grant includes it. Pre-policy use would require separate host admission
+of a trusted static probe with no model inputs.
+
+Compare `observationId` with a fresh probe on the same live binding. It reflects
+the installation, request, exit and both pipes, not an executable pin or launch
+handle. `system_program_observation_unavailable` means unsupported provider or
+platform; `system_program_unavailable` means no eligible installation. Preserve
+other failures and never substitute ordinary execution. See the [transport and
+byte limits](test/environment_buffered_process_test.dart) and [Git probe](../../plugins/git/packages/backend/lib/src/system_program.dart).
 
 ## Interactive terminals
 
