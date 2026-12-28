@@ -201,21 +201,51 @@ void main() {
     },
   );
 
-  test('analysis discovery prints only target rows before bootstrap', () async {
+  test('target discovery works before bootstrap', () async {
     fixture.removeBootstrapMetadata();
+    Directory('${fixture.root.path}/test/tools').deleteSync(recursive: true);
     fixture.environment['PATH'] = '${fixture.root.path}/no-external-tools';
-    final result = await fixture.invoke(['analyze', '--list']);
-    expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(result.stderr, isEmpty);
-    expect(
-      result.stdout,
+    Future<void> expectListing(
+      List<String> arguments,
+      Iterable<String> rows,
+    ) async {
+      final result = await fixture.invoke(arguments);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stderr, isEmpty);
+      expect(
+        result.stdout,
+        '${rows.join('\n')}\n',
+        reason: arguments.toString(),
+      );
+    }
+
+    const tools = 'adele_tools\tdart\ttools\ttest/tools';
+    await expectListing(
+      ['analyze', '--list'],
       [
-        'adele_tools\tdart\ttools\ttest/tools',
+        tools,
         for (final package in tooling.analysisTargets)
           '${package.name}\t${package.flutter ? 'flutter' : 'dart'}\t${package.path}',
-        '',
-      ].join('\n'),
+      ],
     );
+    await expectListing(['analyze', '--list', '--filter=test/tools'], [tools]);
+    // Even sharded and custom targets have one row, in local registry order.
+    String row(TestTarget target) =>
+        '${target.name}\t${target.executable}\t${target.path}';
+    await expectListing(['test', '--list'], tooling.testTargets.map(row));
+    await expectListing(
+      ['test', '--list', '--filter', 'plugins/openai'],
+      [
+        for (final target in tooling.testTargets)
+          if (target.path.startsWith('plugins/openai/')) row(target),
+      ],
+    );
+    for (final command in ['analyze', 'test']) {
+      await expectListing(
+        [command, '--list', '--filter=agent.*'],
+        ['No targets matched the filter.'],
+      );
+    }
     expect(fixture.commands.existsSync(), isFalse);
     expect(fixture.generatedContract.existsSync(), isFalse);
     expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
@@ -423,9 +453,14 @@ void main() {
     ['analyze', '--invalid'],
     ['analyze', '--target', 'adele_contract', '--target=$interactions'],
     ['analyze', '--target=git', '--list'],
+    ['analyze', '--list', '--filter'],
     ['analyze', '--target', '--ci'],
     ['build', 'linux', '--invalid'],
     ['test', '--jobs', '0'],
+    ['test', '--filter=tools'],
+    ['test', '--list', '--jobs=1'],
+    ['test', '--list', '--filter='],
+    ['test', '--list', '--filter=x', '--filter=y'],
     ['test', '--target=$interactions', '--ci', '--shard=4'],
     ['test', '--file=app/$workbench'],
     ['test', '--target=$interactions', '--name=['],
@@ -443,6 +478,14 @@ void main() {
       () async {
         final result = await fixture.invoke(arguments);
         expect(result.exitCode, arguments.first.contains('help') ? 0 : 64);
+        if (arguments.first.contains('help')) {
+          for (final command in ['analyze', 'test']) {
+            expect(
+              result.stdout,
+              contains('$command --list [--filter SUBSTRING]'),
+            );
+          }
+        }
         if (arguments.first == 'resolve-workspace') {
           expect(result.stderr, contains('resolve-workspace takes no options'));
         }
