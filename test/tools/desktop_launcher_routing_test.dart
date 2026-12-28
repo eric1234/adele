@@ -359,13 +359,35 @@ void main() {
     expect(fixture.commands.existsSync(), isFalse);
   });
 
-  test('invalid test target fails before generation or workers', () async {
-    final result = await fixture.invoke(['test', '--target', 'not-a-target']);
-    expect(result.exitCode, 64);
-    expect(result.stderr, contains('Unknown test target: not-a-target'));
+  test(
+    'invalid later test target fails before generation or workers',
+    () async {
+      final result = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '--target',
+        'not-a-target',
+      ]);
+      expect(result.exitCode, 64);
+      expect(result.stderr, contains('Unknown test target: not-a-target'));
+      expect(result.stderr, contains('test --list'));
+      expect(fixture.commands.existsSync(), isFalse);
+      expect(fixture.generatedContract.existsSync(), isFalse);
+      expect(result.stdout, isNot(contains('START test:')));
+    },
+  );
+
+  test('test batch checks every discovery root before preparation', () async {
+    Directory('${fixture.root.path}/test/tools').deleteSync(recursive: true);
+    final result = await fixture.invoke([
+      'test',
+      '--target=$interactions',
+      '--target=adele_tools',
+    ]);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains('Cannot discover tests for adele_tools'));
     expect(fixture.commands.existsSync(), isFalse);
-    expect(fixture.generatedContract.existsSync(), isFalse);
-    expect(result.stdout, isNot(contains('START test:')));
+    expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
   });
 
   test(
@@ -1143,6 +1165,68 @@ void main() {
       },
     );
   }
+
+  test(
+    'test batch prepares once and runs only requested workers in order',
+    () async {
+      final result = await fixture.invoke([
+        'test',
+        '--target',
+        gitHosted,
+        '--target=$interactions',
+        '--target=adele_tools',
+        '--target=$gitHosted',
+        '--target=adele_desktop',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'generate|dart',
+        'test|flutter|${fixture.root.path}/$gitHostedPath',
+        'test|flutter|${fixture.root.path}/app',
+        'test|dart|${fixture.root.path}',
+        'test|flutter|${fixture.root.path}/app',
+      ]);
+      expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
+      expect(fixture.gitHostedArguments.readAsLinesSync(), ['test']);
+      expect(fixture.appTestInvocations(), unorderedEquals(wholeAppRuns));
+      expect(fixture.toolsTestArguments.readAsLinesSync(), [
+        'test',
+        'test/tools',
+      ]);
+      expect(
+        result.stdout,
+        contains('TEST SUMMARY: total 4, passed 4, failed 0,'),
+      );
+    },
+  );
+
+  test(
+    'test batch reports all failures and returns the first exit code',
+    () async {
+      fixture.environment['ADELE_TEST_FAIL_CREDENTIAL_NATIVE'] = '1';
+      fixture.environment['ADELE_TEST_FAIL_TOOLS'] = '1';
+      final result = await fixture.invoke([
+        'test',
+        '--target=adele_credential_store_native',
+        '--target=adele_tools',
+        '--target=$contract',
+      ]);
+      expect(result.exitCode, 37, reason: '${result.stderr}');
+      expect(
+        result.stderr,
+        'FAILED TEST TARGETS:\n'
+        '  adele_credential_store_native (exit 37)\n'
+        '  adele_tools (exit 39)\n',
+      );
+      expect(result.stdout, contains('==> PASS test: $contract'));
+      expect(
+        result.stdout,
+        contains('TEST SUMMARY: total 3, passed 1, failed 2,'),
+      );
+      expectNoNativeBuild();
+    },
+  );
 
   for (final targetName in [
     'adele_tools',

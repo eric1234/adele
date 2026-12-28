@@ -53,7 +53,7 @@ alternatives for different tasks, not a checklist:
 | `format --check` | Check repository Dart formatting without rewriting files. |
 | `generate` / `generate --check` | Materialize configured outputs after editing declarations / compare fresh generation against local outputs without writing. Missing output fails the check. |
 | `analyze [--target NAME]...` | Regenerate once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
-| `test --target NAME` | Regenerate, prepare required native editor support, then run one maintained target or [focus on files or cases](#focus-on-files-or-cases). |
+| `test --target NAME [--target NAME]...` | Regenerate and prepare required native editor support once, then run the selected targets serially. For one target, optionally [focus on files or cases](#focus-on-files-or-cases). |
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
 
@@ -137,7 +137,13 @@ and the relevant tests. Applied fixes do not mean all diagnostics are gone.
 ```sh
 dart tools/adele.dart test --list --filter adele_contract
 dart tools/adele.dart test --target adele_contract
+dart tools/adele.dart test --target adele_contract --target=chat_strategy_frontend
 ```
+
+Repeat `--target` for whole local targets. The launcher validates every exact
+name before preparation, runs each target once in first-requested order and
+reports all failures together. `--ci`, `--shard` and file or name filters
+require exactly one `--target`. Use `--jobs` only without `--target`.
 
 Use `dart tools/adele.dart test-plan --json` for the [CI matrix, shards and
 runner prerequisites](testing/ci.md). Both `test --list` and `test-plan` read
