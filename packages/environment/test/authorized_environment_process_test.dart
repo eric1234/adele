@@ -309,6 +309,8 @@ void main() {
         'runForegroundProcess',
         'runBufferedProcess',
         'observeSystemProgram',
+        'streamSystemProgram',
+        'stopSystemProgram',
         'openTerminal',
       ]) {
         await expectLater(
@@ -327,13 +329,15 @@ void main() {
   );
 
   test(
-    'foreground authority grants neither buffered execution nor observation',
+    'foreground authority excludes buffered and system program operations',
     () async {
       for (final method in [
         'authorizedEnvironmentProcess.runBufferedProcess',
         environmentProviderServiceRunBufferedProcessId,
         'authorizedEnvironmentProcess.observeSystemProgram',
         environmentProviderServiceObserveSystemProgramId,
+        'authorizedEnvironmentProcess.stopSystemProgram',
+        environmentProviderServiceStopSystemProgramId,
       ]) {
         final response = await dispatcher.dispatch({
           'kind': 'request',
@@ -350,6 +354,21 @@ void main() {
           },
         });
         expect((response['error']! as Map)['code'], 'unknown_method');
+      }
+      for (final method in [
+        'authorizedEnvironmentProcess.streamSystemProgram',
+        environmentProviderServiceStreamSystemProgramId,
+      ]) {
+        await expectLater(
+          channel.stream(method, {}).toList(),
+          throwsA(
+            isA<AdeleRemoteFailure>().having(
+              (e) => e.code,
+              'code',
+              'unknown_method',
+            ),
+          ),
+        );
       }
       expect(service.requests, isEmpty);
     },

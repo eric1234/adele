@@ -2,8 +2,9 @@
 
 Choose by the I/O the caller needs: [direct argv](#direct-foreground-execution)
 for streamed text, a [shell profile](#noninteractive-shell-commands) for shell
-syntax, [buffered execution](#buffered-binary-processes) for complete bytes, or
-a [terminal](#interactive-terminals) for an interactive program. All four run in
+syntax, [buffered execution](#buffered-binary-processes) for complete bytes,
+[observed system programs](#observed-system-programs) for streamed bytes, or
+a [terminal](#interactive-terminals) for an interactive program. These run in
 the selected live Worktree Environment on Linux x64. Permission to use one does
 not grant another; see the [public Environment contract](../../packages/environment/README.md#use-the-narrow-grant)
 for caller authority. Git owns native process lifetime, not Command policy or
@@ -20,7 +21,7 @@ allows a directory symlink if its resolved target stays in that root. This
 confines the **starting directory**, not the executable or what it can access.
 Rechecking the path is not atomic with spawn.
 
-For direct, shell and buffered commands, the [foreground supervisor's launch helpers](packages/backend/lib/src/foreground_process.dart)
+For noninteractive commands, the [foreground supervisor's launch helpers](packages/backend/lib/src/foreground_process.dart)
 check executable access and require util-linux `setsid` at `/usr/bin/setsid` or
 `/bin/setsid`, not an arbitrary launcher from `PATH`. Starting `setsid` does
 not prove its later `exec` succeeded: 126/127 can mean a handoff failure **or**
@@ -56,12 +57,20 @@ hygiene, not a sandbox: same-user files, credential helpers, other processes and
 the network can remain accessible. [Git placement](packages/backend/lib/src/git_process_environment.dart)
 instead inherits the host environment minus selected Git routing variables.
 
+## Observed system programs
+
+For the [streamed byte contract](../../packages/environment/README.md#streamed-system-program-bytes),
+Git checks `/usr/bin` then `/usr/local/bin` for a direct native installation,
+never `PATH`, Project files, scripts or symlinks. The [probe](packages/backend/lib/src/system_program.dart)
+runs from `/` and the verified payload from the canonical Environment root.
+Both receive only `LC_ALL=C`. The 30-second deadline includes the
+fresh probe, pauses and final validation. [Stop](packages/backend/lib/src/system_program_stream.dart)
+uses TERM then KILL if needed; ordinary group cleanup after exit is not stop evidence.
+
 ## Search discovery
 
-`describeSearch` is a provider observation, not a user command. On Linux x64 it
-checks for a direct native `rg` installation in `/usr/bin` then `/usr/local/bin`,
-never the inherited `PATH`. [Discovery](packages/backend/lib/src/search_discovery.dart)
-excludes Project paths, symlinks and script wrappers. The [buffered supervisor](packages/backend/lib/src/buffered_process.dart)
+`describeSearch` is a provider observation, not a user command. [Discovery](packages/backend/lib/src/search_discovery.dart)
+uses the same installation rules for `rg`. The [buffered supervisor](packages/backend/lib/src/buffered_process.dart)
 launches ripgrep directly through `setsid` with provider-built arguments and only
 `LC_ALL=C` in the environment. The [bounded probe](packages/backend/test/search_discovery_test.dart)
 checks enumeration, exclusion and JSON flags with `--version` from `/`.

@@ -48,7 +48,7 @@ void main() {
   });
 
   test(
-    'AOT buffered processes preserve bytes, selected Environments and bounded failures',
+    'AOT buffered processes and paused system program control on one connection',
     () async {
       final fixture = await _createRepository();
       addTearDown(() => fixture.container.delete(recursive: true));
@@ -130,6 +130,9 @@ void main() {
           '${worktree.path}/${established.providerState['sourceRelativePath']}',
         );
         if (id == primary) {
+          if (Abi.current() == Abi.linuxX64) {
+            await _stopQuietProgram(provider, id);
+          }
           final missing = 'adele-missing-system-program-$pid';
           await File(Platform.resolvedExecutable).copy('${root.path}/$missing');
           await expectLater(
@@ -2148,6 +2151,61 @@ Future<String> _git(Directory source, List<String> arguments) async {
     throw StateError('git ${arguments.join(' ')} failed: ${result.stderr}');
   }
   return result.stdout.toString().trim();
+}
+
+Future<void> _stopQuietProgram(
+  GeneratedEnvironmentProvider provider,
+  EnvironmentId id,
+) async {
+  const bound = Duration(seconds: 5);
+  final probe = EnvironmentSystemProgramRequest(
+    program: 'sleep',
+    arguments: ['--version'],
+  );
+  final observation = await provider
+      .observeSystemProgram(id, probe)
+      .timeout(bound);
+  expect(observation.result.exitCode, 0);
+  final reader = StreamIterator(
+    provider.streamSystemProgram(
+      id,
+      EnvironmentSystemProgramExecutionRequest(
+        probe: probe,
+        expectedObservationId: observation.observationId,
+        arguments: ['60'],
+      ),
+    ),
+  );
+  try {
+    expect(await reader.moveNext().timeout(bound), isTrue);
+    final handle = reader.current.handle!;
+    // No second moveNext (and thus no replacement credit) until the same
+    // advertised service answers on the ordinary unary lane.
+    final watch = Stopwatch()..start();
+    expect(
+      await provider.stopSystemProgram(id, handle).timeout(bound),
+      EnvironmentSystemProgramStop.accepted,
+    );
+    watch.stop();
+    expect(await reader.moveNext().timeout(bound), isTrue);
+    final end = reader.current;
+    expect(
+      end.exitCode,
+      anyOf(
+        -ProcessSignal.sigterm.signalNumber,
+        -ProcessSignal.sigkill.signalNumber,
+      ),
+    );
+    final stop = end.stop!;
+    expect(stop.initialAccepted || stop.escalationAccepted == true, isTrue);
+    expect(await reader.moveNext().timeout(bound), isFalse);
+    print(
+      'AOT quiet paused stop ack=${watch.elapsedMicroseconds}us exit=${end.exitCode} '
+      'initial=${stop.initialAccepted} escalation=${stop.escalationAccepted} EOF',
+    );
+  } finally {
+    await reader.cancel().timeout(bound);
+  }
 }
 
 Future<void> _compile(

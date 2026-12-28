@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection' as collection;
 import 'dart:convert' as convert;
 import 'dart:typed_data' as typed_data;
@@ -870,6 +871,353 @@ void main() {
     );
   });
 
+  group('generated observed program execution', () {
+    final id = EnvironmentId('environment-one');
+    final probe = EnvironmentSystemProgramRequest(
+      program: 'tool',
+      arguments: ['version'],
+    );
+    EnvironmentSystemProgramExecutionRequest execute(
+      List<String> arguments, {
+      String expected = 'test:v1.0_1-2',
+    }) => EnvironmentSystemProgramExecutionRequest(
+      probe: probe,
+      expectedObservationId: expected,
+      arguments: arguments,
+    );
+    final opened = EnvironmentSystemProgramEvent(
+      kind: EnvironmentSystemProgramEventKind.opened,
+      handle: 'opaque',
+      stream: null,
+      bytesBase64: null,
+      exitCode: null,
+      stop: null,
+    );
+    EnvironmentSystemProgramEvent bytes(
+      EnvironmentProcessOutputStream pipe,
+      String encoded,
+    ) => EnvironmentSystemProgramEvent(
+      kind: EnvironmentSystemProgramEventKind.bytes,
+      handle: null,
+      stream: pipe,
+      bytesBase64: encoded,
+      exitCode: null,
+      stop: null,
+    );
+    EnvironmentSystemProgramEvent completed([
+      EnvironmentSystemProgramStopEvidence? stop,
+    ]) => EnvironmentSystemProgramEvent(
+      kind: EnvironmentSystemProgramEventKind.completed,
+      handle: null,
+      stream: null,
+      bytesBase64: null,
+      exitCode: -15,
+      stop: stop,
+    );
+    late _ExecutionProvider provider;
+    late _Channel channel;
+    late GeneratedEnvironmentProvider host;
+    GeneratedEnvironmentProvider connect(_Provider backend) {
+      final dispatcher = EnvironmentProviderServiceDispatcher(
+        EnvironmentProviderServiceAdapter(backend),
+      );
+      addTearDown(dispatcher.close);
+      channel = _Channel(dispatcher);
+      return GeneratedEnvironmentProvider(
+        providerId: backend.providerId,
+        service: EnvironmentProviderServiceClient(channel),
+      );
+    }
+
+    setUp(() {
+      provider = _ExecutionProvider();
+      host = connect(provider);
+    });
+
+    test(
+      'one lazy stream binds reconstructed values, exact bytes and independent unary controls',
+      () async {
+        final data = typed_data.Uint8List(32768)
+          ..setAll(0, [239, 187, 191, 0, 255, 128]);
+        provider.events = [
+          opened,
+          bytes(
+            EnvironmentProcessOutputStream.stdout,
+            convert.base64.encode(data),
+          ),
+          bytes(EnvironmentProcessOutputStream.stderr, '/w=='),
+          completed(),
+        ];
+        final args = ['', r'$HOME; | *', '\n\u{1f642}'];
+        final request = execute(args);
+        args.clear();
+        expect(request.arguments, ['', r'$HOME; | *', '\n\u{1f642}']);
+        expect(() => request.arguments.clear(), throwsUnsupportedError);
+        final stream = host.streamSystemProgram(id, request);
+        expect(channel.method, isNull);
+        expect(provider.opens, 0);
+        final events = await stream.toList();
+        expect(() => stream.listen(null), throwsStateError);
+        expect(provider.opens, 1);
+        expect(channel.method, 'environment.streamSystemProgram');
+        expect(provider.id, id);
+        expect(provider.execution, isNot(same(request)));
+        expect(provider.execution.probe, isNot(same(probe)));
+        expect(provider.execution.probe.program, probe.program);
+        expect(provider.execution.probe.arguments, probe.arguments);
+        expect(
+          provider.execution.expectedObservationId,
+          request.expectedObservationId,
+        );
+        expect(provider.execution.arguments, request.arguments);
+        expect(
+          () => provider.execution.arguments.clear(),
+          throwsUnsupportedError,
+        );
+        expect(events.first.handle, 'opaque');
+        expect(events[1].stream, EnvironmentProcessOutputStream.stdout);
+        expect(convert.base64.decode(events[1].bytesBase64!), data);
+        expect(events[2].stream, EnvironmentProcessOutputStream.stderr);
+        expect(convert.base64.decode(events[2].bytesBase64!), [255]);
+        expect(events.last.exitCode, -15);
+        expect(events.last.stop, isNull);
+        for (final result in EnvironmentSystemProgramStop.values) {
+          provider.ack = result;
+          expect(
+            await host.stopSystemProgram(id, events.first.handle!),
+            result,
+          );
+          expect(channel.method, 'environment.stopSystemProgram');
+          expect(provider.controls.last, (id, 'opaque'));
+        }
+      },
+    );
+
+    test(
+      'exact argv limits and all initial/escalation evidence survive both codecs',
+      () async {
+        final args = ['\u00e9' * 63488, ...List.filled(4095, '')];
+        for (final initial in [true, false]) {
+          for (final escalation in [true, false, null]) {
+            provider.events = [
+              opened,
+              completed(
+                EnvironmentSystemProgramStopEvidence(
+                  initialAccepted: initial,
+                  escalationAccepted: escalation,
+                ),
+              ),
+            ];
+            final events = await host
+                .streamSystemProgram(id, execute(args))
+                .toList();
+            expect(provider.execution.arguments, args);
+            expect(events.last.stop!.initialAccepted, initial);
+            expect(events.last.stop!.escalationAccepted, escalation);
+          }
+        }
+      },
+    );
+
+    test(
+      'malformed execution and control payloads fail before provider entry',
+      () async {
+        final valid = <String, Object?>{
+          'probe': {'program': 'tool', 'arguments': <String>[]},
+          'expectedObservationId': 'token',
+          'arguments': <String>[],
+        };
+        final badIds = ['', ' ', 'a/b', 'x\n', '\ud800', 'x' * 257];
+        final invalid = [
+          for (final value in ['\ud800', '\udc00', '\x00', 'a' * 131072])
+            [value],
+          ['\u00e9' * 65535, 'a'],
+          List.filled(4097, ''),
+        ];
+        for (final args in invalid) {
+          expect(() => execute(args), throwsFormatException);
+        }
+        final client = EnvironmentProviderServiceClient(channel);
+        for (final token in badIds) {
+          expect(() => execute([], expected: token), throwsFormatException);
+          await expectLater(
+            client.stopSystemProgram(id.value, token),
+            throwsA(
+              isA<EnvironmentFailure>().having(
+                (e) => e.code,
+                'code',
+                'invalid_system_program_handle',
+              ),
+            ),
+          );
+        }
+        for (final request in [
+          for (final key in valid.keys) {...valid}..remove(key),
+          for (final key in [
+            'program',
+            'handle',
+            'runId',
+            'relativeWorkingDirectory',
+            'stdinBase64',
+            'shell',
+            'environment',
+            'timeoutSeconds',
+          ])
+            {...valid, key: 'forged'},
+          {
+            ...valid,
+            'probe': {'program': '/tool', 'arguments': <String>[]},
+          },
+          for (final args in invalid) {...valid, 'arguments': args},
+          for (final token in badIds)
+            {...valid, 'expectedObservationId': token},
+        ]) {
+          await expectLater(
+            channel.stream(environmentProviderServiceStreamSystemProgramId, {
+              'environmentId': id.value,
+              'request': request,
+            }).toList(),
+            throwsA(
+              isA<AdeleRemoteFailure>().having(
+                (e) => e.code,
+                'code',
+                'invalid_request',
+              ),
+            ),
+          );
+        }
+        final invalidId = throwsA(
+          isA<EnvironmentFailure>().having(
+            (e) => e.code,
+            'code',
+            'invalid_environment_id',
+          ),
+        );
+        await expectLater(
+          client.streamSystemProgram('', execute([])).toList(),
+          invalidId,
+        );
+        await expectLater(client.stopSystemProgram('', 'opaque'), invalidId);
+        expect(provider.opens, 0);
+        expect(provider.controls, isEmpty);
+      },
+    );
+
+    test(
+      'rejects noncanonical or oversized bytes and mismatched wire tags',
+      () async {
+        final invalid = [
+          '',
+          ..._malformedBase64,
+          convert.base64.encode(typed_data.Uint8List(32769)),
+        ];
+        for (final encoded in invalid) {
+          expect(
+            () => bytes(EnvironmentProcessOutputStream.stdout, encoded),
+            throwsFormatException,
+          );
+        }
+        provider.events = [
+          opened,
+          bytes(EnvironmentProcessOutputStream.stdout, 'AA=='),
+          completed(),
+        ];
+        for (final changes in <Map<String, Object?>>[
+          for (final value in invalid) {'bytesBase64': value},
+          {'kind': 'unknown'},
+          {'stream': 'both'},
+          {'stream': null},
+          {'exitCode': 0},
+          {'handle': 'extra'},
+          {
+            'stop': {'initialAccepted': true, 'escalationAccepted': null},
+          },
+        ]) {
+          channel.corruptBytes = changes;
+          await expectLater(
+            host.streamSystemProgram(id, execute([])).toList(),
+            throwsA(isA<AdeleProtocolException>()),
+          );
+        }
+      },
+    );
+
+    test(
+      'requires one opening, ordered items, one completion and clean EOF',
+      () async {
+        final item = bytes(EnvironmentProcessOutputStream.stderr, 'AA==');
+        final end = completed();
+        for (final sequence in <List<EnvironmentSystemProgramEvent>>[
+          [],
+          [opened],
+          [item, end],
+          [end],
+          [opened, opened, end],
+          [opened, item],
+          [opened, end, end],
+          [opened, end, item],
+          [opened, end, opened],
+        ]) {
+          provider.events = sequence;
+          await expectLater(
+            host.streamSystemProgram(id, execute([])).toList(),
+            throwsA(isA<AdeleProtocolException>()),
+          );
+        }
+        for (final prefix in <List<EnvironmentSystemProgramEvent>>[
+          [],
+          [opened, item],
+          [opened, end],
+        ]) {
+          provider.events = prefix;
+          provider.failure = const EnvironmentFailure(
+            code: 'process_cleanup_failed',
+            message: 'Failed.',
+            details: {'complete': false},
+          );
+          await expectLater(
+            host.streamSystemProgram(id, execute([])).toList(),
+            throwsA(
+              isA<EnvironmentFailure>()
+                  .having((e) => e.code, 'code', 'process_cleanup_failed')
+                  .having((e) => e.details, 'details', {'complete': false}),
+            ),
+          );
+        }
+      },
+    );
+
+    test(
+      'base and observation-only providers never substitute other execution',
+      () async {
+        for (final backend in [_Provider(), _SystemProvider()]) {
+          final proxy = connect(backend);
+          expect(proxy, isA<EnvironmentSystemProgramExecutionProvider>());
+          final unsupported = throwsA(
+            isA<EnvironmentFailure>().having(
+              (e) => e.code,
+              'code',
+              'system_program_execution_unavailable',
+            ),
+          );
+          await expectLater(
+            proxy.streamSystemProgram(id, execute([])).toList(),
+            unsupported,
+          );
+          await expectLater(proxy.stopSystemProgram(id, 'opaque'), unsupported);
+          expect(backend.unexpectedCalls, 0);
+          if (backend is _SystemProvider) {
+            expect(backend.calls, 0);
+            expect(
+              (await proxy.observeSystemProgram(id, probe)).result.exitCode,
+              37,
+            );
+          }
+        }
+      },
+    );
+  });
+
   test(
     'missing optional facet reports declared unavailability without fallback',
     () async {
@@ -1040,12 +1388,74 @@ final class _SystemProvider extends _Provider
   }
 }
 
-final class _Channel implements AdeleRequestChannel {
+final class _ExecutionProvider extends _SystemProvider
+    implements EnvironmentSystemProgramExecutionProvider {
+  int opens = 0;
+  late EnvironmentSystemProgramExecutionRequest execution;
+  List<EnvironmentSystemProgramEvent> events = [];
+  final controls = <(EnvironmentId, String)>[];
+  late EnvironmentSystemProgramStop ack;
+
+  @override
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    EnvironmentId environmentId,
+    EnvironmentSystemProgramExecutionRequest request,
+  ) async* {
+    opens++;
+    id = environmentId;
+    execution = request;
+    yield* Stream.fromIterable(events);
+    if (failure case final error?) throw error;
+  }
+
+  @override
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    EnvironmentId environmentId,
+    String handle,
+  ) async {
+    controls.add((environmentId, handle));
+    return ack;
+  }
+}
+
+final class _Channel implements AdeleStreamChannel {
   _Channel(this.dispatcher);
   final AdeleBackendDispatcher dispatcher;
   String? method;
   Map<String, Object?>? payload;
   Map<String, Object?>? response;
+  Map<String, Object?>? corruptBytes;
+
+  @override
+  Stream<Object?> stream(String method, Map<String, Object?> payload) async* {
+    this.method = method;
+    final frames = StreamController<Map<String, Object?>>();
+    final reader = StreamIterator(frames.stream);
+    Future<void> send(String kind) => dispatcher.handle({
+      'kind': kind,
+      'requestId': 1,
+      if (kind == 'streamOpen') ...{'method': method, 'payload': payload},
+      if (kind == 'streamCredit') 'credit': 1,
+    }, frames.add);
+    try {
+      await send('streamOpen');
+      while (true) {
+        await send('streamCredit');
+        if (!await reader.moveNext()) return;
+        final frame = reader.current;
+        if (frame['kind'] == 'streamDone') return;
+        if (frame['error'] case final Map<Object?, Object?> error) {
+          throw _RemoteFailure(error);
+        }
+        final event = frame['payload']! as Map<String, Object?>;
+        yield event['kind'] == 'bytes' ? {...event, ...?corruptBytes} : event;
+      }
+    } finally {
+      await send('streamCancel');
+      await reader.cancel();
+      await frames.close();
+    }
+  }
 
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) async {

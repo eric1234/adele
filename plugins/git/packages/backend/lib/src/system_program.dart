@@ -35,6 +35,16 @@ final class GitSystemProgramProbe {
     }
   }
 
+  static void _requireExecutionPlatform() {
+    if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
+      throw const EnvironmentFailure(
+        code: environmentSystemProgramExecutionUnavailableCode,
+        message: 'System program execution requires Linux x64.',
+        details: {},
+      );
+    }
+  }
+
   Future<EnvironmentSystemProgramObservation> observe() async {
     _requireObservationPlatform();
     final result = await _run();

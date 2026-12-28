@@ -7,10 +7,12 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:git_backend/git_backend.dart';
 import 'package:git_backend/src/foreground_process.dart';
+import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:test/test.dart';
 
 const _bound = Duration(seconds: 8);
@@ -118,9 +120,11 @@ void main() {
     environment: worktree,
     environmentId: id,
     requireBinding: requireBinding,
-    request: request,
-    expectedObservationId: expected ?? observationId,
-    arguments: arguments,
+    request: EnvironmentSystemProgramExecutionRequest(
+      probe: request,
+      expectedObservationId: expected ?? observationId,
+      arguments: arguments,
+    ),
   );
 
   setUp(() async {
@@ -164,7 +168,7 @@ void main() {
     expect(supervisor.retainedOutputBytes, 0);
     expect(run.retainedBytes, 0);
     expect(pipes.every((pipe) => pipe.subscription?.cancelled == true), isTrue);
-    expect(run.stop(), GitSystemProgramStop.inactive);
+    expect(run.stop(), EnvironmentSystemProgramStop.inactive);
     for (final child in children) {
       await child.exitCode.timeout(_bound);
       expect(await Directory('/proc/${child.pid}').exists(), isFalse);
@@ -178,6 +182,230 @@ void main() {
     });
     return pid;
   }
+
+  group('generated provider', () {
+    late GitWorktreeEnvironmentProvider provider;
+    late _CreditChannel channel;
+    late GeneratedEnvironmentProvider host;
+    final other = EnvironmentId('other');
+
+    GeneratedEnvironmentProvider connect(
+      GitWorktreeEnvironmentProvider backend,
+    ) {
+      backend.liveObjects.bind(id, worktree);
+      backend.liveObjects.bind(other, worktree);
+      addTearDown(backend.close);
+      final dispatcher = EnvironmentProviderServiceDispatcher(
+        EnvironmentProviderServiceAdapter(backend),
+      );
+      addTearDown(dispatcher.close);
+      final transport = _CreditChannel(dispatcher);
+      if (backend == provider) channel = transport;
+      return GeneratedEnvironmentProvider(
+        providerId: backend.providerId,
+        service: EnvironmentProviderServiceClient(transport),
+      );
+    }
+
+    Future<void> setup({int chunk = 1, int seconds = 30}) async {
+      provider = GitWorktreeEnvironmentProvider(
+        searchInstallationDirectories: [installation.parent.path],
+        maximumChunkBytes: chunk,
+        streamDeadline: Duration(seconds: seconds),
+      );
+      host = connect(provider);
+      final observation = await host
+          .observeSystemProgram(id, request)
+          .timeout(_bound);
+      expect(observation.result.exitCode, 37);
+      observationId = observation.observationId;
+    }
+
+    Stream<EnvironmentSystemProgramEvent> stream(String mode) =>
+        host.streamSystemProgram(
+          id,
+          EnvironmentSystemProgramExecutionRequest(
+            probe: request,
+            expectedObservationId: observationId,
+            arguments: [mode],
+          ),
+        );
+
+    Future<EnvironmentSystemProgramStop> stop(String handle) =>
+        host.stopSystemProgram(id, handle).timeout(_bound);
+
+    test(
+      'paused stop preserves the exact suffix and late stderr, not the sibling',
+      () async {
+        await setup();
+        final first = await _CreditRun(stream('late')).pauseAfterPrefix();
+        final second = await _CreditRun(stream('late')).pauseAfterPrefix();
+        expect(first.handle, isNot(second.handle));
+        expect(first.handle, isNot(observationId));
+        final paused = channel.credits;
+        expect(
+          await stop(observationId),
+          EnvironmentSystemProgramStop.inactive,
+        );
+        expect(
+          await host.stopSystemProgram(other, first.handle).timeout(_bound),
+          EnvironmentSystemProgramStop.inactive,
+        );
+        final replacement = connect(
+          GitWorktreeEnvironmentProvider(
+            searchInstallationDirectories: [installation.parent.path],
+          ),
+        );
+        expect(
+          await replacement.stopSystemProgram(id, first.handle).timeout(_bound),
+          EnvironmentSystemProgramStop.inactive,
+        );
+        final watch = Stopwatch()..start();
+        expect(await stop(first.handle), EnvironmentSystemProgramStop.accepted);
+        watch.stop();
+        await _until(
+          () async =>
+              await stop(first.handle) == EnvironmentSystemProgramStop.inactive,
+        );
+        expect(channel.credits, paused);
+        await first.finishLate();
+        expect(await stop(first.handle), EnvironmentSystemProgramStop.inactive);
+        expect(
+          await stop(second.handle),
+          EnvironmentSystemProgramStop.accepted,
+        );
+        await second.finishLate();
+        print(
+          'paused stop ack=${watch.elapsedMicroseconds}us; no replacement credit; both exit 47 after independent stops',
+        );
+      },
+    );
+
+    test('duplicate paused stop is live until escalation', () async {
+      await setup();
+      final run = await _CreditRun(stream('resist')).pauseAfterPrefix();
+      final paused = channel.credits;
+      // This fixture ignores TERM. Queue both requests in the same turn.
+      expect(await Future.wait([stop(run.handle), stop(run.handle)]), [
+        EnvironmentSystemProgramStop.accepted,
+        EnvironmentSystemProgramStop.duplicate,
+      ]);
+      expect(channel.credits, paused);
+      final end = await run.finish();
+      expect(end.exitCode, -ProcessSignal.sigkill.signalNumber);
+      expect(end.stop!.initialAccepted, isTrue);
+      expect(end.stop!.escalationAccepted, isTrue);
+      expect(await stop(run.handle), EnvironmentSystemProgramStop.inactive);
+    });
+
+    test(
+      'same-ID rebind retires control before delivery and cannot select the new run',
+      () async {
+        await setup();
+        final old = await _CreditRun(stream('late')).pauseAfterPrefix();
+        provider.liveObjects.unbind(id);
+        provider.liveObjects.bind(id, worktree);
+        expect(await stop(old.handle), EnvironmentSystemProgramStop.inactive);
+        final fresh = await host
+            .observeSystemProgram(id, request)
+            .timeout(_bound);
+        expect(fresh.observationId, isNot(observationId));
+        observationId = fresh.observationId;
+        final current = await _CreditRun(stream('late')).pauseAfterPrefix();
+        expect(await stop(old.handle), EnvironmentSystemProgramStop.inactive);
+        await expectLater(
+          old.next(),
+          throwsA(_failure('environment_not_live')),
+        );
+        expect(
+          await stop(current.handle),
+          EnvironmentSystemProgramStop.accepted,
+        );
+        await current.finishLate();
+      },
+    );
+
+    test('fresh comparison fails before opening or launching', () async {
+      await setup();
+      final pending = stream('tree');
+      await File('${temp.path}/change').create();
+      final run = _CreditRun(pending);
+      await expectLater(
+        run.next(),
+        throwsA(_failure('system_program_observation_changed')),
+      );
+      expect(await File('${temp.path}/descendant').exists(), isFalse);
+    });
+
+    for (final action in ['cancel', 'timeout', 'shutdown']) {
+      test('paused $action reclaims the group without credit', () async {
+        await setup(seconds: action == 'timeout' ? 2 : 30);
+        final run = await _CreditRun(stream('tree')).pauseAfterPrefix();
+        final pid = await descendant();
+        expect(await _alive(pid), isTrue);
+        final paused = channel.credits;
+        if (action == 'cancel') await run.cancel();
+        if (action == 'shutdown') await provider.close().timeout(_bound);
+        await _until(() async => !await _alive(pid));
+        if (action == 'shutdown') {
+          await expectLater(
+            stop(run.handle),
+            throwsA(_failure('environment_provider_closed')),
+          );
+        } else {
+          expect(await stop(run.handle), EnvironmentSystemProgramStop.inactive);
+        }
+        expect(channel.credits, paused);
+        if (action != 'cancel') {
+          await expectLater(
+            run.next(),
+            throwsA(
+              _failure(
+                action == 'timeout'
+                    ? 'process_timed_out'
+                    : 'environment_provider_closed',
+              ),
+            ),
+          );
+        }
+      });
+    }
+
+    test(
+      'multi-MiB per-pipe binary fidelity under single-item credit',
+      () async {
+        await setup(chunk: environmentSystemProgramChunkLimit);
+        final watch = Stopwatch()..start();
+        final run = _CreditRun(stream('pressure'));
+        expect((await run.next()).handle, isNotNull);
+        final counts = {_out: 0, _err: 0};
+        while (true) {
+          final event = await run.next();
+          if (event.exitCode != null) {
+            expect(event.exitCode, 23);
+            expect(event.stop, isNull);
+            break;
+          }
+          final pipe = event.stream!;
+          final bytes = decodeEnvironmentProcessBytes(
+            event.bytesBase64!,
+            maximumBytes: environmentSystemProgramChunkLimit,
+          );
+          _verify(bytes, counts[pipe]!, pipe == _out ? 1 : 2);
+          counts[pipe] = counts[pipe]! + bytes.length;
+        }
+        await run.eof();
+        expect(counts, {
+          _out: 10 * 1024 * 1024 + 37,
+          _err: 9 * 1024 * 1024 + 19,
+        });
+        print(
+          'generated stdout=${counts[_out]} stderr=${counts[_err]} credits=${channel.credits} elapsed=${watch.elapsedMilliseconds}ms',
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 45)),
+    );
+  });
 
   test(
     'lazy one-shot re-probe, separate frozen literal argv and root',
@@ -199,12 +427,14 @@ void main() {
       ];
       final run = invoke(args);
       args.clear();
-      expect(run.stop(), GitSystemProgramStop.inactive);
+      expect(run.stop(), EnvironmentSystemProgramStop.inactive);
       expect(supervisor.activeExecutionCount, 0);
       expect(starts, isEmpty);
       expect(checks, 0);
-      final result =
-          await run.events.single.timeout(_bound) as GitSystemProgramCompleted;
+      final events = await run.events.toList().timeout(_bound);
+      expect(events, hasLength(2));
+      expect(events.first, isA<GitSystemProgramOpened>());
+      final result = events.last as GitSystemProgramCompleted;
       expect(result.exitCode, 23);
       expect(result.stop, isNull);
       expect(starts, ['probe', 'literal']);
@@ -289,6 +519,7 @@ void main() {
       subscription = run.events.listen(
         (event) {
           expect(completion, isNull);
+          if (event is GitSystemProgramOpened) return;
           if (event is GitSystemProgramCompleted) {
             completion = event;
             return;
@@ -351,13 +582,15 @@ void main() {
         .forEach((event) {
           expect(terminal, isNull);
           switch (event) {
+            case GitSystemProgramOpened():
+              break;
             case GitSystemProgramBytes(pipe: _out, :final bytes):
               expect(bytes.length, inInclusiveRange(1, 32 * 1024));
               count += bytes.length;
             case GitSystemProgramBytes(pipe: _err, :final bytes):
               expect(bytes, [254]);
               diagnostic = true;
-              expect(run.stop(), GitSystemProgramStop.accepted);
+              expect(run.stop(), EnvironmentSystemProgramStop.accepted);
             case GitSystemProgramCompleted():
               terminal = event;
           }
@@ -392,8 +625,9 @@ void main() {
               .having((e) => e.message, 'message', isNot(contains('private'))),
         ),
       );
-      expect(seen, isNotEmpty);
-      expect(seen, everyElement(isA<GitSystemProgramBytes>()));
+      expect(seen.first, isA<GitSystemProgramOpened>());
+      expect(seen.skip(1), isNotEmpty);
+      expect(seen.skip(1), everyElement(isA<GitSystemProgramBytes>()));
       await released(run);
     },
   );
@@ -422,19 +656,19 @@ void main() {
       final resist = _Paused(invoke(['resist']));
       await resist.ready;
       final resistantChild = children.last;
-      expect(lateRun.run.stop(), GitSystemProgramStop.accepted);
-      expect(lateRun.run.stop(), GitSystemProgramStop.duplicate);
+      expect(lateRun.run.stop(), EnvironmentSystemProgramStop.accepted);
+      expect(lateRun.run.stop(), EnvironmentSystemProgramStop.duplicate);
       expect(await lateChild.exitCode.timeout(_bound), 47);
       expect(await _alive(resistantChild.pid), isTrue);
-      expect(resist.run.stop(), GitSystemProgramStop.accepted);
-      expect(resist.run.stop(), GitSystemProgramStop.duplicate);
+      expect(resist.run.stop(), EnvironmentSystemProgramStop.accepted);
+      expect(resist.run.stop(), EnvironmentSystemProgramStop.duplicate);
       final killed = -ProcessSignal.sigkill.signalNumber;
       expect(await resistantChild.exitCode.timeout(_bound), killed);
       for (final reader in [lateRun, resist]) {
         expect(reader.out, 'ready'.codeUnits);
         expect(reader.terminal, isEmpty);
         expect(reader.subscription.isPaused, isTrue);
-        expect(reader.run.stop(), GitSystemProgramStop.inactive);
+        expect(reader.run.stop(), EnvironmentSystemProgramStop.inactive);
         await reader.finish();
         final result = reader.terminal.single;
         expect(result.exitCode, reader == lateRun ? 47 : killed);
@@ -442,7 +676,7 @@ void main() {
         expect(result.stop!.killSent, reader == lateRun ? isNull : isTrue);
         expect(reader.out, 'ready\x00suffix'.codeUnits);
         expect(reader.err, reader == lateRun ? [255, 0, 128, 47] : [0, 254]);
-        expect(reader.run.stop(), GitSystemProgramStop.inactive);
+        expect(reader.run.stop(), EnvironmentSystemProgramStop.inactive);
       }
       await released(lateRun.run);
       await released(resist.run);
@@ -458,7 +692,7 @@ void main() {
       final pid = await descendant();
       expect(await children.last.exitCode.timeout(_bound), 23);
       await _until(() async => !await _alive(pid));
-      expect(reader.run.stop(), GitSystemProgramStop.inactive);
+      expect(reader.run.stop(), EnvironmentSystemProgramStop.inactive);
       await reader.finish();
       expect(reader.out, 'ready\x00suffix'.codeUnits);
       expect(reader.err, [0, 254]);
@@ -553,6 +787,7 @@ void main() {
     await expectLater(
       run.events
           .forEach((event) {
+            if (event is GitSystemProgramOpened) return;
             received += (event as GitSystemProgramBytes).bytes.length;
             if (received == 14) {
               installation.setLastModifiedSync(DateTime.utc(2001));
@@ -585,7 +820,7 @@ void main() {
         (_) => fail('Unexpected publication'),
       )..pause();
       await entered.future.timeout(_bound);
-      expect(run.stop(), GitSystemProgramStop.inactive);
+      expect(run.stop(), EnvironmentSystemProgramStop.inactive);
       await subscription.cancel().timeout(_bound);
       expect(supervisor.activeExecutionCount, greaterThan(0));
       gate.complete();
@@ -596,7 +831,7 @@ void main() {
   }
 }
 
-void _verify(Uint8List chunk, int offset, int fd) {
+void _verify(List<int> chunk, int offset, int fd) {
   const prefix = [0xef, 0xbb, 0xbf, 0, 0xff, 0x80];
   for (final byte in chunk) {
     final expected = offset < prefix.length
@@ -627,12 +862,128 @@ Future<bool> _alive(int pid) async {
   }
 }
 
+final class _CreditRun {
+  _CreditRun(Stream<EnvironmentSystemProgramEvent> events)
+    : _reader = StreamIterator(events) {
+    addTearDown(cancel);
+  }
+
+  final StreamIterator<EnvironmentSystemProgramEvent> _reader;
+  late final String handle;
+  final out = <int>[];
+  final err = <int>[];
+
+  Future<void> cancel() => _reader.cancel().timeout(_bound);
+  Future<void> eof() async =>
+      expect(await _reader.moveNext().timeout(_bound), isFalse);
+
+  Future<EnvironmentSystemProgramEvent> next() async {
+    expect(await _reader.moveNext().timeout(_bound), isTrue);
+    return _reader.current;
+  }
+
+  void _append(EnvironmentSystemProgramEvent event) {
+    (event.stream == _out ? out : err).addAll(
+      decodeEnvironmentProcessBytes(event.bytesBase64!, maximumBytes: 1),
+    );
+  }
+
+  Future<_CreditRun> pauseAfterPrefix() async {
+    handle = (await next()).handle!;
+    while (out.length < 5) {
+      _append(await next());
+    }
+    expect(out, 'ready'.codeUnits);
+    return this;
+  }
+
+  Future<EnvironmentSystemProgramEvent> finish() async {
+    while (true) {
+      final event = await next();
+      if (event.exitCode != null) {
+        await eof();
+        expect(out, 'ready\x00suffix'.codeUnits);
+        return event;
+      }
+      _append(event);
+    }
+  }
+
+  Future<void> finishLate() async {
+    expect(err, isEmpty);
+    final end = await finish();
+    expect(err, [255, 0, 128, 47]);
+    expect(end.exitCode, 47);
+    expect(end.stop!.initialAccepted, isTrue);
+    expect(end.stop!.escalationAccepted, isNull);
+  }
+}
+
+final class _CreditChannel implements AdeleStreamChannel {
+  _CreditChannel(this.dispatcher);
+  final EnvironmentProviderServiceDispatcher dispatcher;
+  int _id = 0;
+  int credits = 0;
+
+  Object? _decode(Map<String, Object?> response) {
+    if (response['error'] case final Map<Object?, Object?> error) {
+      throw PluginRemoteFailure(
+        code: error['code'] as String,
+        message: error['message'] as String,
+        details: Map<String, Object?>.from(error['details'] as Map),
+        declaredFailureType: error['declaredFailureType'] as String?,
+      );
+    }
+    return response['payload'];
+  }
+
+  @override
+  Future<Object?> request(String method, Map<String, Object?> payload) async {
+    final response = await dispatcher.dispatch({
+      'kind': 'request',
+      'requestId': _id++,
+      'method': method,
+      'payload': payload,
+    });
+    return _decode(response);
+  }
+
+  @override
+  Stream<Object?> stream(String method, Map<String, Object?> payload) async* {
+    final id = _id++;
+    final frames = StreamController<Map<String, Object?>>();
+    final reader = StreamIterator(frames.stream);
+    Future<void> send(String kind) => dispatcher.handle({
+      'kind': kind,
+      'requestId': id,
+      if (kind == 'streamOpen') ...{'method': method, 'payload': payload},
+      if (kind == 'streamCredit') 'credit': 1,
+    }, frames.add);
+    try {
+      await send('streamOpen');
+      while (true) {
+        credits++;
+        await send('streamCredit');
+        if (!await reader.moveNext()) return;
+        if (reader.current['kind'] == 'streamDone') return;
+        yield _decode(reader.current);
+      }
+    } finally {
+      await send('streamCancel');
+      await reader.cancel();
+      await frames.close();
+    }
+  }
+}
+
 final class _Paused {
   _Paused(this.run) {
     subscription = run.events.listen(
       (event) {
         expect(terminal, isEmpty);
         switch (event) {
+          case GitSystemProgramOpened():
+            break;
           case GitSystemProgramBytes(:final pipe, :final bytes):
             (pipe == _out ? out : err).addAll(bytes);
             if (out.length == 5 && !_ready.isCompleted) {

@@ -33,7 +33,7 @@ final class GitBufferedProcessSupervisor {
     this.searchDeadline = const Duration(seconds: 30),
     this.streamDeadline = const Duration(seconds: 30),
     this.maximumPendingBytes = _maximumPendingBytes,
-    this.maximumChunkBytes = _maximumChunkBytes,
+    this.maximumChunkBytes = environmentSystemProgramChunkLimit,
   }) : _startProcess = startProcess ?? _startBufferedProcess,
        _systemDirectories = List.unmodifiable(
          searchInstallationDirectories ?? const ['/usr/bin', '/usr/local/bin'],
@@ -43,7 +43,11 @@ final class GitBufferedProcessSupervisor {
       1,
       _maximumPendingBytes,
     );
-    RangeError.checkValueInInterval(maximumChunkBytes, 1, _maximumChunkBytes);
+    RangeError.checkValueInInterval(
+      maximumChunkBytes,
+      1,
+      environmentSystemProgramChunkLimit,
+    );
     if (streamDeadline <= Duration.zero ||
         streamDeadline > const Duration(seconds: 30)) {
       throw ArgumentError.value(streamDeadline);
@@ -85,20 +89,34 @@ final class GitBufferedProcessSupervisor {
     required EnvironmentId environmentId,
     required WorktreeEnvironment environment,
     required int Function() requireBinding,
-    required EnvironmentSystemProgramRequest request,
-    required String expectedObservationId,
-    required List<String> arguments,
+    required EnvironmentSystemProgramExecutionRequest request,
   }) => GitSystemProgramInvocation._(
     GitSystemProgramProbe(
       supervisor: this,
       environmentId: environmentId,
       environment: environment,
       requireBinding: requireBinding,
-      request: request,
+      request: request.probe,
     ),
-    expectedObservationId,
-    arguments,
+    request,
   );
+
+  EnvironmentSystemProgramStop stopSystemProgram(
+    EnvironmentId id,
+    String handle,
+  ) {
+    GitSystemProgramProbe._requireExecutionPlatform();
+    validateEnvironmentSystemProgramHandle(handle);
+    for (final execution in _active) {
+      final run = execution.invocation;
+      if (execution.environmentId == id &&
+          run != null &&
+          run._handle == handle) {
+        return run.stop();
+      }
+    }
+    return EnvironmentSystemProgramStop.inactive;
+  }
 
   Future<EnvironmentSearchProfile> describeSearch({
     required EnvironmentId environmentId,
@@ -317,7 +335,7 @@ final class _BufferedProcessExecution {
   Future<void> _execute() async {
     try {
       if (invocation != null) {
-        GitSystemProgramProbe._requireObservationPlatform();
+        GitSystemProgramProbe._requireExecutionPlatform();
       } else {
         _requireSupportedPlatform();
       }
@@ -336,13 +354,13 @@ final class _BufferedProcessExecution {
         _reprobe = program;
         if (stream != null) {
           final observed = await program.observe();
-          if (observed.observationId != stream._expectedObservationId) {
+          if (observed.observationId != stream._request.expectedObservationId) {
             throw _error(
               'system_program_observation_changed',
               'The system program observation changed.',
             );
           }
-          arguments = stream._arguments;
+          arguments = stream._request.arguments;
         } else {
           final observed = await _searchProfile(program);
           if (observed.profileId != discovery!.records.expectedProfileId) {
@@ -446,9 +464,7 @@ final class _BufferedProcessExecution {
         'process_execution_failed',
       );
       final pipes = <Future<void>>[
-        if (stream != null)
-          stream._drain(process)
-        else ...[
+        if (stream == null) ...[
           _collect(
             process.stdout,
             _stdout,
@@ -473,6 +489,8 @@ final class _BufferedProcessExecution {
         _writeInput(process, _failure == null ? input : const []),
         'process_stdin_failed',
       );
+      // Opening can synchronously trigger cancellation: own stdin first.
+      if (stream != null) pipes.add(stream._drain(process));
       await Future.any<void>([
         Future.wait<void>([exited, ...pipes, inputDone], eagerError: true),
         _interrupted.future,

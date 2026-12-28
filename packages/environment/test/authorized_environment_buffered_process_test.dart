@@ -210,6 +210,10 @@ void main() {
         environmentProviderServiceRunBufferedProcessId,
         environmentProviderServiceObserveSystemProgramId,
         'authorizedEnvironmentBufferedProcess.observeSystemProgram',
+        environmentProviderServiceStreamSystemProgramId,
+        environmentProviderServiceStopSystemProgramId,
+        'authorizedEnvironmentBufferedProcess.streamSystemProgram',
+        'authorizedEnvironmentBufferedProcess.stopSystemProgram',
         'authorizedEnvironmentBufferedProcess.openTerminal',
       ]) {
         final response = await dispatcher.dispatch(_envelope(method, {}));

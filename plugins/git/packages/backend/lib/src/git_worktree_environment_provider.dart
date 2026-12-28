@@ -20,7 +20,7 @@ final class GitWorktreeEnvironmentProvider
         EnvironmentExternalFileReadProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
-        EnvironmentSystemProgramProvider,
+        EnvironmentSystemProgramExecutionProvider,
         EnvironmentScopedFileDiscoveryProvider,
         EnvironmentExternalContentSearchProvider,
         EnvironmentShellProvider {
@@ -31,6 +31,7 @@ final class GitWorktreeEnvironmentProvider
   /// child environments, without changing direct processes or terminals.
   /// [searchInstallationDirectories] replaces the fixed system installation
   /// roots for controlled tests only. Never derive these from Project data.
+  /// Tests can also reduce the supervisor's stream deadline and chunk size.
   GitWorktreeEnvironmentProvider({
     LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>? liveObjects,
     GitTerminalDriver? terminalDriver,
@@ -38,11 +39,15 @@ final class GitWorktreeEnvironmentProvider
     Map<String, String>? terminalEnvironment,
     Map<String, String>? shellEnvironment,
     List<String>? searchInstallationDirectories,
+    Duration streamDeadline = const Duration(seconds: 30),
+    int maximumChunkBytes = environmentSystemProgramChunkLimit,
   }) : liveObjects =
            liveObjects ??
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
        _bufferedProcesses = GitBufferedProcessSupervisor(
          searchInstallationDirectories: searchInstallationDirectories,
+         streamDeadline: streamDeadline,
+         maximumChunkBytes: maximumChunkBytes,
        ),
        _processes = GitForegroundProcessSupervisor(
          shellEnvironment: shellEnvironment,
@@ -357,6 +362,70 @@ final class GitWorktreeEnvironmentProvider
       request: request,
     ).observe(),
   );
+
+  @override
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    EnvironmentId environmentId,
+    EnvironmentSystemProgramExecutionRequest request,
+  ) async* {
+    final environment = _resolve(environmentId);
+    final invocation = _bufferedProcesses.streamSystemProgram(
+      environmentId: environmentId,
+      environment: environment,
+      requireBinding: _bindingGuard(
+        environmentId,
+        operation: 'system program execution',
+      ),
+      request: request,
+    );
+    yield* invocation.events.map(
+      (event) => switch (event) {
+        GitSystemProgramOpened(:final handle) => EnvironmentSystemProgramEvent(
+          kind: EnvironmentSystemProgramEventKind.opened,
+          handle: handle,
+          stream: null,
+          bytesBase64: null,
+          exitCode: null,
+          stop: null,
+        ),
+        GitSystemProgramBytes(:final pipe, :final bytes) =>
+          EnvironmentSystemProgramEvent(
+            kind: EnvironmentSystemProgramEventKind.bytes,
+            handle: null,
+            stream: pipe,
+            bytesBase64: encodeEnvironmentProcessBytes(
+              bytes,
+              maximumBytes: environmentSystemProgramChunkLimit,
+            ),
+            exitCode: null,
+            stop: null,
+          ),
+        GitSystemProgramCompleted(:final exitCode, :final stop) =>
+          EnvironmentSystemProgramEvent(
+            kind: EnvironmentSystemProgramEventKind.completed,
+            handle: null,
+            stream: null,
+            bytesBase64: null,
+            exitCode: exitCode,
+            stop: stop == null
+                ? null
+                : EnvironmentSystemProgramStopEvidence(
+                    initialAccepted: stop.termSent,
+                    escalationAccepted: stop.killSent,
+                  ),
+          ),
+      },
+    );
+  }
+
+  @override
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    EnvironmentId environmentId,
+    String handle,
+  ) async {
+    _requireOpen();
+    return _bufferedProcesses.stopSystemProgram(environmentId, handle);
+  }
 
   @override
   Future<EnvironmentSearchProfile> describeSearch(
