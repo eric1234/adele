@@ -273,6 +273,104 @@ void main() {
   });
 
   test(
+    'resolution persists independent Session choices and reconciles deletion',
+    () async {
+      final source = await _temporary('agent-selection-resolution-');
+      final fixture = await start();
+      final graph = await fixture.createGraph(source);
+      final session = graph.session.id.value;
+      final other = graph.otherSession.id.value;
+      final core = _inspect(source, _coreRows);
+      final client = fixture.client;
+      final empty = await client.resolveSessionSelection(session);
+      expect(empty.isComplete, isTrue);
+      expect(empty.choices, isEmpty);
+      expect(_fields(empty.selection), (session, null, 0));
+      expect(_inspect(source, _selectionRows), isEmpty);
+
+      final writer = await fixture.createAgent('writer', name: 'Author');
+      final reviewer = await fixture.createAgent('reviewer', name: 'Reviewer');
+      expect(
+        (await fixture.catalog.readAgents()).agents.map((agent) => agent.id),
+        ['reviewer', 'writer'],
+      );
+      final before = fixture.recordReads;
+      final initial = await client.resolveSessionSelection(session);
+      expect(fixture.recordReads, before + 1);
+      expect(initial.choices.map((choice) => (choice.id, choice.name)), [
+        ('writer', 'Author'),
+        ('reviewer', 'Reviewer'),
+      ]);
+      expect(_fields(initial.selection), (session, 'writer', 1));
+      expect(_inspect(source, _selectionRows).single, {
+        'session_id': session,
+        'selected_agent_id': 'writer',
+        'revision': 1,
+      });
+      expect(_fields(await client.readSessionSelection(other)), (
+        other,
+        null,
+        0,
+      ));
+      await client.updateSessionSelection(other, null, 0);
+      final earlier = await fixture.createAgent('assistant', name: 'Assistant');
+      final sibling = await client.resolveSessionSelection(other);
+      expect(_fields(sibling.selection), (other, 'assistant', 2));
+      final rows = _inspect(source, _selectionRows);
+      await fixture.replaceAgent();
+      final fresh = fixture.client;
+      expect(
+        _fields(await fresh.readSessionSelection(session)),
+        _fields(initial.selection),
+      );
+      expect(
+        _fields(await fresh.readSessionSelection(other)),
+        _fields(sibling.selection),
+      );
+      final calls = fixture.probe.calls.length;
+      final preserved = await fresh.resolveSessionSelection(session);
+      expect(preserved.choices.first.id, 'assistant');
+      expect(_fields(preserved.selection), _fields(initial.selection));
+      expect(
+        fixture.probe.calls.skip(calls),
+        isNot(contains(projectStorageServiceTransactionForSessionId)),
+      );
+      expect(_inspect(source, _selectionRows), rows);
+
+      await fixture.settings.deleteRecord(writer);
+      expect(
+        _fields(await fresh.readSessionSelection(session)),
+        _fields(initial.selection),
+      );
+      final replaced = await fresh.resolveSessionSelection(session);
+      expect(_fields(replaced.selection), (session, 'assistant', 2));
+      expect(
+        _fields(await fresh.readSessionSelection(session)),
+        _fields(replaced.selection),
+      );
+      await fixture.settings.deleteRecord(reviewer);
+      await fixture.settings.deleteRecord(earlier);
+      final cleared = await fresh.resolveSessionSelection(session);
+      expect(_fields(cleared.selection), (session, null, 3));
+      final repeated = await fresh.resolveSessionSelection(session);
+      expect(_fields(repeated.selection), _fields(cleared.selection));
+      expect(
+        _inspect(source, _selectionRows),
+        unorderedEquals([
+          {'session_id': session, 'selected_agent_id': null, 'revision': 3},
+          {
+            'session_id': other,
+            'selected_agent_id': 'assistant',
+            'revision': 2,
+          },
+        ]),
+      );
+      expect(_inspect(source, _coreRows), core);
+      _expectNoExecution(fixture.runtime, graph);
+    },
+  );
+
+  test(
     'volatile selections use real SQL for only the Project lifetime',
     () async {
       final source = await _temporary('agent-selection-volatile-');
@@ -311,7 +409,14 @@ void main() {
           'revision': 1,
         },
       );
+      final other = graph.otherSession.id.value;
+      final resolved = await fixture.client.resolveSessionSelection(other);
+      expect(_fields(resolved.selection), (other, 'reviewer', 1));
       await fixture.replaceAgent();
+      expect(
+        _fields(await fixture.client.readSessionSelection(other)),
+        _fields(resolved.selection),
+      );
       expect(
         _fields(
           await fixture.client.readSessionSelection(graph.session.id.value),
@@ -386,6 +491,15 @@ void main() {
       expect(_inspect(source, _selectionRows), before);
       expect(await broken.readAsString(), invalid);
       await fixture.createAgent('writer');
+      final unresolved = await fixture.client.resolveSessionSelection(session);
+      expect(unresolved.isComplete, isFalse);
+      expect(unresolved.choices.single.id, 'writer');
+      expect(_fields(unresolved.selection), (session, 'reviewer', 1));
+      final other = graph.otherSession.id.value;
+      final unselected = await fixture.client.resolveSessionSelection(other);
+      expect(unselected.isComplete, isFalse);
+      expect(_fields(unselected.selection), (other, null, 0));
+      expect(_inspect(source, _selectionRows), before);
       // A valid observed definition remains selectable in a partial catalog.
       expect(
         _fields(
@@ -393,6 +507,9 @@ void main() {
         ),
         (session, 'writer', 2),
       );
+      final present = await fixture.client.resolveSessionSelection(session);
+      expect(present.isComplete, isFalse);
+      expect(_fields(present.selection), (session, 'writer', 2));
       final partialRows = _inspect(source, _selectionRows);
 
       await agents.rename('${agents.path}-saved');
@@ -401,6 +518,10 @@ void main() {
       ).writeAsString('private obstruction');
       await expectLater(
         fixture.client.updateSessionSelection(session, 'writer', 2),
+        _failure('catalog_unavailable'),
+      );
+      await expectLater(
+        fixture.client.resolveSessionSelection(session),
         _failure('catalog_unavailable'),
       );
       expect(_inspect(source, _selectionRows), partialRows);
@@ -520,6 +641,10 @@ void main() {
       )!;
       database.close();
       await expectLater(
+        fixture.client.resolveSessionSelection(session),
+        _failure('storage_unavailable'),
+      );
+      await expectLater(
         fixture.client.readSessionSelection(session),
         _failure('storage_unavailable'),
       );
@@ -564,6 +689,10 @@ void main() {
           _failure('corrupt_state'),
         );
         await expectLater(
+          fixture.client.resolveSessionSelection(session),
+          _failure('corrupt_state'),
+        );
+        await expectLater(
           fixture.client.updateSessionSelection(session, null, 1),
           _failure('corrupt_state'),
         );
@@ -580,9 +709,14 @@ void main() {
     });
   }
 
-  for (final expectedRevision in [0, 1]) {
+  for (final (automatic, expectedRevision) in [
+    (false, 0),
+    (false, 1),
+    (true, 0),
+    (true, 1),
+  ]) {
     test(
-      'actual transaction CAS at revision $expectedRevision cannot overwrite a later commit',
+      '${automatic ? 'resolution' : 'update'} CAS at revision $expectedRevision cannot overwrite a later commit',
       () async {
         final source = await _temporary('agent-selection-cas-');
         final fixture = await start();
@@ -592,17 +726,23 @@ void main() {
         await fixture.createAgent('writer');
         await fixture.client.readSessionSelection(session);
         if (expectedRevision == 1) {
-          await fixture.client.updateSessionSelection(session, 'reviewer', 0);
+          await fixture.client.updateSessionSelection(
+            session,
+            automatic ? null : 'reviewer',
+            0,
+          );
         }
         final before = fixture.probe.calls.length;
         final gate = fixture.probe.holdTransaction();
         addTearDown(gate.release);
         final failed = expectLater(
-          fixture.client.updateSessionSelection(
-            session,
-            'writer',
-            expectedRevision,
-          ),
+          automatic
+              ? fixture.client.resolveSessionSelection(session)
+              : fixture.client.updateSessionSelection(
+                  session,
+                  'writer',
+                  expectedRevision,
+                ),
           _failure('outcome_uncertain'),
         );
         await gate.entered.future.timeout(_bound);
@@ -666,9 +806,14 @@ void main() {
     );
   }
 
-  for (final afterCommit in [false, true]) {
+  for (final (automatic, afterCommit) in [
+    (false, false),
+    (false, true),
+    (true, false),
+    (true, true),
+  ]) {
     test(
-      '${afterCommit ? 'lost commit acknowledgement' : 'retirement before SQL'} never retries and fresh reads reconcile',
+      '${automatic ? 'resolution' : 'update'}: ${afterCommit ? 'lost commit acknowledgement' : 'retirement before SQL'} never retries and fresh reads reconcile',
       () async {
         final source = await _temporary('agent-selection-ack-');
         final fixture = await start();
@@ -683,7 +828,9 @@ void main() {
         addTearDown(gate.release);
         final client = fixture.client;
         final failed = expectLater(
-          client.updateSessionSelection(session, 'reviewer', 0),
+          automatic
+              ? client.resolveSessionSelection(session)
+              : client.updateSessionSelection(session, 'reviewer', 0),
           _failure('outcome_uncertain'),
         );
         await gate.entered.future.timeout(_bound);

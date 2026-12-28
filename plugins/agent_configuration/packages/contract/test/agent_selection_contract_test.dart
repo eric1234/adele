@@ -120,6 +120,97 @@ void main() {
   );
 
   test(
+    'resolution round trips a snapshot and only ordered choice metadata',
+    () async {
+      final service = _SelectionService()
+        ..response = AgentSelectionSnapshot(
+          sessionId: 'session',
+          selectedAgentId: 'missing',
+          revision: 3,
+        );
+      final dispatcher = AgentSelectionServiceDispatcher(service);
+      addTearDown(dispatcher.close);
+      final channel = _Channel(dispatcher);
+      final client = AgentSelectionServiceClient(channel);
+      expect(
+        agentSelectionServiceResolveSessionSelectionId,
+        'agentSelection.resolveSessionSelection',
+      );
+      final result = await client.resolveSessionSelection('session');
+      expect(
+        channel.calls.single.$1,
+        agentSelectionServiceResolveSessionSelectionId,
+      );
+      expect(channel.calls.single.$2, {'sessionId': 'session'});
+      expect(service.calls, [('session', null, null)]);
+      expect(result.selection, isNot(same(service.response)));
+      expect(result.selection.sessionId, 'session');
+      expect(result.selection.selectedAgentId, 'missing');
+      expect(result.selection.revision, 3);
+      expect(result.isComplete, isFalse);
+      expect(result.choices.map((choice) => (choice.id, choice.name)), [
+        ('z', ' Alpha '),
+        ('a', 'Beta'),
+      ]);
+      expect(result.choices.clear, throwsUnsupportedError);
+      final response = await dispatcher.dispatch({
+        'kind': 'request',
+        'requestId': 2,
+        'method': agentSelectionServiceResolveSessionSelectionId,
+        'payload': {'sessionId': 'session'},
+      });
+      expect(response['payload'], {
+        'selection': {
+          'sessionId': 'session',
+          'selectedAgentId': 'missing',
+          'revision': 3,
+        },
+        'isComplete': false,
+        'choices': [
+          {'id': 'z', 'name': ' Alpha '},
+          {'id': 'a', 'name': 'Beta'},
+        ],
+      });
+    },
+  );
+
+  test('resolution decoding rejects malformed or overexposed values', () async {
+    final choice = {'id': 'work', 'name': 'Work'};
+    final valid = <String, Object?>{
+      'selection': {
+        'sessionId': 'session',
+        'selectedAgentId': 'work',
+        'revision': 1,
+      },
+      'isComplete': true,
+      'choices': [choice],
+    };
+    for (final response in [
+      for (final key in valid.keys) {...valid}..remove(key),
+      {...valid, 'instructions': 'private'},
+      {...valid, 'isComplete': 1},
+      {...valid, 'selection': null},
+      {...valid, 'choices': choice},
+      for (final invalid in [
+        {'id': 'work'},
+        {...choice, 'id': '../private'},
+        {...choice, 'name': null},
+        {...choice, 'instructions': 'private'},
+      ])
+        {
+          ...valid,
+          'choices': [invalid],
+        },
+    ]) {
+      final client = AgentSelectionServiceClient(_ResponseChannel(response));
+      await expectLater(
+        client.resolveSessionSelection('session'),
+        throwsA(isA<AdeleProtocolException>()),
+      );
+    }
+  });
+
+  test(
     'wire snapshots reject missing, foreign, mistyped and out-of-range values',
     () async {
       final valid = <String, Object?>{
@@ -193,6 +284,10 @@ void main() {
           <String, Object?>{'sessionId': 'session'},
         ),
         (
+          agentSelectionServiceResolveSessionSelectionId,
+          <String, Object?>{'sessionId': 'session'},
+        ),
+        (
           agentSelectionServiceUpdateSessionSelectionId,
           <String, Object?>{
             'sessionId': 'session',
@@ -262,6 +357,10 @@ void main() {
             );
         await expectLater(
           client.readSessionSelection('session'),
+          throwsA(matcher),
+        );
+        await expectLater(
+          client.resolveSessionSelection('session'),
           throwsA(matcher),
         );
         await expectLater(
@@ -345,6 +444,18 @@ final class _SelectionService implements AgentSelectionService {
     if (failure case final error?) throw error;
     return response;
   }
+
+  @override
+  Future<AgentSelectionResolution> resolveSessionSelection(
+    String sessionId,
+  ) async => AgentSelectionResolution(
+    selection: await readSessionSelection(sessionId),
+    isComplete: false,
+    choices: [
+      AgentSelectionChoice(id: 'z', name: ' Alpha '),
+      AgentSelectionChoice(id: 'a', name: 'Beta'),
+    ],
+  );
 
   @override
   Future<AgentSelectionSnapshot> updateSessionSelection(

@@ -131,6 +131,10 @@ final class _Selection implements AgentSelectionService {
   }
 
   @override
+  Future<AgentSelectionResolution> resolveSessionSelection(String sessionId) =>
+      throw UnsupportedError('Inference must not reconcile selection.');
+
+  @override
   Future<AgentSelectionSnapshot> updateSessionSelection(
     String sessionId,
     String? selectedAgentId,

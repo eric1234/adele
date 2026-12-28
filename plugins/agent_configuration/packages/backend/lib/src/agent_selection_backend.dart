@@ -70,27 +70,59 @@ CREATE TABLE adele_agent_selections (
   }
 
   @override
+  Future<AgentSelectionResolution> resolveSessionSelection(
+    String sessionId,
+  ) async {
+    final result = await resolveSessionSelectionWithDefinition(sessionId);
+    return result.resolution;
+  }
+
+  /// Keeps the exact observed definition available to native callers without
+  /// sending instructions over the selection service or reading Agents twice.
+  Future<
+    ({AgentSelectionResolution resolution, AgentDefinition? selectedAgent})
+  >
+  resolveSessionSelectionWithDefinition(String sessionId) async {
+    var selection = await readSessionSelection(sessionId);
+    final catalog = await _readCatalog();
+    final byId = <String, AgentDefinition>{};
+    final choices = <AgentSelectionChoice>[];
+    try {
+      for (final agent in catalog.agents) {
+        if (byId.containsKey(agent.id)) throw _catalogUnavailable;
+        byId[agent.id] = agent;
+        choices.add(AgentSelectionChoice(id: agent.id, name: agent.name));
+      }
+    } on FormatException {
+      throw _catalogUnavailable;
+    }
+    choices.sort(_compareChoices);
+
+    final selectedId = selection.selectedAgentId;
+    final resolvedId = catalog.isComplete && !byId.containsKey(selectedId)
+        ? choices.firstOrNull?.id
+        : selectedId;
+    if (resolvedId != selectedId) {
+      final next = _proposeChange(sessionId, resolvedId, selection.revision);
+      selection = await _write(selection, next, observedCatalog: catalog);
+    }
+    return (
+      resolution: AgentSelectionResolution(
+        selection: selection,
+        isComplete: catalog.isComplete,
+        choices: choices,
+      ),
+      selectedAgent: byId[selection.selectedAgentId],
+    );
+  }
+
+  @override
   Future<AgentSelectionSnapshot> updateSessionSelection(
     String sessionId,
     String? selectedAgentId,
     int expectedRevision,
   ) async {
-    final AgentSelectionSnapshot next;
-    try {
-      if (expectedRevision < 0 ||
-          expectedRevision > AgentSelectionLimits.maxRevision) {
-        throw const FormatException('Invalid expected revision.');
-      }
-      next = AgentSelectionSnapshot(
-        sessionId: sessionId,
-        selectedAgentId: selectedAgentId,
-        revision: expectedRevision == AgentSelectionLimits.maxRevision
-            ? expectedRevision
-            : expectedRevision + 1,
-      );
-    } on FormatException {
-      throw _failure('invalid_request', 'Invalid Agent selection request.');
-    }
+    final next = _proposeChange(sessionId, selectedAgentId, expectedRevision);
     final current = await readSessionSelection(sessionId);
     if (current.revision != expectedRevision) {
       throw _failure(
@@ -98,22 +130,33 @@ CREATE TABLE adele_agent_selections (
         'Agent selection changed. Read it again.',
       );
     }
+    return _write(current, next);
+  }
+
+  Future<AgentCatalogSnapshot> _readCatalog() async {
+    try {
+      return await _catalog.readAgents();
+    } on Object {
+      throw _catalogUnavailable;
+    }
+  }
+
+  Future<AgentSelectionSnapshot> _write(
+    AgentSelectionSnapshot current,
+    AgentSelectionSnapshot next, {
+    AgentCatalogSnapshot? observedCatalog,
+  }) async {
+    final sessionId = current.sessionId;
+    final expectedRevision = current.revision;
     if (expectedRevision == AgentSelectionLimits.maxRevision) {
       throw _failure(
         'revision_exhausted',
         'Agent selection revision limit reached.',
       );
     }
+    final selectedAgentId = next.selectedAgentId;
     if (selectedAgentId != null) {
-      final AgentCatalogSnapshot catalog;
-      try {
-        catalog = await _catalog.readAgents();
-      } on Object {
-        throw _failure(
-          'catalog_unavailable',
-          'Agent configuration could not be read.',
-        );
-      }
+      final catalog = observedCatalog ?? await _readCatalog();
       if (!catalog.agents.any((agent) => agent.id == selectedAgentId)) {
         throw catalog.isComplete
             ? _failure('agent_not_found', 'The requested Agent does not exist.')
@@ -152,6 +195,45 @@ CREATE TABLE adele_agent_selections (
     return next;
   }
 }
+
+int _compareChoices(AgentSelectionChoice a, AgentSelectionChoice b) {
+  String key(AgentSelectionChoice choice) {
+    final name = choice.name.trim();
+    return name.isEmpty ? choice.id : name;
+  }
+
+  final order = key(a).compareTo(key(b));
+  return order == 0 ? a.id.compareTo(b.id) : order;
+}
+
+// Validate explicit requests before storage access. At the limit, defer the
+// exhaustion failure until _write so a stale baseline still fails first.
+AgentSelectionSnapshot _proposeChange(
+  String sessionId,
+  String? selectedAgentId,
+  int expectedRevision,
+) {
+  try {
+    if (expectedRevision < 0 ||
+        expectedRevision > AgentSelectionLimits.maxRevision) {
+      throw const FormatException('Invalid expected revision.');
+    }
+    return AgentSelectionSnapshot(
+      sessionId: sessionId,
+      selectedAgentId: selectedAgentId,
+      revision: expectedRevision == AgentSelectionLimits.maxRevision
+          ? expectedRevision
+          : expectedRevision + 1,
+    );
+  } on FormatException {
+    throw _failure('invalid_request', 'Invalid Agent selection request.');
+  }
+}
+
+const _catalogUnavailable = AgentSelectionFailure(
+  code: 'catalog_unavailable',
+  message: 'Agent configuration could not be read.',
+);
 
 AgentSelectionFailure _failure(String code, String message) =>
     AgentSelectionFailure(code: code, message: message);

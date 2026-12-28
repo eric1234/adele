@@ -85,9 +85,12 @@ and [Model Configuration](../../../plugins/model_configuration/packages/backend/
 each store a revision and the selected global record ID, not the definition, a
 strategy change or a live binding. Both support temporary backing. Clearing
 advances the revision so an old writer cannot mistake a cleared choice for an
-untouched Session. Deleting a definition leaves an unresolved reference, not an
-implicit replacement. A separate configuration grant supplies each plugin's
-definitions. At Run preparation, Agent Configuration resolves instructions
+untouched Session. Deleting a definition does not itself change Session rows.
+Raw reads retain the unresolved reference. Agent Configuration's explicit
+[`resolveSessionSelection`](../../../plugins/agent_configuration/packages/backend/README.md#selection-storage)
+operation can replace or clear it only on a complete catalog observation.
+A separate configuration grant supplies each plugin's definitions. At Run
+preparation, Agent Configuration resolves instructions
 and Model Configuration supplies a
 [model preference](../profiles-and-configuration/configured-instances.md#model-presets); neither a
 selector's visibility nor a later edit changes an already captured Run.
