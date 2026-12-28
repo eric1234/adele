@@ -21,6 +21,7 @@ part 'search_discovery.dart';
 part 'search_files.dart';
 part 'search_output.dart';
 part 'shell_process.dart';
+part 'system_program.dart';
 
 // The pinned Dart Process pipe stream aggregates up to 4 MiB plus one native
 // read. This bounds full decoded Strings owned by our queue across both pipes,

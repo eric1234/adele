@@ -66,6 +66,10 @@ int main(int argc, char **argv, char **envp) {
     if (++n == argc || strcmp(argv[n++], "--null")) return 11;
   }
   int probe = files && n < argc && !strcmp(argv[n], "--json");
+  FILE *launches = fopen(FIXTURE "/launches", "a");
+  if (!launches) return 10;
+  fputc(probe ? 'P' : files ? 'F' : 'C', launches);
+  fclose(launches);
   if (files && !probe) {
     while (n < argc && !strncmp(argv[n], "--glob=!/{", 10)) ++n;
     if (n != argc) return 11;
