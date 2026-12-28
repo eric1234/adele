@@ -39,6 +39,7 @@ final class _Relay implements ByteStreamService {
   PluginHostInvocation? invocation;
   int entries = 0;
   int items = 0;
+  int encodedBytes = 0;
   int largestEncoded = 0;
   int terminals = 0;
   int stops = 0;
@@ -79,12 +80,13 @@ final class _Relay implements ByteStreamService {
   });
 
   @override
-  Stream<_Event> run() {
+  Stream<_Event> run(List<String> argv) {
     entries++;
     validate();
     // Synchronous one-for-one forwarding: no raw decode or queue. Only the
     // dispatcher's current encoded item can be held between credits.
-    return client.run().transform(
+    final stream = client.run(argv);
+    return stream.transform(
       StreamTransformer<_Event, _Event>.fromHandlers(
         handleData: (item, sink) {
           validate();
@@ -93,6 +95,7 @@ final class _Relay implements ByteStreamService {
           } else {
             items++;
             final encoded = item.values.single as String;
+            encodedBytes += encoded.length;
             largestEncoded = max(largestEncoded, encoded.length);
           }
           sink.add(item);
@@ -112,11 +115,11 @@ final class _Relay implements ByteStreamService {
 }
 
 Future<void> main(List<String> arguments) async {
-  final [runtime, options, outcome] = arguments;
+  final [runtime, options, outcome, ...consumerArguments] = arguments;
   final host = await PluginBackendHost.start(
     dartaotruntimeExecutable: runtime,
     hostArtifactPath: Platform.script.resolve('host.aot').toFilePath(),
-  );
+  ).timeout(_bound);
   try {
     final provider = await host
         .startPlugin(
@@ -129,6 +132,7 @@ Future<void> main(List<String> arguments) async {
         .startPlugin(
           pluginId: 'test.byte-reader',
           artifactUri: Platform.script.resolve('consumer.aot'),
+          arguments: consumerArguments,
         )
         .timeout(_bound);
     final registry = ExtensionRegistry();
@@ -169,12 +173,12 @@ Future<void> main(List<String> arguments) async {
         if (dispatcher != null) dispatcher.close(),
       ]).timeout(_bound);
     }
-  } on Object catch (error, stack) {
+  } on Object catch (error) {
     // Only the consumer's fixed check labels are safe to report.
     final stage = error is AdmissionFailure && error.code == 'consumer_check'
         ? error.message
         : error.runtimeType;
-    stderr.writeln('$stage\n$stack');
+    stderr.writeln(stage);
     exitCode = 1;
   } finally {
     await host.close().timeout(_bound);
@@ -188,25 +192,34 @@ Future<_Event> _observe(
   ConsumerServiceClient client,
   bool retire,
 ) async {
-  Future<bool> advance() => outer.moveNext().timeout(_bound);
+  // A single outer item can span the bounded child run (including slow credit).
+  Future<bool> advance() =>
+      outer.moveNext().timeout(const Duration(seconds: 50));
   final idle = await relay.client.status(false).timeout(_bound);
   if (relay.invocation != null || relay.entries != 0 || idle['launches'] != 0) {
     throw StateError('Work before listen.');
   }
-  if (!await advance()) throw StateError('Missing checkpoint.');
-  final checkpoint = outer.current['checkpoint'] as _Event;
+  final traversal = Stopwatch()..start();
+  if (!await advance()) throw StateError('Missing outer item.');
   final grant = relay.invocation!;
-  final paused = await relay.client.status(false).timeout(_bound);
-  relay.validate();
-  final report = <String, Object?>{
-    'checkpoint': checkpoint,
-    'paused': paused,
-    'reversePause': relay.lastStatus,
-    'pausedItems': relay.items,
-    'pausedStops': relay.stops,
-  };
-  final watch = Stopwatch()..start();
+  final report = <String, Object?>{};
+  if (outer.current case {'checkpoint': final _Event checkpoint}) {
+    final paused = await relay.client.status(false).timeout(_bound);
+    relay.validate();
+    report.addAll({
+      'checkpoint': checkpoint,
+      'paused': paused,
+      'reversePause': relay.lastStatus,
+      'pausedItems': relay.items,
+      'pausedEncoded': relay.encodedBytes,
+      'pausedStops': relay.stops,
+    });
+    if (!retire && !await advance()) throw StateError('Missing summary.');
+  } else if (retire) {
+    throw StateError('Missing checkpoint.');
+  }
   if (retire) {
+    final watch = Stopwatch()..start();
     final retiring = activation.retire();
     if (!grant.isClosed) throw StateError('Delayed revocation.');
     report['revokeUs'] = watch.elapsedMicroseconds;
@@ -221,13 +234,12 @@ Future<_Event> _observe(
       report['stale'] = true;
     }
   } else {
-    if (!await advance()) throw StateError('Missing summary.');
     relay.validate();
     report['summary'] = outer.current['summary'] as _Event;
     report['exited'] = relay.exitStatus;
     report['settled'] = relay.lastStatus;
     if (await advance()) throw StateError('Extra outer item.');
-    report['eofUs'] = watch.elapsedMicroseconds;
+    report['eofUs'] = traversal.elapsedMicroseconds;
   }
   if (!grant.isClosed) throw StateError('Grant outlived execution.');
   final entries = relay.entries;
@@ -237,6 +249,7 @@ Future<_Event> _observe(
     ...report,
     'lateEntries': relay.entries - entries,
     'items': relay.items,
+    'encoded': relay.encodedBytes,
     'largestEncoded': relay.largestEncoded,
     'terminals': relay.terminals,
     'reverseEof': relay.eof,
