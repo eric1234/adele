@@ -131,7 +131,7 @@ void main() {
         );
         if (id == primary) {
           if (Abi.current() == Abi.linuxX64) {
-            await _stopQuietProgram(provider, id);
+            await _stopQuietProgram(provider, id, root);
           }
           final missing = 'adele-missing-system-program-$pid';
           await File(Platform.resolvedExecutable).copy('${root.path}/$missing');
@@ -2156,28 +2156,35 @@ Future<String> _git(Directory source, List<String> arguments) async {
 Future<void> _stopQuietProgram(
   GeneratedEnvironmentProvider provider,
   EnvironmentId id,
+  Directory root,
 ) async {
   const bound = Duration(seconds: 5);
   final probe = EnvironmentSystemProgramRequest(
-    program: 'sleep',
+    program: 'git',
     arguments: ['--version'],
   );
   final observation = await provider
       .observeSystemProgram(id, probe)
       .timeout(bound);
   expect(observation.result.exitCode, 0);
+  const name = 'quiet-input.fifo';
+  final fifo = File('${root.absolute.path}/$name');
   final reader = StreamIterator(
     provider.streamSystemProgram(
       id,
       EnvironmentSystemProgramExecutionRequest(
         probe: probe,
         expectedObservationId: observation.observationId,
-        arguments: ['60'],
+        arguments: ['hash-object', '--no-filters', '--', name],
       ),
     ),
   );
+  // Before the first credit, give Git a FIFO with no writer to wait on.
+  final created = await Process.run('mkfifo', [fifo.path]);
+  expect(created.exitCode, 0, reason: created.stderr.toString());
   try {
     expect(await reader.moveNext().timeout(bound), isTrue);
+    expect(reader.current.kind, EnvironmentSystemProgramEventKind.opened);
     final handle = reader.current.handle!;
     // No second moveNext (and thus no replacement credit) until the same
     // advertised service answers on the ordinary unary lane.
@@ -2189,6 +2196,7 @@ Future<void> _stopQuietProgram(
     watch.stop();
     expect(await reader.moveNext().timeout(bound), isTrue);
     final end = reader.current;
+    expect(end.kind, EnvironmentSystemProgramEventKind.completed);
     expect(
       end.exitCode,
       anyOf(
@@ -2197,15 +2205,25 @@ Future<void> _stopQuietProgram(
       ),
     );
     final stop = end.stop!;
-    expect(stop.initialAccepted || stop.escalationAccepted == true, isTrue);
+    expect(
+      end.exitCode == -ProcessSignal.sigterm.signalNumber
+          ? stop.initialAccepted
+          : stop.escalationAccepted,
+      isTrue,
+    );
     expect(await reader.moveNext().timeout(bound), isFalse);
     print(
       'AOT quiet paused stop ack=${watch.elapsedMicroseconds}us exit=${end.exitCode} '
       'initial=${stop.initialAccepted} escalation=${stop.escalationAccepted} EOF',
     );
   } finally {
-    await reader.cancel().timeout(bound);
+    try {
+      await reader.cancel().timeout(bound);
+    } finally {
+      await fifo.delete();
+    }
   }
+  expect(await FileSystemEntity.type(fifo.path), FileSystemEntityType.notFound);
 }
 
 Future<void> _compile(
