@@ -110,7 +110,8 @@ void main() {
     cache: cache,
     dartExecutable: compiler.path,
     runtimeExecutable: runtime.path,
-    sdkFiles: [compiler.path, sdk.path],
+    aotCompilerFiles: [sdk.path],
+    desktopSdkFiles: const [],
     sdkVersion: sdkVersion,
   );
 

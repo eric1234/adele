@@ -52,10 +52,15 @@ alternatives for different tasks, not a checklist:
 | --- | --- |
 | `format --check` | Check repository Dart formatting without rewriting files. |
 | `generate` / `generate --check` | Materialize configured outputs after editing declarations / compare fresh generation against local outputs without writing. Missing output fails the check. |
-| `analyze [--target NAME]...` | Regenerate once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
-| `test --target NAME [--target NAME]...` | Regenerate and prepare required native editor support once, then run the selected targets serially. For one target, optionally [focus on files or cases](#focus-on-files-or-cases). |
+| `analyze [--target NAME]...` | Prepare contracts once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
+| `test --target NAME [--target NAME]...` | Prepare contracts and required native editor support once, then run the selected targets serially. For one target, optionally [focus on files or cases](#focus-on-files-or-cases). |
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
+
+Local Linux `analyze` and `test` [verify every contract incrementally](toolchain.md#generated-contract-artifacts),
+even for one file. The first run in a worktree can cost more than fresh generation:
+it compiles the generator and records dependencies. On repeat runs look for
+`current` versus `regenerated` counts, not just a `cached` compiler result.
 
 `TEST SUMMARY` and `ANALYZE TIMING` split the launcher's elapsed wall time
 into preparation and execution. Preparation includes discovery, SDK inspection,

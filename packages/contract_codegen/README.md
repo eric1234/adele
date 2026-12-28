@@ -93,13 +93,19 @@ optionally with `--check`.
 
 ## Incremental Linux preparation
 
-Maintained Linux `run` and `build` use the prepared AOT generator's standalone
-`--incremental` mode before plugin input discovery. They validate every
-configured source. The checkout-local `.dart_tool/adele/contracts/freshness.json`
-permits reuse only when the generator/runtime identity, workspace resolution,
-recorded analyzer inputs and probes, and actual output digest match. This is a
-build optimization, not an authenticated artifact or a timestamp check. Normal
-generation, analysis/test preparation and `generate --check` do not use it.
+Local Linux `analyze` and `test` use the same prepared AOT generator and
+standalone `--incremental` mode as Linux `run` and `build`. The [tool cache](../../tools/desktop_tool_artifacts.dart)
+checks the generator's resolved source tree, Dart compiler inputs and executable
+contents. Validation needs neither the desktop discovery worker nor Flutter
+engine artifacts. The launcher supplies the verified build identity in addition
+to the generator's own snapshot and runtime hashes.
+
+Every invocation validates all configured sources. The checkout-local
+`.dart_tool/adele/contracts/freshness.json` permits reuse only when that identity,
+workspace resolution, recorded analyzer inputs and probes, and actual output
+digest match. This is a build optimization, not an authenticated artifact or a
+timestamp check. [CI validation](../../docs/development/toolchain.md#generated-contract-artifacts),
+explicit generation and `generate --check` do not use it.
 
 For a missed or incorrect reuse, start with [`ContractInputs`](lib/src/contract_inputs.dart)
 for analyzer reads and URI discovery (including conditional alternatives), and

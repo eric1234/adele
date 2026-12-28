@@ -1115,10 +1115,12 @@ Future<void> main(List<String> arguments) async {
           _printListing(options.targets.map((target) => target.listing));
           return;
         }
+        final incremental = _localValidation;
         await _analyze(
-          await resolveFlutterSdk(Directory.current),
+          await resolveFlutterSdk(Directory.current, requireAot: incremental),
           options.targets,
           launcherTimer,
+          incremental: incremental,
         );
         return;
       case 'check':
@@ -1138,7 +1140,11 @@ Future<void> main(List<String> arguments) async {
           return;
         }
         final testFiles = _discoverTestFiles(options);
-        final sdk = await resolveFlutterSdk(Directory.current);
+        final incremental = !check && !options.ci && _localValidation;
+        final sdk = await resolveFlutterSdk(
+          Directory.current,
+          requireAot: incremental,
+        );
         if (check) {
           await _generate(sdk, ['--check']);
           await _format(sdk, check: true);
@@ -1147,7 +1153,13 @@ Future<void> main(List<String> arguments) async {
           await _analyze(sdk, _analysisByName.values, launcherTimer);
           launcherTimer.reset();
         }
-        exitCode = await _runTests(sdk, options, testFiles, launcherTimer);
+        exitCode = await _runTests(
+          sdk,
+          options,
+          testFiles,
+          launcherTimer,
+          incremental: incremental,
+        );
         return;
       case 'test-credential-store-native':
         if (arguments.length != 1) {
@@ -1563,6 +1575,21 @@ Future<void> _generate(FlutterSdk sdk, [List<String> options = const []]) =>
       ),
     );
 
+// CI (including the unflagged analysis job) prepares a checkout just once.
+// Keep fresh generation there, without building an AOT for a single use.
+bool get _localValidation =>
+    Platform.isLinux &&
+    !Platform.environment.containsKey('CI') &&
+    !Platform.environment.containsKey('GITHUB_ACTIONS');
+
+Future<void> _validationContracts(FlutterSdk sdk, bool incremental) =>
+    incremental
+    ? timeBuildStage(
+        'contract-generation',
+        () => prepareValidationContracts(Directory.current, sdk),
+      )
+    : _generate(sdk);
+
 Future<void> _format(FlutterSdk sdk, {required bool check}) =>
     _run('repository formatting', sdk.dart, [
       'format',
@@ -1573,9 +1600,10 @@ Future<void> _format(FlutterSdk sdk, {required bool check}) =>
 Future<void> _analyze(
   FlutterSdk sdk,
   Iterable<AnalysisTarget> targets,
-  Stopwatch timer,
-) => _withEditorSources(Directory.current, (_) async {
-  await _generate(sdk);
+  Stopwatch timer, {
+  bool incremental = false,
+}) => _withEditorSources(Directory.current, (_) async {
+  await _validationContracts(sdk, incremental);
   final execution = Stopwatch()..start();
   try {
     for (final target in targets) {
@@ -1657,8 +1685,9 @@ Future<int> _runTests(
   FlutterSdk sdk,
   TestOptions options,
   List<String>? testFiles,
-  Stopwatch timer,
-) async {
+  Stopwatch timer, {
+  required bool incremental,
+}) async {
   final targets = options.targets;
   String label(TestTarget target) {
     if (options.focused) return '${target.name} (focused)';
@@ -1682,7 +1711,7 @@ Future<int> _runTests(
   }
   await prepareCodeEditorSource(Directory.current);
   await prepareRichEditorSource(Directory.current);
-  await _generate(sdk);
+  await _validationContracts(sdk, incremental);
   final editorTargets = targets
       .where((target) => target.requiresNativeCodeEditor(testFiles))
       .toSet();
@@ -1857,7 +1886,7 @@ Commands:
   build-code-editor-tests
                      Build locked native test library and print its directory.
   format [--check]   Format or verify formatting for all Dart files.
-  generate [--check] Materialize or verify local native contract transport.
+  generate [--check] Generate afresh; --check verifies without writing or using receipts.
   clean-contracts    Remove ADELE native contract outputs, including marked orphans.
   analyze --list [--filter SUBSTRING]
   test --list [--filter SUBSTRING]
@@ -1867,6 +1896,8 @@ Commands:
   analyze [--target NAME]...
                      Analyze tools and all packages, or only named targets.
                      Repeat --target NAME or --target=NAME to run each once in order.
+                     Local Linux analyze/test verify all contracts incrementally;
+                     CI and test --ci generate afresh.
   test [--jobs N]    Run tests with at most N package processes (default: up to 2).
   test --target NAME [--target NAME]...
                       Repeat --target NAME or --target=NAME for exact local targets.

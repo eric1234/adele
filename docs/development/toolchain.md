@@ -83,11 +83,13 @@ edit or commit. Keep its authored `part` directive and add an exact
 | Need to detect, not repair, missing/stale parts | `dart tools/adele.dart generate --check` compares with fresh generation **without writing**, independent of incremental receipts. `check` runs this before phases that could repair stale output. |
 | Need to remove obsolete generated parts | `dart tools/adele.dart clean-contracts` removes configured outputs and specifically marked orphan native parts under `packages/` and `plugins/`. It does not follow symlinks, delete arbitrary `.g.dart` files, or clean SDK/build caches. Regenerate to restore current outputs. Cleaning is not routine branch-switch preparation. |
 
-Maintained analysis and tests regenerate before compiling consumers. Linux
-`run`/`build` validate all configured contracts **before plugin input discovery**;
-they may reuse content-verified generation receipts even when other components
-need to compile. Missing or uncertain evidence requires generation; a generation
-error stops preparation, even on an otherwise warm cache. For a receipt or
+Local Linux `analyze` and `test` share a checkout-local AOT generator and
+content-verified receipts with Linux `run`/`build`. Validation prepares only
+the generator, not desktop plugins or discovery. All configured contracts are
+checked before consumers run (for desktop, **before plugin input discovery**).
+`test --ci`, validation with `CI` or `GITHUB_ACTIONS` set, non-Linux validation
+and `check` use fresh generation instead. Missing or uncertain evidence requires
+generation. An error stops preparation even on a warm cache. For a receipt or
 generator failure see the [incremental generator](../../packages/contract_codegen/README.md#incremental-linux-preparation),
 its [integration test](../../packages/contract_codegen/test/incremental_contract_integration_test.dart),
 and the [launcher adapter](../../tools/contract_artifacts.dart).

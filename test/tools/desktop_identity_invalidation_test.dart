@@ -82,10 +82,11 @@ void main() {
                 : [...backendEntrypoints, ...frontendCompilations.values],
           ),
         );
-        expect(
-          fixture.toolCompilations(),
-          toolchain == 'cc' ? isEmpty : toolStages.values,
-        );
+        expect(fixture.toolCompilations(), switch (toolchain) {
+          'cc' => isEmpty,
+          'flutter-compiler' => [workerEntrypoint],
+          _ => toolStages.values,
+        });
         fixture.expectRetained(retained);
       },
     );
