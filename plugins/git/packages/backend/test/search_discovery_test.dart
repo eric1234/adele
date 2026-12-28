@@ -73,13 +73,15 @@ void main() {
     return;
   }
 
-  Future<void> install() async {
+  Future<void> install({File? program}) async {
     final result = await Process.run('cc', [
       '-DFIXTURE="${temp.path}"',
       '-DROOT="${environment.root.path}"',
-      'test/fixtures/search_probe.c',
+      program == null
+          ? 'test/fixtures/search_probe.c'
+          : 'test/fixtures/system_program.c',
       '-o',
-      rg.path,
+      (program ?? rg).path,
     ]);
     expect(result.exitCode, 0, reason: '${result.stderr}');
   }
@@ -123,6 +125,122 @@ void main() {
     }
     fail('No process reported its PID in ${signal.path}.');
   }
+
+  group('trusted program observation', () {
+    const literal = ['two words', r'$HOME; $(false) | *', ''];
+    late GitBufferedProcessSupervisor supervisor;
+    late File program;
+
+    setUp(() async {
+      supervisor = GitBufferedProcessSupervisor(
+        searchInstallationDirectories: [installation.path],
+      );
+      addTearDown(supervisor.close);
+      program = File('${installation.path}/byte-witness');
+      await install(program: program);
+    });
+
+    GitSystemProgramProbe probe({
+      String name = 'byte-witness',
+      List<String> arguments = literal,
+    }) => GitSystemProgramProbe(
+      supervisor: supervisor,
+      environmentId: id,
+      environment: environment,
+      requireBinding: () => 1,
+      program: name,
+      arguments: arguments,
+    );
+
+    test(
+      'freezes literal argv and returns both pipes and nonzero exit',
+      () async {
+        final arguments = [...literal];
+        final observation = probe(arguments: arguments);
+        arguments.clear();
+        final result = await observation.observe().timeout(
+          const Duration(seconds: 5),
+        );
+        expect(result.exitCode, 37);
+        expect(base64.decode(result.stdoutBase64), [0, 0xff, 0x41, 0xc3]);
+        expect(base64.decode(result.stderrBase64), [0x80, 0, 0x42, 0xfe]);
+      },
+    );
+
+    test(
+      'rejects paths to a runnable decoy and invalid process text',
+      () async {
+        final nested = await Directory('${installation.path}/nested').create();
+        final decoy = await program.copy('${nested.path}/decoy');
+        for (final name in [
+          '',
+          '.',
+          '..',
+          'nested/decoy',
+          decoy.path,
+          './byte-witness',
+          r'nested\decoy',
+          'byte-witness\x00',
+          '\ud800',
+        ]) {
+          expect(() => probe(name: name).observe(), throwsFormatException);
+        }
+        for (final argument in ['a\x00b', '\ud800']) {
+          expect(
+            () => probe(arguments: [argument]).observe(),
+            throwsFormatException,
+          );
+        }
+        expect(supervisor.activeExecutionCount, 0);
+        expect(await started.exists(), isFalse);
+      },
+    );
+
+    test('metadata drift discards both pipes before settlement', () async {
+      await hold.create();
+      final rejected = expectLater(
+        probe().observe(),
+        throwsA(
+          _failure('system_program_changed')
+              .having((e) => e.details, 'details', isEmpty)
+              .having((e) => e.message, 'message', isNot(contains(temp.path))),
+        ),
+      );
+      try {
+        await waitForStart(started);
+        await program.setLastModified(DateTime.utc(2001));
+      } finally {
+        await hold.delete();
+      }
+      await rejected.timeout(const Duration(seconds: 5));
+      expect(supervisor.retainedOutputBytes, 0);
+    });
+  });
+
+  test(
+    'one probe per description and listen, no traversal on mismatch',
+    () async {
+      await install();
+      await rootFile('ok').create();
+      await rootFile('files').writeAsString('ok\x00');
+      await rootFile('content').writeAsString(_content(1));
+      final launches = File('${temp.path}/launches');
+      final profile = await provider.describeSearch(id);
+      final files = provider.discoverFiles(id, request(profile));
+      final content = provider.searchContent(id, query(profile));
+      expect(await launches.readAsString(), 'P');
+      expect((await files.single).paths, ['ok']);
+      expect(await launches.readAsString(), 'PPF');
+      expect((await content.single).matches.single.path, 'ok');
+      expect(await launches.readAsString(), 'PPFPC');
+      await mode.writeAsString('v');
+      await expectLater(
+        provider.discoverFiles(id, request(profile)).single,
+        throwsA(stale),
+      );
+      expect(await launches.readAsString(), 'PPFPCP');
+    },
+  );
 
   test(
     're-probes a direct installation with fixed argv, cwd and environment',
@@ -221,6 +339,27 @@ void main() {
     await expectLater(provider.describeSearch(id), throwsA(unavailable));
     expect(await started.exists(), isFalse);
   });
+
+  test(
+    'an inspection error does not fall through to another installation',
+    () async {
+      await install();
+      // ENAMETOOLONG is deterministic even when running as root.
+      final broken = createProvider([
+        '${temp.path}/${'x' * 4096}',
+        installation.path,
+      ]);
+      await expectLater(
+        broken.describeSearch(id),
+        throwsA(
+          _failure('search_inspection_failed')
+              .having((e) => e.details, 'details', isEmpty)
+              .having((e) => e.message, 'message', isNot(contains(temp.path))),
+        ),
+      );
+      expect(await started.exists(), isFalse);
+    },
+  );
 
   test('incompatibility is distinct from an unexpected probe exit', () async {
     await install();
@@ -416,13 +555,14 @@ void main() {
       );
     }
 
-    test('cancellation retains ownership of a late $operation start', () async {
+    Future<void> cancelLateStart({required bool reprobe}) async {
       await install();
       await rootFile(content ? 'content' : 'files').create();
       if (content) await rootFile('ok').create();
       await rootFile('hold').create();
       final pending = Completer<Process>();
       final release = Completer<void>();
+      var listening = false;
       final supervisor = GitBufferedProcessSupervisor(
         searchInstallationDirectories: [installation.path],
         startProcess:
@@ -440,7 +580,8 @@ void main() {
                 environment: environment,
                 includeParentEnvironment: false,
               );
-              if (workingDirectory != '/') {
+              final isProbe = workingDirectory == '/';
+              if (listening && isProbe == reprobe) {
                 pending.complete(process);
                 await release.future;
               }
@@ -456,18 +597,33 @@ void main() {
         environment: environment,
         requireBinding: () => 1,
       );
+      if (reprobe) await hold.create();
+      listening = true;
       final subscription = execute(
         supervisor,
         profile,
       ).listen((_) => fail('Late result'));
-      final process = await pending.future;
+      const bound = Duration(seconds: 5);
+      final process = await pending.future.timeout(bound);
       final cancelling = subscription.cancel();
-      expect(supervisor.activeExecutionCount, 1);
+      expect(supervisor.activeExecutionCount, reprobe ? 2 : 1);
       release.complete();
-      await cancelling;
-      expect(await process.exitCode, isNegative);
+      await cancelling.timeout(bound);
+      expect(await process.exitCode.timeout(bound), isNegative);
       expect(supervisor.activeExecutionCount, 0);
-    });
+      if (reprobe) expect(await rootFile('started').exists(), isFalse);
+    }
+
+    test(
+      'cancellation retains ownership of a late $operation start',
+      () => cancelLateStart(reprobe: false),
+    );
+    if (!content) {
+      test(
+        'cancellation retains ownership of a late re-probe start',
+        () => cancelLateStart(reprobe: true),
+      );
+    }
   }
 
   group('content search', () {

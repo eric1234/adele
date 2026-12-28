@@ -32,12 +32,12 @@ final class GitBufferedProcessSupervisor {
     List<String>? searchInstallationDirectories,
     this.searchDeadline = const Duration(seconds: 30),
   }) : _startProcess = startProcess ?? _startBufferedProcess,
-       _searchDirectories = List.unmodifiable(
+       _systemDirectories = List.unmodifiable(
          searchInstallationDirectories ?? const ['/usr/bin', '/usr/local/bin'],
        );
 
   final GitBufferedProcessStarter _startProcess;
-  final List<String> _searchDirectories;
+  final List<String> _systemDirectories;
   final Duration searchDeadline;
   late final String _searchGeneration = _newProfileGeneration();
   final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};
@@ -69,17 +69,17 @@ final class GitBufferedProcessSupervisor {
     if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
       throw _searchUnavailable;
     }
-    final probe = _SearchProbe(this, environment, requireBinding);
-    final result = await _admit(
-      _BufferedProcessExecution(
-        this,
-        environmentId,
-        environment,
-        _SearchProbe.request,
-        probe: probe,
-      ),
+    final probe = _searchProbe(
+      this,
+      environmentId,
+      environment,
+      requireBinding,
     );
-    return probe.profile(result, environmentId);
+    try {
+      return await _searchProfile(probe);
+    } on EnvironmentFailure catch (failure) {
+      throw _searchFailure(failure);
+    }
   }
 
   Stream<EnvironmentFileDiscoveryResult> discoverFiles({
@@ -132,14 +132,13 @@ final class GitBufferedProcessSupervisor {
     _SearchRecords<T> records,
   ) {
     final output = _SearchOutput(records);
-    final execution = _BufferedProcessExecution(
+    final probe = _searchProbe(
       this,
       environmentId,
       environment,
-      _SearchProbe.request,
-      probe: _SearchProbe(this, environment, requireBinding),
-      output: output,
+      requireBinding,
     );
+    final execution = _BufferedProcessExecution.system(probe, output: output);
     late final StreamController<T> controller;
     controller = StreamController(
       onListen: () async {
@@ -147,6 +146,8 @@ final class GitBufferedProcessSupervisor {
           await _admit(execution);
           requireBinding();
           controller.add(output.result);
+        } on EnvironmentFailure catch (failure, stack) {
+          controller.addError(_searchFailure(failure), stack);
         } on Object catch (error, stack) {
           controller.addError(error, stack);
         } finally {
@@ -189,18 +190,24 @@ final class _BufferedProcessExecution {
     this.owner,
     this.environmentId,
     this.environment,
-    this.request, {
-    this.probe,
-    this.output,
-  });
+    this.request,
+  ) : probe = null,
+      output = null;
+
+  _BufferedProcessExecution.system(GitSystemProgramProbe program, {this.output})
+    : probe = program,
+      owner = program._owner,
+      environmentId = program._environmentId,
+      environment = program._environment,
+      request = program._request;
 
   final GitBufferedProcessSupervisor owner;
   final EnvironmentId environmentId;
   final WorktreeEnvironment environment;
   final EnvironmentBufferedProcessRequest request;
-  final _SearchProbe? probe;
+  final GitSystemProgramProbe? probe;
   final _SearchOutput<Object>? output;
-  _BufferedProcessExecution? _reprobe;
+  GitSystemProgramProbe? _reprobe;
   Duration get _timeout => output == null
       ? Duration(seconds: request.timeoutSeconds)
       : owner.searchDeadline;
@@ -261,25 +268,17 @@ final class _BufferedProcessExecution {
     try {
       _requireSupportedPlatform();
       _requireLive();
+      final program = probe;
       final discovery = output;
       var arguments = request.arguments;
       if (discovery != null) {
         await environment.validateGitCheckout();
-        probe!.requireBinding();
+        program!._requireBinding();
         _requireLive();
         // Reconstruct the private observation once. The outer deadline and
         // cancellation own this probe, including a pending native start.
-        final child = _reprobe = _BufferedProcessExecution(
-          owner,
-          environmentId,
-          environment,
-          _SearchProbe.request,
-          probe: probe,
-        );
-        final observed = probe!.profile(
-          await owner._admit(child),
-          environmentId,
-        );
+        _reprobe = program;
+        final observed = await _searchProfile(program);
         _reprobe = null;
         if (observed.profileId != discovery.records.expectedProfileId) {
           throw _error(
@@ -300,19 +299,18 @@ final class _BufferedProcessExecution {
         request.relativeWorkingDirectory,
       );
       _requireLive();
-      final search = probe;
-      final childEnvironment = search == null
+      final childEnvironment = program == null
           ? _childEnvironment(workingDirectory)
           : const {'LC_ALL': 'C'};
-      final executable = search == null
+      final executable = program == null
           ? await _resolveExecutable(
               request.program,
               workingDirectory,
               childEnvironment['PATH']!,
             )
           : discovery == null
-          ? await search.resolve()
-          : search._executable;
+          ? await program._resolve()
+          : program._executable;
       _requireLive();
       final launcher = await _resolveSetSid();
       _requireLive();
@@ -330,19 +328,19 @@ final class _BufferedProcessExecution {
         maximumBytes: environmentBufferedProcessStdinLimit,
       );
       var childDirectory = revalidated.path;
-      if (search != null) {
+      if (program != null) {
         if (revalidated.path != environment.root.path) {
           throw _error(
-            'process_working_directory_changed',
-            'The search root changed.',
+            'system_program_root_changed',
+            'The Environment root changed.',
           );
         }
         await environment.validateGitCheckout();
-        await search.validate(launcher);
+        await program._validate(launcher);
         childDirectory = discovery == null
             ? '/'
             : await discovery.records.validateScope(environment, _requireLive);
-        search.requireBinding();
+        program._requireBinding();
       }
       _requireLive();
       final Process process;
@@ -376,17 +374,17 @@ final class _BufferedProcessExecution {
       final stdoutDone = _collect(
         process.stdout,
         _stdout,
-        search == null
+        program == null
             ? environmentBufferedProcessStdoutLimit
-            : _SearchProbe.pipeLimit,
+            : GitSystemProgramProbe._pipeLimit,
         'stdout',
       );
       final stderrDone = _collect(
         process.stderr,
         _stderr,
-        search == null
+        program == null
             ? environmentBufferedProcessStderrLimit
-            : _SearchProbe.pipeLimit,
+            : GitSystemProgramProbe._pipeLimit,
         'stderr',
       );
       // Observe sink errors immediately, not only after awaiting flush/close.
@@ -428,11 +426,11 @@ final class _BufferedProcessExecution {
           }
         }
         await discovery.records.validateScope(environment, _requireLive);
-        await environment.validateGitCheckout();
       }
-      if (search != null) {
-        await search.validate(launcher);
-        search.requireBinding();
+      if (program != null) {
+        await environment.validateGitCheckout();
+        await program._validate(launcher);
+        program._requireBinding();
       }
       final result = EnvironmentBufferedProcessResult(
         exitCode: await _exitCode!,
@@ -615,7 +613,9 @@ final class _BufferedProcessExecution {
 
   Future<void> _cleanUp() {
     final child = _reprobe;
-    if (child != null) return Future.wait([child.close(), output!.close()]);
+    if (child != null) {
+      return Future.wait([child._execution.close(), output!.close()]);
+    }
     final process = _process;
     // Never memoize absence: Process.start may still return an owned resource.
     if (process == null) return output?.close() ?? Future<void>.value();
