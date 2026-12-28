@@ -20,6 +20,7 @@ const _itemLimit = 32 * 1024;
 const _pendingLimit = 1024 * 1024;
 
 typedef _Start = Future<AdeleStreamChannel> Function(String scenario);
+typedef _Consume = Future<_Status> Function(String outcome);
 typedef _Status = Map<String, Object?>;
 
 void main() {
@@ -28,7 +29,10 @@ void main() {
     return;
   }
   late _Start start;
-  setUpAll(() async => start = await _prepare());
+  late _Consume consume;
+  setUpAll(() async {
+    (start, consume) = await _prepare();
+  });
 
   test(
     'AOT backend pauses both child pipes with credit and delivers exact bytes',
@@ -100,6 +104,89 @@ void main() {
     expect(settled['stderr'], paused['stderr']);
     run.checkSettlement(settled, killed, stopped: false, cancelled: true);
   });
+
+  for (final outcome in ['continue', 'retire']) {
+    test('AOT consumer holds reverse credit: $outcome', () async {
+      final report = await consume(outcome);
+      final checkpoint = report['checkpoint'] as _Status;
+      final paused = report['paused'] as _Status;
+      final delivered = checkpoint['stdout'] as int;
+      final items = checkpoint['items'] as int;
+      expect(checkpoint['records'], 3);
+      expect(delivered, inInclusiveRange(1, 28));
+      expect(checkpoint['stderr'], 0);
+      expect(items, greaterThan(1));
+      expect(report['pausedItems'], items);
+      expect(report['pausedStops'], 0);
+      expect(report['reversePause'], paused);
+      _checkLive(paused, items);
+      expect(paused['stderr'], 0);
+      final admitted = paused['stdout'] as int;
+      expect(admitted, inInclusiveRange(delivered, 29));
+      _checkPending(paused, admitted - delivered);
+      print('checkpoint: $checkpoint; forwarded=$items; paused: $paused');
+
+      final retired = outcome == 'retire';
+      final settled = report['settled'] as _Status;
+      final consumed = retired ? checkpoint : report['summary'] as _Status;
+      final largest = consumed['largest'] as int;
+      expect(largest, inInclusiveRange(1, _itemLimit));
+      // One credit bounds the relay to a current encoded payload, not a
+      // measurement of process memory, transport copies or pipe buffers.
+      expect(report['largestEncoded'], (largest + 2) ~/ 3 * 4);
+      expect(report['items'], consumed['items']);
+      expect(report['terminals'], retired ? 0 : 1);
+      expect(report['reverseEof'], !retired);
+      expect(report['stops'], retired ? 0 : 1);
+      _checkSettlement(
+        settled,
+        retired ? killed : 47,
+        stopped: !retired,
+        cancelled: retired,
+        items: consumed['items'] as int,
+        largest: largest,
+      );
+      if (retired) {
+        expect(report['stale'], isTrue);
+        for (final key in ['stdout', 'stderr', 'pauses', 'peak']) {
+          expect(settled[key], paused[key]);
+        }
+        print(
+          'revoked=${report['revokeUs']} us; cleanup=${report['cleanupUs']} us',
+        );
+      } else {
+        expect(consumed['ack'], 'accepted');
+        expect(consumed['exitCode'], 47);
+        expect(report['exited'], {
+          ...paused,
+          'stopRequested': true,
+          'termAttempts': 1,
+          'deadlines': 1,
+          'exitCode': 47,
+        });
+        expect(consumed['stdout'], 29);
+        expect(consumed['stderr'], 8);
+        for (final pipe in ['stdout', 'stderr']) {
+          expect(settled[pipe], consumed[pipe]);
+          expect(settled['${pipe}Eof'], isTrue);
+        }
+        print('summary: $consumed; outer EOF=${report['eofUs']} us');
+      }
+      expect(report['connected'], isTrue);
+      expect(report['lateEntries'], 0);
+      expect(report['late'], {
+        'code': 'host_invocation_unavailable',
+        'stops': retired ? 0 : 1,
+        // Only a continued stream requests the terminal and reverse EOF.
+        'moves': (consumed['items'] as int) + (retired ? 0 : 2),
+      });
+      expect(report['after'], settled);
+      print(
+        'forwarded=${report['items']}, max encoded=${report['largestEncoded']}; '
+        'settled: $settled; late: ${report['late']}',
+      );
+    });
+  }
 }
 
 final class _Run {
@@ -174,36 +261,19 @@ final class _Run {
 
   Future<_Status> checkPaused({required bool pressure}) async {
     final paused = await status();
-    expect(paused['launches'], 1);
-    expect(paused['exitCode'], isNull);
-    expect(paused['stopRequested'], isFalse);
-    expect(paused['termAttempts'], 0);
-    expect(paused['killAttempts'], 0);
-    expect(paused['deadlines'], 0);
-    expect(paused['escalating'], isFalse);
-    expect(paused['cancelled'], isFalse);
-    expect(paused['cleaned'], isFalse);
-    expect(paused['failed'], isFalse);
-    expect(paused['subscriptions'], 2);
-    expect(paused['terminals'], 0);
-    expect(paused['items'], out.items + err.items);
-    expect(paused['pauses'], paused['items']);
-    expect(paused['paused'], isTrue);
+    _checkLive(paused, out.items + err.items);
     var remaining = 0;
     for (final pipe in [out, err]) {
-      expect(paused['${pipe.name}Paused'], isTrue);
-      expect(paused['${pipe.name}Eof'], isFalse);
       final admitted = paused[pipe.name] as int;
       final upper = pressure ? pipe.length ~/ 2 : pipe.length;
       expect(admitted, inInclusiveRange(pipe.bytes, upper));
       remaining += admitted - pipe.bytes;
     }
-    expect(paused['remaining'], remaining);
-    final pending = paused['pending'] as int;
-    expect(pending, remaining == 0 ? equals(0) : greaterThan(remaining));
-    expect(paused['peak'], inInclusiveRange(pending, _pendingLimit));
+    _checkPending(paused, remaining);
     expect(await status(), paused);
-    print('paused: $out; $err; remaining=$remaining pending=$pending');
+    print(
+      'paused: $out; $err; remaining=$remaining pending=${paused['pending']}',
+    );
     return paused;
   }
 
@@ -243,30 +313,74 @@ final class _Run {
     required bool stopped,
     required bool cancelled,
   }) {
-    expect(state['launches'], 1);
-    expect(state['exitCode'], code);
-    expect(state['stopRequested'], stopped);
-    expect(state['termAttempts'], stopped ? 1 : 0);
-    expect(
-      state['killAttempts'],
-      code == -ProcessSignal.sigkill.signalNumber ? 1 : 0,
-    );
-    expect(state['deadlines'], stopped ? 1 : 0);
-    expect(state['escalating'], isFalse);
-    expect(state['cancelled'], cancelled);
-    expect(state['cleaned'], isTrue);
-    expect(state['failed'], isFalse);
-    expect(state['subscriptions'], 0);
-    expect(state['terminals'], cancelled ? 0 : 1);
-    expect(state['items'], out.items + err.items);
-    expect(state['remaining'], 0);
-    expect(state['pending'], 0);
-    expect(
-      state['peak'],
-      inInclusiveRange(max(out.largest, err.largest), _pendingLimit),
+    _checkSettlement(
+      state,
+      code,
+      stopped: stopped,
+      cancelled: cancelled,
+      items: out.items + err.items,
+      largest: max(out.largest, err.largest),
     );
     print('$out; $err; settled: $state; ${clock.elapsedMilliseconds} ms');
   }
+}
+
+void _checkLive(_Status paused, int items) {
+  expect(paused['launches'], 1);
+  expect(paused['exitCode'], isNull);
+  expect(paused['stopRequested'], isFalse);
+  expect(paused['termAttempts'], 0);
+  expect(paused['killAttempts'], 0);
+  expect(paused['deadlines'], 0);
+  expect(paused['escalating'], isFalse);
+  expect(paused['cancelled'], isFalse);
+  expect(paused['cleaned'], isFalse);
+  expect(paused['failed'], isFalse);
+  expect(paused['subscriptions'], 2);
+  expect(paused['terminals'], 0);
+  expect(paused['items'], items);
+  expect(paused['pauses'], items);
+  expect(paused['paused'], isTrue);
+  for (final pipe in ['stdout', 'stderr']) {
+    expect(paused['${pipe}Paused'], isTrue);
+    expect(paused['${pipe}Eof'], isFalse);
+  }
+}
+
+void _checkPending(_Status paused, int remaining) {
+  expect(paused['remaining'], remaining);
+  final pending = paused['pending'] as int;
+  expect(pending, remaining == 0 ? equals(0) : greaterThan(remaining));
+  expect(paused['peak'], inInclusiveRange(pending, _pendingLimit));
+}
+
+void _checkSettlement(
+  _Status state,
+  int code, {
+  required bool stopped,
+  required bool cancelled,
+  required int items,
+  required int largest,
+}) {
+  expect(state['launches'], 1);
+  expect(state['exitCode'], code);
+  expect(state['stopRequested'], stopped);
+  expect(state['termAttempts'], stopped ? 1 : 0);
+  expect(
+    state['killAttempts'],
+    code == -ProcessSignal.sigkill.signalNumber ? 1 : 0,
+  );
+  expect(state['deadlines'], stopped ? 1 : 0);
+  expect(state['escalating'], isFalse);
+  expect(state['cancelled'], cancelled);
+  expect(state['cleaned'], isTrue);
+  expect(state['failed'], isFalse);
+  expect(state['subscriptions'], 0);
+  expect(state['terminals'], cancelled ? 0 : 1);
+  expect(state['items'], items);
+  expect(state['remaining'], 0);
+  expect(state['pending'], 0);
+  expect(state['peak'], inInclusiveRange(largest, _pendingLimit));
 }
 
 final class _ExpectedPipe {
@@ -311,7 +425,7 @@ final class _ExpectedPipe {
   String toString() => '$name: $bytes bytes, $items items, max=$largest';
 }
 
-Future<_Start> _prepare() async {
+Future<(_Start, _Consume)> _prepare() async {
   final sdk = backendTestSdk();
   final parent = await Directory('.dart_tool').absolute.create(recursive: true);
   final build = await parent.createTemp('byte-stream-');
@@ -320,6 +434,8 @@ Future<_Start> _prepare() async {
   for (final name in [
     'byte_stream_contract',
     'byte_stream_backend',
+    'byte_stream_consumer',
+    'byte_stream_driver',
     'prepared_environment_capability_support',
   ]) {
     await File('test/fixtures/$name.dart.txt').copy('${build.path}/$name.dart');
@@ -336,6 +452,10 @@ Future<_Start> _prepare() async {
   for (final (entrypoint, artifact) in [
     ('packages/plugin_backend_host/bin/adele_backend_host.dart', hostArtifact),
     ('${build.path}/byte_stream_backend.dart', backend),
+    (
+      '${build.path}/byte_stream_consumer.dart',
+      File('${build.path}/consumer.aot'),
+    ),
   ]) {
     await compileAotSnapshot(
       dartExecutable: sdk.dart,
@@ -351,19 +471,18 @@ Future<_Start> _prepare() async {
     hostArtifactPath: hostArtifact.path,
   );
   addTearDown(() => host.close().timeout(_bound));
-  return (String scenario) async {
+  String options(String scenario) => jsonEncode({
+    'dart': sdk.dart,
+    'cwd': cwd.path,
+    'scenario': scenario,
+    'exposures': <Object>[],
+  });
+  Future<AdeleStreamChannel> start(String scenario) async {
     final connection = await host
         .startPlugin(
           pluginId: 'test.byte-stream',
           artifactUri: backend.uri,
-          arguments: [
-            jsonEncode({
-              'dart': sdk.dart,
-              'cwd': cwd.path,
-              'scenario': scenario,
-              'exposures': <Object>[],
-            }),
-          ],
+          arguments: [options(scenario)],
         )
         .timeout(_bound);
     addTearDown(() => connection.close().timeout(_bound));
@@ -371,5 +490,35 @@ Future<_Start> _prepare() async {
       connection.defaultConfigurationContext,
       _service,
     );
-  };
+  }
+
+  // The generated dispatcher doesn't exist when Flutter compiles this test.
+  // Load it beside the temporary part using the same SDK and workspace.
+  Future<_Status> consume(String outcome) async {
+    final driver = await Process.start(sdk.dart, [
+      '--packages=${Directory.current.parent.path}/.dart_tool/package_config.json',
+      '${build.path}/byte_stream_driver.dart',
+      sdk.aotRuntime,
+      options('late'),
+      outcome,
+    ]).timeout(_bound);
+    const limit = 16 * 1024;
+    Future<List<int>> capture(Stream<List<int>> pipe) =>
+        pipe.expand((chunk) => chunk).take(limit + 1).toList();
+    final output = capture(driver.stdout);
+    final errors = capture(driver.stderr);
+    try {
+      final code = await driver.exitCode.timeout(const Duration(minutes: 1));
+      expect(code, 0, reason: utf8.decode(await errors.timeout(_bound)));
+      final bytes = await output.timeout(_bound);
+      expect(bytes.length, lessThanOrEqualTo(limit));
+      return jsonDecode(utf8.decode(bytes)) as _Status;
+    } on TimeoutException {
+      driver.kill(ProcessSignal.sigkill);
+      await driver.exitCode.timeout(_bound);
+      rethrow;
+    }
+  }
+
+  return (start, consume);
 }

@@ -119,9 +119,12 @@ final class _Probe implements ByteStreamService {
 
   @override
   Future<Map<String, Object?>> status(bool waitForExit) async {
-    // A bounded ordinary observation, never waiting for pipe EOF or credit.
-    if (waitForExit && _stopRequested) {
-      await _exited.timeout(const Duration(seconds: 5));
+    if (waitForExit && _launches != 0) {
+      // A stopped run must report exit without credit. After revocation the
+      // observer instead joins cancellation cleanup, which can trail its ack.
+      await (_stopRequested ? _exited : _work).timeout(
+        const Duration(seconds: 5),
+      );
     }
     return _snapshot();
   }

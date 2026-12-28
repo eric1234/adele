@@ -1,0 +1,237 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:isolate';
+import 'dart:math';
+
+import 'package:adele_contract/adele_contract.dart';
+import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
+
+import 'byte_stream_contract.dart';
+
+Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
+  final bootstrap = bootstrapMessage! as Map;
+  final responses = bootstrap['responsePort'] as SendPort;
+  final configuration = bootstrap['defaultConfigurationContext'] as String;
+  final requests = AdeleHostRequestMultiplexer(send: responses.send);
+  final router = AdeleConfigurationContextRouter.single(
+    configurationContext: configuration,
+    serviceId: consumerServiceId,
+    dispatcher: ConsumerServiceDispatcher(_Consumer(requests)),
+  );
+  final commands = ReceivePort();
+  try {
+    (bootstrap['bootstrapPort'] as SendPort).send({
+      'kind': 'ready',
+      'commandPort': commands.sendPort,
+      'pluginBackendProtocolVersion': adelePluginBackendProtocolVersion,
+      'extensionExposures': [
+        AdeleExtensionExposure(
+          extensionPointId: 'test.byte-consumers',
+          extensionId: 'test.reader',
+          serviceId: consumerServiceId,
+          configurationContext: configuration,
+          metadata: const {},
+        ).toMap(),
+      ],
+    });
+    await for (final Object? message in commands) {
+      if (requests.handleResponse(message) || message is! Map) continue;
+      if (message['kind'] == 'request' && message['method'] == 'shutdown') {
+        requests.close();
+        await router.close();
+        responses.send({
+          'kind': 'response',
+          'requestId': message['requestId'],
+          'ok': true,
+          'payload': {'stopping': true},
+        });
+        break;
+      }
+      unawaited(router.handle(message, responses.send));
+    }
+  } finally {
+    requests.close();
+    commands.close();
+    await router.close();
+  }
+}
+
+const _bound = Duration(seconds: 8);
+typedef _Event = Map<String, Object?>;
+
+void _check(bool ok, String stage) {
+  if (!ok) {
+    throw AdmissionFailure(
+      code: 'consumer_check',
+      message: stage,
+      details: const {},
+    );
+  }
+}
+
+void _same(_Event actual, _Event expected) {
+  _check(actual.length == expected.length, 'status shape');
+  for (final key in expected.keys) {
+    _check(
+      actual.containsKey(key) && actual[key] == expected[key],
+      'status changed',
+    );
+  }
+}
+
+final class _Consumer implements ConsumerService {
+  _Consumer(this.requests);
+  final AdeleHostRequestMultiplexer requests;
+  late final ByteStreamServiceClient client;
+  final finished = Completer<void>();
+  final out = _Pipe('one\ntwo\nthree\ntrailing suffix'.codeUnits);
+  final err = _Pipe(const [0xff, 0, 0x80, 84, 69, 82, 77, 10]);
+  int stops = 0;
+  int moves = 0;
+
+  _Event get counts => {
+    'stdout': out.offset,
+    'stderr': err.offset,
+    'records': out.records,
+    'items': out.items + err.items,
+    'stdoutItems': out.items,
+    'stderrItems': err.items,
+    'largest': max(out.largest, err.largest),
+  };
+
+  @override
+  Stream<_Event> execute(String invocation) async* {
+    client = ByteStreamServiceClient(
+      requests.bind(
+        hostInvocationContext: invocation,
+        serviceId: byteStreamServiceId,
+      ),
+    );
+    final events = StreamIterator(client.run());
+    Future<bool> advance() {
+      moves++;
+      return events.moveNext().timeout(_bound);
+    }
+
+    Future<_Event?> next() async {
+      _check(await advance(), 'early EOF');
+      final item = events.current;
+      _check(item.length == 1, 'item shape');
+      switch (item) {
+        case {'stdout': final String chunk}:
+          out.consume(chunk);
+        case {'stderr': final String chunk}:
+          err.consume(chunk);
+        case {'terminal': final _Event terminal}:
+          return terminal;
+        default:
+          _check(false, 'unknown item');
+      }
+      return null;
+    }
+
+    try {
+      while (out.records < 3) {
+        _check(await next() == null, 'early terminal');
+      }
+      final paused = await client.status(false).timeout(_bound);
+      _check(
+        paused['items'] == out.items &&
+            paused['pauses'] == out.items &&
+            paused['stdoutPaused'] == true &&
+            paused['stderrPaused'] == true &&
+            paused['stdout'] == out.offset + (paused['remaining'] as int) &&
+            paused['stderr'] == 0 &&
+            err.offset == 0 &&
+            out.offset < out.expected.length,
+        'pause accounting',
+      );
+      _same(await client.status(false).timeout(_bound), paused);
+      // Both iterators now withhold credit. Cancellation at this yield goes
+      // straight to finally; the driver never gets a command to stop the child.
+      yield {'checkpoint': counts};
+
+      _same(await client.status(false).timeout(_bound), paused);
+      final watch = Stopwatch()..start();
+      stops++;
+      final ack = await client.stop().timeout(_bound);
+      final ackUs = watch.elapsedMicroseconds;
+      _check(ack == 'accepted', 'stop acknowledgement');
+      final exited = await client.status(true).timeout(_bound);
+      final exitUs = watch.elapsedMicroseconds;
+      _same(exited, {
+        ...paused,
+        'stopRequested': true,
+        'termAttempts': 1,
+        'deadlines': 1,
+        'exitCode': 47,
+      });
+
+      _Event? terminal;
+      do {
+        terminal = await next();
+      } while (terminal == null);
+      _check(
+        out.offset == out.expected.length &&
+            err.offset == err.expected.length &&
+            terminal['stdoutEof'] == true &&
+            terminal['stderrEof'] == true &&
+            terminal['cleaned'] == true &&
+            terminal['terminals'] == 1 &&
+            terminal['items'] == out.items + err.items,
+        'incomplete drainage',
+      );
+      _check(!await advance(), 'item after terminal');
+      _same(await client.status(false).timeout(_bound), terminal);
+      yield {
+        'summary': {
+          ...counts,
+          'ack': ack,
+          'ackUs': ackUs,
+          'exitUs': exitUs,
+          'exitCode': exited['exitCode'],
+          'drainUs': watch.elapsedMicroseconds,
+        },
+      };
+    } finally {
+      await events.cancel().timeout(_bound);
+      finished.complete();
+    }
+  }
+
+  @override
+  Future<_Event> lateStop() async {
+    await finished.future.timeout(_bound);
+    try {
+      await client.stop().timeout(_bound);
+      throw StateError('Expired call succeeded.');
+    } on AdeleRemoteFailure catch (failure) {
+      return {'code': failure.code, 'stops': stops, 'moves': moves};
+    }
+  }
+}
+
+final class _Pipe {
+  _Pipe(this.expected);
+  final List<int> expected;
+  int offset = 0;
+  int records = 0;
+  int items = 0;
+  int largest = 0;
+
+  void consume(String encoded) {
+    final chunk = base64Decode(encoded);
+    _check(chunk.isNotEmpty && chunk.length <= 32 * 1024, 'item size');
+    largest = max(largest, chunk.length);
+    items++;
+    // Verify the whole item, including any suffix following the third newline.
+    for (final byte in chunk) {
+      _check(
+        offset < expected.length && byte == expected[offset],
+        'byte mismatch at $offset',
+      );
+      if (byte == 10) records++;
+      offset++;
+    }
+  }
+}
