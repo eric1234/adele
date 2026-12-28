@@ -43,19 +43,36 @@ alternatives for different tasks, not a checklist:
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
 
-## Choose analysis owners
+## Discover targets
 
-During development, analyze the affected owners and known consumers. Use
-`--list` alone, even before bootstrap, to see names, runners and paths:
+Both listings work before bootstrap. Each row shows a logical target's name,
+runner and repository-relative path or paths, in registry order. Sharded test
+targets appear once.
 
 ```sh
 dart tools/adele.dart analyze --list
+dart tools/adele.dart test --list
+dart tools/adele.dart analyze --list --filter agent_configuration
+dart tools/adele.dart test --list --filter agent_configuration
+dart tools/adele.dart test --list --filter=plugins/openai
+```
+
+Use one `--filter <substring>` or `--filter=<substring>` to match a literal,
+case-sensitive substring of the target name or path. If nothing matches, the
+command prints a message and succeeds. Listing never runs targets. To run a
+check, use the exact `--target` name without `--list` or `--filter`.
+
+## Choose analysis owners
+
+During development, analyze the affected owners and known consumers:
+
+```sh
 dart tools/adele.dart analyze --target chat_strategy_frontend
 dart tools/adele.dart analyze --target chat_strategy_frontend --target=adele_contract
 dart tools/adele.dart analyze --target adele_tools
 ```
 
-Use exact names. Repeated targets run once each in first-requested order;
+Repeated targets run once each in first-requested order;
 the launcher does not add dependencies or consumers. `adele_tools` checks
 `tools` and `test/tools`. Analysis and test names differ: `git` is an analysis
 owner, but `adele_plugin_interactions` is test-only. Analyze its files with
@@ -104,14 +121,14 @@ and the relevant tests. Applied fixes do not mean all diagnostics are gone.
 ## Maintained test targets
 
 ```sh
-dart tools/adele.dart test-plan --json
+dart tools/adele.dart test --list --filter adele_contract
 dart tools/adele.dart test --target adele_contract
 ```
 
-Use the first command to discover a target and its CI metadata, even before
-bootstrap. Use the logical `name` (not the job display name) in the second
-command. The plan expands the maintained registry; it does not discover every
-directory containing tests. When changing workspace wiring, compare
+Use `dart tools/adele.dart test-plan --json` for the [CI matrix, shards and
+runner prerequisites](testing/ci.md). Both `test --list` and `test-plan` read
+the registry rather than searching for directories containing tests.
+When changing workspace wiring, compare
 `testTargets` and `analysisTargets` in the [launcher](../../tools/adele.dart)
 with the [registry tests](../../test/tools/adele_test.dart) and
 [dependency boundary tests](../../test/tools/app_plugin_boundary_test.dart).

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-// test-plan and analyze --list must run before pub workspace bootstrap.
+// Target listings and test-plan must run before pub workspace bootstrap.
 // ignore: avoid_relative_lib_imports
 import '../packages/plugin_builder/lib/plugin_builder.dart';
 import 'backend_artifacts.dart';
@@ -907,6 +907,33 @@ final _analysisByName = {
     ),
 };
 
+String? _parseListFilter(String command, List<String> arguments) {
+  if (arguments.length == 1) return null;
+  final filter = switch (arguments) {
+    ['--list', '--filter', final value] ||
+    ['--filter', final value, '--list'] when !value.startsWith('--') => value,
+    ['--list', final option] || [final option, '--list']
+        when option.startsWith('--filter=') =>
+      option.substring('--filter='.length),
+    _ => null,
+  };
+  if (filter == null || filter.trim().isEmpty) {
+    throw TestUsageException(
+      '$command --list accepts only one optional --filter with a nonblank substring.',
+    );
+  }
+  return filter;
+}
+
+void _printListing(Iterable<String> rows) {
+  var found = false;
+  for (final row in rows) {
+    stdout.writeln(row);
+    found = true;
+  }
+  if (!found) stdout.writeln('No targets matched the filter.');
+}
+
 ({bool list, Iterable<AnalysisTarget> targets}) parseAnalysisOptions(
   List<String> arguments,
 ) {
@@ -915,8 +942,16 @@ final _analysisByName = {
   );
 
   if (arguments.contains('--list')) {
-    if (arguments.length != 1) invalid('--list must be used alone.');
-    return (list: true, targets: _analysisByName.values);
+    final filter = _parseListFilter('analyze', arguments);
+    return (
+      list: true,
+      targets: _analysisByName.values.where(
+        (target) =>
+            filter == null ||
+            target.name.contains(filter) ||
+            target.checks.any((check) => check.path.contains(filter)),
+      ),
+    );
   }
   if (arguments.isEmpty) return (list: false, targets: _analysisByName.values);
 
@@ -929,6 +964,8 @@ final _analysisByName = {
       name = arguments[index];
     } else if (argument.startsWith('--target=')) {
       name = argument.substring('--target='.length);
+    } else if (argument == '--filter' || argument.startsWith('--filter=')) {
+      invalid('--filter requires --list.');
     } else {
       invalid('Unexpected analyze argument: "$argument".');
     }
@@ -1075,9 +1112,7 @@ Future<void> main(List<String> arguments) async {
       case 'analyze':
         final options = parseAnalysisOptions(arguments.sublist(1));
         if (options.list) {
-          for (final target in options.targets) {
-            stdout.writeln(target.listing);
-          }
+          _printListing(options.targets.map((target) => target.listing));
           return;
         }
         await _analyze(
@@ -1092,6 +1127,15 @@ Future<void> main(List<String> arguments) async {
           throw const TestUsageException('check takes no options.');
         }
         final options = parseTestOptions(arguments.sublist(1));
+        if (options.listing case final targets?) {
+          _printListing(
+            targets.map(
+              (target) =>
+                  '${target.name}\t${target.executable}\t${target.path}',
+            ),
+          );
+          return;
+        }
         final selection = _discoverTests(options);
         final sdk = await resolveFlutterSdk(Directory.current);
         if (check) {
@@ -1283,6 +1327,7 @@ final class TestOptions {
   const TestOptions({
     required this.jobs,
     required this.ci,
+    this.listing,
     this.target,
     this.shard,
     this.files = const [],
@@ -1291,6 +1336,7 @@ final class TestOptions {
 
   final bool ci;
   final int jobs;
+  final Iterable<TestTarget>? listing;
   final String? target;
   final int? shard;
   final List<String> files;
@@ -1303,6 +1349,19 @@ TestOptions parseTestOptions(
   List<String> arguments, {
   int? numberOfProcessors,
 }) {
+  if (arguments.contains('--list')) {
+    final filter = _parseListFilter('test', arguments);
+    return TestOptions(
+      jobs: defaultTestJobs(numberOfProcessors),
+      ci: false,
+      listing: testTargets.where(
+        (target) =>
+            filter == null ||
+            target.name.contains(filter) ||
+            target.path.contains(filter),
+      ),
+    );
+  }
   int? jobs;
   String? target;
   int? shard;
@@ -1320,7 +1379,9 @@ TestOptions parseTestOptions(
       return arguments[index];
     }
 
-    if (option == '--jobs') {
+    if (option == '--filter') {
+      throw const TestUsageException('--filter requires test --list.');
+    } else if (option == '--jobs') {
       if (jobs != null) {
         throw const TestUsageException('--jobs may only be specified once.');
       }
@@ -1446,7 +1507,9 @@ TestTarget lookupTestTarget(
   for (final TestTarget target in targets) {
     if (target.name == name) return target;
   }
-  throw TestUsageException('Unknown test target: $name');
+  throw TestUsageException(
+    'Unknown test target: $name. See `dart tools/adele.dart test --list` for available targets.',
+  );
 }
 
 String testPlanJson([List<TestTarget> targets = testTargets]) {
@@ -1777,7 +1840,11 @@ Commands:
   format [--check]   Format or verify formatting for all Dart files.
   generate [--check] Materialize or verify local native contract transport.
   clean-contracts    Remove ADELE native contract outputs, including marked orphans.
-  analyze --list     List analysis names, runners and paths before bootstrap.
+  analyze --list [--filter SUBSTRING]
+  test --list [--filter SUBSTRING]
+                     List target names, runners and paths before bootstrap.
+                     Match a literal, case-sensitive substring of a name or path.
+                     --filter=SUBSTRING is also supported. Listing never runs targets.
   analyze [--target NAME]...
                      Analyze tools and all packages, or only named targets.
                      Repeat --target NAME or --target=NAME to run each once in order.

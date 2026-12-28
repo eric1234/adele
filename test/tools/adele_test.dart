@@ -223,6 +223,83 @@ void main() {
     );
   });
 
+  group('target discovery', () {
+    test('matches literal name or path substrings in registry order', () {
+      final owners = parseAnalysisOptions([]).targets;
+      for (final filter in [
+        'configuration_',
+        'plugins/openai',
+        'agent_configuration',
+        'Agent_configuration',
+        'agent.configuration',
+        '[',
+        '.',
+        'flutter',
+      ]) {
+        for (final arguments in [
+          ['--list', '--filter', filter],
+          ['--filter=$filter', '--list'],
+        ]) {
+          final analysis = parseAnalysisOptions(arguments);
+          expect(analysis.list, isTrue);
+          expect(analysis.targets, [
+            for (final owner in owners)
+              if (owner.name.contains(filter) ||
+                  owner.checks.any((check) => check.path.contains(filter)))
+                owner,
+          ], reason: arguments.toString());
+          expect(parseTestOptions(arguments).listing, [
+            for (final target in testTargets)
+              if (target.name.contains(filter) || target.path.contains(filter))
+                target,
+          ], reason: arguments.toString());
+        }
+      }
+    });
+
+    test('a matching substring is not an execution target', () {
+      const partial = 'agent_configuration';
+      expect(
+        () => parseAnalysisOptions(['--target', partial]),
+        throwsA(isA<TestUsageException>()),
+      );
+      expect(
+        () => lookupTestTarget(partial),
+        throwsA(isA<TestUsageException>()),
+      );
+    });
+
+    test('rejects invalid filters and execution options with --list', () {
+      for (final arguments in [
+        ['--filter', 'git'],
+        ['--target=adele_tools', '--filter=tools'],
+        ['--list', '--filter'],
+        ['--list', '--filter', '--target=git'],
+        ['--list', '--filter', ''],
+        ['--list', '--filter='],
+        ['--list', '--filter=  '],
+        ['--list', '--filter=git', '--filter', 'git'],
+        ['--list', '--list'],
+        ['--list', '--target=adele_tools'],
+        ['--target', 'adele_tools', '--list', '--filter=tools'],
+        ['--list', '--file=test/tools/adele_test.dart'],
+        ['--list', '--plain-name=x'],
+        ['--list', '--name=x'],
+        ['--list', '--jobs=2'],
+        ['--list', '--ci'],
+        ['--list', '--shard=1'],
+      ]) {
+        for (final parse in [parseAnalysisOptions, parseTestOptions]) {
+          expect(
+            () => parse(arguments),
+            throwsA(isA<TestUsageException>()),
+            reason: arguments.toString(),
+          );
+        }
+      }
+    });
+  });
+
   group('analysis options', () {
     test('discovery and full analysis cover exactly the selectable owners', () {
       final expected = [
@@ -593,7 +670,10 @@ void main() {
             isA<TestUsageException>().having(
               (error) => error.message,
               'message',
-              'Unknown test target: missing',
+              allOf(
+                startsWith('Unknown test target: missing'),
+                contains('test --list'),
+              ),
             ),
           ),
         );
