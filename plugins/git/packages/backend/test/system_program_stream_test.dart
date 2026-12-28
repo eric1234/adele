@@ -39,7 +39,6 @@ void main() {
   final starts = <String>[];
   final children = <Process>[];
   final pipes = <_Pipe>[];
-  final timers = <Timer>[];
   Future<void> Function(String mode)? beforeStart;
   Stream<List<int>> Function(Stream<List<int>>)? transform;
 
@@ -130,7 +129,6 @@ void main() {
     starts.clear();
     children.clear();
     pipes.clear();
-    timers.clear();
     beforeStart = null;
     transform = null;
     temp = await Directory.systemTemp.createTemp('adele-program-');
@@ -171,7 +169,6 @@ void main() {
       await child.exitCode.timeout(_bound);
       expect(await Directory('/proc/${child.pid}').exists(), isFalse);
     }
-    expect(timers.where((t) => t.isActive), isEmpty);
   }
 
   Future<int> descendant() async {
@@ -477,9 +474,10 @@ void main() {
         chunk: 1,
         deadline: Duration(seconds: action == 'timeout' ? 2 : 30),
       );
-      final reader = runZoned(
-        () => _Paused(invoke(['tree'])),
-        zoneSpecification: ZoneSpecification(
+      final timers = <Timer>[];
+      final activeTimers = timers.where((timer) => timer.isActive);
+      final producer = Zone.current.fork(
+        specification: ZoneSpecification(
           createTimer: (self, parent, zone, duration, callback) {
             final timer = parent.createTimer(zone, duration, callback);
             timers.add(timer);
@@ -487,28 +485,40 @@ void main() {
           },
         ),
       );
+      final reader = producer.run(() => _Paused(invoke(['tree'])));
       await reader.ready;
+      final stderrBytes = reader.err.length;
       final pid = await descendant();
       expect(await _alive(pid), isTrue);
       expect(pipes.every((p) => p.paused), isTrue);
-      expect(timers.any((t) => t.isActive), isTrue);
+      expect(activeTimers, isNotEmpty);
       if (action == 'cancel') {
-        await reader.subscription.cancel().timeout(_bound);
+        await producer.run(reader.subscription.cancel).timeout(_bound);
       }
-      if (action == 'shutdown') await supervisor.close().timeout(_bound);
+      if (action == 'shutdown') {
+        await producer.run(supervisor.close).timeout(_bound);
+      }
       await released(reader.run);
       await _until(() async => !await _alive(pid));
-      expect(reader.out, 'ready'.codeUnits);
+      // Native release can precede the failure path's final validation.
+      // Wait outside the captured zone, without giving the stream demand.
+      await _until(() => activeTimers.isEmpty);
+      expect(activeTimers, isEmpty);
       expect(reader.terminal, isEmpty);
       expect(reader.done.isCompleted, isFalse);
       expect(reader.errors, isEmpty);
       if (action != 'cancel') {
+        expect(reader.subscription.isPaused, isTrue);
         await reader.finish(
           error: action == 'timeout'
               ? 'process_timed_out'
               : 'process_provider_closed',
         );
+        final failure = reader.errors.single as EnvironmentFailure;
+        expect(failure.details['cleanupIncomplete'], isNot(true));
       }
+      expect(reader.out, 'ready'.codeUnits);
+      expect(reader.err, hasLength(stderrBytes));
     });
   }
 
