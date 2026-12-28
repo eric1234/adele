@@ -63,6 +63,21 @@ void main() {
 
   const dependencyCommands = ['pub-get', 'workspace-list'];
 
+  const duration = r'\d+(?:ms|\.\d+s)';
+  final generationTiming = RegExp(
+    '==> contract-generation \\[(done|failed), $duration\\]',
+  );
+
+  void expectTimedSummary(ProcessResult result, String prefix) {
+    final output = result.stdout.toString();
+    expect(generationTiming.allMatches(output).map((m) => m[1]), ['done']);
+    final summary = RegExp(
+      '${RegExp.escape(prefix)} elapsed $duration '
+      '\\(preparation $duration, execution $duration\\)',
+    );
+    expect(summary.allMatches(output), hasLength(1), reason: output);
+  }
+
   List<String> toolsAnalysis() => [
     for (final path in ['tools', 'test/tools'])
       'analyze|dart|${fixture.root.path}|--fatal-infos|$path',
@@ -629,6 +644,7 @@ void main() {
         fixture.contractSource.readAsStringSync(),
       );
       expect(result.stdout, contains('==> START test: adele_tools'));
+      expectTimedSummary(result, 'TEST SUMMARY: total 1, passed 1, failed 0,');
       expect(fixture.toolsTestArguments.readAsLinesSync(), [
         'test',
         'test/tools',
@@ -688,6 +704,7 @@ void main() {
               packageAnalysis(name),
         ]);
         fixture.expectGenerationArguments();
+        expectTimedSummary(result, 'ANALYZE TIMING:');
         expectNoNativeBuild();
       },
     );
@@ -710,6 +727,7 @@ void main() {
       expect(result.exitCode, 42);
       expect(result.stderr, contains('analyzer diagnostic'));
       expect(result.stderr, contains('FAILED: $frontend exited with code 42.'));
+      expectTimedSummary(result, 'ANALYZE TIMING:');
       expect(fixture.commands.readAsLinesSync(), [
         'inspect-sdk',
         'generate|dart',
@@ -771,6 +789,10 @@ void main() {
         linked,
       ]);
       expect(result.stdout, contains('==> FAIL test: adele_tools (focused)'));
+      expectTimedSummary(
+        result,
+        'FOCUSED TEST SUMMARY: total 1, passed 0, failed 1,',
+      );
       expect(
         result.stderr,
         'FAILED TEST TARGETS:\n  adele_tools (focused) (exit 39)\n',
@@ -1194,10 +1216,7 @@ void main() {
         'test',
         'test/tools',
       ]);
-      expect(
-        result.stdout,
-        contains('TEST SUMMARY: total 4, passed 4, failed 0,'),
-      );
+      expectTimedSummary(result, 'TEST SUMMARY: total 4, passed 4, failed 0,');
     },
   );
 
@@ -1220,10 +1239,7 @@ void main() {
         '  adele_tools (exit 39)\n',
       );
       expect(result.stdout, contains('==> PASS test: $contract'));
-      expect(
-        result.stdout,
-        contains('TEST SUMMARY: total 3, passed 1, failed 2,'),
-      );
+      expectTimedSummary(result, 'TEST SUMMARY: total 3, passed 1, failed 2,');
       expectNoNativeBuild();
     },
   );
@@ -1305,12 +1321,10 @@ void main() {
               '${target.name == 'adele_credential_store_native' ? '|${target.arguments.join(' ')}' : ''}',
       ]),
     );
-    expect(
-      result.stdout,
-      contains(
-        'TEST SUMMARY: total ${tooling.testTargets.length}, '
-        'passed ${tooling.testTargets.length - 1}, failed 1,',
-      ),
+    expectTimedSummary(
+      result,
+      'TEST SUMMARY: total ${tooling.testTargets.length}, '
+      'passed ${tooling.testTargets.length - 1}, failed 1,',
     );
     fixture.expectGenerationArguments();
   });
@@ -1333,6 +1347,11 @@ void main() {
           reason: '${result.stdout}\n${result.stderr}',
         );
         expect(result.stdout, contains('==> PASS test: adele_desktop ('));
+        final output = result.stdout.toString();
+        // The initial --check and the two validation phases each generate once.
+        expect(generationTiming.allMatches(output), hasLength(3));
+        expect('ANALYZE TIMING: elapsed '.allMatches(output), hasLength(1));
+        expect('TEST SUMMARY:'.allMatches(output), hasLength(1));
         expect(
           fixture.commands.readAsLinesSync().where(
             (line) => line == 'inspect-sdk',
@@ -1522,6 +1541,12 @@ void main() {
         final result = await fixture.invoke(arguments);
         expect(result.exitCode, 29);
         expect(result.stdout, contains('contract generator output'));
+        final output = result.stdout.toString();
+        expect(generationTiming.allMatches(output).map((m) => m[1]), [
+          'failed',
+        ]);
+        expect(output, isNot(contains('TEST SUMMARY:')));
+        expect(output, isNot(contains('ANALYZE TIMING:')));
         expect(result.stderr, contains('contract generator failed'));
         expect(
           result.stderr,

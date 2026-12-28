@@ -57,6 +57,13 @@ alternatives for different tasks, not a checklist:
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
 
+`TEST SUMMARY` and `ANALYZE TIMING` split the launcher's elapsed wall time
+into preparation and execution. Preparation includes discovery, SDK inspection,
+editor setup and contract generation. The `contract-generation` time is part of
+that figure, not an extra cost. Execution covers the analyzers or the whole test
+worker pool; individual `PASS` and `FAIL` times can overlap. Within `check`,
+analysis and tests each report only their own phase, excluding earlier steps.
+
 ## Discover targets
 
 Both listings work before bootstrap. Each row shows a logical target's name,

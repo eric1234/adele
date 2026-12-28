@@ -9,6 +9,7 @@ import 'package:yaml/yaml.dart';
 import '../../packages/plugin_runtime/lib/plugin_runtime.dart';
 import '../../tools/adele.dart';
 import '../../tools/backend_artifacts.dart' show publishStockPluginInstallation;
+import '../../tools/build_timing.dart';
 import '../../tools/stock_frontend_descriptors.dart';
 import '../../tools/test_runner.dart';
 
@@ -63,6 +64,16 @@ void main() {
       }
     },
   );
+
+  test('validation timing splits elapsed time before rounding', () {
+    expect(
+      formatValidationTiming(
+        elapsed: const Duration(milliseconds: 4230),
+        execution: const Duration(milliseconds: 610),
+      ),
+      'elapsed 4.2s (preparation 3.6s, execution 610ms)',
+    );
+  });
 
   group('test target pool', () {
     TestTarget target(

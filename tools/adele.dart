@@ -1118,6 +1118,7 @@ Future<void> main(List<String> arguments) async {
         await _analyze(
           await resolveFlutterSdk(Directory.current),
           options.targets,
+          launcherTimer,
         );
         return;
       case 'check':
@@ -1141,9 +1142,12 @@ Future<void> main(List<String> arguments) async {
         if (check) {
           await _generate(sdk, ['--check']);
           await _format(sdk, check: true);
-          await _analyze(sdk, _analysisByName.values);
+          // Each validation phase reports its own time, not earlier checks.
+          launcherTimer.reset();
+          await _analyze(sdk, _analysisByName.values, launcherTimer);
+          launcherTimer.reset();
         }
-        exitCode = await _runTests(sdk, options, testFiles);
+        exitCode = await _runTests(sdk, options, testFiles, launcherTimer);
         return;
       case 'test-credential-store-native':
         if (arguments.length != 1) {
@@ -1549,11 +1553,14 @@ Future<T> _withEditorSources<T>(
 );
 
 Future<void> _generate(FlutterSdk sdk, [List<String> options = const []]) =>
-    runContractCodegen(
-      repositoryRoot: Directory.current,
-      dartExecutable: sdk.dart,
-      environment: sdk.environment,
-      options: options,
+    timeBuildStage(
+      'contract-generation',
+      () => runContractCodegen(
+        repositoryRoot: Directory.current,
+        dartExecutable: sdk.dart,
+        environment: sdk.environment,
+        options: options,
+      ),
     );
 
 Future<void> _format(FlutterSdk sdk, {required bool check}) =>
@@ -1563,21 +1570,34 @@ Future<void> _format(FlutterSdk sdk, {required bool check}) =>
       '.',
     ], environment: sdk.environment);
 
-Future<void> _analyze(FlutterSdk sdk, Iterable<AnalysisTarget> targets) =>
-    _withEditorSources(Directory.current, (_) async {
-      await _generate(sdk);
-      for (final target in targets) {
-        for (final check in target.checks) {
-          await _run(
-            check.label,
-            sdk.runner(target.runner),
-            ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
-            workingDirectory: target.fromRoot ? null : check.path,
-            environment: sdk.environment,
-          );
-        }
+Future<void> _analyze(
+  FlutterSdk sdk,
+  Iterable<AnalysisTarget> targets,
+  Stopwatch timer,
+) => _withEditorSources(Directory.current, (_) async {
+  await _generate(sdk);
+  final execution = Stopwatch()..start();
+  try {
+    for (final target in targets) {
+      for (final check in target.checks) {
+        await _run(
+          check.label,
+          sdk.runner(target.runner),
+          ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
+          workingDirectory: target.fromRoot ? null : check.path,
+          environment: sdk.environment,
+        );
       }
-    });
+    }
+  } finally {
+    execution.stop();
+    final timing = formatValidationTiming(
+      elapsed: timer.elapsed,
+      execution: execution.elapsed,
+    );
+    stdout.writeln('ANALYZE TIMING: $timing');
+  }
+});
 
 List<String>? _discoverTestFiles(TestOptions options) {
   // Validate discovery before source preparation, generation, or native builds.
@@ -1637,6 +1657,7 @@ Future<int> _runTests(
   FlutterSdk sdk,
   TestOptions options,
   List<String>? testFiles,
+  Stopwatch timer,
 ) async {
   final targets = options.targets;
   String label(TestTarget target) {
@@ -1734,6 +1755,10 @@ Future<int> _runTests(
       },
     );
 
+    final timing = formatValidationTiming(
+      elapsed: timer.elapsed,
+      execution: summary.elapsed,
+    );
     if (summary.failures.isNotEmpty) {
       stderr.writeln('FAILED TEST TARGETS:');
       for (final TestTargetResult failure in summary.failures) {
@@ -1743,8 +1768,7 @@ Future<int> _runTests(
     stdout.writeln(
       '${options.focused ? 'FOCUSED ' : ''}TEST SUMMARY: '
       'total ${summary.results.length}, passed ${summary.passed}, '
-      'failed ${summary.failures.length}, '
-      'elapsed ${formatTestDuration(summary.elapsed)}',
+      'failed ${summary.failures.length}, $timing',
     );
     return summary.succeeded ? 0 : summary.failures.first.exitCode;
   });
