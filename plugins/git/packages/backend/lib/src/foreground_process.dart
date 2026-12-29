@@ -13,6 +13,7 @@ import 'package:crypto/crypto.dart';
 import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 
+import 'direct_child_names.dart';
 import 'worktree_environment.dart';
 
 part 'buffered_process.dart';

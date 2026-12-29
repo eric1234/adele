@@ -374,9 +374,12 @@ final class _BufferedProcessExecution {
         _requireLive();
       }
       if (discovery != null) {
-        arguments = await discovery.records.arguments(
+        final directory = await discovery.records.validateScope(
           environment,
           _requireLive,
+        );
+        arguments = await discovery.records.arguments(
+          directChildNames(directory, _requireLive),
         );
         _requireLive();
         await discovery.prepare();

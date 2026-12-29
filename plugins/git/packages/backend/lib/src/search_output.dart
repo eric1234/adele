@@ -24,11 +24,7 @@ sealed class _SearchRecords<T extends Object> {
   bool consume(List<int> bytes);
   T finish();
 
-  Future<List<String>> arguments(
-    WorktreeEnvironment environment,
-    void Function() requireLive,
-  ) async {
-    final directory = await validateScope(environment, requireLive);
+  Future<List<String>> arguments(VisitChildNames visitNames) async {
     final target = scope;
     // Split the origin-relative scope at the traversal root. Only the part
     // below it needs exclusions; only the part above it is missing from rg.
@@ -52,8 +48,7 @@ sealed class _SearchRecords<T extends Object> {
         '--context',
         '$context',
       ],
-      if (restriction.isNotEmpty)
-        ...await _exclusions(Directory(directory), restriction, requireLive),
+      ...await searchExclusions(restriction, visitNames),
       if (this case final _ContentRecords content) ...[
         '-e',
         content.pattern,
