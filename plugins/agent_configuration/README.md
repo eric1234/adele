@@ -1,8 +1,8 @@
 # Agent Configuration
 
-An **Agent** is a named set of instructions. Define it once in Global Settings,
-then choose which Sessions use it. An Agent is not an executable strategy or a
-[Model Preset](../model_configuration/README.md#choosing-a-model-preset).
+An **Agent** is a named set of instructions. Define Agents in Global Settings,
+then choose which one each Session uses. An Agent is not an executable strategy
+or a [Model Preset](../model_configuration/README.md#choosing-a-model-preset).
 Selecting one does not start a Run, choose a model or grant tools.
 
 ## Authoring an Agent
@@ -27,40 +27,47 @@ see [creating and editing records](../../docs/architecture/profiles-and-configur
 
 ## Choosing an Agent
 
-In a Chat Session, open **Agent: No Agent** (or the current Agent) in the
-execution controls. Choose a saved name to select it for this Session, or
-**No Agent** to clear. The Session stores the stable record ID, not the name or
-instructions. A new Session has no selection. Renaming a selected Agent keeps it
-selected; deleting it and creating another with the same name does not replace it.
+The **Agent:** control in Chat automatically selects the first configured Agent
+when the Session has no selection. Open it to switch to another saved Agent.
+Choices are ordered by full trimmed name (case-sensitive), then stable record
+ID. The Session stores the ID, not the name or instructions. Renaming the Agent
+or adding an earlier name does not displace a valid selection. There is no
+manual clear option.
+
+Selection happens when the control loads, when you open the choices or choose
+**Refresh**, and when a new Run prepares, even without a visible control.
+Deleting an Agent does not scan Sessions. On the next complete observation, a
+Session that used it switches to the first remaining Agent. With none left,
+the selection clears and Runs can continue without Agent instructions. This
+never creates an Agent definition.
 
 | What you see | What to do |
 | --- | --- |
-| Choices look stale | Open the choices to reread the catalog of saved Agents. **Refresh** rereads both the catalog and the Session selection, including changes from another window. Duplicate labels show their IDs. |
-| **Missing Agent** | A complete catalog lacked the selected ID. Choose a replacement or clear it explicitly. |
-| **Unresolved Agent** | The catalog was incomplete or unavailable. That does not prove deletion. You can select an Agent present in a partial list, or clear a readable selection even without a catalog. |
-| **Agent selection is unavailable** | Refresh before changing anything. A failed selection read is not **No Agent**. |
-| **Change not confirmed** | Refresh to see the stored selection and its current revision before choosing again. A read does not retry or acknowledge the earlier change. |
+| **No Agents configured** | Create an Agent in Global Settings, then choose **Refresh**. The empty label is not a choice. |
+| Choices look stale | Open the choices or choose **Refresh**. Changes are not pushed live. Duplicate or clipped labels show their IDs. |
+| **Agent catalog is incomplete** | An omitted Agent is unresolved, not necessarily deleted. You can still choose a listed Agent. |
+| **Agent selection is unavailable** | A failed read is not **No Agent**. Refresh to check the selection before making a change. |
+| **Change not confirmed** | **Refresh** only reads the stored selection. It does not replay the change. If choices are unavailable, refresh again to load them. |
 
 The [selector](packages/frontend/lib/agent_configuration_frontend.dart) belongs
 to Agent Configuration, not Chat. Its [prepared descriptor](../../tools/stock_frontend_descriptors.dart)
-declares the `execution-configuration` accessory location and its catalog and
-selection services. See the [selector tests](packages/frontend/test/agent_selector_eval_test.dart)
+declares the `execution-configuration` accessory location and access only to
+the selection service. See the [selector tests](packages/frontend/test/agent_selector_eval_test.dart)
 for recovery and the [backend guide](packages/backend/README.md#selection-storage)
 for conditional writes and Project storage lifetime.
 
 ## Instructions during a Run
 
-Before strategy materialization, the active Agent source reads the Session
-selection once. **No Agent** contributes nothing and needs no catalog read.
-Otherwise the source resolves the ID in a fresh catalog and contributes **only
-the saved Instructions**, verbatim if nonblank. Blank or whitespace-only
-instructions also succeed without contributing text. An unreadable selection,
-failed catalog read or selected ID not found in that observation stops Run
-preparation. There is no default, reuse of old text or automatic clear.
+Before strategy materialization, the active Agent source resolves the selection
+and contributes **only the saved Instructions** from that same observation,
+verbatim if nonblank. A complete empty catalog or blank instructions contribute
+nothing. A partial catalog is sufficient only if it contains the selected Agent.
+An unresolved selection, unreadable storage or catalog, or unconfirmed automatic
+write stops Run preparation rather than reusing old instructions.
 
-If a Run pauses for approval with Agent A, editing A or selecting B cannot
-change that Run's instructions. Its continuation uses the host's copy; the next
-Run uses B, or the edited A if A is still selected. By contrast, the independent
+If a Run pauses for approval, its continuation uses the host's copy of the
+instructions, even if you edit, delete or switch Agents. The next Run resolves
+the selection afresh. By contrast, the independent
 [root `AGENTS.md` source](../agents_md/README.md) rereads its file for each
 inference. See [inference preparation](../../docs/architecture/execution-model/inference.md#inference-preparation)
 for how the host combines the two, and the [workbench interaction](../../app/plugin_interactions_test/workbench/chat_configuration_workbench_cases.dart)

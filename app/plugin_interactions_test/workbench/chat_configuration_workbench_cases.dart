@@ -198,7 +198,11 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
           expectWire(instructions, freshEnvironment);
         }
 
-        await choose('No Agent', 'Review Agent');
+        await pumpUntil(
+          tester,
+          () => find.text('Agent: Review Agent').evaluate().isNotEmpty,
+        );
+        expect(await readSelection(), ('reviewer', 1));
         expect(fixture.runIds.values, isEmpty);
         expect(runtime.lifecycle.runActivitiesForSession(session.id), isEmpty);
         expect(outbound, isEmpty);
@@ -226,6 +230,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         });
         await choose('Review Agent', 'Writing Agent');
         expect(await readSelection(), ('writer', 2));
+        await settings.deleteRecord(editedA);
         final worktree = gitWorktreeFixturePath(
           fixture.shell(tester).project!,
           fixture.shell(tester).environment!,
@@ -254,35 +259,48 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         expect(activity.tools.single.providerCallId, 'check');
 
         await newRun('Start a new Run with the current selection.', writer);
+        final restored = await settings.createRecord(
+          type,
+          ConfigurationRecordId('reviewer'),
+          {'name': 'Review Agent', 'instructions': edited},
+        );
         await choose('Writing Agent', 'Review Agent');
         final selectedA = await readSelection();
         expect(selectedA, ('reviewer', 3));
         await newRun('Review again with the saved instructions.', edited);
-        await settings.updateRecord(editedA, {
+        final revised = await settings.updateRecord(restored, {
           'name': 'Review Agent',
           'instructions': definitionOnlyEdit,
         });
         expect(await readSelection(), selectedA);
         await newRun('Read the revised definition.', definitionOnlyEdit);
         expect(await readSelection(), selectedA);
-        await choose('Review Agent', 'No Agent');
+        await settings.deleteRecord(revised);
+        expect(await readSelection(), selectedA);
+        await newRun('Use the remaining Agent.', writer);
+        expect(await readSelection(), ('writer', 4));
+        await settings.deleteRecord(b);
+        expect(await readSelection(), ('writer', 4));
         await newRun('Continue without an Agent.', null);
-        expect(fixture.runIds.values, hasLength(5));
+        expect(await readSelection(), (null, 5));
+        expect(fixture.runIds.values, hasLength(6));
         expect(currentSession(tester), same(session));
 
-        await choose('No Agent', 'Writing Agent');
-        final selectedB = await readSelection();
-        expect(selectedB, ('writer', 5));
-        await settings.deleteRecord(b);
-        const rejected = 'This missing Agent must fail before inference.';
+        // An incomplete observation cannot confirm an empty catalog, even
+        // when the last complete observation really was empty.
+        final broken = ConfigurationStore(
+          fixture.configurationRoots,
+        ).recordFile(collectionId: 'agents', fileName: 'broken.toml');
+        await File(broken.filePath).writeAsString('invalid = [');
+        const rejected = 'This incomplete catalog must fail before inference.';
         await sendChat(tester, rejected);
         await terminalUntil(
           tester,
           () =>
-              fixture.runIds.values.length == 6 &&
+              fixture.runIds.values.length == 7 &&
               !fixture.status(tester).isAdvancing &&
               fixture.status(tester).failureMessage != null,
-          'explicit failure for the deleted selected Agent',
+          'explicit failure for the incomplete Agent catalog',
         );
         // Inspect the normal status widget's execution owner, not a second
         // capture attempt or a generic failure message from the presentation.
@@ -326,9 +344,9 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
           reason:
               'Chat accepted the request but never materialized it for a Run.',
         );
-        expect(await readSelection(), selectedB);
+        expect(await readSelection(), (null, 5));
         rethrowEndpointFailure(failures);
-        expect(outbound, hasLength(6));
+        expect(outbound, hasLength(7));
         expect(tester.takeException(), isNull);
         expect(
           await tester.binding.handleRequestAppExit(),
@@ -519,8 +537,6 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         final session = currentSession(tester);
         final accessory = find.text('Local ${session.id.value}');
         expect(accessory, findsOneWidget);
-        await tap(tester, 'Agent: No Agent');
-        await tap(tester, name);
         await pumpUntil(
           tester,
           () => find.text('Agent: $name').evaluate().isNotEmpty,

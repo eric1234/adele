@@ -1,6 +1,6 @@
 # Agent Configuration backend
 
-The [AOT entrypoint](bin/agent_configuration_backend.dart) serves the selector's
+The [AOT entrypoint](bin/agent_configuration_backend.dart) serves the
 [catalog and selection contracts](../contract/lib/agent_configuration_contract.dart)
 and a separate Run-bound instruction source. It reads global definitions via
 host configuration and stores Session choices via Project storage. Neither
@@ -40,9 +40,16 @@ The [selection service](../contract/lib/agent_configuration_contract.dart) expos
 
 Resolution returns the stored snapshot, completeness and choices ordered by
 trimmed full name (record ID if blank) using case-sensitive `String.compareTo`,
-then by ID. Choices contain only IDs and authored names. Native callers can use
-`resolveSessionSelectionWithDefinition` to get the selected definition from
-that same observation. Neither the selector nor Run capture uses resolution yet.
+then by ID. Choices contain only IDs and authored names. The selector resolves
+on mount, opening the choices and normal Refresh. It uses only the selection
+service. Deletion does not enumerate Sessions or rewrite their selections.
+
+Run capture calls `resolveSessionSelectionWithDefinition` on the same backend
+instance. This returns the definition from that observation without a second
+catalog read. The dispatchers can overlap, so automatic resolutions for one
+Session wait for each other to settle, including on failure. Each then reads
+storage and the catalog afresh. Other Sessions, raw reads and explicit updates
+do not join this queue. Neither resolution path provisions Agent definitions.
 
 Both write paths [conditionally write](../../../../packages/project_storage/README.md#ensure-read-and-conditionally-write)
 one row against the observed revision. Each acknowledged write advances it once;
@@ -67,8 +74,11 @@ for real transaction races, lost replies, replacement and reopen.
 
 [`AgentInferenceContextBackend.captureRun`](lib/src/agent_inference_context_backend.dart)
 implements `dev.adele.plugin.agent-configuration.instructions`, a required
-Run-bound source while registered. It uses the selection and catalog services,
-not an Environment grant. The host retains the returned material; the backend
-keeps no Run cache. See [Instructions during a Run](../../README.md#instructions-during-a-run)
+Run-bound source while registered. It resolves selection even without a mounted
+selector and needs no Environment grant. A partial catalog must contain the
+selected Agent. An unresolved selection or unconfirmed write fails preparation;
+a confirmed empty catalog or whitespace-only instructions contribute nothing.
+The host retains the returned material; the backend keeps no Run cache.
+See [Instructions during a Run](../../README.md#instructions-during-a-run)
 for the effect of user changes, or the [capture tests](test/agent_inference_context_backend_test.dart)
 for exact Markdown, empty results and failed lookups.

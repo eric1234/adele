@@ -85,9 +85,12 @@ visible but visually secondary. `Requirements | Fast · Low | Refine` illustrate
 design: an Agent, a model preference and an action, not three aliases for a strategy.
 
 - **Agent today:** define a named set of instructions in
-  [Agent Configuration](../../../plugins/agent_configuration/README.md#authoring-an-agent),
-  then choose it for a Session. New Sessions have no Agent selected. Selection neither
-  installs tools nor changes providers. In the fuller design a configuration could
+  [Agent Configuration](../../../plugins/agent_configuration/README.md#authoring-an-agent).
+  The selector and new Run preparation automatically select the first saved Agent
+  if the Session's choice is missing or deleted. Switch Agents with **Agent:** or
+  use **Refresh** after editing Settings. No Agent definition is provisioned;
+  with none configured, Chat can run without one. Selection neither installs tools
+  nor changes providers. In the fuller design a configuration could
   supply role context, permitted tools, a default Model Preset and a submit label such
   as **Refine**. Requirements is a likely stock initial Agent once defaults exist;
   users could start with another.

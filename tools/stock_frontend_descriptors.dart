@@ -10,7 +10,7 @@ const Map<String, List<Map<String, Object?>>> stockFrontendDescriptors = {
       'library':
           'package:agent_configuration_frontend/agent_configuration_frontend.dart',
       'entrypoint': 'buildAgentSelector',
-      'backendServices': ['agentCatalog', 'agentSelection'],
+      'backendServices': ['agentSelection'],
     },
   ],
   'dev.adele.plugin.model-configuration': [
