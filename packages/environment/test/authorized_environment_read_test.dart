@@ -77,6 +77,8 @@ void main() {
         authorizedEnvironmentReadServiceReadFileId,
         authorizedEnvironmentReadServiceReadDirectoryId,
         environmentProviderServiceReadExternalFileId,
+        environmentProviderServiceInspectPathsId,
+        'authorizedEnvironmentExternalFileRead.inspectPaths',
       ]) {
         final response = await dispatcher.dispatch(_request(other, {}));
         expect((response['error']! as Map)['code'], 'unknown_method');
@@ -271,7 +273,9 @@ void main() {
         authorizedEnvironmentExternalFileReadServiceReadExternalFileId,
         environmentProviderServiceReadFileId,
         environmentProviderServiceReadExternalFileId,
+        environmentProviderServiceInspectPathsId,
         environmentProviderServiceRunBufferedProcessId,
+        'authorizedEnvironmentRead.inspectPaths',
         'authorizedEnvironmentRead.readExternalFile',
         'authorizedEnvironmentRead.replaceExistingTextFile',
         'authorizedEnvironmentRead.runForegroundProcess',

@@ -2,8 +2,8 @@
 
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
-foreground execution. Optional facets for external file reads, search, shell,
-buffered processes, system programs and terminals belong to **that provider**,
+foreground execution. Optional facets for external file reads, path inspection,
+search, shell, buffered processes, system programs and terminals belong to **that provider**,
 not separately selected Capabilities. Consumers use host-authorized views.
 The package neither selects the Session's Environment nor implements its I/O.
 
@@ -79,6 +79,22 @@ report `external_file_read_unavailable`; never retry elsewhere. See the
 Provider support alone grants no access to Agents. `AuthorizedEnvironmentFileReadFacet`
 and `AuthorizedEnvironmentReadService` are workspace-only. For external reads,
 opted-in native and remote model tools use a separate [one-file execution grant](../../docs/architecture/contracts-and-capabilities/operation-authority.md#native-single-file-reads).
+
+### Direct path inspection
+
+`EnvironmentPathInspectionProvider.inspectPaths` checks 1..128 distinct literal
+paths at one explicit origin (`''` names the origin). It returns ordered kinds
+and opaque comparison IDs without opening targets, listing children or following
+links. Compare only on the same live binding: metadata can miss changes and an
+ID is not a content revision, pin or atomic snapshot. Unsupported operations or
+origins fail with `path_inspection_unavailable`; never retry elsewhere. An item
+failure identifies only its zero-based `index` and invalidates the entire batch.
+
+This is **full provider access only**, not a read or Tool grant. The optional
+`excludedComponent` rejects a whole component after lowercasing and can reveal a
+match inside the provider's hidden HOME. See the [contract tests](test/environment_path_inspection_test.dart).
+Git requires Linux x64 with `statx`. Its 30-second deadline is cooperative:
+pending native I/O can outlast it, and abandoning a unary call proves no cancellation.
 
 ### Use the narrow grant
 

@@ -18,6 +18,7 @@ final class GitWorktreeEnvironmentProvider
     implements
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
+        EnvironmentPathInspectionProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentSystemProgramExecutionProvider,
@@ -61,6 +62,7 @@ final class GitWorktreeEnvironmentProvider
   @override
   final ProviderId providerId = ProviderId(gitWorktreeEnvironmentProviderId);
   final LiveObjectRegistry<EnvironmentId, WorktreeEnvironment> liveObjects;
+  final _pathInspector = GitPathInspector();
   final GitForegroundProcessSupervisor _processes;
   final GitBufferedProcessSupervisor _bufferedProcesses;
   final GitTerminalSupervisor _terminals;
@@ -306,6 +308,35 @@ final class GitWorktreeEnvironmentProvider
   }
 
   @override
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    EnvironmentId environmentId,
+    EnvironmentPathInspectionRequest request,
+  ) {
+    // One cooperative deadline, including checkout checks. Never detach a walk
+    // with Future.timeout: native metadata I/O already in flight must settle.
+    final watch = Stopwatch()..start();
+    return _observe(
+      environmentId,
+      'path inspection',
+      (environment, requireLive) => _pathInspector.inspect(
+        environment,
+        environmentId.value,
+        request,
+        requireLive,
+      ),
+      checkDeadline: () {
+        if (watch.elapsed >= const Duration(seconds: 30)) {
+          throw const EnvironmentFailure(
+            code: 'path_inspection_timed_out',
+            message: 'The path inspection deadline expired.',
+            details: {},
+          );
+        }
+      },
+    );
+  }
+
+  @override
   Future<EnvironmentTextFileCreation> createTextFile(
     EnvironmentId environmentId,
     String relativePath,
@@ -443,19 +474,25 @@ final class GitWorktreeEnvironmentProvider
   Future<T> _observe<T>(
     EnvironmentId environmentId,
     String operation,
-    Future<T> Function(WorktreeEnvironment, int Function()) observe,
-  ) async {
+    Future<T> Function(WorktreeEnvironment, int Function()) observe, {
+    void Function()? checkDeadline,
+  }) async {
     final environment = _resolve(environmentId);
     final requireBinding = _bindingGuard(environmentId, operation: operation);
+    int requireLive() {
+      final revision = requireBinding();
+      checkDeadline?.call();
+      return revision;
+    }
 
     await environment.validateGitCheckout();
-    requireBinding();
+    requireLive();
     try {
-      return await observe(environment, requireBinding);
+      return await observe(environment, requireLive);
     } finally {
       // Absence is just as binding-sensitive as a successful observation.
       await environment.validateGitCheckout();
-      requireBinding();
+      requireLive();
     }
   }
 

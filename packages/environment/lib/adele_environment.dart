@@ -18,6 +18,15 @@ const String environmentExternalFileReadUnavailableCode =
     'external_file_read_unavailable';
 const int environmentExternalFileByteLimit = 1024 * 1024;
 
+const String environmentPathInspectionUnavailableCode =
+    'path_inspection_unavailable';
+const String environmentPathComponentExcludedCode = 'path_component_excluded';
+
+/// Transport bounds, independent of discovery and native filesystem limits.
+const int environmentPathInspectionLimit = 128;
+const int environmentInspectionPathByteLimit = 8192;
+const int environmentExcludedComponentByteLimit = 255;
+
 /// Failure code for a rejected stale conditional text-file mutation.
 const String environmentRevisionConflictCode = 'revision_conflict';
 
@@ -419,15 +428,19 @@ String _renderFilePath(EnvironmentFileOrigin origin, String path) =>
       EnvironmentFileOrigin.home => '~/$path',
     };
 
+void _requireCanonicalFilePath(String path) {
+  _requireProcessText('File path', path);
+  if (path
+      .split('/')
+      .any((part) => part.isEmpty || part == '.' || part == '..')) {
+    throw const FormatException('Expected a canonical path to a file.');
+  }
+}
+
 @AdeleValue('environment.fileAddress')
 final class EnvironmentFileAddress {
   EnvironmentFileAddress({required this.origin, required this.path}) {
-    _requireProcessText('File path', path);
-    if (path
-        .split('/')
-        .any((part) => part.isEmpty || part == '.' || part == '..')) {
-      throw const FormatException('Expected a canonical path to a file.');
-    }
+    _requireCanonicalFilePath(path);
   }
 
   final EnvironmentFileOrigin origin;
@@ -448,6 +461,104 @@ final class EnvironmentFileAddress {
       throw const FormatException('Workspace files require readFile.');
     }
   }
+}
+
+void _requireInspectionPath(String path) {
+  if (path.isEmpty) return;
+  if (path.length > environmentInspectionPathByteLimit ||
+      convert.utf8.encode(path).length > environmentInspectionPathByteLimit) {
+    throw const FormatException('Inspection path exceeds the byte limit.');
+  }
+  _requireCanonicalFilePath(path);
+}
+
+void _requireInspectionBatch(int count, Iterable<String> paths) {
+  if (count < 1 ||
+      count > environmentPathInspectionLimit ||
+      paths.toSet().length != count) {
+    throw const FormatException('Expected 1..128 distinct inspection paths.');
+  }
+}
+
+@AdeleValue('environment.pathInspectionRequest')
+final class EnvironmentPathInspectionRequest {
+  EnvironmentPathInspectionRequest({
+    required this.origin,
+    required List<String> paths,
+    required this.excludedComponent,
+  }) : paths = List<String>.unmodifiable(paths) {
+    _requireInspectionBatch(this.paths.length, this.paths);
+    for (final path in this.paths) {
+      _requireInspectionPath(path);
+    }
+    if (excludedComponent case final component?) {
+      if (component.contains('/') ||
+          convert.utf8.encode(component).length >
+              environmentExcludedComponentByteLimit) {
+        throw const FormatException('Expected one bounded path component.');
+      }
+      _requireCanonicalFilePath(component);
+    }
+  }
+
+  final EnvironmentFileOrigin origin;
+
+  /// Ordered literal paths relative to [origin]. Empty names the origin itself.
+  final List<String> paths;
+
+  /// If non-null, reject a whole component equal after lowercasing, before
+  /// lookup. Include the provider's HOME components only for the home origin,
+  /// never private workspace ancestors. No default exclusion or pattern syntax.
+  final String? excludedComponent;
+
+  EnvironmentPathInspectionResult validateResult(
+    EnvironmentPathInspectionResult result,
+  ) {
+    if (origin != result.origin || paths.length != result.entries.length) {
+      throw const AdeleProtocolException('Path inspection batch mismatch.');
+    }
+    for (final (index, path) in paths.indexed) {
+      if (result.entries[index].path != path) {
+        throw const AdeleProtocolException('Path inspection echo mismatch.');
+      }
+    }
+    return result;
+  }
+}
+
+@AdeleValue('environment.pathInspectionEntry')
+final class EnvironmentPathInspectionEntry {
+  EnvironmentPathInspectionEntry({
+    required this.path,
+    required this.kind,
+    required this.observationId,
+  }) {
+    _requireInspectionPath(path);
+    _requireProfileId('Path observation', observationId);
+  }
+
+  final String path;
+  final EnvironmentDirectoryEntryKind kind;
+
+  /// Compare unchanged evidence for this path on the same live binding.
+  /// Not authority, a content revision, a pin or an atomic snapshot.
+  final String observationId;
+}
+
+@AdeleValue('environment.pathInspectionResult')
+final class EnvironmentPathInspectionResult {
+  EnvironmentPathInspectionResult({
+    required this.origin,
+    required List<EnvironmentPathInspectionEntry> entries,
+  }) : entries = List<EnvironmentPathInspectionEntry>.unmodifiable(entries) {
+    _requireInspectionBatch(
+      this.entries.length,
+      this.entries.map((entry) => entry.path),
+    );
+  }
+
+  final EnvironmentFileOrigin origin;
+  final List<EnvironmentPathInspectionEntry> entries;
 }
 
 /// A literal search target, not a pattern or a host filesystem mapping.
@@ -1762,6 +1873,12 @@ abstract interface class EnvironmentProviderService {
     EnvironmentExternalFileReadRequest request,
   );
 
+  @AdeleMethod('inspectPaths')
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    String environmentId,
+    EnvironmentPathInspectionRequest request,
+  );
+
   /// Creates a text file only when no filesystem entity occupies its path.
   ///
   /// An existing target fails with [environmentFileAlreadyExistsCode].
@@ -2130,6 +2247,7 @@ final class GeneratedEnvironmentProvider
     implements
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
+        EnvironmentPathInspectionProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentSystemProgramExecutionProvider,
         EnvironmentScopedFileDiscoveryProvider,
@@ -2186,6 +2304,14 @@ final class GeneratedEnvironmentProvider
     EnvironmentExternalFileReadRequest request,
   ) async => request.validateResult(
     await _service.readExternalFile(environmentId.value, request),
+  );
+
+  @override
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    product.EnvironmentId environmentId,
+    EnvironmentPathInspectionRequest request,
+  ) async => request.validateResult(
+    await _service.inspectPaths(environmentId.value, request),
   );
 
   @override
@@ -2486,6 +2612,22 @@ final class EnvironmentProviderServiceAdapter
       code: environmentExternalFileReadUnavailableCode,
       message:
           'This Environment provider does not support external file reads.',
+      details: {},
+    );
+  }
+
+  @override
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    String environmentId,
+    EnvironmentPathInspectionRequest request,
+  ) async {
+    final id = _environmentId(environmentId);
+    if (_provider case final EnvironmentPathInspectionProvider provider) {
+      return request.validateResult(await provider.inspectPaths(id, request));
+    }
+    throw const EnvironmentFailure(
+      code: environmentPathInspectionUnavailableCode,
+      message: 'This Environment provider does not support path inspection.',
       details: {},
     );
   }
@@ -2793,6 +2935,19 @@ abstract interface class EnvironmentExternalFileReadProvider {
   Future<EnvironmentExternalTextFile> readExternalFile(
     product.EnvironmentId environmentId,
     EnvironmentExternalFileReadRequest request,
+  );
+}
+
+/// Optional direct metadata only, without following aliases, opening targets or
+/// listing children. Unsupported operations or origins must fail with
+/// [environmentPathInspectionUnavailableCode]. Honor any exclusion or fail;
+/// a match is [environmentPathComponentExcludedCode]. Fail the entire batch
+/// with only the first failing zero-based `index` in item failure details.
+/// Batch failures have no index. Not a Session or Model Tool grant.
+abstract interface class EnvironmentPathInspectionProvider {
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    product.EnvironmentId environmentId,
+    EnvironmentPathInspectionRequest request,
   );
 }
 

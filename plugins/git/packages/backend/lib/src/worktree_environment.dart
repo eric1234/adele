@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:adele_environment/adele_environment.dart';
 import 'package:crypto/crypto.dart';
+
+part 'path_inspection.dart';
 
 const int maximumEnvironmentFileBytes = environmentExternalFileByteLimit;
 const int maximumEnvironmentDirectoryEntries = 2048;
@@ -134,6 +137,7 @@ final class WorktreeEnvironment {
     EnvironmentFileOrigin origin,
     String path, {
     void Function()? requireLive,
+    bool inspectSpecial = false,
   }) async {
     assert(origin != EnvironmentFileOrigin.workspace);
     var candidate = '';
@@ -164,9 +168,14 @@ final class WorktreeEnvironment {
       final type = await FileSystemEntity.type(candidate, followLinks: false);
       if (type == FileSystemEntityType.link) throw _pathAliasUnsupported();
       if (type == FileSystemEntityType.notFound) {
-        throw _failure('not_found', 'The requested path does not exist.');
+        if (!inspectSpecial) {
+          throw _failure('not_found', 'The requested path does not exist.');
+        }
+        requireLive?.call();
+        await _requireCanonicalSpecialPath(candidate);
       }
     }
+    if (inspectSpecial) requireLive?.call();
     if (candidate.isEmpty) candidate = '/';
     if (await File(candidate).resolveSymbolicLinks() != candidate) {
       throw _pathAliasUnsupported();
@@ -535,6 +544,18 @@ final class WorktreeEnvironment {
     }
   }
 
+  bool _containsComponent(
+    EnvironmentFileOrigin origin,
+    String path,
+    String component,
+  ) {
+    final lower = component.toLowerCase();
+    bool matches(String value) =>
+        value.split('/').any((part) => part.toLowerCase() == lower);
+    return matches(path) ||
+        (origin == EnvironmentFileOrigin.home && matches(_home ?? ''));
+  }
+
   /// Direct paths only, including directories. Do not read source bytes or
   /// impose the text reader's size/encoding limits to identify a search scope.
   Future<({String path, FileStat stat})> inspectSearchScope(
@@ -542,11 +563,7 @@ final class WorktreeEnvironment {
     void Function() requireLive,
   ) async {
     final relativePath = scope.path;
-    bool containsGit(String path) =>
-        path.split('/').any((part) => part.toLowerCase() == '.git');
-    if (containsGit(relativePath) ||
-        (scope.origin == EnvironmentFileOrigin.home &&
-            containsGit(_home ?? ''))) {
+    if (_containsComponent(scope.origin, relativePath, '.git')) {
       throw _failure(
         'search_git_metadata',
         'Git metadata cannot be searched.',
@@ -577,29 +594,48 @@ final class WorktreeEnvironment {
     String relativePath, {
     String kind = 'file',
     void Function()? requireLive,
+    bool verifyObservation = false,
   }) async {
-    final path = origin == EnvironmentFileOrigin.workspace
-        ? await _directWorkspacePath(
+    Future<String> resolve() => origin == EnvironmentFileOrigin.workspace
+        ? _directWorkspacePath(
             relativePath,
             kind,
             requireLive: requireLive,
+            inspectSpecial: verifyObservation,
           )
-        : await _directExternalPath(
+        : _directExternalPath(
             origin,
             relativePath,
             requireLive: requireLive,
+            inspectSpecial: verifyObservation,
           );
-    return (path: path, stat: await FileStat.stat(path));
+    final path = await resolve();
+    if (verifyObservation) requireLive?.call();
+    final stat = await FileStat.stat(path);
+    if (verifyObservation) {
+      requireLive?.call();
+      if (stat.type == FileSystemEntityType.link) throw _pathAliasUnsupported();
+      if (await resolve() != path) throw _pathAliasUnsupported();
+    }
+    return (path: path, stat: stat);
   }
 
   Future<String> _directWorkspacePath(
     String relativePath,
     String kind, {
     void Function()? requireLive,
+    bool inspectSpecial = false,
   }) async {
     final candidate = _candidate(relativePath);
     await _rejectSymbolicLinkComponents(relativePath, requireLive: requireLive);
-    await _requireExisting(candidate, relativePath, kind);
+    if (inspectSpecial) requireLive?.call();
+    await _requireExisting(
+      candidate,
+      relativePath,
+      kind,
+      inspectSpecial: inspectSpecial,
+    );
+    if (inspectSpecial) requireLive?.call();
     if (await _resolve(candidate, relativePath, kind) != candidate) {
       throw _pathAliasUnsupported(relativePath);
     }
@@ -783,8 +819,9 @@ final class WorktreeEnvironment {
   Future<void> _requireExisting(
     String candidate,
     String relativePath,
-    String kind,
-  ) async {
+    String kind, {
+    bool inspectSpecial = false,
+  }) async {
     final FileSystemEntityType initialType;
     try {
       initialType = await FileSystemEntity.type(candidate, followLinks: false);
@@ -796,6 +833,7 @@ final class WorktreeEnvironment {
       );
     }
     if (initialType == FileSystemEntityType.notFound) {
+      if (inspectSpecial) return _requireCanonicalSpecialPath(candidate);
       throw _failure(
         'not_found',
         'The requested $kind does not exist.',
