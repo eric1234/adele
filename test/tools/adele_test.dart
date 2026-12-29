@@ -9,6 +9,7 @@ import 'package:yaml/yaml.dart';
 import '../../packages/plugin_runtime/lib/plugin_runtime.dart';
 import '../../tools/adele.dart';
 import '../../tools/backend_artifacts.dart' show publishStockPluginInstallation;
+import '../../tools/build_timing.dart';
 import '../../tools/stock_frontend_descriptors.dart';
 import '../../tools/test_runner.dart';
 
@@ -63,6 +64,16 @@ void main() {
       }
     },
   );
+
+  test('validation timing splits elapsed time before rounding', () {
+    expect(
+      formatValidationTiming(
+        elapsed: const Duration(milliseconds: 4230),
+        execution: const Duration(milliseconds: 610),
+      ),
+      'elapsed 4.2s (preparation 3.6s, execution 610ms)',
+    );
+  });
 
   group('test target pool', () {
     TestTarget target(
@@ -424,19 +435,37 @@ void main() {
             '--target=${target.name}',
             if (ci) '--ci',
           ]);
-          expect(separated.target, target.name);
+          expect(separated.targets.single, same(target));
           expect(separated.jobs, 1);
           expect(separated.ci, ci);
           expect(separated.shard, isNull);
-          expect(equals.target, separated.target);
+          expect(equals.targets.single, same(target));
           expect(equals.jobs, separated.jobs);
           expect(equals.ci, separated.ci);
           expect(equals.shard, isNull);
-          expect(lookupTestTarget(separated.target!), same(target));
-          expect(lookupTestTarget(equals.target!), same(target));
         }
       }
       expect(parseTestOptions(['--ci', '--target=adele_tools']).ci, isTrue);
+    });
+
+    test('mixed local selectors run once in first-requested order', () {
+      final options = parseTestOptions([
+        '--target=git_backend',
+        '--target',
+        'adele_tools',
+        '--target=adele_contract',
+        '--target',
+        'git_backend',
+        '--target=adele_tools',
+      ]);
+      expect(options.targets.map((target) => target.name), [
+        'git_backend',
+        'adele_tools',
+        'adele_contract',
+      ]);
+      expect(options.jobs, 1);
+      expect(options.ci, isFalse);
+      expect(options.focused, isFalse);
     });
 
     test('focus preserves values, file order and target runner policy', () {
@@ -466,7 +495,7 @@ void main() {
           expect(options.files, [first, second]);
           expect(options.jobs, 1);
           expect(
-            lookupTestTarget(options.target!).argumentsFor(
+            options.targets.single.argumentsFor(
               ci: options.ci,
               nameFilter: options.nameFilter,
               testFiles: ['test/z_test.dart', 'test/a=b_test.dart'],
@@ -494,9 +523,7 @@ void main() {
       expect(options.files, isEmpty);
       expect(options.ci, isFalse);
       expect(
-        lookupTestTarget(
-          options.target!,
-        ).argumentsFor(nameFilter: options.nameFilter),
+        options.targets.single.argumentsFor(nameFilter: options.nameFilter),
         ['test', '--timeout', '10s', '--plain-name=--ci'],
       );
     });
@@ -581,7 +608,7 @@ void main() {
               '--ci',
               '--target=$name',
             ]);
-            expect(options.target, name);
+            expect(options.targets.single.name, name);
             expect(options.ci, isTrue);
             expect(options.jobs, 1);
             expect(options.shard, shard);
@@ -589,7 +616,7 @@ void main() {
         }
       }
       expect(parseTestOptions([]).shard, isNull);
-      expect(parseTestOptions([]).target, isNull);
+      expect(parseTestOptions([]).targets, testTargets);
     });
 
     final invalidOptions = <List<String>>[
@@ -598,13 +625,24 @@ void main() {
       ['--target='],
       ['--target', '--ci'],
       ['--target=--ci'],
-      ['--target', 'one', '--target', 'two'],
-      ['--target=one', '--target=two'],
-      ['--target', 'one', '--target=two'],
-      ['--target=one', '--target', 'two'],
+      ['--target=adele_tools', '--target'],
+      ['--target=adele_tools', '--target=  '],
+      ['--target=adele_tools', '--target=adele_tools', '--ci'],
+      for (final options in [
+        ['--ci'],
+        ['--ci', '--shard=1'],
+        ['--shard=1'],
+        ['--jobs=1'],
+        ['--file=test/tools/adele_test.dart'],
+        ['--name=x'],
+        ['--plain-name=x'],
+        ['--filter=tools'],
+        ['--list'],
+      ])
+        ['--target=adele_tools', ...options, '--target', 'git_backend'],
       ['--ci'],
-      ['--target', 'one', '--ci', '--ci'],
-      ['--target=one', '--ci', '--ci'],
+      ['--target', 'adele_tools', '--ci', '--ci'],
+      ['--target=adele_tools', '--ci', '--ci'],
       ['--other'],
       ['--shard', '1'],
       for (final MapEntry(key: name, value: count)
@@ -657,28 +695,31 @@ void main() {
       }
     });
 
-    test('unknown names use normal target validation for both forms', () {
-      for (final arguments in [
-        ['--target', 'missing'],
-        ['--target=missing'],
-      ]) {
-        final options = parseTestOptions(arguments);
-        expect(options.target, 'missing');
-        expect(
-          () => lookupTestTarget(options.target!),
-          throwsA(
-            isA<TestUsageException>().having(
-              (error) => error.message,
-              'message',
-              allOf(
-                startsWith('Unknown test target: missing'),
-                contains('test --list'),
+    test(
+      'unknown names reject the entire selection and point to discovery',
+      () {
+        for (final name in [
+          'missing',
+          'adele_tool',
+          'Adele_tools',
+          'adele_tools ',
+        ]) {
+          expect(
+            () => parseTestOptions(['--target=adele_tools', '--target', name]),
+            throwsA(
+              isA<TestUsageException>().having(
+                (error) => error.message,
+                'message',
+                allOf(
+                  startsWith('Unknown test target: $name.'),
+                  contains('test --list'),
+                ),
               ),
             ),
-          ),
-        );
-      }
-    });
+          );
+        }
+      },
+    );
 
     for (final arguments in [
       ...invalidOptions,
@@ -2610,7 +2651,7 @@ exit "$CLIPPY_EXIT"
         'chat_strategy_backend',
         '--ci',
       ]);
-      final TestTarget target = lookupTestTarget(options.target!);
+      final TestTarget target = options.targets.single;
 
       expect(target.path, 'plugins/chat_strategy/packages/backend');
       expect(target.executable, 'dart');
@@ -2779,7 +2820,7 @@ exit "$CLIPPY_EXIT"
           'agents_md_plugin',
           '--ci',
         ]);
-        final TestTarget target = lookupTestTarget(options.target!);
+        final TestTarget target = options.targets.single;
 
         expect(target.path, 'plugins/agents_md');
         expect(target.executable, 'dart');
@@ -2795,7 +2836,7 @@ exit "$CLIPPY_EXIT"
         'adele_core_extensions',
         '--ci',
       ]);
-      final TestTarget target = lookupTestTarget(options.target!);
+      final TestTarget target = options.targets.single;
 
       expect(target.path, 'packages/core_extensions');
       expect(target.executable, 'dart');
@@ -3051,7 +3092,7 @@ exit "$CLIPPY_EXIT"
         'local_directory_project_frontend',
         '--ci',
       ]);
-      final TestTarget target = lookupTestTarget(options.target!);
+      final TestTarget target = options.targets.single;
 
       expect(target.path, 'plugins/local_directory_project/packages/frontend');
       expect(target.executable, 'flutter');
@@ -3095,7 +3136,7 @@ exit "$CLIPPY_EXIT"
     ]) {
       test('discovers $name as an independent Flutter integration target', () {
         final options = parseTestOptions(['--target', name, '--ci']);
-        final target = lookupTestTarget(options.target!);
+        final target = options.targets.single;
         final path = 'plugins/$plugin/packages/frontend';
         expect(testTargets.where((entry) => entry.name == name), hasLength(1));
         expect(target.path, path);

@@ -13,11 +13,17 @@ import 'support/contract_generator_support.dart';
 void main() {
   test('cold, warm, selective edit, and content restoration', () async {
     final fixture = await _Fixture.create(['first', 'second']);
+    final backend = fixture.file('backend/lib/implementation.dart')
+      ..writeAsStringSync('// original');
+    final testFile = fixture.file('test/implementation_test.dart')
+      ..writeAsStringSync('// original');
     expect(await fixture.run(), (current: 0, regenerated: 2));
     final before = fixture.outputs.map((f) => f.readAsStringSync()).toList();
     for (final file in fixture.outputs) {
       file.setLastModifiedSync(DateTime.utc(2000));
     }
+    backend.writeAsStringSync('// changed');
+    testFile.writeAsStringSync('// changed');
     expect(await fixture.run(forbidGeneration: true), (
       current: 2,
       regenerated: 0,
@@ -96,15 +102,20 @@ void main() {
           record['output'] = '0' * 64;
           fixture.receipt.writeAsStringSync(jsonEncode(data));
         },
-        () {
-          final data =
-              jsonDecode(fixture.receipt.readAsStringSync())
-                  as Map<String, dynamic>;
-          final records = data['contracts'] as Map<String, dynamic>;
-          final record = records.values.single as Map<String, dynamic>;
-          record['inputs'] = <String, String>{};
-          fixture.receipt.writeAsStringSync(jsonEncode(data));
-        },
+        for (final keepSource in [false, true])
+          () {
+            final data =
+                jsonDecode(fixture.receipt.readAsStringSync())
+                    as Map<String, dynamic>;
+            final records = data['contracts'] as Map<String, dynamic>;
+            final record = records.values.single as Map<String, dynamic>;
+            // Even a correct source digest isn't enough without dependencies.
+            final inputs = record['inputs'] as Map<String, dynamic>;
+            final source = jsonEncode(['read', fixture.sources.single.path]);
+            expect(inputs, contains(source));
+            inputs.removeWhere((key, _) => !keepSource || key != source);
+            fixture.receipt.writeAsStringSync(jsonEncode(data));
+          },
       ]) {
         damage();
         expect(await fixture.run(), (current: 0, regenerated: 1));

@@ -615,6 +615,7 @@ if [ "\$kind" = 'snapshot $workerEntrypoint' ]; then
   exit 0
 fi
 test "\$kind" = 'snapshot $codegenEntrypoint' || exit 94
+test "\${#ADELE_CONTRACT_GENERATOR_IDENTITY}" = 64 || exit 93
 set -- run '$codegenEntrypoint' "\$@"
 ${generatorScript('aot', aot: true)}
 exit 99

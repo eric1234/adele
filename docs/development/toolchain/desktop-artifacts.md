@@ -65,8 +65,9 @@ tools, not installed plugins. On a warm build the generator still validates all
 configured contracts **before** discovery; [generation receipts](../../../packages/contract_codegen/README.md#incremental-linux-preparation)
 can avoid fresh semantic resolution, not the check. Discovery runs again before
 publication. A missing/damaged tool can be rebuilt; a compile or validation
-failure never selects an older tool. Bootstrap, ordinary tests and explicit
-generation/check do not depend on this AOT preparation path.
+failure never selects an older tool. [Local Linux validation](../toolchain.md#generated-contract-artifacts)
+shares the generator only. Bootstrap and explicit generation/check do not depend
+on this AOT preparation path.
 
 ## Artifact identity and invalidation
 

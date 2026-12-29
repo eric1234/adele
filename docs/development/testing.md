@@ -2,19 +2,26 @@
 
 Role: Current repository development procedure.
 
-Choose a check that would fail if the changed behavior were wrong. Most edits
-need the owning test and analysis, not the full repository suite. Run launcher
-commands from the repository root with the [pinned toolchain](toolchain.md).
+Run the fastest local check that would fail if the changed behavior were wrong.
+Cover important risks locally; leave routine repository-wide analysis, tests and
+builds to CI. Run launcher commands from the repository root with the
+[pinned toolchain](toolchain.md).
 
 ## Proportionate validation
+
+If the owner is unclear, [discover targets](#discover-targets) before setup.
+[Run the affected file directly](#direct-local-iteration) or use a
+[focused maintained target](#focus-on-files-or-cases) when you need its
+preparation or runner settings. Widen coverage for a specific risk or failure;
+do not routinely repeat the same test through both routes.
 
 | Change | Start with | Widen the check when... |
 | --- | --- | --- |
 | Documentation only | Verify factual claims against current source/tests, follow changed links and fragments (including inbound links), inspect the diff and run `git diff --check`. | A specific factual uncertainty cannot reasonably be resolved by inspection. Do **not** run behavioral suites just to demonstrate unchanged behavior. |
 | Isolated Dart or Flutter behavior | Run the affected test in the owning package, analyze as appropriate, and format changed Dart files. | Other packages observe the behavior, or the change affects their compilation. |
-| Contract declarations, transport or generation | Regenerate, verify with `generate --check`, and exercise the changed contract and affected consumers. | The generator or launcher itself changed: exercise its own tests as well. |
+| Contract declarations, transport or generation | Exercise the changed contract and affected consumers with current generated parts. | The generator or launcher changed: run its relevant tests too. For generator changes, verify the resulting parts with `generate --check`. |
 | New package/plugin or changed wiring | Run the owning maintained target and check workspace membership, analysis/test discovery, and relevant boundary tests. | Composition or startup also changes; verify it in the appropriate host or interaction suite. |
-| Cross-system or runtime behavior | Test the owners on both sides of the boundary; use multiple targets or `check` if the effects are broad. | Packaging, native loading, or user input is at issue: add the relevant build, smoke, or human check. |
+| Cross-system or runtime behavior | Test the owners on both sides of the boundary. | Packaging, native loading, or user input is at issue: add the relevant build, smoke, or human check. |
 
 Keep provider validation deterministic unless a real account is necessary.
 **Live-provider tests are opt-in and may incur costs.** Unset live gates for
@@ -23,13 +30,20 @@ Use the [live-provider procedure](testing/live-providers.md) before opting in.
 
 ## Maintained commands
 
-On a fresh checkout, run `dart tools/adele.dart bootstrap` before direct
-IDE/Dart/Flutter use. It prepares the pinned CodeForge and AppFlowy sources,
-resolves the workspace, then materializes ignored contract parts. This source
-preparation does not compile Rust. `resolve-workspace` resolves and lists the
-workspace but does not generate parts; it is not a substitute for bootstrap for
-direct consumers. See [generated contract artifacts](toolchain.md#generated-contract-artifacts)
-if parts are missing, stale, or orphaned.
+On a [fresh checkout or worktree](toolchain.md#bootstrap-a-fresh-checkout),
+choose one setup command. Both prepare the editor sources and resolve the workspace:
+
+- `dart tools/adele.dart resolve-workspace` leaves contract generation to the
+  next command. Maintained `analyze`, `test`, `build` and `run` prepare contracts
+  themselves, so skip a separate `generate`.
+- `dart tools/adele.dart bootstrap` for IDE or direct Dart/Flutter use. It also
+  materializes the ignored contract parts.
+
+To detect missing or stale [contract parts](toolchain.md#generated-contract-artifacts),
+run `generate --check` **before** any command that could repair them. To check
+determinism after generator changes, run it **after** materializing parts, as
+the [CI `generated` job](testing/ci.md#match-the-runners-prerequisites) does
+with `bootstrap` then `generate --check`.
 
 Use `dart tools/adele.dart` with one of the following commands. These are
 alternatives for different tasks, not a checklist:
@@ -38,10 +52,22 @@ alternatives for different tasks, not a checklist:
 | --- | --- |
 | `format --check` | Check repository Dart formatting without rewriting files. |
 | `generate` / `generate --check` | Materialize configured outputs after editing declarations / compare fresh generation against local outputs without writing. Missing output fails the check. |
-| `analyze [--target NAME]...` | Regenerate once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
-| `test --target NAME` | Regenerate, prepare required native editor support, then run one maintained target or [focus on files or cases](#focus-on-files-or-cases). |
+| `analyze [--target NAME]...` | Prepare contracts once, then analyze selected owners with fatal infos. Without selectors, check repository tools and tool tests, then every maintained package. |
+| `test --target NAME [--target NAME]...` | Prepare contracts and required native editor support once, then run the selected targets serially. For one target, optionally [focus on files or cases](#focus-on-files-or-cases). |
 | `test` | Run all maintained targets. This and the test phase of `check` run each logical target once; they do not expand the CI matrix. |
 | `check` | Run `generate --check`, `format --check`, `analyze`, then `test`, stopping between phases on failure. It neither bootstraps nor runs a desktop build/smoke. The first check detects stale parts **before** later phases can repair them. |
+
+Local Linux `analyze` and `test` [verify every contract incrementally](toolchain.md#generated-contract-artifacts),
+even for one file. The first run in a worktree can cost more than fresh generation:
+it compiles the generator and records dependencies. On repeat runs look for
+`current` versus `regenerated` counts, not just a `cached` compiler result.
+
+`TEST SUMMARY` and `ANALYZE TIMING` split the launcher's elapsed wall time
+into preparation and execution. Preparation includes discovery, SDK inspection,
+editor setup and contract generation. The `contract-generation` time is part of
+that figure, not an extra cost. Execution covers the analyzers or the whole test
+worker pool; individual `PASS` and `FAIL` times can overlap. Within `check`,
+analysis and tests each report only their own phase, excluding earlier steps.
 
 ## Discover targets
 
@@ -78,8 +104,8 @@ the launcher does not add dependencies or consumers. `adele_tools` checks
 owner, but `adele_plugin_interactions` is test-only. Analyze its files with
 `adele_desktop`.
 
-Run `dart tools/adele.dart analyze` for broad or uncertain impact, shared
-analyzer configuration, workspace wiring, or to reproduce CI analysis.
+Reserve `dart tools/adele.dart analyze` for risks that span the workspace
+(such as shared analyzer configuration) or to reproduce CI analysis.
 
 ### Review a Dart fix
 
@@ -123,7 +149,13 @@ and the relevant tests. Applied fixes do not mean all diagnostics are gone.
 ```sh
 dart tools/adele.dart test --list --filter adele_contract
 dart tools/adele.dart test --target adele_contract
+dart tools/adele.dart test --target adele_contract --target=chat_strategy_frontend
 ```
+
+Repeat `--target` for whole local targets. The launcher validates every exact
+name before preparation, runs each target once in first-requested order and
+reports all failures together. `--ci`, `--shard` and file or name filters
+require exactly one `--target`. Use `--jobs` only without `--target`.
 
 Use `dart tools/adele.dart test-plan --json` for the [CI matrix, shards and
 runner prerequisites](testing/ci.md). Both `test --list` and `test-plan` read
@@ -135,8 +167,8 @@ with the [registry tests](../../test/tools/adele_test.dart) and
 
 ### Focus on files or cases
 
-After bootstrap, keep the target's preparation and runner settings while
-narrowing the run from the repository root:
+After workspace resolution, narrow the run from the repository root while
+keeping the target's preparation and runner settings:
 
 ```sh
 dart tools/adele.dart test --target adele_contract \
@@ -184,12 +216,13 @@ adding production dependencies.
 
 ## Direct local iteration
 
-For a short feedback loop, run the affected file from its owning package, e.g.
+Once dependencies and generated parts are current, run just the affected file
+from its owning package, e.g.
 `dart test test/configuration_context_router_test.dart` in [`packages/contract/`](../../packages/contract/).
 In a Flutter package use
 `flutter test --no-pub <test-path>` or `flutter analyze --no-pub --fatal-infos`.
-Direct commands assume current dependencies and generated parts. After editing
-contract declarations, run `dart tools/adele.dart generate` from the root first.
+If contract inputs change, refresh parts with `dart tools/adele.dart generate`
+from the root before continuing direct runs.
 A passing direct test does not verify maintained target discovery, CI runner
 settings, or that the package is wired into the workspace.
 

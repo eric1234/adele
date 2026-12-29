@@ -62,6 +62,9 @@ Future<void> main(List<String> arguments) async {
           .convert(
             utf8.encode(
               jsonEncode([
+                // Bind launcher receipts to the verified build inputs as well
+                // as the actual snapshot, even for byte-identical rebuilds.
+                Platform.environment['ADELE_CONTRACT_GENERATOR_IDENTITY'],
                 Platform.version,
                 Platform.resolvedExecutable,
                 for (final path in [

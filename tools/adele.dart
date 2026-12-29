@@ -1115,9 +1115,12 @@ Future<void> main(List<String> arguments) async {
           _printListing(options.targets.map((target) => target.listing));
           return;
         }
+        final incremental = _localValidation;
         await _analyze(
-          await resolveFlutterSdk(Directory.current),
+          await resolveFlutterSdk(Directory.current, requireAot: incremental),
           options.targets,
+          launcherTimer,
+          incremental: incremental,
         );
         return;
       case 'check':
@@ -1136,14 +1139,27 @@ Future<void> main(List<String> arguments) async {
           );
           return;
         }
-        final selection = _discoverTests(options);
-        final sdk = await resolveFlutterSdk(Directory.current);
+        final testFiles = _discoverTestFiles(options);
+        final incremental = !check && !options.ci && _localValidation;
+        final sdk = await resolveFlutterSdk(
+          Directory.current,
+          requireAot: incremental,
+        );
         if (check) {
           await _generate(sdk, ['--check']);
           await _format(sdk, check: true);
-          await _analyze(sdk, _analysisByName.values);
+          // Each validation phase reports its own time, not earlier checks.
+          launcherTimer.reset();
+          await _analyze(sdk, _analysisByName.values, launcherTimer);
+          launcherTimer.reset();
         }
-        exitCode = await _runTests(sdk, options, selection);
+        exitCode = await _runTests(
+          sdk,
+          options,
+          testFiles,
+          launcherTimer,
+          incremental: incremental,
+        );
         return;
       case 'test-credential-store-native':
         if (arguments.length != 1) {
@@ -1328,7 +1344,7 @@ final class TestOptions {
     required this.jobs,
     required this.ci,
     this.listing,
-    this.target,
+    this.targets = const [],
     this.shard,
     this.files = const [],
     this.nameFilter,
@@ -1337,7 +1353,7 @@ final class TestOptions {
   final bool ci;
   final int jobs;
   final Iterable<TestTarget>? listing;
-  final String? target;
+  final List<TestTarget> targets;
   final int? shard;
   final List<String> files;
   final TestNameFilter? nameFilter;
@@ -1363,7 +1379,7 @@ TestOptions parseTestOptions(
     );
   }
   int? jobs;
-  String? target;
+  final selected = <TestTarget>[];
   int? shard;
   final files = <String>{};
   TestNameFilter? nameFilter;
@@ -1387,14 +1403,11 @@ TestOptions parseTestOptions(
       }
       jobs = _parseTestJobsValue(readValue('a positive integer'));
     } else if (option == '--target') {
-      if (target != null) {
-        throw const TestUsageException('--target may only be specified once.');
-      }
       final value = readValue('a target name');
       if (value.trim().isEmpty || value.startsWith('-')) {
         throw const TestUsageException('--target requires a target name.');
       }
-      target = value;
+      selected.add(lookupTestTarget(value));
     } else if (option == '--file') {
       final value = readValue('a repository-relative test file');
       if (value.trim().isEmpty) {
@@ -1443,9 +1456,11 @@ TestOptions parseTestOptions(
       throw TestUsageException('Unknown test option: $argument');
     }
   }
-  if (jobs != null && target != null) {
+  if (jobs != null && selected.isNotEmpty) {
     throw const TestUsageException('--target and --jobs cannot be combined.');
   }
+  // Check single-selector options before deduplicating local targets.
+  final target = selected.singleOrNull;
   if (files.isNotEmpty || nameFilter != null) {
     if (target == null) {
       throw const TestUsageException('Test filters require one --target.');
@@ -1455,33 +1470,34 @@ TestOptions parseTestOptions(
         'Test filters cannot be used with --shard.',
       );
     }
-    if (!lookupTestTarget(target).supportsTestFilters) {
+    if (!target.supportsTestFilters) {
       throw TestUsageException(
-        'Target $target does not run dart test or flutter test; filters are not supported.',
+        'Target ${target.name} does not run dart test or flutter test; filters are not supported.',
       );
     }
   }
   if (ci && target == null) {
-    throw const TestUsageException('--ci requires --target.');
+    throw const TestUsageException('--ci requires one --target.');
   }
   if (shard != null) {
     if (target == null || !ci) {
       throw const TestUsageException('--shard requires --target and --ci.');
     }
-    final selected = lookupTestTarget(target);
-    if (selected.ciShards <= 1) {
-      throw TestUsageException('Target $target does not support --shard.');
-    }
-    if (shard > selected.ciShards) {
+    if (target.ciShards <= 1) {
       throw TestUsageException(
-        'Invalid --shard $shard for $target; expected 1..${selected.ciShards}.',
+        'Target ${target.name} does not support --shard.',
+      );
+    }
+    if (shard > target.ciShards) {
+      throw TestUsageException(
+        'Invalid --shard $shard for ${target.name}; expected 1..${target.ciShards}.',
       );
     }
   }
   return TestOptions(
-    jobs: jobs ?? (target == null ? defaultTestJobs(numberOfProcessors) : 1),
+    jobs: jobs ?? (selected.isEmpty ? defaultTestJobs(numberOfProcessors) : 1),
     ci: ci,
-    target: target,
+    targets: selected.isEmpty ? testTargets : {...selected}.toList(),
     shard: shard,
     files: files.toList(),
     nameFilter: nameFilter,
@@ -1549,12 +1565,30 @@ Future<T> _withEditorSources<T>(
 );
 
 Future<void> _generate(FlutterSdk sdk, [List<String> options = const []]) =>
-    runContractCodegen(
-      repositoryRoot: Directory.current,
-      dartExecutable: sdk.dart,
-      environment: sdk.environment,
-      options: options,
+    timeBuildStage(
+      'contract-generation',
+      () => runContractCodegen(
+        repositoryRoot: Directory.current,
+        dartExecutable: sdk.dart,
+        environment: sdk.environment,
+        options: options,
+      ),
     );
+
+// CI (including the unflagged analysis job) prepares a checkout just once.
+// Keep fresh generation there, without building an AOT for a single use.
+bool get _localValidation =>
+    Platform.isLinux &&
+    !Platform.environment.containsKey('CI') &&
+    !Platform.environment.containsKey('GITHUB_ACTIONS');
+
+Future<void> _validationContracts(FlutterSdk sdk, bool incremental) =>
+    incremental
+    ? timeBuildStage(
+        'contract-generation',
+        () => prepareValidationContracts(Directory.current, sdk),
+      )
+    : _generate(sdk);
 
 Future<void> _format(FlutterSdk sdk, {required bool check}) =>
     _run('repository formatting', sdk.dart, [
@@ -1563,31 +1597,40 @@ Future<void> _format(FlutterSdk sdk, {required bool check}) =>
       '.',
     ], environment: sdk.environment);
 
-Future<void> _analyze(FlutterSdk sdk, Iterable<AnalysisTarget> targets) =>
-    _withEditorSources(Directory.current, (_) async {
-      await _generate(sdk);
-      for (final target in targets) {
-        for (final check in target.checks) {
-          await _run(
-            check.label,
-            sdk.runner(target.runner),
-            ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
-            workingDirectory: target.fromRoot ? null : check.path,
-            environment: sdk.environment,
-          );
-        }
+Future<void> _analyze(
+  FlutterSdk sdk,
+  Iterable<AnalysisTarget> targets,
+  Stopwatch timer, {
+  bool incremental = false,
+}) => _withEditorSources(Directory.current, (_) async {
+  await _validationContracts(sdk, incremental);
+  final execution = Stopwatch()..start();
+  try {
+    for (final target in targets) {
+      for (final check in target.checks) {
+        await _run(
+          check.label,
+          sdk.runner(target.runner),
+          ['analyze', '--fatal-infos', if (target.fromRoot) check.path],
+          workingDirectory: target.fromRoot ? null : check.path,
+          environment: sdk.environment,
+        );
       }
-    });
+    }
+  } finally {
+    execution.stop();
+    final timing = formatValidationTiming(
+      elapsed: timer.elapsed,
+      execution: execution.elapsed,
+    );
+    stdout.writeln('ANALYZE TIMING: $timing');
+  }
+});
 
-typedef _TestSelection = ({List<TestTarget> targets, List<String>? testFiles});
-
-_TestSelection _discoverTests(TestOptions options) {
-  final List<TestTarget> targets = options.target == null
-      ? testTargets
-      : <TestTarget>[lookupTestTarget(options.target!)];
+List<String>? _discoverTestFiles(TestOptions options) {
   // Validate discovery before source preparation, generation, or native builds.
   if (options.files.isNotEmpty) {
-    final target = targets.single;
+    final target = options.targets.single;
     final prefix = target.path == '.' ? '' : '${target.path}/';
     final List<String> discovered;
     try {
@@ -1615,10 +1658,10 @@ _TestSelection _discoverTests(TestOptions options) {
       }
       selected.add(file);
     }
-    return (targets: targets, testFiles: selected);
+    return selected;
   }
   List<String>? testFiles;
-  for (final target in targets) {
+  for (final target in options.targets) {
     if (target.ciShards == 1 && target.testDirectory == defaultTestDirectory) {
       continue; // Ordinary package runner discovery (or a native command).
     }
@@ -1635,15 +1678,17 @@ _TestSelection _discoverTests(TestOptions options) {
       throw StateError('Cannot discover tests for ${target.name}: $error');
     }
   }
-  return (targets: targets, testFiles: testFiles);
+  return testFiles;
 }
 
 Future<int> _runTests(
   FlutterSdk sdk,
   TestOptions options,
-  _TestSelection selection,
-) async {
-  final (:targets, :testFiles) = selection;
+  List<String>? testFiles,
+  Stopwatch timer, {
+  required bool incremental,
+}) async {
+  final targets = options.targets;
   String label(TestTarget target) {
     if (options.focused) return '${target.name} (focused)';
     if (options.shard == null) return target.name;
@@ -1666,7 +1711,7 @@ Future<int> _runTests(
   }
   await prepareCodeEditorSource(Directory.current);
   await prepareRichEditorSource(Directory.current);
-  await _generate(sdk);
+  await _validationContracts(sdk, incremental);
   final editorTargets = targets
       .where((target) => target.requiresNativeCodeEditor(testFiles))
       .toSet();
@@ -1739,6 +1784,10 @@ Future<int> _runTests(
       },
     );
 
+    final timing = formatValidationTiming(
+      elapsed: timer.elapsed,
+      execution: summary.elapsed,
+    );
     if (summary.failures.isNotEmpty) {
       stderr.writeln('FAILED TEST TARGETS:');
       for (final TestTargetResult failure in summary.failures) {
@@ -1748,8 +1797,7 @@ Future<int> _runTests(
     stdout.writeln(
       '${options.focused ? 'FOCUSED ' : ''}TEST SUMMARY: '
       'total ${summary.results.length}, passed ${summary.passed}, '
-      'failed ${summary.failures.length}, '
-      'elapsed ${formatTestDuration(summary.elapsed)}',
+      'failed ${summary.failures.length}, $timing',
     );
     return summary.succeeded ? 0 : summary.failures.first.exitCode;
   });
@@ -1838,7 +1886,7 @@ Commands:
   build-code-editor-tests
                      Build locked native test library and print its directory.
   format [--check]   Format or verify formatting for all Dart files.
-  generate [--check] Materialize or verify local native contract transport.
+  generate [--check] Generate afresh; --check verifies without writing or using receipts.
   clean-contracts    Remove ADELE native contract outputs, including marked orphans.
   analyze --list [--filter SUBSTRING]
   test --list [--filter SUBSTRING]
@@ -1848,10 +1896,14 @@ Commands:
   analyze [--target NAME]...
                      Analyze tools and all packages, or only named targets.
                      Repeat --target NAME or --target=NAME to run each once in order.
+                     Local Linux analyze/test verify all contracts incrementally;
+                     CI and test --ci generate afresh.
   test [--jobs N]    Run tests with at most N package processes (default: up to 2).
-  test --target NAME [--ci] [--shard N]
-                      Run exactly one named test target; --ci applies CI policy.
-                      --target=NAME is also supported.
+  test --target NAME [--target NAME]...
+                      Repeat --target NAME or --target=NAME for exact local targets.
+                      Prepare once, then run each once in order, without --jobs.
+  test --target NAME --ci [--shard N]
+                      Apply CI policy to exactly one named test target.
                       --shard N (or --shard=N) selects a 1-based CI shard;
                       requires --ci and a target declaring multiple CI shards.
   test --target NAME [--ci] [--file PATH]... [--plain-name TEXT | --name REGEX]

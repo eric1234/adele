@@ -7,13 +7,15 @@ import 'dart:io';
 import '../packages/plugin_builder/lib/plugin_builder.dart';
 import 'desktop_artifact_cache.dart';
 
+const _generator = 'contract-codegen-compilation';
+const _discovery = 'desktop-inputs-compilation';
 const _tools = {
-  'contract-codegen-compilation': (
+  _generator: (
     package: 'contract_codegen',
     entrypoint: 'packages/contract_codegen/bin/contract_codegen.dart',
     sources: 'packages/contract_codegen/bin/',
   ),
-  'desktop-inputs-compilation': (
+  _discovery: (
     package: 'adele_workspace',
     entrypoint: 'tools/desktop_build_inputs_worker.dart',
     sources: 'tools/',
@@ -27,14 +29,15 @@ final class DesktopToolArtifacts {
 
   final Directory root;
   final DesktopArtifactCache cache;
-  final List<String> sdkFiles;
+  final Map<String, Set<String>> sdkFiles;
   final _ToolInputs _inputs;
   final Map<String, File> _artifacts = {};
   final Map<String, String> _artifactHashes = {};
   final Map<String, Object> _artifactStats = {};
 
-  File get generator => _artifacts['contract-codegen-compilation']!;
-  File get discovery => _artifacts['desktop-inputs-compilation']!;
+  File get generator => _artifacts[_generator]!;
+  String get generatorIdentity => cache.componentIdentities[_generator]!;
+  File get discovery => _artifacts[_discovery]!;
 
   static Future<DesktopToolArtifacts> prepare({
     required Directory repositoryRoot,
@@ -42,11 +45,19 @@ final class DesktopToolArtifacts {
     required String dartExecutable,
     required String runtimeExecutable,
     Map<String, String>? environment,
-    required List<String> sdkFiles,
+    required List<String> aotCompilerFiles,
+    List<String>? desktopSdkFiles,
     required Object sdkVersion,
   }) async {
     final root = repositoryRoot.absolute;
-    final selectedSdkFiles = {...sdkFiles, runtimeExecutable}.toList();
+    // The generator must have the same identity for validation and deployment.
+    // Only a desktop caller also needs the discovery tool and its input tree.
+    final dartFiles = {dartExecutable, runtimeExecutable, ...aotCompilerFiles};
+    final selectedSdkFiles = {
+      _generator: dartFiles,
+      if (desktopSdkFiles != null)
+        _discovery: {...dartFiles, ...desktopSdkFiles},
+    };
     final inputs = await _ToolInputs.capture(root, selectedSdkFiles);
     final prepared = DesktopToolArtifacts._(
       root,
@@ -63,6 +74,7 @@ final class DesktopToolArtifacts {
     prepared._artifactStats[runtimeExecutable] =
         inputs.stats[runtimeExecutable]!;
     for (final tool in _tools.entries) {
+      if (!selectedSdkFiles.containsKey(tool.key)) continue;
       final options = [
         'compile',
         'aot-snapshot',
@@ -127,7 +139,6 @@ final class DesktopToolArtifacts {
   }
 
   Future<void> validate() async {
-    await validateArtifacts();
     final current = await _ToolInputs.capture(root, sdkFiles);
     if (jsonEncode(_inputs.sources) != jsonEncode(current.sources) ||
         jsonEncode(_inputs.hashes) != jsonEncode(current.hashes) ||
@@ -141,6 +152,7 @@ final class DesktopToolArtifacts {
         '${changed.isEmpty ? '' : ' Changed inputs: ${changed.take(3).join(', ')}'}',
       );
     }
+    await validateArtifacts();
   }
 
   Future<void> validateArtifacts() async {
@@ -168,10 +180,10 @@ final class _ToolInputs {
 
   static Future<_ToolInputs> capture(
     Directory root,
-    List<String> sdkFiles,
+    Map<String, Set<String>> sdkFiles,
   ) async {
     final watched = <String>{};
-    final common = <String>{...sdkFiles};
+    final common = <String>{};
     void file(Uri uri, Set<String> files, {bool optional = false}) {
       final path = File.fromUri(uri.normalizePath()).absolute.path;
       watched.add(path);
@@ -283,7 +295,9 @@ final class _ToolInputs {
     }
     final sources = <String, List<String>>{};
     for (final tool in _tools.entries) {
-      final files = {...common};
+      final sdk = sdkFiles[tool.key];
+      if (sdk == null) continue;
+      final files = {...common, ...sdk};
       final pending = [tool.value.package];
       final seen = <String>{};
       while (pending.isNotEmpty) {

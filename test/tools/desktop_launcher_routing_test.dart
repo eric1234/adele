@@ -37,6 +37,9 @@ void main() {
   late DesktopLauncherFixture fixture;
   setUp(() async {
     fixture = await DesktopLauncherFixture.create();
+    // Exercise local routing even when this suite itself runs in CI.
+    fixture.environment.remove('CI');
+    fixture.environment.remove('GITHUB_ACTIONS');
     for (final name in [
       'adele_tools',
       'git_backend',
@@ -62,6 +65,30 @@ void main() {
   });
 
   const dependencyCommands = ['pub-get', 'workspace-list'];
+  const generatorCompilation = [
+    'compile|$codegenEntrypoint',
+    'compiled|$codegenEntrypoint',
+  ];
+  const localPreparation = [
+    'inspect-sdk',
+    ...generatorCompilation,
+    'generate|aot|--incremental',
+  ];
+
+  const duration = r'\d+(?:ms|\.\d+s)';
+  final generationTiming = RegExp(
+    '==> contract-generation \\[(done|failed), $duration\\]',
+  );
+
+  void expectTimedSummary(ProcessResult result, String prefix) {
+    final output = result.stdout.toString();
+    expect(generationTiming.allMatches(output).map((m) => m[1]), ['done']);
+    final summary = RegExp(
+      '${RegExp.escape(prefix)} elapsed $duration '
+      '\\(preparation $duration, execution $duration\\)',
+    );
+    expect(summary.allMatches(output), hasLength(1), reason: output);
+  }
 
   List<String> toolsAnalysis() => [
     for (final path in ['tools', 'test/tools'])
@@ -359,13 +386,35 @@ void main() {
     expect(fixture.commands.existsSync(), isFalse);
   });
 
-  test('invalid test target fails before generation or workers', () async {
-    final result = await fixture.invoke(['test', '--target', 'not-a-target']);
-    expect(result.exitCode, 64);
-    expect(result.stderr, contains('Unknown test target: not-a-target'));
+  test(
+    'invalid later test target fails before generation or workers',
+    () async {
+      final result = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '--target',
+        'not-a-target',
+      ]);
+      expect(result.exitCode, 64);
+      expect(result.stderr, contains('Unknown test target: not-a-target'));
+      expect(result.stderr, contains('test --list'));
+      expect(fixture.commands.existsSync(), isFalse);
+      expect(fixture.generatedContract.existsSync(), isFalse);
+      expect(result.stdout, isNot(contains('START test:')));
+    },
+  );
+
+  test('test batch checks every discovery root before preparation', () async {
+    Directory('${fixture.root.path}/test/tools').deleteSync(recursive: true);
+    final result = await fixture.invoke([
+      'test',
+      '--target=$interactions',
+      '--target=adele_tools',
+    ]);
+    expect(result.exitCode, 1);
+    expect(result.stderr, contains('Cannot discover tests for adele_tools'));
     expect(fixture.commands.existsSync(), isFalse);
-    expect(fixture.generatedContract.existsSync(), isFalse);
-    expect(result.stdout, isNot(contains('START test:')));
+    expect(Directory('${fixture.root.path}/.adele').existsSync(), isFalse);
   });
 
   test(
@@ -541,10 +590,7 @@ void main() {
       ]);
       expect(result.exitCode, 1);
       expect(result.stderr, contains('CodeForge rustup failed (35)'));
-      expect(fixture.commands.readAsLinesSync(), [
-        'inspect-sdk',
-        'generate|dart',
-      ]);
+      expect(fixture.commands.readAsLinesSync(), localPreparation);
       expect(result.stdout, isNot(contains('START test:')));
     },
   );
@@ -607,6 +653,7 @@ void main() {
         fixture.contractSource.readAsStringSync(),
       );
       expect(result.stdout, contains('==> START test: adele_tools'));
+      expectTimedSummary(result, 'TEST SUMMARY: total 1, passed 1, failed 0,');
       expect(fixture.toolsTestArguments.readAsLinesSync(), [
         'test',
         'test/tools',
@@ -632,17 +679,101 @@ void main() {
       expect(fixture.commands.readAsLinesSync(), [
         'inspect-sdk',
         ...dependencyCommands,
-        'inspect-sdk',
-        'generate|dart',
+        ...localPreparation,
         ...fullAnalysis(),
       ]);
-      fixture.expectGenerationArguments();
+      fixture.expectGenerationArguments(['--incremental'], true);
       expect(fixture.generatedContract.readAsStringSync(), changedContract);
     },
   );
 
   const frontend = 'chat_strategy_frontend';
   const contract = 'adele_contract';
+
+  test('CI analysis and unflagged CI tests need no cached tools', () async {
+    File('${fixture.sdkBin.path}/dartaotruntime').deleteSync();
+    fixture.environment['CI'] = 'true';
+    final analysis = await fixture.invoke(['analyze']);
+    expect(analysis.exitCode, 0, reason: '${analysis.stderr}');
+    fixture.environment.remove('CI');
+    fixture.environment['GITHUB_ACTIONS'] = 'true';
+    final tests = await fixture.invoke(['test', '--target=$contract']);
+    expect(tests.exitCode, 0, reason: '${tests.stderr}');
+    expect(fixture.commands.readAsLinesSync(), [
+      'inspect-sdk',
+      'generate|dart',
+      ...fullAnalysis(),
+      'inspect-sdk',
+      'generate|dart',
+      'test|dart|${fixture.root.path}/packages/contract',
+    ]);
+  });
+
+  test(
+    'local validation shares only the generator with desktop builds',
+    () async {
+      final analysis = await fixture.invoke(['analyze', '--target=$contract']);
+      expect(analysis.exitCode, 0, reason: '${analysis.stderr}');
+      expect(fixture.publishedFiles(), hasLength(2));
+      fixture.expectNoPublishedInstallations();
+      fixture.changeSource(gitEntrypoint);
+      fixture.changeSource('test/tools/nested/example_test.dart');
+      final tests = await fixture.invoke([
+        'test',
+        '--target=adele_tools',
+        '--file=test/tools/nested/example_test.dart',
+      ]);
+      expect(tests.exitCode, 0, reason: '${tests.stderr}');
+      expect(fixture.commands.readAsLinesSync(), [
+        ...localPreparation,
+        packageAnalysis(contract),
+        'inspect-sdk',
+        'generate|aot|--incremental',
+        'test|dart|${fixture.root.path}',
+      ]);
+      fixture.expectGenerationArguments(['--incremental'], true);
+      await fixture.prepare();
+      expect(fixture.toolCompilations(), [workerEntrypoint]);
+    },
+  );
+
+  test(
+    'damaged generator cannot run or fall back after a failed rebuild',
+    () async {
+      const args = ['analyze', '--target=$contract'];
+      final cold = await fixture.invoke(args);
+      expect(cold.exitCode, 0, reason: '${cold.stderr}');
+      fixture
+          .componentArtifact('contract-codegen-compilation')
+          .writeAsStringSync('damaged');
+      fixture.commands.deleteSync();
+      fixture.environment['ADELE_TEST_FAIL_ENTRYPOINT'] = codegenEntrypoint;
+      final retry = await fixture.invoke(args);
+      expect(retry.exitCode, 17, reason: '${retry.stderr}');
+      expect(fixture.commands.readAsLinesSync(), [
+        'inspect-sdk',
+        'compile|$codegenEntrypoint',
+      ]);
+    },
+  );
+
+  test(
+    'generator-only preparation fences its inputs before running consumers',
+    () async {
+      File('${fixture.root.path}/$workerEntrypoint').deleteSync();
+      Directory(
+        '${fixture.flutterRoot}/bin/cache/artifacts',
+      ).deleteSync(recursive: true);
+      fixture.environment['ADELE_TEST_MUTATE_TOOL_DURING_GENERATION'] =
+          transitiveSource;
+      final failed = await fixture.invoke(['test', '--target=$contract']);
+      expect(failed.exitCode, 1, reason: '${failed.stderr}');
+      expect(failed.stderr, contains('Build tool inputs or artifacts changed'));
+      expect(fixture.commands.readAsLinesSync(), localPreparation);
+      expect(fixture.publishedFiles(), isEmpty);
+    },
+  );
+
   for (final (arguments, names) in [
     (['--target', frontend], [frontend]),
     (['--target=adele_tools'], ['adele_tools']),
@@ -657,15 +788,15 @@ void main() {
         final result = await fixture.invoke(['analyze', ...arguments]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(fixture.commands.readAsLinesSync(), [
-          'inspect-sdk',
-          'generate|dart',
+          ...localPreparation,
           for (final name in names)
             if (name == 'adele_tools')
               ...toolsAnalysis()
             else
               packageAnalysis(name),
         ]);
-        fixture.expectGenerationArguments();
+        fixture.expectGenerationArguments(['--incremental'], true);
+        expectTimedSummary(result, 'ANALYZE TIMING:');
         expectNoNativeBuild();
       },
     );
@@ -688,9 +819,9 @@ void main() {
       expect(result.exitCode, 42);
       expect(result.stderr, contains('analyzer diagnostic'));
       expect(result.stderr, contains('FAILED: $frontend exited with code 42.'));
+      expectTimedSummary(result, 'ANALYZE TIMING:');
       expect(fixture.commands.readAsLinesSync(), [
-        'inspect-sdk',
-        'generate|dart',
+        ...localPreparation,
         packageAnalysis(contract),
         packageAnalysis(frontend),
       ]);
@@ -739,8 +870,7 @@ void main() {
       ]);
       expect(result.exitCode, 39, reason: '${result.stderr}');
       expect(fixture.commands.readAsLinesSync(), [
-        'inspect-sdk',
-        'generate|dart',
+        ...localPreparation,
         'test|dart|${fixture.root.path}',
       ]);
       expect(fixture.toolsTestArguments.readAsLinesSync(), [
@@ -749,6 +879,10 @@ void main() {
         linked,
       ]);
       expect(result.stdout, contains('==> FAIL test: adele_tools (focused)'));
+      expectTimedSummary(
+        result,
+        'FOCUSED TEST SUMMARY: total 1, passed 0, failed 1,',
+      );
       expect(
         result.stderr,
         'FAILED TEST TARGETS:\n  adele_tools (focused) (exit 39)\n',
@@ -875,8 +1009,7 @@ void main() {
         ]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(fixture.commands.readAsLinesSync(), [
-          'inspect-sdk',
-          'generate|dart',
+          ...localPreparation,
           'test|flutter|${fixture.root.path}/app',
         ]);
         expect(fixture.appTestInvocations(), [
@@ -1131,8 +1264,7 @@ void main() {
         ]);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(fixture.commands.readAsLinesSync(), [
-          'inspect-sdk',
-          'generate|dart',
+          if (ci) ...['inspect-sdk', 'generate|dart'] else ...localPreparation,
           'test|flutter|${fixture.root.path}/$gitHostedPath',
         ]);
         expect(fixture.gitHostedArguments.readAsLinesSync(), [
@@ -1143,6 +1275,61 @@ void main() {
       },
     );
   }
+
+  test(
+    'test batch prepares once and runs only requested workers in order',
+    () async {
+      final result = await fixture.invoke([
+        'test',
+        '--target',
+        gitHosted,
+        '--target=$interactions',
+        '--target=adele_tools',
+        '--target=$gitHosted',
+        '--target=adele_desktop',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(fixture.commands.readAsLinesSync(), [
+        ...localPreparation,
+        'test|flutter|${fixture.root.path}/$gitHostedPath',
+        'test|flutter|${fixture.root.path}/app',
+        'test|dart|${fixture.root.path}',
+        'test|flutter|${fixture.root.path}/app',
+      ]);
+      expect(fixture.nativeBuildDirectories.readAsLinesSync(), hasLength(1));
+      expect(fixture.gitHostedArguments.readAsLinesSync(), ['test']);
+      expect(fixture.appTestInvocations(), unorderedEquals(wholeAppRuns));
+      expect(fixture.toolsTestArguments.readAsLinesSync(), [
+        'test',
+        'test/tools',
+      ]);
+      expectTimedSummary(result, 'TEST SUMMARY: total 4, passed 4, failed 0,');
+    },
+  );
+
+  test(
+    'test batch reports all failures and returns the first exit code',
+    () async {
+      fixture.environment['ADELE_TEST_FAIL_CREDENTIAL_NATIVE'] = '1';
+      fixture.environment['ADELE_TEST_FAIL_TOOLS'] = '1';
+      final result = await fixture.invoke([
+        'test',
+        '--target=adele_credential_store_native',
+        '--target=adele_tools',
+        '--target=$contract',
+      ]);
+      expect(result.exitCode, 37, reason: '${result.stderr}');
+      expect(
+        result.stderr,
+        'FAILED TEST TARGETS:\n'
+        '  adele_credential_store_native (exit 37)\n'
+        '  adele_tools (exit 39)\n',
+      );
+      expect(result.stdout, contains('==> PASS test: $contract'));
+      expectTimedSummary(result, 'TEST SUMMARY: total 3, passed 1, failed 2,');
+      expectNoNativeBuild();
+    },
+  );
 
   for (final targetName in [
     'adele_tools',
@@ -1167,9 +1354,9 @@ void main() {
           ? tooling.testTargets
           : [tooling.lookupTestTarget(targetName)];
       final recorded = fixture.commands.readAsLinesSync();
-      expect(recorded.take(2), ['inspect-sdk', 'generate|dart']);
+      expect(recorded.take(localPreparation.length), localPreparation);
       expect(
-        recorded.skip(2),
+        recorded.skip(localPreparation.length),
         unorderedEquals([
           for (final target in targets)
             'test|${target.executable}|${fixture.root.path}${target.path == '.' ? '' : '/${target.path}'}'
@@ -1199,7 +1386,7 @@ void main() {
           'test/tools',
         ]);
       }
-      fixture.expectGenerationArguments();
+      fixture.expectGenerationArguments(['--incremental'], true);
     });
   }
 
@@ -1212,23 +1399,21 @@ void main() {
       'FAILED TEST TARGETS:\n  adele_credential_store_native (exit 37)\n',
     );
     final recorded = fixture.commands.readAsLinesSync();
-    expect(recorded.take(2), ['inspect-sdk', 'generate|dart']);
+    expect(recorded.take(localPreparation.length), localPreparation);
     expect(
-      recorded.skip(2),
+      recorded.skip(localPreparation.length),
       unorderedEquals([
         for (final target in tooling.testTargets)
           'test|${target.executable}|${fixture.root.path}${target.path == '.' ? '' : '/${target.path}'}'
               '${target.name == 'adele_credential_store_native' ? '|${target.arguments.join(' ')}' : ''}',
       ]),
     );
-    expect(
-      result.stdout,
-      contains(
-        'TEST SUMMARY: total ${tooling.testTargets.length}, '
-        'passed ${tooling.testTargets.length - 1}, failed 1,',
-      ),
+    expectTimedSummary(
+      result,
+      'TEST SUMMARY: total ${tooling.testTargets.length}, '
+      'passed ${tooling.testTargets.length - 1}, failed 1,',
     );
-    fixture.expectGenerationArguments();
+    fixture.expectGenerationArguments(['--incremental'], true);
   });
 
   for (final (name, failure, code) in [
@@ -1249,6 +1434,17 @@ void main() {
           reason: '${result.stdout}\n${result.stderr}',
         );
         expect(result.stdout, contains('==> PASS test: adele_desktop ('));
+        final output = result.stdout.toString();
+        // The initial --check and the two validation phases each generate once.
+        expect(generationTiming.allMatches(output), hasLength(3));
+        expect(
+          fixture.commands.readAsLinesSync().where(
+            (s) => s.startsWith('generate|'),
+          ),
+          ['generate|dart|--check', 'generate|dart', 'generate|dart'],
+        );
+        expect('ANALYZE TIMING: elapsed '.allMatches(output), hasLength(1));
+        expect('TEST SUMMARY:'.allMatches(output), hasLength(1));
         expect(
           fixture.commands.readAsLinesSync().where(
             (line) => line == 'inspect-sdk',
@@ -1421,8 +1617,12 @@ void main() {
     test(
       '${resolveFirst ? 'resolve-workspace then ' : ''}${arguments.join(' ')} stops consumers on generation failure',
       () async {
-        final incremental =
+        final desktop =
             arguments.contains('linux') && arguments.first != 'smoke';
+        final local =
+            arguments.first == 'analyze' ||
+            arguments.first == 'test' && !arguments.contains('--ci');
+        final incremental = desktop || local;
         fixture.environment['ADELE_TEST_FAIL_GENERATION'] = '1';
         // Even retained output must not let consumers bypass failed generation.
         fixture.generatedContract.writeAsStringSync('retained contract');
@@ -1438,6 +1638,12 @@ void main() {
         final result = await fixture.invoke(arguments);
         expect(result.exitCode, 29);
         expect(result.stdout, contains('contract generator output'));
+        final output = result.stdout.toString();
+        expect(generationTiming.allMatches(output).map((m) => m[1]), [
+          'failed',
+        ]);
+        expect(output, isNot(contains('TEST SUMMARY:')));
+        expect(output, isNot(contains('ANALYZE TIMING:')));
         expect(result.stderr, contains('contract generator failed'));
         expect(
           result.stderr,
@@ -1448,7 +1654,8 @@ void main() {
           if (arguments.first == 'bootstrap' || resolveFirst)
             ...dependencyCommands,
           if (resolveFirst) 'inspect-sdk',
-          if (incremental) ...toolCompilationEvents,
+          if (desktop) ...toolCompilationEvents,
+          if (local) ...generatorCompilation,
           incremental ? 'generate|aot|--incremental' : 'generate|dart',
         ]);
         fixture.expectGenerationArguments([

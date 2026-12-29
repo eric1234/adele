@@ -16,6 +16,21 @@ final class FlutterSdk {
   String get flutter => '$root/bin/flutter';
   String get runtime => '${File(dart).parent.path}/dartaotruntime';
 
+  // Dart AOT compiler inputs beyond the selected dart and dartaotruntime.
+  // Compiling a pure Dart tool doesn't require Flutter desktop engine assets.
+  List<String> get aotCompilerFiles => [
+    for (final path in [
+      'bin/dartvm',
+      'bin/snapshots/dartdev_aot.dart.snapshot',
+      'bin/snapshots/gen_kernel_aot.dart.snapshot',
+      'bin/utils/gen_snapshot',
+      'lib/_internal/vm_platform_strong.dill',
+      'lib/_internal/vm_platform_product.dill',
+      'lib/_internal/vm_platform.dill',
+    ])
+      '$root/bin/cache/dart-sdk/$path',
+  ];
+
   String runner(String name) => switch (name) {
     'dart' => dart,
     'flutter' => flutter,

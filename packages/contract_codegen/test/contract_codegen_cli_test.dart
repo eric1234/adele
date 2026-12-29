@@ -83,11 +83,14 @@ void main() {
       Future<ProcessResult> runAot(
         List<String> options, {
         int exitCode = 0,
+        String? buildIdentity,
       }) async {
-        final result = await Process.run(runtime, [
-          snapshot,
-          ...options,
-        ], workingDirectory: fixture.directory.path);
+        final result = await Process.run(
+          runtime,
+          [snapshot, ...options],
+          workingDirectory: fixture.directory.path,
+          environment: {'ADELE_CONTRACT_GENERATOR_IDENTITY': ?buildIdentity},
+        );
         expect(
           result.exitCode,
           exitCode,
@@ -106,6 +109,12 @@ void main() {
       expect(await output.readAsString(), expected.contents);
       expect(await output.lastModified(), modified);
       await runAot(['--incremental', '--check'], exitCode: 64);
+
+      // The same executable can be produced from different build inputs.
+      final rebuilt = await runAot(['--incremental'], buildIdentity: 'a' * 64);
+      expect(rebuilt.stdout, contains('0 current, 1 regenerated'));
+      final restored = await runAot(['--incremental']);
+      expect(restored.stdout, contains('0 current, 1 regenerated'));
 
       // Even a correctly sealed receipt is local optimization state, not the
       // authority used by ordinary generation or --check.
