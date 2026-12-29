@@ -379,6 +379,56 @@ void main() {
   );
 
   test(
+    'Git metadata in captured HOME blocks search but not a direct read',
+    () async {
+      await install();
+      final hidden = await Directory(
+        '${home.path}/.GiT/profile',
+      ).create(recursive: true);
+      await File('${hidden.path}/ok').writeAsString('ordinary text');
+      provider.liveObjects.bind(
+        other,
+        WorktreeEnvironment(
+          environment.root,
+          gitCheckout: environment.gitCheckout,
+          projectRepositoryRoot: repository,
+          fileEnvironment: {'HOME': hidden.path},
+        ),
+      );
+      final profile = await provider.describeSearch(other);
+      const target = '~/ok';
+      final search = provider.searchExternalContent(
+        other,
+        EnvironmentExternalContentSearchRequest(
+          expectedProfileId: profile.profileId,
+          scope: EnvironmentSearchScope.parse(target),
+          pattern: '--version',
+          includeIgnored: true,
+          limit: 1,
+          context: 0,
+        ),
+      );
+      await expectLater(
+        search.single,
+        throwsA(
+          _failure('search_git_metadata')
+              .having((e) => e.details, 'details', {'relativePath': 'ok'})
+              .having((e) => e.message, 'message', isNot(contains(home.path))),
+        ),
+      );
+      final file = await provider.readExternalFile(
+        other,
+        EnvironmentExternalFileReadRequest(
+          address: EnvironmentFileAddress.parse(target),
+        ),
+      );
+      expect(file.address.render(), target);
+      expect(file.text, 'ordinary text');
+      expect(await File('${temp.path}/launches').readAsString(), 'PP');
+    },
+  );
+
+  test(
     're-probes a direct installation with fixed argv, cwd and environment',
     () async {
       await expectLater(provider.describeSearch(id), throwsA(unavailable));
@@ -631,9 +681,9 @@ void main() {
       .timeout(const Duration(seconds: 5));
 
   final invalidExtraHit = throwsA(
-    _failure(
-      'search_invalid_output',
-    ).having((e) => e.details, 'details', {'environmentId': id.value}),
+    _failure('search_invalid_output')
+        .having((e) => e.message, 'message', 'Invalid search output.')
+        .having((e) => e.details, 'details', {'environmentId': id.value}),
   );
 
   for (final content in [false, true]) {
@@ -793,6 +843,19 @@ void main() {
           ),
         )
         .single;
+
+    test(
+      'scope and hit validation do not require UTF-8 file contents',
+      () async {
+        // The fixture supplies the match; the provider only inspects the file.
+        await rootFile('ok').writeAsBytes([0xff]);
+        expect((await search(scope: 'ok')).matches.single.path, 'ok');
+        await expectLater(
+          provider.readFile(id, 'ok'),
+          throwsA(_failure('invalid_utf8')),
+        );
+      },
+    );
 
     test('rejects out-of-scope records for files and directories', () async {
       for (final all in [true, false]) {
@@ -1489,14 +1552,9 @@ void main() {
           await Link('${home.path}/alias').create('pkg');
           await Link('${lib.parent.path}/link').create('lib');
           await Directory('${lib.path}/.GiT/log').create(recursive: true);
-          expect(
-            (await Process.run('mkfifo', ['${lib.path}/pipe'])).exitCode,
-            0,
-          );
           for (final (path, code) in [
             ('ok', 'search_invalid_scope'),
             ('~/pkg/lib/ok', 'search_invalid_scope'),
-            ('~/pkg/lib/pipe', 'search_invalid_scope'),
             ('~/pkg/lib/.GiT/log', 'search_git_metadata'),
             ('~/pkg/missing', 'not_found'),
             ('~/alias/lib', 'path_alias_unsupported'),
@@ -1518,6 +1576,38 @@ void main() {
             throwsA(_failure('search_invalid_pattern')),
           );
           expect(await enumerating.exists(), isFalse);
+        },
+      );
+
+      test(
+        'rejects an unwritten FIFO as scope, hit and private extra',
+        () async {
+          const bound = Duration(seconds: 5);
+          final created = await Process.run('mkfifo', [
+            '${lib.path}/private-pipe',
+          ]).timeout(bound);
+          expect(created.exitCode, 0, reason: created.stderr.toString());
+          await expectLater(
+            scoped(
+              directory: '~/pkg/lib/private-pipe',
+              all: true,
+            ).single.timeout(bound),
+            throwsA(
+              _failure('search_invalid_scope').having(
+                (e) => e.details,
+                'details',
+                {'relativePath': 'pkg/lib/private-pipe'},
+              ),
+            ),
+          );
+          expect(await enumerating.exists(), isFalse);
+          await records.writeAsString('private-pipe\x00');
+          await expectLater(
+            scoped().single.timeout(bound),
+            throwsA(_failure('not_regular_file')),
+          );
+          await records.writeAsString('ok\x00private-pipe\x00');
+          await expectLater(scoped().single.timeout(bound), invalidExtraHit);
         },
       );
 

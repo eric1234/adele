@@ -175,16 +175,12 @@ final class WorktreeEnvironment {
   }
 
   Future<File> _directExternalFile(EnvironmentFileAddress address) async {
-    final file = File(await _directExternalPath(address.origin, address.path));
-    final stat = await file.stat();
-    // Check POSIX S_IFREG as well: devices must never be opened as files.
-    if (!_isRegularFile(stat)) {
-      throw _failure(
-        'not_regular_file',
-        'The requested path is not a regular file.',
-      );
-    }
-    return file;
+    final (:path, :stat) = await _inspectDirectPath(
+      address.origin,
+      address.path,
+    );
+    if (!_isRegularFile(stat)) throw _notRegularFile();
+    return File(path);
   }
 
   Future<EnvironmentTextFileCreation> createTextFile(
@@ -527,8 +523,14 @@ final class WorktreeEnvironment {
       return;
     }
     validateEnvironmentDiscoveryPath(relativePath);
-    final file = await _resolveRegularFile(relativePath);
-    if (!_isRegularFile(await file.stat())) {
+    final inspected = await _inspectDirectPath(
+      EnvironmentFileOrigin.workspace,
+      relativePath,
+    );
+    if (inspected.stat.type != FileSystemEntityType.file) {
+      throw _notRegularFile(relativePath);
+    }
+    if (!_isRegularFile(inspected.stat)) {
       throw _failure('not_regular_file', 'Expected a regular file.');
     }
   }
@@ -551,26 +553,13 @@ final class WorktreeEnvironment {
         relativePath: relativePath,
       );
     }
-    final String candidate;
-    if (scope.origin == EnvironmentFileOrigin.workspace) {
-      candidate = _candidate(relativePath);
-      await _rejectSymbolicLinkComponents(
-        relativePath,
-        requireLive: requireLive,
-      );
-      await _requireExisting(candidate, relativePath, 'search scope');
-      if (await _resolve(candidate, relativePath, 'search scope') !=
-          candidate) {
-        throw _pathAliasUnsupported(relativePath);
-      }
-    } else {
-      candidate = await _directExternalPath(
-        scope.origin,
-        relativePath,
-        requireLive: requireLive,
-      );
-    }
-    final stat = await FileStat.stat(candidate);
+    final inspected = await _inspectDirectPath(
+      scope.origin,
+      relativePath,
+      kind: 'search scope',
+      requireLive: requireLive,
+    );
+    final stat = inspected.stat;
     if (stat.type != FileSystemEntityType.directory && !_isRegularFile(stat)) {
       throw _failure(
         'search_invalid_scope',
@@ -578,24 +567,50 @@ final class WorktreeEnvironment {
         relativePath: relativePath,
       );
     }
-    return (path: candidate, stat: stat);
+    return inspected;
+  }
+
+  // Callers supply validated canonical components, or '' for the origin itself.
+  // A leading ~ is a literal component here. The stat is not an atomic snapshot.
+  Future<({String path, FileStat stat})> _inspectDirectPath(
+    EnvironmentFileOrigin origin,
+    String relativePath, {
+    String kind = 'file',
+    void Function()? requireLive,
+  }) async {
+    final path = origin == EnvironmentFileOrigin.workspace
+        ? await _directWorkspacePath(
+            relativePath,
+            kind,
+            requireLive: requireLive,
+          )
+        : await _directExternalPath(
+            origin,
+            relativePath,
+            requireLive: requireLive,
+          );
+    return (path: path, stat: await FileStat.stat(path));
+  }
+
+  Future<String> _directWorkspacePath(
+    String relativePath,
+    String kind, {
+    void Function()? requireLive,
+  }) async {
+    final candidate = _candidate(relativePath);
+    await _rejectSymbolicLinkComponents(relativePath, requireLive: requireLive);
+    await _requireExisting(candidate, relativePath, kind);
+    if (await _resolve(candidate, relativePath, kind) != candidate) {
+      throw _pathAliasUnsupported(relativePath);
+    }
+    return candidate;
   }
 
   Future<File> _resolveRegularFile(String relativePath) async {
-    final String candidate = _candidate(relativePath);
-    await _rejectSymbolicLinkComponents(relativePath);
-    await _requireExisting(candidate, relativePath, 'file');
-    final String resolved = await _resolve(candidate, relativePath, 'file');
-    if (resolved != candidate) {
-      throw _pathAliasUnsupported(relativePath);
-    }
+    final resolved = await _directWorkspacePath(relativePath, 'file');
     if (await FileSystemEntity.type(resolved, followLinks: true) !=
         FileSystemEntityType.file) {
-      throw _failure(
-        'not_regular_file',
-        'The requested path is not a regular file.',
-        relativePath: relativePath,
-      );
+      throw _notRegularFile(relativePath);
     }
     return File(resolved);
   }
@@ -913,8 +928,15 @@ final class WorktreeEnvironment {
   }
 }
 
+// Check POSIX S_IFREG as well: devices must never be opened as files.
 bool _isRegularFile(FileStat stat) =>
     stat.type == FileSystemEntityType.file && stat.mode & 0xf000 == 0x8000;
+
+EnvironmentFailure _notRegularFile([String? relativePath]) => _failure(
+  'not_regular_file',
+  'The requested path is not a regular file.',
+  relativePath: relativePath,
+);
 
 const _homeUnavailable = EnvironmentFailure(
   code: 'home_unavailable',
