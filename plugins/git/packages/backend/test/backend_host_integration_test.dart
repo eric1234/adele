@@ -151,6 +151,27 @@ void main() {
         for (final name in names) {
           await File('${root.path}/$name').writeAsBytes(binary);
         }
+        if (id == primary) {
+          final paths = ['', ...names];
+          final batch = await provider.inspectPaths(
+            id,
+            EnvironmentPathInspectionRequest(
+              origin: EnvironmentFileOrigin.workspace,
+              paths: paths,
+              excludedComponent: null,
+            ),
+          );
+          expect(batch.origin, EnvironmentFileOrigin.workspace);
+          expect(batch.entries.map((entry) => entry.path), paths);
+          expect(batch.entries.map((entry) => entry.kind), [
+            EnvironmentDirectoryEntryKind.directory,
+            for (final _ in names) EnvironmentDirectoryEntryKind.file,
+          ]);
+          expect(
+            batch.entries.map((entry) => entry.observationId).toSet(),
+            hasLength(paths.length),
+          );
+        }
         await _git(root, ['add', '--', ...names]);
         final index = File(
           await _git(root, [

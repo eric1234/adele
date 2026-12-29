@@ -8,4 +8,4 @@ export 'src/git_portable_unstaged_snapshot.dart';
 export 'src/git_task_anchor_store.dart';
 export 'src/git_worktree_environment_provider.dart';
 export 'src/ids.dart';
-export 'src/worktree_environment.dart';
+export 'src/worktree_environment.dart' hide GitPathInspector;
