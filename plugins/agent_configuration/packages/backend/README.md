@@ -24,16 +24,34 @@ and the [hosted catalog tests](../frontend/test/desktop/agent_catalog_integratio
 [`AgentSelectionBackend`](lib/src/agent_selection_backend.dart) owns the
 `adele_agent_selections` table. Each row ties a published Session to a nullable
 global record ID and a revision. No row means no selection at revision zero.
-Reading or clearing needs no catalog; setting a non-null ID requires a fresh
-observation containing that ID. The catalog check and Project write are not one
-transaction: a definition can disappear after validation.
+The [selection service](../contract/lib/agent_configuration_contract.dart) exposes three operations:
 
-Updates compare the caller's observed revision and [conditionally write](../../../../packages/project_storage/README.md#ensure-read-and-conditionally-write) one row.
-Every acknowledged update advances the revision, even a reselect or clear;
-clearing retains the row so a stale writer cannot treat it as untouched. A
-known prewrite mismatch is `stale_revision`. After transaction submission, a
-missing acknowledgement is `outcome_uncertain`, not proof of rollback. Reread
-authoritative state before another change; never replay the write. The
+- `readSessionSelection` returns the stored snapshot without reading Agents or
+  changing the selection, even if the selected definition has been deleted.
+- `updateSessionSelection` explicitly writes against the caller's revision. A
+  non-null ID must appear in a fresh observation. An explicit clear needs no
+  catalog. Even a reselect or repeated clear advances the revision.
+- `resolveSessionSelection` reads stored state and one fresh catalog. A complete
+  observation preserves a present ID and replaces a missing or null ID with
+  the first choice, or null if empty. Only a change writes: an empty catalog
+  leaves an untouched Session at revision zero. An incomplete observation never
+  writes. Present IDs remain usable; an omitted ID is unresolved. Failed reads
+  or invalid observations are not empty catalogs.
+
+Resolution returns the stored snapshot, completeness and choices ordered by
+trimmed full name (record ID if blank) using case-sensitive `String.compareTo`,
+then by ID. Choices contain only IDs and authored names. Native callers can use
+`resolveSessionSelectionWithDefinition` to get the selected definition from
+that same observation. Neither the selector nor Run capture uses resolution yet.
+
+Both write paths [conditionally write](../../../../packages/project_storage/README.md#ensure-read-and-conditionally-write)
+one row against the observed revision. Each acknowledged write advances it once;
+clearing retains the row so a stale writer cannot treat it as untouched. The
+catalog read and Project write are not one transaction: a definition can
+change after observation. A known prewrite mismatch is `stale_revision`. After
+transaction submission, a missing acknowledgement is `outcome_uncertain`, not
+proof of rollback. Use `readSessionSelection` before another change; never
+replay the write or use a potentially mutating resolution as a read. The
 [selection tests](test/agent_selection_backend_test.dart) distinguish these
 cases from corrupt rows and exhausted revisions, which fail without reset.
 

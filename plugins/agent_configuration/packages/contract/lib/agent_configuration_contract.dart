@@ -72,10 +72,20 @@ abstract final class AgentSelectionLimits {
 /// A stored preference only, not a Run binding or inference-context contribution.
 @AdeleService('agentSelection')
 abstract interface class AgentSelectionService {
+  /// Observes stored state without consulting the catalog or changing selection.
   @AdeleMethod('readSessionSelection')
   Future<AgentSelectionSnapshot> readSessionSelection(String sessionId);
 
-  /// Requires a previously read revision. Null explicitly clears the selection.
+  /// Reconciles stored state against one fresh catalog observation. Only a
+  /// complete catalog can replace a null or missing selection with the first
+  /// choice, or clear a missing selection when there are no choices.
+  /// No change means no write. After an uncertain outcome, use
+  /// [readSessionSelection] to establish stored state, not another resolution.
+  @AdeleMethod('resolveSessionSelection')
+  Future<AgentSelectionResolution> resolveSessionSelection(String sessionId);
+
+  /// Explicitly writes against a previously read revision, even for the same
+  /// value. Null clears without a catalog read; a non-null ID must be observed.
   /// An unacknowledged mutation must be reconciled by reading, never replayed.
   @AdeleMethod('updateSessionSelection')
   Future<AgentSelectionSnapshot> updateSessionSelection(
@@ -83,6 +93,38 @@ abstract interface class AgentSelectionService {
     String? selectedAgentId,
     int expectedRevision,
   );
+}
+
+@AdeleValue('agentSelection.resolution')
+final class AgentSelectionResolution {
+  AgentSelectionResolution({
+    required this.selection,
+    required this.isComplete,
+    required List<AgentSelectionChoice> choices,
+  }) : choices = List<AgentSelectionChoice>.unmodifiable(choices);
+
+  /// The stored snapshot as read or after an acknowledged automatic change.
+  final AgentSelectionSnapshot selection;
+
+  /// If false, present IDs are usable but an omitted selection is unresolved,
+  /// and empty [choices] do not establish an empty catalog.
+  final bool isComplete;
+
+  /// From the same observation, ordered by trimmed full name (ID if blank)
+  /// using [String.compareTo], then stable record ID.
+  final List<AgentSelectionChoice> choices;
+}
+
+@AdeleValue('agentSelection.choice')
+final class AgentSelectionChoice {
+  AgentSelectionChoice({required this.id, required this.name}) {
+    settings.ConfigurationRecordId(id);
+  }
+
+  final String id;
+
+  /// Full authored name, not a formatted presentation label.
+  final String name;
 }
 
 @AdeleValue('agentSelection.snapshot')

@@ -414,6 +414,10 @@ final class _Backend implements AgentCatalogService, AgentSelectionService {
   }
 
   @override
+  Future<AgentSelectionResolution> resolveSessionSelection(String sessionId) =>
+      throw UnsupportedError('The selector must not reconcile selection.');
+
+  @override
   Future<AgentSelectionSnapshot> updateSessionSelection(
     String sessionId,
     String? selectedAgentId,

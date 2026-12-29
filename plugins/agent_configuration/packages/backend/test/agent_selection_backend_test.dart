@@ -25,6 +25,224 @@ void main() {
     expect(catalog.reads, 0);
   });
 
+  group('automatic resolution', () {
+    test('uses full trimmed names, then ID, from one observation', () async {
+      final prefix = 'A' * 50;
+      final first = _named('y', '${prefix}a ');
+      final agents = [
+        _named('a', '${prefix}b'),
+        _named('b', 'after'),
+        _named('c', 'Z item'),
+        _named('d', 'Z\nitem'),
+        _named('middle', ' \n '),
+        _named('x', 'zebra'),
+        _named('z', '  ${prefix}a'),
+        first,
+      ];
+      final raw = AgentCatalogSnapshot(agents: agents, isComplete: true);
+      catalog.read = () async => raw;
+      final result = await backend.resolveSessionSelectionWithDefinition(
+        'session',
+      );
+      expect(result.selectedAgent, same(first));
+      final resolved = result.resolution;
+      expect(resolved.isComplete, isTrue);
+      expect(resolved.choices.map((choice) => choice.id), [
+        'y',
+        'z',
+        'a',
+        'd',
+        'c',
+        'b',
+        'middle',
+        'x',
+      ]);
+      expect(resolved.choices.first.name, first.name);
+      expect(raw.agents, agents);
+      expect(resolved.selection.sessionId, 'session');
+      expect(resolved.selection.selectedAgentId, 'y');
+      expect(resolved.selection.revision, 1);
+      expect(catalog.reads, 1);
+      expect(storage.calls, ['schema', 'query', 'transaction']);
+      final insert = storage.writes.single.single;
+      expect(insert.sql, contains('INSERT INTO adele_agent_selections'));
+      expect(insert.parameters, {
+        ':session': 'session',
+        ':agent': 'y',
+        ':next': 1,
+      });
+      expect(insert.expectedRows, 1);
+    });
+
+    test(
+      'empty catalog leaves absent and persisted null rows untouched',
+      () async {
+        catalog.read = () async =>
+            AgentCatalogSnapshot(agents: [], isComplete: true);
+        for (final revision in [0, 5]) {
+          storage.query = () async => [
+            if (revision > 0) _row(agent: null, revision: revision),
+          ];
+          final result = await backend.resolveSessionSelection('session');
+          expect(result.isComplete, isTrue);
+          expect(result.choices, isEmpty);
+          expect(result.selection.selectedAgentId, isNull);
+          expect(result.selection.revision, revision);
+        }
+        expect(storage.writes, isEmpty);
+        expect(catalog.reads, 2);
+      },
+    );
+
+    test(
+      'reconciles null and deleted IDs once at the observed revision',
+      () async {
+        for (final (previous, replacement) in <(String?, String?)>[
+          (null, 'work'),
+          ('deleted', 'work'),
+          ('deleted', null),
+        ]) {
+          storage.query = () async => [_row(agent: previous, revision: 7)];
+          catalog.read = () async => AgentCatalogSnapshot(
+            agents: [if (replacement != null) _agent],
+            isComplete: true,
+          );
+          final result = await backend.resolveSessionSelection('session');
+          expect(result.selection.selectedAgentId, replacement);
+          expect(result.selection.revision, 8);
+          final update = storage.writes.last.single;
+          expect(update.sql, contains('UPDATE adele_agent_selections'));
+          expect(update.sql, contains('revision = :expected'));
+          expect(update.parameters, {
+            ':session': 'session',
+            ':agent': replacement,
+            ':expected': 7,
+            ':next': 8,
+          });
+          expect(update.expectedRows, 1);
+          storage.query = () async => [_row(agent: replacement, revision: 8)];
+          final repeated = await backend.resolveSessionSelection('session');
+          expect(repeated.selection.selectedAgentId, replacement);
+          expect(repeated.selection.revision, 8);
+        }
+        expect(storage.writes, hasLength(3));
+        expect(catalog.reads, 6);
+      },
+    );
+
+    test(
+      'rename and earlier insertion do not displace a valid choice',
+      () async {
+        storage.query = () async => [_row()];
+        await backend.resolveSessionSelection('session');
+        final renamed = _named('work', 'Zulu');
+        catalog.read = () async => AgentCatalogSnapshot(
+          agents: [_named('new', 'Alpha'), renamed],
+          isComplete: true,
+        );
+        final result = await backend.resolveSessionSelectionWithDefinition(
+          'session',
+        );
+        expect(result.selectedAgent, same(renamed));
+        expect(result.resolution.choices.first.id, 'new');
+        expect(result.resolution.selection.selectedAgentId, 'work');
+        expect(result.resolution.selection.revision, 1);
+        expect(catalog.reads, 2);
+        expect(storage.writes, isEmpty);
+      },
+    );
+
+    test(
+      'partial catalogs only confirm present selections, never write',
+      () async {
+        for (final (id, revision) in <(String?, int)>[
+          ('work', 2),
+          ('omitted', 3),
+          (null, 4),
+          (null, 0),
+        ]) {
+          storage.query = () async => [
+            if (revision > 0) _row(agent: id, revision: revision),
+          ];
+          for (final present in [true, false]) {
+            catalog.read = () async => AgentCatalogSnapshot(
+              agents: [if (present) _agent],
+              isComplete: false,
+            );
+            final result = await backend.resolveSessionSelectionWithDefinition(
+              'session',
+            );
+            final resolved = result.resolution;
+            expect(resolved.isComplete, isFalse);
+            expect(resolved.choices.map((choice) => choice.id), [
+              if (present) 'work',
+            ]);
+            expect(resolved.selection.selectedAgentId, id);
+            expect(resolved.selection.revision, revision);
+            expect(
+              result.selectedAgent,
+              present && id == 'work' ? same(_agent) : isNull,
+            );
+          }
+        }
+        expect(catalog.reads, 8);
+        expect(storage.writes, isEmpty);
+      },
+    );
+
+    test(
+      'failed and invalid observations are sanitized prewrite failures',
+      () async {
+        for (final selected in <String?>[null, 'deleted']) {
+          storage.query = () async => [_row(agent: selected)];
+          for (final failure in [
+            StateError('/private/catalog'),
+            const AgentCatalogFailure(
+              code: 'invalid_observation',
+              message: 'private',
+            ),
+          ]) {
+            catalog.read = () async => throw failure;
+            await expectLater(
+              backend.resolveSessionSelection('session'),
+              throwsA(_failure('catalog_unavailable')),
+            );
+          }
+          for (final invalid in [_agent, _named('../private', 'Z')]) {
+            catalog.read = () async => AgentCatalogSnapshot(
+              agents: [_agent, invalid],
+              isComplete: true,
+            );
+            await expectLater(
+              backend.resolveSessionSelection('session'),
+              throwsA(_failure('catalog_unavailable')),
+            );
+          }
+        }
+        expect(storage.writes, isEmpty);
+      },
+    );
+
+    test('exhaustion only prevents a required change', () async {
+      const max = AgentSelectionLimits.maxRevision;
+      storage.query = () async => [_row(revision: max)];
+      final valid = await backend.resolveSessionSelection('session');
+      expect(valid.selection.revision, max);
+      for (final agents in [
+        <AgentDefinition>[],
+        [_named('new', 'New')],
+      ]) {
+        catalog.read = () async =>
+            AgentCatalogSnapshot(agents: agents, isComplete: true);
+        await expectLater(
+          backend.resolveSessionSelection('session'),
+          throwsA(_failure('revision_exhausted')),
+        );
+      }
+      expect(storage.writes, isEmpty);
+    });
+  });
+
   test('invalid requests fail before any storage or catalog access', () async {
     for (final session in [
       '',
@@ -35,6 +253,10 @@ void main() {
     ]) {
       await expectLater(
         backend.readSessionSelection(session),
+        throwsA(_failure('invalid_request')),
+      );
+      await expectLater(
+        backend.resolveSessionSelection(session),
         throwsA(_failure('invalid_request')),
       );
       await expectLater(
@@ -260,10 +482,16 @@ void main() {
           backend.updateSessionSelection('session', 'work', 0),
           throwsA(_failure('storage_unavailable')),
         );
-        expect(
-          storage.calls,
-          stage == 'schema' ? ['schema'] : ['schema', 'query'],
+        await expectLater(
+          backend.resolveSessionSelection('session'),
+          throwsA(_failure('storage_unavailable')),
         );
+        expect(storage.calls, [
+          for (var i = 0; i < 2; i++) ...[
+            'schema',
+            if (stage == 'query') 'query',
+          ],
+        ]);
         expect(storage.writes, isEmpty);
       }
       expect(catalog.reads, 0);
@@ -303,6 +531,10 @@ void main() {
         throwsA(_failure('corrupt_state')),
       );
       await expectLater(
+        backend.resolveSessionSelection('session'),
+        throwsA(_failure('corrupt_state')),
+      );
+      await expectLater(
         backend.updateSessionSelection('session', null, 1),
         throwsA(_failure('corrupt_state')),
       );
@@ -310,7 +542,8 @@ void main() {
     expect(storage.writes, isEmpty);
     expect(catalog.reads, 0);
     expect(storage.calls, [
-      for (final _ in malformed) ...['schema', 'query', 'schema', 'query'],
+      for (final _ in malformed)
+        for (var i = 0; i < 3; i++) ...['schema', 'query'],
     ]);
   });
 
@@ -430,6 +663,14 @@ void main() {
     },
   );
 }
+
+AgentDefinition _named(String id, String name) => AgentDefinition(
+  id: id,
+  name: name,
+  description: null,
+  whenToUse: null,
+  instructions: 'Instructions for $id',
+);
 
 const _agent = AgentDefinition(
   id: 'work',
