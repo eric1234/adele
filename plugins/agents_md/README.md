@@ -15,9 +15,10 @@ snapshot already taken. There is no cache or watcher. This differs from the
 which are captured once per Run.
 
 - **Nonblank file:** the plugin contributes two instructions in order. The first
-  (`semantics`) tells the model: "The following AGENTS.md material is project
-  guidance from the Session Environment root. Explicit user instructions and
-  direct user requests take precedence over AGENTS.md guidance." The second
+  (`semantics`) tells the model: "The following AGENTS.md from the Session
+  Environment root is refreshed before each model call. No separate read is
+  needed for guidance. Explicit user instructions and direct user requests
+  take precedence over this guidance." The second
   (`AGENTS.md`) carries the exact text, including whitespace and line endings,
   with the observed Environment revision. The file is not parsed or wrapped;
   the revision is metadata, not prompt text.
