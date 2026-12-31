@@ -349,7 +349,7 @@ final class GitWorktreeEnvironmentProvider
   @override
   Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
     EnvironmentId environmentId,
-    EnvironmentDirectoryNamesRequest request,
+    EnvironmentDirectDirectory request,
   ) => _DirectoryListing(this, environmentId, request).stream;
 
   @override

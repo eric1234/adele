@@ -47,6 +47,7 @@ final class GitSystemProgramInvocation {
 
   final GitSystemProgramProbe _probe;
   final EnvironmentSystemProgramExecutionRequest _request;
+  ({String path, int device, int inode})? _directory;
   String? _handle;
   late final _BufferedProcessExecution _execution;
   late final StreamController<GitSystemProgramEvent> _controller;
@@ -142,6 +143,43 @@ final class GitSystemProgramInvocation {
       if (_probe._launcher case final launcher?) {
         await _probe._validate(launcher);
       }
+      if (_directory != null && _execution._failure == null) {
+        await _validateDirectory();
+      }
+    } finally {
+      _probe._requireBinding();
+    }
+  }
+
+  // Establish before the re-probe; compare again at launch, resume and EOF.
+  Future<String> _validateDirectory() async {
+    void requireLive() {
+      _probe._requireBinding();
+      _execution._requireLive();
+    }
+
+    try {
+      final current = await GitPathInspector.inspectWorkingDirectory(
+        _probe._environment,
+        _request.workingDirectory!,
+        requireLive,
+      );
+      _directory ??= current;
+      if (current != _directory) {
+        throw _execution._error(
+          'process_working_directory_changed',
+          'The process working directory changed.',
+        );
+      }
+      return current.path;
+    } on EnvironmentFailure catch (failure) {
+      // Direct workspace failures may carry path details.
+      throw _execution._error(failure.code, failure.message);
+    } on FileSystemException {
+      throw _execution._error(
+        'unreadable',
+        'The working directory could not be inspected.',
+      );
     } finally {
       _probe._requireBinding();
     }

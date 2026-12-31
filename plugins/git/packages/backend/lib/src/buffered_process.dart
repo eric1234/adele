@@ -349,6 +349,10 @@ final class _BufferedProcessExecution {
         await environment.validateGitCheckout();
         program!._requireBinding();
         _requireLive();
+        if (stream != null && stream._request.workingDirectory != null) {
+          await stream._validateDirectory();
+          _requireLive();
+        }
         // Reconstruct the private observation once. The outer deadline and
         // cancellation own this probe, including a pending native start.
         _reprobe = program;
@@ -434,6 +438,8 @@ final class _BufferedProcessExecution {
           );
         } else if (stream == null) {
           childDirectory = '/';
+        } else if (stream._request.workingDirectory != null) {
+          childDirectory = await stream._validateDirectory();
         }
         program._requireBinding();
       }

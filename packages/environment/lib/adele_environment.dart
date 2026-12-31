@@ -76,6 +76,10 @@ const String environmentSystemProgramObservationUnavailableCode =
 const String environmentSystemProgramExecutionUnavailableCode =
     'system_program_execution_unavailable';
 
+/// Execution is supported, but not the explicit directory selection.
+const String environmentSystemProgramWorkingDirectoryUnavailableCode =
+    'system_program_working_directory_unavailable';
+
 /// Observation is supported, but no eligible installation was found.
 const String environmentSystemProgramUnavailableCode =
     'system_program_unavailable';
@@ -572,9 +576,10 @@ final class EnvironmentPathInspectionResult {
   final List<EnvironmentPathInspectionEntry> entries;
 }
 
-@AdeleValue('environment.directoryNamesRequest')
-final class EnvironmentDirectoryNamesRequest {
-  EnvironmentDirectoryNamesRequest({
+/// One directory at the stated origin. Never follow aliases or infer a parent.
+@AdeleValue('environment.directDirectory')
+final class EnvironmentDirectDirectory {
+  EnvironmentDirectDirectory({
     required this.origin,
     required this.path,
     required this.excludedComponent,
@@ -592,7 +597,7 @@ final class EnvironmentDirectoryNamesRequest {
   /// directory lookup. Never a filter on the names returned.
   final String? excludedComponent;
 
-  Stream<EnvironmentDirectoryNamesBatch> _validate(
+  Stream<EnvironmentDirectoryNamesBatch> _validateNames(
     Stream<EnvironmentDirectoryNamesBatch> source,
   ) {
     final seen = <String>{};
@@ -1594,13 +1599,15 @@ final class EnvironmentSystemProgramObservation {
   final EnvironmentBufferedProcessResult result;
 }
 
-/// Repeat [probe] for comparison, then use only [arguments] for the payload.
+/// Repeat [probe] for comparison. Only the payload uses [arguments] and
+/// [workingDirectory].
 @AdeleValue('environment.systemProgramExecutionRequest')
 final class EnvironmentSystemProgramExecutionRequest {
   EnvironmentSystemProgramExecutionRequest({
     required this.probe,
     required this.expectedObservationId,
     required List<String> arguments,
+    required this.workingDirectory,
   }) : arguments = List<String>.unmodifiable(arguments) {
     _requireProfileId('System program observation', expectedObservationId);
     if (this.arguments.length > 4096) {
@@ -1622,6 +1629,10 @@ final class EnvironmentSystemProgramExecutionRequest {
   final EnvironmentSystemProgramRequest probe;
   final String expectedObservationId;
   final List<String> arguments;
+
+  /// Null selects the canonical workspace root. Reject unsupported selections
+  /// with [environmentSystemProgramWorkingDirectoryUnavailableCode], never retry.
+  final EnvironmentDirectDirectory? workingDirectory;
 }
 
 enum EnvironmentSystemProgramStop { accepted, duplicate, inactive }
@@ -2000,7 +2011,7 @@ abstract interface class EnvironmentProviderService {
   @AdeleMethod('streamDirectoryNames')
   Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
     String environmentId,
-    EnvironmentDirectoryNamesRequest request,
+    EnvironmentDirectDirectory request,
   );
 
   /// Creates a text file only when no filesystem entity occupies its path.
@@ -2442,8 +2453,8 @@ final class GeneratedEnvironmentProvider
   @override
   Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
     product.EnvironmentId environmentId,
-    EnvironmentDirectoryNamesRequest request,
-  ) => request._validate(
+    EnvironmentDirectDirectory request,
+  ) => request._validateNames(
     _service.streamDirectoryNames(environmentId.value, request),
   );
 
@@ -2768,11 +2779,11 @@ final class EnvironmentProviderServiceAdapter
   @override
   Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
     String environmentId,
-    EnvironmentDirectoryNamesRequest request,
+    EnvironmentDirectDirectory request,
   ) async* {
     final id = _environmentId(environmentId);
     if (_provider case final EnvironmentDirectoryNamesProvider provider) {
-      yield* request._validate(provider.streamDirectoryNames(id, request));
+      yield* request._validateNames(provider.streamDirectoryNames(id, request));
       return;
     }
     throw const EnvironmentFailure(
@@ -3110,7 +3121,7 @@ abstract interface class EnvironmentPathInspectionProvider {
 abstract interface class EnvironmentDirectoryNamesProvider {
   Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
     product.EnvironmentId environmentId,
-    EnvironmentDirectoryNamesRequest request,
+    EnvironmentDirectDirectory request,
   );
 }
 

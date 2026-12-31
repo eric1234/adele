@@ -92,9 +92,9 @@ origins fail with `path_inspection_unavailable`; never retry elsewhere. An item
 failure identifies only its zero-based `index` and invalidates the entire batch.
 See the [contract tests](test/environment_path_inspection_test.dart).
 
-`EnvironmentDirectoryNamesProvider.streamDirectoryNames` independently lists one
-direct directory at an explicit origin. Treat all literal basenames as provisional
-until the empty batch at the cumulative name offset **and clean EOF**. Cancellation
+`EnvironmentDirectoryNamesProvider.streamDirectoryNames` lists one
+`EnvironmentDirectDirectory` at an explicit origin. Treat literal basenames as
+provisional until the empty batch at the cumulative name offset **and clean EOF**. Cancellation
 abandons the listing. Unsupported operations or origins fail with
 `directory_names_unavailable`; overflow fails with `directory_too_large`, never
 truncation. See the [stream tests](test/environment_directory_names_test.dart).
@@ -288,14 +288,18 @@ byte limits](test/environment_buffered_process_test.dart) and [Git probe](../../
 
 ## Streamed system program bytes
 
-`EnvironmentSystemProgramExecutionProvider` requires observation support, but
-observation alone does not imply execution support. Neither operation below is
-a Session or Model Tool grant. Holders of the full provider service must handle
-`system_program_execution_unavailable` even
-on a generated proxy. Pass `streamSystemProgram` the original probe, expected
-observation ID and separate literal execution arguments. The single listen
-triggers a fresh comparison before launch. Stdin is closed; there is no shell
-or caller-selected working directory.
+`EnvironmentSystemProgramExecutionProvider` requires observation support, not
+vice versa. Streaming and stopping require **full provider access**; ordinary
+Session and Model Tool command grants include neither. Pass `streamSystemProgram`
+the original probe, expected observation ID, literal payload arguments and
+`workingDirectory`. The single listen triggers a fresh comparison before launch.
+Stdin is closed; there is no shell.
+
+Use `null` for the canonical workspace root or an `EnvironmentDirectDirectory`
+as for [directory names](#direct-path-inspection). Empty `path` selects the
+stated origin itself. Only the payload changes directory, never the probe.
+Distinguish `system_program_execution_unavailable` from an unsupported explicit
+selection (`system_program_working_directory_unavailable`). Never retry at root.
 
 `opened` reports launch ownership, not success. Use its opaque handle with
 `stopSystemProgram` on the same live binding, even while paused. `accepted`

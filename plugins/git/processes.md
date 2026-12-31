@@ -62,9 +62,16 @@ instead inherits the host environment minus selected Git routing variables.
 For the [streamed byte contract](../../packages/environment/README.md#streamed-system-program-bytes),
 Git checks `/usr/bin` then `/usr/local/bin` for a direct native installation,
 never `PATH`, Project files, scripts or symlinks. The [probe](packages/backend/lib/src/system_program.dart)
-runs from `/` and the verified payload from the canonical Environment root.
-Both receive only `LC_ALL=C`. The 30-second deadline includes the
-fresh probe, pauses and final validation. [Stop](packages/backend/lib/src/system_program_stream.dart)
+runs from `/`. Both probe and payload receive only `LC_ALL=C`.
+
+The payload defaults to the canonical Environment root. Full provider callers
+can instead name a direct workspace, home or filesystem-root directory. Git
+rejects symlinks and checks exclusions even in the hidden home prefix. Explicit
+selections require `statx`; directory identity checks are best effort, not atomic
+with launch. Ordinary command grants still use confined working directories.
+
+The 30-second deadline includes the fresh probe, pauses and final validation.
+[Stop](packages/backend/lib/src/system_program_stream.dart)
 uses TERM then KILL if needed; ordinary group cleanup after exit is not stop evidence.
 
 ## Search discovery
@@ -108,7 +115,7 @@ workspace scope or beside an external file. Content search always uses
 `-e <pattern> -- .`: explicit file arguments or positive globs could override
 ignores or change binary handling. Unrepresentable filters or more than 2,048
 exclusions or 64 KiB of generated arguments fail rather than widening the search.
-These working directories are private to search, not available to public commands.
+Search chooses its own traversal root independently of ordinary command access.
 Returned paths include the directory prefix relative to the requested origin
 exactly once, never an expanded home prefix.
 

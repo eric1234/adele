@@ -15,7 +15,7 @@ final class GitPathInspector {
   >
   inspectDirectory(
     WorktreeEnvironment environment,
-    EnvironmentDirectoryNamesRequest request,
+    EnvironmentDirectDirectory request,
     void Function() requireLive,
   ) async {
     if (Platform.isWindows) {
@@ -25,6 +25,54 @@ final class GitPathInspector {
         details: {},
       );
     }
+    final (:path, :stat) = await _directDirectory(
+      environment,
+      request,
+      requireLive,
+    );
+    return (
+      path: path,
+      mode: stat.mode,
+      size: stat.size,
+      modified: stat.modified,
+      changed: stat.changed,
+    );
+  }
+
+  /// Compare the directory itself, not timestamps or size: a payload may
+  /// legitimately add and remove children. Only used on Linux x64.
+  static Future<({String path, int device, int inode})> inspectWorkingDirectory(
+    WorktreeEnvironment environment,
+    EnvironmentDirectDirectory request,
+    void Function() requireLive,
+  ) async {
+    if (!DynamicLibrary.process().providesSymbol('statx')) {
+      throw const EnvironmentFailure(
+        code: environmentSystemProgramWorkingDirectoryUnavailableCode,
+        message: 'Direct working directories require statx.',
+        details: {},
+      );
+    }
+    final directory = await _directDirectory(environment, request, requireLive);
+    const typeAndInode = 0x01 | 0x100;
+    final data = _directStatx(directory.path, typeAndInode);
+    final type = data.getUint16(0x1c, Endian.host) & 0xf000;
+    if (type == 0xa000) throw _pathAliasUnsupported();
+    if (type != 0x4000) {
+      throw _failure('not_directory', 'Expected a direct directory.');
+    }
+    return (
+      path: directory.path,
+      device: data.getUint64(0x88, Endian.host), // stx_dev_major and minor
+      inode: data.getUint64(0x20, Endian.host),
+    );
+  }
+
+  static Future<({String path, FileStat stat})> _directDirectory(
+    WorktreeEnvironment environment,
+    EnvironmentDirectDirectory request,
+    void Function() requireLive,
+  ) async {
     final excluded = request.excludedComponent;
     if (excluded != null &&
         environment._containsComponent(
@@ -48,13 +96,7 @@ final class GitPathInspector {
     if (stat.type != FileSystemEntityType.directory) {
       throw _failure('not_directory', 'Expected a direct directory.');
     }
-    return (
-      path: path,
-      mode: stat.mode,
-      size: stat.size,
-      modified: stat.modified,
-      changed: stat.changed,
-    );
+    return (path: path, stat: stat);
   }
 
   Future<EnvironmentPathInspectionResult> inspect(
@@ -186,8 +228,21 @@ Future<void> _requireCanonicalSpecialPath(String path) async {
 // Dart 3.10 FileStat has no device kind. Only positive no-follow evidence
 // for S_IFCHR or S_IFBLK can classify an otherwise unknown entity as other.
 List<int> _deviceEvidence(String path) {
-  const atSymlinkNoFollow = 0x100;
   const typeModeCtime = 0x01 | 0x02 | 0x80;
+  final data = _directStatx(path, typeModeCtime);
+  final mode = data.getUint16(0x1c, Endian.host);
+  if (!const {0x2000, 0x6000}.contains(mode & 0xf000)) {
+    throw _inspectionUnreadable;
+  }
+  return [
+    mode,
+    data.getInt64(0x60, Endian.host),
+    data.getUint32(0x68, Endian.host),
+  ];
+}
+
+ByteData _directStatx(String path, int fields) {
+  const atSymlinkNoFollow = 0x100;
   // Linux UAPI <linux/stat.h>: struct statx is 256 bytes, independent of libc.
   const statSize = 256;
   final bytes = utf8.encode(path);
@@ -199,21 +254,16 @@ List<int> _deviceEvidence(String path) {
       ..setAll(0, bytes)
       ..[bytes.length] = 0;
     // Absolute canonical paths only. No directory descriptor or cwd lookup.
-    if (_statx(-1, name, atSymlinkNoFollow, typeModeCtime, buffer) != 0) {
+    if (_statx(-1, name, atSymlinkNoFollow, fields, buffer) != 0) {
       throw _inspectionUnreadable;
     }
-    final data = ByteData.sublistView(buffer.asTypedList(statSize));
-    final mask = data.getUint32(0, Endian.host);
-    final mode = data.getUint16(0x1c, Endian.host);
-    if (mask & typeModeCtime != typeModeCtime ||
-        !const {0x2000, 0x6000}.contains(mode & 0xf000)) {
+    final data = ByteData.sublistView(
+      Uint8List.fromList(buffer.asTypedList(statSize)),
+    );
+    if (data.getUint32(0, Endian.host) & fields != fields) {
       throw _inspectionUnreadable;
     }
-    return [
-      mode,
-      data.getInt64(0x60, Endian.host),
-      data.getUint32(0x68, Endian.host),
-    ];
+    return data;
   } finally {
     _free(buffer);
   }

@@ -20,11 +20,11 @@ const _absolute = EnvironmentFileOrigin.filesystemRoot;
 const _bound = Duration(seconds: 5);
 final _id = EnvironmentId('live');
 
-EnvironmentDirectoryNamesRequest _request(
+EnvironmentDirectDirectory _request(
   String path, {
   EnvironmentFileOrigin origin = _workspace,
   String? excluded,
-}) => EnvironmentDirectoryNamesRequest(
+}) => EnvironmentDirectDirectory(
   origin: origin,
   path: path,
   excludedComponent: excluded,
