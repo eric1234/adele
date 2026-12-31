@@ -54,7 +54,7 @@ document, directory, symbol, or test from a brief summary of what it answers.
 | What future technical shape are we considering? | [Direction](direction/README.md) |
 | What evidence informed a design? | [Research](research/README.md) / [experiments](experiments/README.md) |
 | How do I build/test/generate/run the checkout? | [Development](development/README.md) |
-| How do I configure a provider and choose a model for Chat? | [Save an OpenAI API or ChatGPT provider](../plugins/openai/README.md), then [choose a Model Preset](../plugins/model_configuration/README.md#choosing-a-model-preset) in the [desktop Session](../app/README.md#model-selection-for-a-session) |
+| How do I configure a provider and choose a model for Chat? | [Save an OpenAI API or ChatGPT provider](../plugins/openai/README.md), then [create a Model Preset](../plugins/model_configuration/README.md#choosing-a-model-preset) for the [desktop Session](../app/README.md#model-selection-for-a-session) |
 | How does one package/plugin work locally? | Its source and tests; its README for local ownership and workflows |
 
 ## Placement and updates

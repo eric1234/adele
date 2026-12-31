@@ -218,8 +218,8 @@ final class SessionExecutionController extends ChangeNotifier {
         _runtime.runModelPreferences.resolve() == null,
   );
 
-  static const _selectModelPreset =
-      'Select a Model Preset for this Session before starting a Run.';
+  static const _configureModelPreset =
+      'Configure a Model Preset in Global Settings before starting a Run.';
 
   String? _unavailableReason({required bool checkDirect}) {
     if (_closed) return 'Model execution is unavailable: window is closing.';
@@ -227,7 +227,7 @@ final class SessionExecutionController extends ChangeNotifier {
       return 'Session execution is unavailable: its previous execution could '
           'not be released.';
     }
-    if (checkDirect && directModel == null) return _selectModelPreset;
+    if (checkDirect && directModel == null) return _configureModelPreset;
     try {
       if (!_running &&
           !_advancing &&
@@ -511,7 +511,7 @@ final class SessionExecutionController extends ChangeNotifier {
         }
         final selection = captured ?? directModel;
         if (selection == null) {
-          throw const InvalidRunOperation(_selectModelPreset);
+          throw const InvalidRunOperation(_configureModelPreset);
         }
         // With no contributor, admission already pinned the direct binding.
         if (preference != null) _capturedProvider = _resolveProvider(selection);

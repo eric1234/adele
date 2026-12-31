@@ -54,7 +54,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         ),
         remoteRunModelPreferenceServiceId:
             RemoteRunModelPreferenceServiceDispatcher(
-              ModelPresetRunPreferenceBackend(selection, catalog),
+              ModelPresetRunPreferenceBackend(selection),
             ),
       },
     },

@@ -1,8 +1,9 @@
 # Model Configuration
 
 A **Model Preset** names a model on one configured provider, with an optional
-reasoning effort. Define presets in Global Settings, then choose one in each
-Session that needs a model. Saving a provider or preset does not select it.
+reasoning effort. Define presets in Global Settings. A Session automatically
+selects an existing preset when it needs one. The desktop has no implicit model
+and does not create presets for you.
 
 ## Choosing a Model Preset
 
@@ -20,11 +21,10 @@ can also author a preset offline if you know the exact provider and model IDs.
 3. **Set Reasoning Effort**, or leave **Provider default** to omit the effort.
    **None** explicitly requests no reasoning effort. Choose **Create** or
    **Save** to store the preset.
-4. **Select it for a Session.** Open **Model Preset** in the Session's execution
-   controls and choose the saved preset. The details show the requested provider,
-   model and effort, not a readiness check. Choose a different preset to switch,
-   or **No Model Preset** to clear. The normal desktop has no implicit model;
-   select a preset before starting another Run.
+4. **Check the Session's Model Preset.** The details show the requested provider,
+   model and effort, not a readiness check. Open **Model Preset** to switch to
+   another saved preset. There is no clear option. After editing Settings, use
+   **Refresh** to update the control; changes do not appear live.
 
 **If a model is not listed:** a provider can run models without publishing a
 catalog. **Provider status** shows which catalogs answered; one unavailable
@@ -42,33 +42,35 @@ unverified. Confirming the same pair with new evidence warns about an
 unsupported current effort but retains it. Switching to a different pair known
 not to support it resets the draft to Provider default.
 
-**If the Session choice looks stale:** open the choices to reread saved presets;
-use **Refresh** to reread both the presets and this Session's selection.
-**Missing Model Preset** means a complete list lacked that ID. **Unresolved
-Model Preset** means the list was incomplete or unavailable. Neither clears the
-selection. Each change requires the revision the selector read. You can select
-a preset visible in a partial list, or clear a readable selection with no list
-at all. If the selection itself is unavailable, refresh before making a change.
-After **Change not confirmed**, refresh to see what was stored; the selector
-does not retry the write.
+**How the Session chooses:** loading or refreshing the selector, opening the
+choices and preparing a new Run each check the saved presets. A complete list
+keeps the current preset, even after a rename or an earlier insertion. If the
+choice is missing or deleted, the Session selects the first preset by name
+(record ID breaks ties). Deleting the last preset leaves no selection on the
+next check. Saving or deleting a preset does not scan Sessions.
+
+**If the list is incomplete:** a visible selected preset is usable. An omitted
+or unset choice stays unresolved; you can choose a visible preset explicitly.
+An unavailable list is not an empty one. After **Change not confirmed**, use
+**Refresh** to check what was stored, then **Refresh** again to reload choices
+and details. The selector never replays an unconfirmed change.
 
 ## Records and persistence
 
 The [record schema](records.schema.json) declares an initially empty collection;
 Settings does not need a running Model Configuration backend to edit it. For
 each Session, the plugin stores only a stable preset record ID (or null) and a
-revision in Project storage, not a name, filename or model details. Renaming a
-preset preserves the choice; deleting it and creating another with the same name
-does not repair it. See [record editing](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records)
+revision in Project storage, not a name, filename or model details. Reusing a
+deleted preset's name does not restore its identity. See [record editing](../../docs/architecture/profiles-and-configuration/records.md#creating-and-editing-records)
 for filename conflicts and draft recovery.
 
-For each new Run the [preference contributor](packages/backend/lib/src/model_preset_run_preference_backend.dart) reads the Session's
-choice and, for a selected ID, its current **preset definition**, not the
-provider's catalog of models. Only a confirmed null means no preference. If the
+For each new Run the [preference contributor](packages/backend/lib/src/model_preset_run_preference_backend.dart)
+uses the selected **preset definition** from that check, not the provider's
+catalog of models. Only a confirmed empty list means no preference. If the
 expected contributor is missing, capture fails, or the host cannot bind the
 exact provider, preparation stops; there is no substitute. The host retains
 the binding, model and effort through tool turns and approval waits. Editing,
-switching or clearing a preset affects future Runs only. See
+switching or deleting a preset affects future Runs only. See
 [Model Preset ownership](../../docs/architecture/profiles-and-configuration/configured-instances.md#model-presets)
 and [Run model preferences](../../docs/architecture/execution-model/inference.md#run-model-preferences).
 

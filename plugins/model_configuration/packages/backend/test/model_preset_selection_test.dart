@@ -506,6 +506,35 @@ void main() {
   );
 
   test(
+    'Run capture fails on an unacknowledged automatic write without retry',
+    () async {
+      catalog.result = _snapshot(complete: true, visible: true);
+      storage.commit = () async {
+        storage.rows = [_row('work', 1)];
+        throw StateError('Lost acknowledgment /private/path');
+      };
+      final capture = ModelPresetRunPreferenceBackend(selection);
+      await expectLater(
+        capture.captureRun('session', 'run'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'safe diagnostic',
+            'Model Preset selection could not be resolved.',
+          ),
+        ),
+      );
+      expect(storage.queries, 1);
+      expect(storage.writes, hasLength(1));
+      expect(catalog.reads, 1);
+      expect(
+        (await selection.readSessionSelection('session')).selectedPresetId,
+        'work',
+      );
+    },
+  );
+
+  test(
     'lost commit reply is uncertain even when next explicit read sees the change',
     () async {
       storage.commit = () async {

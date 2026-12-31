@@ -35,24 +35,22 @@ and the Session's choice of preset. They are edited separately:
   Catalog results aid authoring; they are not a condition of saving a valid reference.
 - **In the Session**, [choosing a Model Preset](../../../plugins/model_configuration/README.md#choosing-a-model-preset)
   stores only the preset ID or null, with a revision, in the
-  plugin's Session-associated Project storage. An untouched Session has no
-  preference. Selecting an ID requires observing that exact definition; a
-  partial list can establish presence but not absence. Explicit clearing needs
-  a current revision, not a readable catalog. Deletion itself leaves stored IDs
-  intact. A separate [resolution request](../plugin-system/persistence.md#session-selections)
-  can reconcile a null or missing choice against configured presets, without
-  checking provider availability or model readiness. An unreadable choice is
-  unknown, not null. After an unconfirmed write, read the selection again rather
-  than replaying the write. See the [selection owner](../../../plugins/model_configuration/packages/backend/lib/src/model_preset_selection_backend.dart)
+  plugin's Session-associated Project storage. [Lazy resolution](../plugin-system/persistence.md#session-selections)
+  retains a present ID across renames and insertions. With a complete list it
+  replaces an unset or deleted ID with the first preset by full trimmed name
+  (ID if blank, then ID to break ties), or clears a deleted final choice.
+  The selector offers no clear action. An explicit switch requires positive
+  evidence of that definition and the offered revision. An incomplete list
+  can establish presence but not absence. An unreadable choice is unknown,
+  not null. See the [selection owner](../../../plugins/model_configuration/packages/backend/lib/src/model_preset_selection_backend.dart)
   and its [conditional update tests](../../../plugins/model_configuration/packages/backend/test/model_preset_selection_test.dart).
 
 For each new Run, [Model Configuration](../../../plugins/model_configuration/packages/backend/lib/src/model_preset_run_preference_backend.dart)
-reads the Session choice. A confirmed null leaves the normal desktop without a
-selected model. For a stored ID, the plugin must find the definition in a fresh,
-authorized observation of **presets**, not of the provider's models. A confirmed
-missing definition, an ID omitted from an incomplete observation, or a failed
-read stops preparation; none clears the choice or selects a substitute. The
-plugin returns authored values, not an endpoint. The [execution host](../execution-model/inference.md#run-model-preferences)
+resolves against one fresh, authorized observation of **presets**, not of the
+provider's models. Only a complete empty list yields no preference. An
+unconfirmed change, failed read or incomplete list without a positively
+observed selection stops preparation. Provider availability and model readiness
+never influence this choice. The plugin returns authored values, not an endpoint. The [execution host](../execution-model/inference.md#run-model-preferences)
 alone resolves and retains the exact binding, model and effort for the Run,
 including continuations after approval. Editing, deleting or switching a preset
 changes future capture, not an active Run. A retired binding fails on a new

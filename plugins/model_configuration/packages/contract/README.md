@@ -2,7 +2,7 @@
 
 The [contract source](lib/model_configuration_contract.dart) declares two
 services on Model Configuration's owning backend. They are not Capabilities.
-A selector can read both without resolving an executable model provider.
+The Session selector has access only to `modelPresetSelection`.
 
 `modelPresetCatalog.readPresets` returns current definitions in stable record ID
 order. Names are editable and need not be unique. An empty list is meaningful
@@ -34,7 +34,8 @@ explicit request.
 
 After `outcome_uncertain`, use `readSessionSelection`, not another mutation or
 resolution. Neither service establishes model readiness or changes an active Run.
-The selector and Run contributor still use raw reads. Run capture uses
+The selector and Run contributor both use `resolveSessionSelection`. The
+selector offers only non-null updates. Run capture uses
 the separate [orchestration contract](../../../../packages/orchestration/README.md#run-model-preferences),
 not a new method on the selector API. See the [plugin](../../README.md)
 for storage ownership and the [generator](../../../../packages/contract_codegen/README.md)

@@ -90,8 +90,11 @@ Raw reads never change the selection, even for a deleted ID. Both backends
 support lazy resolution: only a complete catalog can replace a null or deleted
 choice with the first configured record, or clear a deleted final choice.
 Resolution is not a Session creation hook and does not create definitions.
-The Agent selector and new Run preparation both use [automatic resolution](../../../plugins/agent_configuration/packages/backend/README.md#selection-storage).
-The Model Preset selector and Run preference contributor still use raw reads.
+Each selector resolves on mount, opening choices and normal Refresh. New Run
+preparation resolves independently, even without mounted selectors. Within each
+plugin, the selector and Run contributor share per-Session sequencing for
+resolution, not cached observations. An uncertain write requires a raw read
+for reconciliation, not another potentially mutating resolution.
 A separate configuration grant supplies each plugin's definitions. At Run
 preparation, Agent Configuration resolves instructions
 and Model Configuration supplies a

@@ -5,10 +5,9 @@ import 'package:model_configuration_contract/model_configuration_contract.dart';
 /// Captures authored values only. The host resolves and retains the Run binding.
 final class ModelPresetRunPreferenceBackend
     implements RemoteRunModelPreferenceService {
-  const ModelPresetRunPreferenceBackend(this._selection, this._catalog);
+  const ModelPresetRunPreferenceBackend(this._selection);
 
   final ModelPresetSelectionService _selection;
-  final ModelPresetCatalogService _catalog;
 
   @override
   Future<RemoteRunModelPreference?> captureRun(
@@ -18,30 +17,23 @@ final class ModelPresetRunPreferenceBackend
     SessionId(sessionId);
     RunId(runId);
 
-    final ModelPresetSelectionSnapshot selection;
+    final ModelPresetSelectionResolution resolution;
     try {
-      selection = await _selection.readSessionSelection(sessionId);
+      resolution = await _selection.resolveSessionSelection(sessionId);
     } on Object {
-      throw StateError('Model Preset selection could not be read.');
+      throw StateError('Model Preset selection could not be resolved.');
     }
+    final selection = resolution.selection;
     if (selection.sessionId != sessionId) {
       throw StateError('Model Preset selection does not match the Session.');
     }
-    final selectedId = selection.selectedPresetId;
-    if (selectedId == null) return null;
-
-    final ModelPresetCatalogSnapshot catalog;
-    try {
-      catalog = await _catalog.readPresets();
-    } on Object {
-      throw StateError('Model Preset configuration could not be read.');
-    }
-    final preset = catalog.presets.singleWhere(
-      (p) => p.presetId == selectedId,
+    // Only a complete empty observation establishes absence. An incomplete
+    // catalog must positively identify the selected definition for this Run.
+    if (resolution.isComplete && resolution.choices.isEmpty) return null;
+    final preset = resolution.choices.singleWhere(
+      (choice) => choice.presetId == selection.selectedPresetId,
       orElse: () => throw StateError(
-        catalog.isComplete
-            ? 'The selected Model Preset does not exist.'
-            : 'The selected Model Preset was not observed in the incomplete catalog.',
+        'Model Preset selection is unresolved in the incomplete catalog.',
       ),
     );
     // The public value enforces ProviderId, exact model and effort semantics.

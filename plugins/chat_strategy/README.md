@@ -13,7 +13,8 @@ view to fall back to.
    selects the executable strategy, not a
    renderer. You can reopen an existing Session even if Chat is unavailable;
    opening alone neither materializes an Environment nor starts a Run.
-2. To run a request, [choose a Model Preset in this Session](../../app/README.md#model-selection-for-a-session).
+2. To run a request, [configure a Model Preset](../../app/README.md#model-selection-for-a-session).
+   The first available preset is selected automatically if none is set.
    Optionally [choose an Agent](../agent_configuration/README.md#choosing-an-agent)
    for instructions. These are separate controls: Chat does not select a
    provider or read Agent definitions.

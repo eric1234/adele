@@ -22,7 +22,7 @@ const Map<String, List<Map<String, Object?>>> stockFrontendDescriptors = {
       'library':
           'package:model_configuration_frontend/model_configuration_frontend.dart',
       'entrypoint': 'buildModelPresetSelector',
-      'backendServices': ['modelPresetCatalog', 'modelPresetSelection'],
+      'backendServices': ['modelPresetSelection'],
     },
     {
       'role': 'settingsFieldEditor',
