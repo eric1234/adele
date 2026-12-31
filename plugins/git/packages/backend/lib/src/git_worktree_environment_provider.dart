@@ -54,13 +54,11 @@ final class GitWorktreeEnvironmentProvider
            liveObjects ??
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
        _streamDeadline = streamDeadline,
-       _bufferedProcesses = GitBufferedProcessSupervisor(
+       _processes = GitProcessSupervisor(
+         shellEnvironment: shellEnvironment,
          searchInstallationDirectories: searchInstallationDirectories,
          streamDeadline: streamDeadline,
          maximumChunkBytes: maximumChunkBytes,
-       ),
-       _processes = GitForegroundProcessSupervisor(
-         shellEnvironment: shellEnvironment,
        ),
        _terminals = GitTerminalSupervisor(
          driver: terminalDriver,
@@ -74,8 +72,7 @@ final class GitWorktreeEnvironmentProvider
   final _pathInspector = GitPathInspector();
   final Duration _streamDeadline;
   final _listings = <_DirectoryListing>{};
-  final GitForegroundProcessSupervisor _processes;
-  final GitBufferedProcessSupervisor _bufferedProcesses;
+  final GitProcessSupervisor _processes;
   final GitTerminalSupervisor _terminals;
   bool _closing = false;
   Future<void>? _closeFuture;
@@ -361,7 +358,7 @@ final class GitWorktreeEnvironmentProvider
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentId environmentId,
     EnvironmentForegroundProcessRequest request,
-  ) => _processes.run(
+  ) => _processes.runForeground(
     environmentId: environmentId,
     environment: _resolve(environmentId),
     request: request,
@@ -375,7 +372,7 @@ final class GitWorktreeEnvironmentProvider
     environmentId,
     'system program observation',
     (environment, requireBinding) => GitSystemProgramProbe(
-      supervisor: _bufferedProcesses,
+      supervisor: _processes,
       environmentId: environmentId,
       environment: environment,
       requireBinding: requireBinding,
@@ -389,7 +386,7 @@ final class GitWorktreeEnvironmentProvider
     EnvironmentSystemProgramExecutionRequest request,
   ) async* {
     final environment = _resolve(environmentId);
-    final invocation = _bufferedProcesses.streamSystemProgram(
+    final invocation = _processes.streamSystemProgram(
       environmentId: environmentId,
       environment: environment,
       requireBinding: _bindingGuard(
@@ -444,7 +441,7 @@ final class GitWorktreeEnvironmentProvider
     String handle,
   ) async {
     _requireOpen();
-    return _bufferedProcesses.stopSystemProgram(environmentId, handle);
+    return _processes.stopSystemProgram(environmentId, handle);
   }
 
   @override
@@ -453,7 +450,7 @@ final class GitWorktreeEnvironmentProvider
   ) => _observe(
     environmentId,
     'search',
-    (environment, requireBinding) => _bufferedProcesses.describeSearch(
+    (environment, requireBinding) => _processes.describeSearch(
       environmentId: environmentId,
       environment: environment,
       requireBinding: requireBinding,
@@ -509,7 +506,7 @@ final class GitWorktreeEnvironmentProvider
     EnvironmentFileDiscoveryRequest request,
   ) async* {
     final environment = _resolve(environmentId);
-    yield* _bufferedProcesses.discoverFiles(
+    yield* _processes.discoverFiles(
       environmentId: environmentId,
       environment: environment,
       requireBinding: _bindingGuard(environmentId),
@@ -523,7 +520,7 @@ final class GitWorktreeEnvironmentProvider
     EnvironmentScopedFileDiscoveryRequest request,
   ) async* {
     final environment = _resolve(environmentId);
-    yield* _bufferedProcesses
+    yield* _processes
         .discoverFiles(
           environmentId: environmentId,
           environment: environment,
@@ -550,7 +547,7 @@ final class GitWorktreeEnvironmentProvider
     EnvironmentContentSearchRequest request,
   ) async* {
     final environment = _resolve(environmentId);
-    yield* _bufferedProcesses.searchContent(
+    yield* _processes.searchContent(
       environmentId: environmentId,
       environment: environment,
       requireBinding: _bindingGuard(environmentId),
@@ -564,7 +561,7 @@ final class GitWorktreeEnvironmentProvider
     EnvironmentExternalContentSearchRequest request,
   ) async* {
     final environment = _resolve(environmentId);
-    yield* _bufferedProcesses.searchExternalContent(
+    yield* _processes.searchExternalContent(
       environmentId: environmentId,
       environment: environment,
       requireBinding: _bindingGuard(environmentId),
@@ -596,7 +593,7 @@ final class GitWorktreeEnvironmentProvider
   ) async {
     final environment = _resolve(environmentId);
     await environment.validateGitCheckout();
-    final result = await _bufferedProcesses.run(
+    final result = await _processes.runBuffered(
       environmentId: environmentId,
       environment: environment,
       request: request,
@@ -645,7 +642,6 @@ final class GitWorktreeEnvironmentProvider
         for (final listing in _listings) listing.stop(),
         _terminals.close(),
         _processes.close(),
-        _bufferedProcesses.close(),
       ]);
     } finally {
       liveObjects.clear();

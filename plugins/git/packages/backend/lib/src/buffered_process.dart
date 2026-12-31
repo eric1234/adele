@@ -2,249 +2,6 @@ part of 'foreground_process.dart';
 
 const Duration _bufferedCleanupDeadline = Duration(seconds: 1);
 
-/// Internal startup seam for testing ownership of late native starts.
-typedef GitBufferedProcessStarter =
-    Future<Process> Function(
-      String executable,
-      List<String> arguments, {
-      required String workingDirectory,
-      required Map<String, String> environment,
-    });
-
-Future<Process> _startBufferedProcess(
-  String executable,
-  List<String> arguments, {
-  required String workingDirectory,
-  required Map<String, String> environment,
-}) => Process.start(
-  executable,
-  arguments,
-  workingDirectory: workingDirectory,
-  environment: environment,
-  includeParentEnvironment: false,
-  runInShell: false,
-  mode: ProcessStartMode.normal,
-);
-
-final class GitBufferedProcessSupervisor {
-  GitBufferedProcessSupervisor({
-    GitBufferedProcessStarter? startProcess,
-    List<String>? searchInstallationDirectories,
-    this.searchDeadline = const Duration(seconds: 30),
-    this.streamDeadline = const Duration(seconds: 30),
-    this.maximumPendingBytes = _maximumPendingBytes,
-    this.maximumChunkBytes = environmentSystemProgramChunkLimit,
-  }) : _startProcess = startProcess ?? _startBufferedProcess,
-       _systemDirectories = List.unmodifiable(
-         searchInstallationDirectories ?? const ['/usr/bin', '/usr/local/bin'],
-       ) {
-    RangeError.checkValueInInterval(
-      maximumPendingBytes,
-      1,
-      _maximumPendingBytes,
-    );
-    RangeError.checkValueInInterval(
-      maximumChunkBytes,
-      1,
-      environmentSystemProgramChunkLimit,
-    );
-    if (streamDeadline <= Duration.zero ||
-        streamDeadline > const Duration(seconds: 30)) {
-      throw ArgumentError.value(streamDeadline);
-    }
-  }
-
-  final GitBufferedProcessStarter _startProcess;
-  final List<String> _systemDirectories;
-  final Duration searchDeadline;
-  final Duration streamDeadline;
-  final int maximumPendingBytes;
-  final int maximumChunkBytes;
-  late final String _generation = _newProfileGeneration();
-  final Set<_BufferedProcessExecution> _active = <_BufferedProcessExecution>{};
-  bool _closing = false;
-  Future<void>? _closeFuture;
-
-  /// Includes pending starts and cleanup, even after their caller has failed.
-  int get activeExecutionCount => _active.length;
-
-  int get retainedOutputBytes => _active.fold(
-    0,
-    (total, execution) =>
-        total +
-        execution._buffered.retainedBytes +
-        (execution.invocation?.retainedBytes ?? 0),
-  );
-
-  Future<EnvironmentBufferedProcessResult> run({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required EnvironmentBufferedProcessRequest request,
-  }) => _buffer(
-    _BufferedProcessExecution(this, environmentId, environment, request),
-  );
-
-  GitSystemProgramInvocation streamSystemProgram({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required int Function() requireBinding,
-    required EnvironmentSystemProgramExecutionRequest request,
-  }) => GitSystemProgramInvocation._(
-    GitSystemProgramProbe(
-      supervisor: this,
-      environmentId: environmentId,
-      environment: environment,
-      requireBinding: requireBinding,
-      request: request.probe,
-    ),
-    request,
-  );
-
-  EnvironmentSystemProgramStop stopSystemProgram(
-    EnvironmentId id,
-    String handle,
-  ) {
-    GitSystemProgramProbe._requireExecutionPlatform();
-    validateEnvironmentSystemProgramHandle(handle);
-    for (final execution in _active) {
-      final run = execution.invocation;
-      if (execution.environmentId == id &&
-          run != null &&
-          run._handle == handle) {
-        return run.stop();
-      }
-    }
-    return EnvironmentSystemProgramStop.inactive;
-  }
-
-  Future<EnvironmentSearchProfile> describeSearch({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required int Function() requireBinding,
-  }) async {
-    if (!Platform.isLinux || Abi.current() != Abi.linuxX64) {
-      throw _searchUnavailable;
-    }
-    final probe = _searchProbe(
-      this,
-      environmentId,
-      environment,
-      requireBinding,
-    );
-    try {
-      return await _searchProfile(probe);
-    } on EnvironmentFailure catch (failure) {
-      throw _searchFailure(failure);
-    }
-  }
-
-  Stream<EnvironmentFileDiscoveryResult> discoverFiles({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required int Function() requireBinding,
-    required EnvironmentFileDiscoveryRequest request,
-    EnvironmentSearchScope? scope,
-  }) => _search(
-    environmentId,
-    environment,
-    requireBinding,
-    _PathRecords(request, scope),
-  );
-
-  Stream<EnvironmentContentSearchResult> searchContent({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required int Function() requireBinding,
-    required EnvironmentContentSearchRequest request,
-  }) => _search(
-    environmentId,
-    environment,
-    requireBinding,
-    _ContentRecords(request),
-  );
-
-  Stream<EnvironmentExternalContentSearchResult> searchExternalContent({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required int Function() requireBinding,
-    required EnvironmentExternalContentSearchRequest request,
-  }) =>
-      _search(
-        environmentId,
-        environment,
-        requireBinding,
-        _ContentRecords.external(request),
-      ).map(
-        (content) => EnvironmentExternalContentSearchResult(
-          scope: request.scope,
-          content: content,
-        ),
-      );
-
-  Stream<T> _search<T extends Object>(
-    EnvironmentId environmentId,
-    WorktreeEnvironment environment,
-    int Function() requireBinding,
-    _SearchRecords<T> records,
-  ) {
-    final output = _SearchOutput(records);
-    final probe = _searchProbe(
-      this,
-      environmentId,
-      environment,
-      requireBinding,
-    );
-    final execution = _BufferedProcessExecution.system(probe, output: output);
-    late final StreamController<T> controller;
-    controller = StreamController(
-      onListen: () async {
-        try {
-          await _admit(execution);
-          requireBinding();
-          controller.add(output.result);
-        } on EnvironmentFailure catch (failure, stack) {
-          controller.addError(_searchFailure(failure), stack);
-        } on Object catch (error, stack) {
-          controller.addError(error, stack);
-        } finally {
-          unawaited(controller.close());
-        }
-      },
-      onCancel: () async {
-        if (_active.contains(execution)) await execution.close();
-      },
-    );
-    return controller.stream;
-  }
-
-  Future<EnvironmentBufferedProcessResult> _buffer(
-    _BufferedProcessExecution execution,
-  ) async => (await _admit(execution))!;
-
-  Future<EnvironmentBufferedProcessResult?> _admit(
-    _BufferedProcessExecution execution,
-  ) {
-    if (_closing) {
-      return Future<EnvironmentBufferedProcessResult?>.error(
-        const EnvironmentFailure(
-          code: 'process_provider_closed',
-          message: 'The Environment provider is shutting down.',
-          details: <String, Object?>{},
-        ),
-      );
-    }
-    _active.add(execution);
-    return execution.run();
-  }
-
-  Future<void> close() {
-    _closing = true;
-    return _closeFuture ??= Future.wait<void>(
-      _active.toList(growable: false).map((execution) => execution.close()),
-    );
-  }
-}
-
 final class _BufferedProcessExecution {
   _BufferedProcessExecution(
     this.owner,
@@ -265,7 +22,7 @@ final class _BufferedProcessExecution {
        environment = program._environment,
        direct = null;
 
-  final GitBufferedProcessSupervisor owner;
+  final GitProcessSupervisor owner;
   final EnvironmentId environmentId;
   final WorktreeEnvironment environment;
   final EnvironmentBufferedProcessRequest? direct;
@@ -287,12 +44,9 @@ final class _BufferedProcessExecution {
   final List<StreamSubscription<Object?>> _subscriptions = [];
   Timer? _deadline;
   EnvironmentFailure? _failure;
-  Process? _process;
+  _ProcessGroup? _child;
   Future<void>? _stdinDone;
-  Future<int>? _exitCode;
-  Future<void>? _termination;
   Future<void>? _cleanup;
-  bool _leaderExited = false;
   bool _starting = false;
 
   Future<EnvironmentBufferedProcessResult?> run() {
@@ -442,12 +196,13 @@ final class _BufferedProcessExecution {
         program._requireBinding();
       }
       _requireLive();
-      final Process process;
+      final _ProcessGroup child;
       _starting = true;
       try {
-        process = await owner._startProcess(
-          launcher,
-          ['--', executable, ...arguments],
+        child = await owner._launch(
+          launcher: launcher,
+          executable: executable,
+          arguments: arguments,
           workingDirectory: childDirectory,
           environment: childEnvironment,
         );
@@ -459,15 +214,10 @@ final class _BufferedProcessExecution {
       } finally {
         _starting = false;
       }
-      // A timeout/shutdown can win Process.start. Attach ownership before any
-      // liveness check so its eventual resource is always drained and killed.
-      _process = process;
-      _exitCode = process.exitCode.then((code) {
-        _leaderExited = true;
-        return code;
-      });
+      _child = child;
+      final process = child.process;
       final exited = _observe(
-        _exitCode!.then((_) => _terminateProcessGroup()),
+        child.exitCode.then((_) => child.terminate()),
         'process_execution_failed',
       );
       final pipes = <Future<void>>[
@@ -501,13 +251,13 @@ final class _BufferedProcessExecution {
       ]);
       _requireLive();
       if (discovery != null) {
-        await discovery.seal(await _exitCode!, _buffered.takeStderr());
+        await discovery.seal(await child.exitCode, _buffered.takeStderr());
         _requireLive();
       }
       await Future.any<void>([_cleanUp(), _interrupted.future]);
       _requireLive();
       if (stream != null) {
-        await stream._complete(await _exitCode!);
+        await stream._complete(await child.exitCode);
         return;
       }
       if (discovery != null) {
@@ -539,7 +289,7 @@ final class _BufferedProcessExecution {
         program._requireBinding();
       }
       final result = discovery == null
-          ? _buffered.takeResult(await _exitCode!)
+          ? _buffered.takeResult(await child.exitCode)
           : null;
       _requireLive();
       _deadline?.cancel();
@@ -562,7 +312,7 @@ final class _BufferedProcessExecution {
         await _cleanUp();
         _subscriptions.clear();
         cleaned = true;
-        owner._active.remove(this);
+        owner._buffered.remove(this);
       } on Object {
         _abort(_error('process_cleanup_failed', 'Process cleanup failed.'));
       }
@@ -618,10 +368,10 @@ final class _BufferedProcessExecution {
           .asyncMap(discovery.consume)
           .listen(
             (stop) {
-              if (stop && !_leaderExited) {
+              if (stop && !_child!.leaderExited) {
                 discovery.stopping = true;
                 unawaited(
-                  _observe(_terminateProcessGroup(), 'process_cleanup_failed'),
+                  _observe(_child!.terminate(), 'process_cleanup_failed'),
                 );
               }
             },
@@ -685,13 +435,12 @@ final class _BufferedProcessExecution {
   }
 
   Future<void> _cleanUp() {
-    final child = _reprobe;
-    if (child != null) {
+    if (_reprobe case final probe?) {
       // The caller's wait is bounded separately. Keep joining a late probe
       // until its own native cleanup settles, not just until close times out.
-      child._execution._abort(_failure!);
+      probe._execution._abort(_failure!);
       return Future.wait([
-        child._execution._finished.future.then((cleaned) {
+        probe._execution._finished.future.then((cleaned) {
           if (!cleaned) {
             throw _error('process_cleanup_failed', 'Probe cleanup failed.');
           }
@@ -699,46 +448,22 @@ final class _BufferedProcessExecution {
         if (output != null) output!.close(),
       ]);
     }
-    final process = _process;
+    final child = _child;
     // Never memoize absence: Process.start may still return an owned resource.
-    if (process == null) return output?.close() ?? Future<void>.value();
+    if (child == null) return output?.close() ?? Future<void>.value();
     return _cleanup ??= Future.wait<void>([
-      _terminateProcessGroup(),
+      child.terminate(),
       if (output != null) output!.close(),
       for (final subscription in _subscriptions) subscription.cancel(),
       () async {
         try {
-          await process.stdin.close();
+          await child.process.stdin.close();
         } on Object {
           // Input failure already prevents success; still join sink settlement.
         }
         await _stdinDone;
       }(),
     ]);
-  }
-
-  Future<void> _terminateProcessGroup({GitSystemProgramInvocation? stop}) {
-    final process = _process!;
-    return _termination ??= () async {
-      final leaderWasRunning = !_leaderExited;
-      final groupFound = _killProcessGroup(process.pid, ProcessSignal.sigterm);
-      final termSent =
-          groupFound ||
-          (!_leaderExited && _killProcess(process.pid, ProcessSignal.sigterm));
-      stop?._termSent = termSent;
-      if (leaderWasRunning || groupFound) {
-        await Future<void>.delayed(_processTerminationGrace);
-        final killedGroup = _killProcessGroup(
-          process.pid,
-          ProcessSignal.sigkill,
-        );
-        if (!_leaderExited) {
-          final killedLeader = _killProcess(process.pid, ProcessSignal.sigkill);
-          stop?._killSent = killedGroup || killedLeader;
-        }
-      }
-      await _exitCode;
-    }();
   }
 
   EnvironmentFailure _error(

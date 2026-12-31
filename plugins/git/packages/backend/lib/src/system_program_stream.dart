@@ -54,8 +54,7 @@ final class GitSystemProgramInvocation {
   late final Future<void> _settled;
   bool _cancelled = false;
   bool _resumed = false;
-  bool? _termSent;
-  bool? _killSent;
+  Future<_TerminationSignals>? _stop;
   Completer<void>? _waiting;
   Timer? _turn;
   Uint8List? _pending;
@@ -67,8 +66,10 @@ final class GitSystemProgramInvocation {
   int get retainedBytes => _pending?.buffer.lengthInBytes ?? 0;
 
   EnvironmentSystemProgramStop stop() {
+    final child = _execution._child;
     if (_handle == null ||
-        _execution._leaderExited ||
+        child == null ||
+        child.leaderExited ||
         _execution._failure != null ||
         _execution._result.isCompleted) {
       return EnvironmentSystemProgramStop.inactive;
@@ -84,19 +85,16 @@ final class GitSystemProgramInvocation {
       }
       return EnvironmentSystemProgramStop.inactive;
     }
-    if (_termSent != null) return EnvironmentSystemProgramStop.duplicate;
-    unawaited(
-      _execution._observe(
-        _execution._terminateProcessGroup(stop: this),
-        'process_cleanup_failed',
-      ),
-    );
+    if (_stop != null) return EnvironmentSystemProgramStop.duplicate;
+    // Reserve this invocation synchronously. Ordinary exit cleanup never sets it.
+    final stop = _stop = child.terminate();
+    unawaited(_execution._observe(stop, 'process_cleanup_failed'));
     return EnvironmentSystemProgramStop.accepted;
   }
 
   Future<void> _run() async {
     try {
-      await _probe._owner._admit(_execution);
+      await _probe._owner._admitBuffered(_execution);
     } on EnvironmentFailure catch (failure, stack) {
       if (!_cancelled) _controller.addError(failure, stack);
     } finally {
@@ -114,6 +112,7 @@ final class GitSystemProgramInvocation {
   }
 
   Future<void> _complete(int code) async {
+    final stop = await _stop;
     // Demand can change even while validating an empty run. Never enqueue a
     // stale completion behind a pause or retire its deadline early.
     do {
@@ -128,13 +127,7 @@ final class GitSystemProgramInvocation {
     _probe._requireBinding();
     _execution._deadline?.cancel();
     _execution._result.complete();
-    final sent = _termSent;
-    _controller.add(
-      GitSystemProgramCompleted._(
-        code,
-        sent == null ? null : (termSent: sent, killSent: _killSent),
-      ),
-    );
+    _controller.add(GitSystemProgramCompleted._(code, stop));
   }
 
   Future<void> _validate() async {

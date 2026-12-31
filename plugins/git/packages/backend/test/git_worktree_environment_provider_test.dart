@@ -4693,7 +4693,7 @@ exit 23
     () async {
       final fixture = await _createProcessFixture();
       final clock = _ManualDrainClock();
-      final supervisor = GitForegroundProcessSupervisor(
+      final supervisor = GitProcessSupervisor(
         maximumEventCharacters: 256,
         drainClock: clock,
       );
@@ -4706,7 +4706,7 @@ exit 23
       EnvironmentProcessCompleted? completion;
       late StreamSubscription<EnvironmentProcessEvent> subscription;
       subscription = supervisor
-          .run(
+          .runForeground(
             environmentId: fixture.environment.id,
             environment: fixture.provider.liveObjects.resolve(
               fixture.environment.id,
@@ -4773,7 +4773,7 @@ exit 23
     () async {
       final fixture = await _createProcessFixture();
       final clock = _ManualDrainClock();
-      final supervisor = GitForegroundProcessSupervisor(drainClock: clock);
+      final supervisor = GitProcessSupervisor(drainClock: clock);
       addTearDown(supervisor.close);
       final first = Completer<void>();
       final done = Completer<void>();
@@ -4781,7 +4781,7 @@ exit 23
       Object? failure;
       late StreamSubscription<EnvironmentProcessEvent> subscription;
       subscription = supervisor
-          .run(
+          .runForeground(
             environmentId: fixture.environment.id,
             environment: fixture.provider.liveObjects.resolve(
               fixture.environment.id,
@@ -4828,7 +4828,7 @@ exit 23
       () async {
         final fixture = await _createProcessFixture();
         final clock = _ManualDrainClock();
-        final supervisor = GitForegroundProcessSupervisor(drainClock: clock);
+        final supervisor = GitProcessSupervisor(drainClock: clock);
         addTearDown(supervisor.close);
         final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(server.close);
@@ -4839,7 +4839,7 @@ exit 23
         var output = Completer<void>();
         late StreamSubscription<EnvironmentProcessEvent> subscription;
         subscription = supervisor
-            .run(
+            .runForeground(
               environmentId: fixture.environment.id,
               environment: fixture.provider.liveObjects.resolve(
                 fixture.environment.id,
@@ -4910,13 +4910,13 @@ exit 23
     'hard admitted-read overflow fails explicitly and preserves exit evidence',
     () async {
       final fixture = await _createProcessFixture();
-      final supervisor = GitForegroundProcessSupervisor(
+      final supervisor = GitProcessSupervisor(
         maximumPendingOutputCharacters: 1,
       );
       addTearDown(supervisor.close);
       await expectLater(
         supervisor
-            .run(
+            .runForeground(
               environmentId: fixture.environment.id,
               environment: fixture.provider.liveObjects.resolve(
                 fixture.environment.id,
@@ -5020,7 +5020,7 @@ exit 23
       () async {
         final fixture = await _createProcessFixture();
         final clock = _ManualDrainClock();
-        final supervisor = GitForegroundProcessSupervisor(
+        final supervisor = GitProcessSupervisor(
           maximumEventCharacters: 2,
           drainClock: clock,
         );
@@ -5028,7 +5028,7 @@ exit 23
         final first = Completer<void>();
         late StreamSubscription<EnvironmentProcessEvent> subscription;
         subscription = supervisor
-            .run(
+            .runForeground(
               environmentId: fixture.environment.id,
               environment: fixture.provider.liveObjects.resolve(
                 fixture.environment.id,

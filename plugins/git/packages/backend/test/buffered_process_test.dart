@@ -22,12 +22,12 @@ final _environmentId = EnvironmentId('buffered-process-test');
 void main() {
   late Directory root;
   late WorktreeEnvironment environment;
-  late GitBufferedProcessSupervisor supervisor;
+  late GitProcessSupervisor supervisor;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('adele-buffered-process-');
     environment = WorktreeEnvironment(root);
-    supervisor = GitBufferedProcessSupervisor();
+    supervisor = GitProcessSupervisor();
   });
 
   tearDown(() async {
@@ -40,7 +40,7 @@ void main() {
     List<int> input = const [],
     String cwd = '',
     int timeout = 10,
-  }) => supervisor.run(
+  }) => supervisor.runBuffered(
     environmentId: _environmentId,
     environment: environment,
     request: _request(arguments, input: input, cwd: cwd, timeout: timeout),
@@ -124,7 +124,7 @@ void main() {
     },
   );
 
-  GitBufferedProcessStarter withStdout(
+  GitProcessStarter withStdout(
     Stream<List<int>> Function(Stream<List<int>>) transform,
   ) =>
       (
@@ -148,7 +148,7 @@ void main() {
     'buffered output copies only the visible bytes of a small view',
     () async {
       var starts = 0;
-      final buffered = GitBufferedProcessSupervisor(
+      final buffered = GitProcessSupervisor(
         maximumPendingBytes: 32,
         startProcess: withStdout((pipe) {
           starts++;
@@ -162,7 +162,7 @@ void main() {
       );
       addTearDown(buffered.close);
       const input = [0, 255, 128, 13, 10];
-      final result = await buffered.run(
+      final result = await buffered.runBuffered(
         environmentId: _environmentId,
         environment: environment,
         request: _request(['echo', '23'], input: input),
@@ -179,7 +179,7 @@ void main() {
   test(
     'a pipe read error never publishes collected output as a result',
     () async {
-      final failing = GitBufferedProcessSupervisor(
+      final failing = GitProcessSupervisor(
         startProcess: withStdout(
           (pipe) => pipe.transform(
             StreamTransformer<List<int>, List<int>>.fromHandlers(
@@ -195,7 +195,7 @@ void main() {
       );
       addTearDown(failing.close);
       await expectLater(
-        failing.run(
+        failing.runBuffered(
           environmentId: _environmentId,
           environment: environment,
           request: _request(['outputs', '9', '0']),
@@ -212,7 +212,7 @@ void main() {
       () async {
         final inputClose = Completer<void>();
         final native = Completer<Process>();
-        final gated = GitBufferedProcessSupervisor(
+        final gated = GitProcessSupervisor(
           startProcess:
               (
                 executable,
@@ -242,7 +242,7 @@ void main() {
           await gated.close();
         });
         var completed = false;
-        final result = gated.run(
+        final result = gated.runBuffered(
           environmentId: _environmentId,
           environment: environment,
           request: _request(['empty'], timeout: timeOut ? 3 : 10),
@@ -323,7 +323,7 @@ void main() {
     ).writeAsString('no');
     for (final program in ['${root.path}/missing', nonExecutable.path]) {
       await expectLater(
-        supervisor.run(
+        supervisor.runBuffered(
           environmentId: _environmentId,
           environment: environment,
           request: EnvironmentBufferedProcessRequest(
@@ -353,7 +353,7 @@ void main() {
         final gate = Completer<void>();
         final nativeZone = Zone.current;
         var starts = 0;
-        final delayed = GitBufferedProcessSupervisor(
+        final delayed = GitProcessSupervisor(
           startProcess:
               (
                 executable,
@@ -372,7 +372,7 @@ void main() {
         await IOOverrides.runZoned(
           () async {
             final failed = expectLater(
-              delayed.run(
+              delayed.runBuffered(
                 environmentId: _environmentId,
                 environment: environment,
                 request: _request(['empty'], timeout: 1),
@@ -411,7 +411,7 @@ void main() {
   }
 
   test('native start exceptions are typed and release admission', () async {
-    final failing = GitBufferedProcessSupervisor(
+    final failing = GitProcessSupervisor(
       startProcess:
           (
             executable,
@@ -424,7 +424,7 @@ void main() {
     );
     addTearDown(failing.close);
     await expectLater(
-      failing.run(
+      failing.runBuffered(
         environmentId: _environmentId,
         environment: environment,
         request: _request(['empty']),
@@ -530,17 +530,126 @@ void main() {
   );
 
   test(
+    'one close reaps paused foreground and live buffered trees together',
+    () async {
+      final mixed = GitProcessSupervisor(maximumEventCharacters: 2);
+      addTearDown(mixed.close);
+      final foreground = File('${root.path}/foreground-pids');
+      final buffered = File('${root.path}/buffered-pids');
+      Stream<EnvironmentProcessEvent> stream() => mixed.runForeground(
+        environmentId: _environmentId,
+        environment: environment,
+        request: _foregroundTree(foreground),
+      );
+
+      final paused = Completer<void>();
+      final done = Completer<void>();
+      late StreamSubscription<EnvironmentProcessEvent> subscription;
+      subscription = stream().listen((event) {
+        expect(event.output?.text, 're');
+        subscription.pause();
+        paused.complete();
+      }, onDone: done.complete);
+      addTearDown(subscription.cancel);
+      await paused.future.timeout(const Duration(seconds: 5));
+      final closed = throwsA(_failure('process_provider_closed'));
+      final outcome = expectLater(
+        mixed.runBuffered(
+          environmentId: _environmentId,
+          environment: environment,
+          request: _request(['tree', buffered.path]),
+        ),
+        closed,
+      );
+      final pids = [
+        ...await _readPids(foreground),
+        ...await _readPids(buffered),
+      ];
+      addTearDown(() => _kill(pids));
+      await _until(() => mixed.retainedOutputBytes == 'ready'.length);
+      for (final pid in pids) {
+        expect(await _isAlive(pid), isTrue);
+      }
+      expect(mixed.activeExecutionCount, 2);
+      expect(mixed.pendingOutputCharacters, 'ready'.length);
+
+      final delayed = stream();
+      final closing = mixed.close();
+      expect(mixed.close(), same(closing));
+      // Buffered abort must start before waiting for the foreground group.
+      expect(mixed.retainedOutputBytes, 0);
+      await expectLater(delayed.toList(), closed);
+      await expectLater(
+        mixed.runBuffered(
+          environmentId: _environmentId,
+          environment: environment,
+          request: _request(['empty']),
+        ),
+        closed,
+      );
+      await closing.timeout(const Duration(seconds: 3));
+      await outcome;
+      await _expectDead(pids);
+      expect(mixed.activeExecutionCount, 0);
+      expect(mixed.pendingOutputCharacters, 0);
+      expect(mixed.retainedOutputBytes, 0);
+      expect(subscription.isPaused, isTrue);
+      expect(done.isCompleted, isFalse);
+      // Only delivery of EOF needs credit, not shutdown or either cleanup.
+      subscription.resume();
+      await done.future.timeout(const Duration(seconds: 2));
+    },
+  );
+
+  test('foreground cancellation joins a late successful start', () async {
+    final gate = _LateStart(startBeforeRelease: true);
+    final lateSupervisor = GitProcessSupervisor(startProcess: gate.start);
+    addTearDown(() async {
+      gate.release();
+      await lateSupervisor.close();
+    });
+    final pidFile = File('${root.path}/late-pids');
+    final subscription = lateSupervisor
+        .runForeground(
+          environmentId: _environmentId,
+          environment: environment,
+          request: _foregroundTree(pidFile),
+        )
+        .listen(
+          (_) => fail('Cancelled foreground run published an event.'),
+          onDone: () => fail('Cancelled foreground run published EOF.'),
+        );
+    final process = await gate.process.future.timeout(
+      const Duration(seconds: 5),
+    );
+    final pids = await _readPids(pidFile);
+    addTearDown(() => _kill(pids));
+    expect(pids.first, process.pid);
+    var settled = false;
+    final cancellation = subscription.cancel().then((_) => settled = true);
+    expect(await _isAlive(process.pid), isTrue);
+    expect(settled, isFalse);
+    expect(lateSupervisor.activeExecutionCount, 1);
+    gate.release();
+    await cancellation.timeout(const Duration(seconds: 3));
+    expect(gate.starts, 1);
+    expect(lateSupervisor.activeExecutionCount, 0);
+    expect(lateSupervisor.pendingOutputCharacters, 0);
+    expect(await Directory('/proc/${process.pid}').exists(), isFalse);
+    expect(await process.exitCode, -ProcessSignal.sigkill.signalNumber);
+    await _expectDead(pids);
+  });
+
+  test(
     'empty stdin permits a process that exited before start returned',
     () async {
       final gate = _LateStart(startBeforeRelease: true);
-      final lateSupervisor = GitBufferedProcessSupervisor(
-        startProcess: gate.start,
-      );
+      final lateSupervisor = GitProcessSupervisor(startProcess: gate.start);
       addTearDown(() async {
         gate.release();
         await lateSupervisor.close();
       });
-      final resultFuture = lateSupervisor.run(
+      final resultFuture = lateSupervisor.runBuffered(
         environmentId: _environmentId,
         environment: environment,
         request: _request(['refuse']),
@@ -557,15 +666,13 @@ void main() {
 
   test('timeout retains and terminates a late Process.start result', () async {
     final gate = _LateStart();
-    final lateSupervisor = GitBufferedProcessSupervisor(
-      startProcess: gate.start,
-    );
+    final lateSupervisor = GitProcessSupervisor(startProcess: gate.start);
     addTearDown(() async {
       gate.release();
       await lateSupervisor.close();
     });
     final failed = expectLater(
-      lateSupervisor.run(
+      lateSupervisor.runBuffered(
         environmentId: _environmentId,
         environment: environment,
         request: _request(['wait'], timeout: 1),
@@ -587,12 +694,10 @@ void main() {
     'shutdown is bounded but keeps ownership of a still-pending start',
     () async {
       final gate = _LateStart();
-      final lateSupervisor = GitBufferedProcessSupervisor(
-        startProcess: gate.start,
-      );
+      final lateSupervisor = GitProcessSupervisor(startProcess: gate.start);
       addTearDown(gate.release);
       final failed = expectLater(
-        lateSupervisor.run(
+        lateSupervisor.runBuffered(
           environmentId: _environmentId,
           environment: environment,
           request: _request(['wait']),
@@ -622,15 +727,13 @@ void main() {
     'late already-completed process cannot publish success after timeout',
     () async {
       final gate = _LateStart(startBeforeRelease: true);
-      final lateSupervisor = GitBufferedProcessSupervisor(
-        startProcess: gate.start,
-      );
+      final lateSupervisor = GitProcessSupervisor(startProcess: gate.start);
       addTearDown(() async {
         gate.release();
         await lateSupervisor.close();
       });
       final failed = expectLater(
-        lateSupervisor.run(
+        lateSupervisor.runBuffered(
           environmentId: _environmentId,
           environment: environment,
           request: _request(['outputs', '9', '7'], timeout: 1),
@@ -694,6 +797,14 @@ void main() {
     },
   );
 }
+
+EnvironmentForegroundProcessRequest _foregroundTree(File pidFile) =>
+    EnvironmentForegroundProcessRequest(
+      program: Platform.resolvedExecutable,
+      arguments: [_fixturePath, 'tree', pidFile.path],
+      relativeWorkingDirectory: '',
+      timeoutSeconds: 20,
+    );
 
 EnvironmentBufferedProcessRequest _request(
   List<String> arguments, {
@@ -773,6 +884,7 @@ final class _LateStart {
   _LateStart({this.startBeforeRelease = false});
 
   final bool startBeforeRelease;
+  int starts = 0;
   final entered = Completer<void>();
   final process = Completer<Process>();
   final _gate = Completer<void>();
@@ -787,6 +899,7 @@ final class _LateStart {
     required String workingDirectory,
     required Map<String, String> environment,
   }) async {
+    starts++;
     entered.complete();
     if (!startBeforeRelease) await _gate.future;
     final child = await Process.start(

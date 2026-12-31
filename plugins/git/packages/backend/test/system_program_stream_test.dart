@@ -36,7 +36,7 @@ void main() {
   late WorktreeEnvironment worktree;
   late File installation;
   late File marker;
-  late GitBufferedProcessSupervisor supervisor;
+  late GitProcessSupervisor supervisor;
   late String observationId;
   late bool live;
   late int checks;
@@ -89,7 +89,7 @@ void main() {
     Duration deadline = const Duration(seconds: 30),
     bool instrument = true,
   }) async {
-    supervisor = GitBufferedProcessSupervisor(
+    supervisor = GitProcessSupervisor(
       searchInstallationDirectories: [
         '${temp.path}/first',
         installation.parent.path,
