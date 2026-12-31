@@ -52,7 +52,14 @@ int main(int argc, char **argv, char **envp) {
     send_bytes(2, (const unsigned char *)"\x80", 1);
     return access(FIXTURE "/change", F_OK) ? 37 : 38;
   }
-  if (strcmp(cwd, ROOT)) return 83;
+  if (!strcmp(mode, "cwd")) {
+    send_bytes(1, (const unsigned char *)cwd, strlen(cwd));
+    return 23;
+  }
+  if (!strcmp(mode, "home-late")) {
+    if (strcmp(cwd, FIXTURE "/Private-Home/x")) return 83;
+    mode = "late";
+  } else if (strcmp(cwd, ROOT)) return 83;
   if (!strcmp(mode, "literal")) {
     if (argc != 2053 || strcmp(argv[2], "") || strcmp(argv[3], "$HOME; $(false) | *") ||
         strcmp(argv[4], "two words")) return 84;

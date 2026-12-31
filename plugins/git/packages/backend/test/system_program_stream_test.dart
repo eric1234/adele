@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
@@ -31,6 +32,7 @@ void main() {
     arguments: ['probe', ''],
   );
   late Directory temp;
+  late Directory home;
   late WorktreeEnvironment worktree;
   late File installation;
   late File marker;
@@ -116,6 +118,7 @@ void main() {
   GitSystemProgramInvocation invoke(
     List<String> arguments, {
     String? expected,
+    EnvironmentDirectDirectory? workingDirectory,
   }) => supervisor.streamSystemProgram(
     environment: worktree,
     environmentId: id,
@@ -124,6 +127,7 @@ void main() {
       probe: request,
       expectedObservationId: expected ?? observationId,
       arguments: arguments,
+      workingDirectory: workingDirectory,
     ),
   );
 
@@ -142,8 +146,10 @@ void main() {
     final gitDirectory = await Directory('${temp.path}/metadata').create();
     final contents = 'gitdir: ${gitDirectory.path}\n';
     marker = await File('${checkout.path}/.git').writeAsString(contents);
+    home = await Directory('${temp.path}/Private-Home').create();
     worktree = WorktreeEnvironment(
       root,
+      fileEnvironment: {'HOME': home.path},
       gitCheckout: (
         root: checkout,
         gitDirectory: gitDirectory,
@@ -228,6 +234,7 @@ void main() {
             probe: request,
             expectedObservationId: observationId,
             arguments: [mode],
+            workingDirectory: null,
           ),
         );
 
@@ -442,6 +449,208 @@ void main() {
       await released(run);
     },
   );
+
+  group('payload directory', () {
+    const workspace = EnvironmentFileOrigin.workspace;
+    const absolute = EnvironmentFileOrigin.filesystemRoot;
+    const user = EnvironmentFileOrigin.home;
+    EnvironmentDirectDirectory directory(
+      EnvironmentFileOrigin origin,
+      String path, [
+      String? excluded,
+    ]) => EnvironmentDirectDirectory(
+      origin: origin,
+      path: path,
+      excludedComponent: excluded,
+    );
+
+    late Directory selected;
+    setUp(() async {
+      selected = await Directory('${home.path}/x').create();
+    });
+
+    test('one neutral observation, distinct direct payload roots', () async {
+      final root = worktree.root.path;
+      final literal = await Directory('$root/~/x').create(recursive: true);
+      await File('/usr/bin/false').copy('${selected.path}/witness');
+      await prepare();
+      for (final (address, expected) in [
+        (null, root),
+        (directory(workspace, ''), root),
+        (directory(workspace, '~/x', 'checkout'), literal.path),
+        (directory(user, ''), home.path),
+        (directory(user, 'x'), selected.path),
+        (directory(absolute, ''), '/'),
+        (directory(absolute, selected.path.substring(1)), selected.path),
+        (directory(absolute, literal.path.substring(1)), literal.path),
+      ]) {
+        starts.clear();
+        final run = invoke(['cwd'], workingDirectory: address);
+        final events = await run.events.toList().timeout(_bound);
+        expect(starts, ['probe', 'cwd']);
+        expect(events.first, isA<GitSystemProgramOpened>());
+        final bytes = events
+            .skip(1)
+            .take(events.length - 2)
+            .cast<GitSystemProgramBytes>();
+        expect(bytes.map((e) => e.pipe), everyElement(_out));
+        expect(bytes.expand((e) => e.bytes), utf8.encode(expected));
+        expect((events.last as GitSystemProgramCompleted).exitCode, 23);
+        await released(run);
+      }
+    });
+
+    Future<void> rejected(
+      EnvironmentDirectDirectory address,
+      String code, {
+      bool probed = false,
+    }) async {
+      final run = invoke(['cwd'], workingDirectory: address);
+      final seen = <GitSystemProgramEvent>[];
+      await expectLater(
+        run.events.forEach(seen.add).timeout(_bound),
+        throwsA(
+          _failure(code)
+              .having((e) => e.details, 'details', {'environmentId': id.value})
+              .having((e) => e.message, 'message', isNot(contains(temp.path))),
+        ),
+      );
+      expect(seen, isEmpty);
+      expect(starts, [if (probed) 'probe']);
+      await released(run);
+    }
+
+    test(
+      'invalid selections fail without launch, opening or fallback',
+      () async {
+        final root = worktree.root.path;
+        await File('${home.path}/file').create();
+        await Link('$root/alias').create(root);
+        await Link('${home.path}/leaf').create(selected.path);
+        await prepare();
+        await rejected(directory(workspace, 'missing'), 'not_found');
+        await rejected(directory(user, 'file'), 'not_directory');
+        await rejected(directory(workspace, 'alias'), 'path_alias_unsupported');
+        await rejected(
+          directory(workspace, 'alias/x'),
+          'path_alias_unsupported',
+        );
+        await rejected(directory(user, 'leaf'), 'path_alias_unsupported');
+        await rejected(
+          directory(user, 'x', 'private-HOME'),
+          environmentPathComponentExcludedCode,
+        );
+        await rejected(
+          directory(absolute, root.substring(1), 'CHECKOUT'),
+          environmentPathComponentExcludedCode,
+        );
+        await rejected(
+          directory(workspace, 'missing', 'Missing'),
+          environmentPathComponentExcludedCode,
+        );
+        await rejected(directory(user, 'a' * 256), 'unreadable');
+        worktree = WorktreeEnvironment(
+          worktree.root,
+          gitCheckout: worktree.gitCheckout,
+          fileEnvironment: {},
+        );
+        await rejected(directory(user, ''), 'home_unavailable');
+      },
+    );
+
+    for (final (change, code) in [
+      ('link', 'path_alias_unsupported'),
+      ('replacement', 'process_working_directory_changed'),
+      ('missing', 'not_found'),
+      ('file', 'not_directory'),
+    ]) {
+      Future<void> changeDirectory() async {
+        final moved = await selected.rename('${home.path}/moved');
+        switch (change) {
+          case 'link':
+            await Link(selected.path).create(moved.path);
+          case 'replacement':
+            await selected.create();
+          case 'file':
+            await File(selected.path).create();
+        }
+      }
+
+      test('$change during the fresh probe prevents payload launch', () async {
+        await prepare();
+        beforeStart = (mode) async {
+          if (mode == 'probe') await changeDirectory();
+        };
+        await rejected(directory(user, 'x'), code, probed: true);
+      });
+
+      test('$change while paused fences bytes and completion', () async {
+        await prepare(chunk: 1);
+        final reader = _Paused(
+          invoke(['home-late'], workingDirectory: directory(user, 'x')),
+        );
+        await reader.ready;
+        await changeDirectory();
+        await reader.finish(error: code);
+        expect(reader.out, 'ready'.codeUnits);
+        expect(reader.err, isEmpty);
+        expect(starts, ['probe', 'home-late']);
+        await released(reader.run);
+      });
+    }
+
+    test('child creation and sibling edits do not invalidate cwd', () async {
+      await prepare(chunk: 1);
+      final reader = _Paused(
+        invoke(['home-late'], workingDirectory: directory(user, 'x')),
+      );
+      await reader.ready;
+      await File('${selected.path}/child').create();
+      await File('${home.path}/sibling').writeAsString('edited');
+      expect(reader.run.stop(), EnvironmentSystemProgramStop.accepted);
+      await reader.finish();
+      expect(reader.out, 'ready\x00suffix'.codeUnits);
+      expect(reader.terminal.single.exitCode, 47);
+      expect(starts, ['probe', 'home-late']);
+      await released(reader.run);
+    });
+
+    test('an external cwd does not bypass the live checkout guard', () async {
+      await prepare(chunk: 1);
+      final reader = _Paused(
+        invoke(['home-late'], workingDirectory: directory(user, 'x')),
+      );
+      await reader.ready;
+      await marker.delete();
+      await reader.finish(error: 'git_checkout_changed');
+      expect(reader.out, 'ready'.codeUnits);
+      expect(starts, ['probe', 'home-late']);
+      await released(reader.run);
+    });
+
+    test(
+      'drift after the final byte blocks completion without a pause',
+      () async {
+        await prepare();
+        final run = invoke(['cwd'], workingDirectory: directory(user, 'x'));
+        final output = <int>[];
+        final expected = utf8.encode(selected.path);
+        await expectLater(
+          run.events
+              .forEach((event) {
+                if (event is GitSystemProgramOpened) return;
+                output.addAll((event as GitSystemProgramBytes).bytes);
+                if (output.length == expected.length) selected.deleteSync();
+              })
+              .timeout(_bound),
+          throwsA(_failure('not_found')),
+        );
+        expect(output, expected);
+        expect(starts, ['probe', 'cwd']);
+        await released(run);
+      },
+    );
+  });
 
   test('rejects bad IDs, NUL, malformed and excess argv before work', () async {
     await prepare();

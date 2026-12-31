@@ -702,6 +702,7 @@ void main() {
             {'program': program, 'arguments': arguments},
           for (final key in [
             'relativeWorkingDirectory',
+            'workingDirectory',
             'environment',
             'stdinBase64',
             'timeoutSeconds',
@@ -880,10 +881,12 @@ void main() {
     EnvironmentSystemProgramExecutionRequest execute(
       List<String> arguments, {
       String expected = 'test:v1.0_1-2',
+      EnvironmentDirectDirectory? workingDirectory,
     }) => EnvironmentSystemProgramExecutionRequest(
       probe: probe,
       expectedObservationId: expected,
       arguments: arguments,
+      workingDirectory: workingDirectory,
     );
     final opened = EnvironmentSystemProgramEvent(
       kind: EnvironmentSystemProgramEventKind.opened,
@@ -970,6 +973,7 @@ void main() {
           request.expectedObservationId,
         );
         expect(provider.execution.arguments, request.arguments);
+        expect(provider.execution.workingDirectory, isNull);
         expect(
           () => provider.execution.arguments.clear(),
           throwsUnsupportedError,
@@ -990,6 +994,65 @@ void main() {
           expect(channel.method, 'environment.stopSystemProgram');
           expect(provider.controls.last, (id, 'opaque'));
         }
+      },
+    );
+
+    test(
+      'direct payload directories survive both adapters literally',
+      () async {
+        provider.events = [opened, completed()];
+        for (final origin in EnvironmentFileOrigin.values) {
+          for (final path in ['', '~/x\\y', '\u00e9' * 4096]) {
+            final directory = EnvironmentDirectDirectory(
+              origin: origin,
+              path: path,
+              excludedComponent: path.isEmpty ? null : 'a' * 255,
+            );
+            await host
+                .streamSystemProgram(
+                  id,
+                  execute([], workingDirectory: directory),
+                )
+                .drain<void>();
+            final received = provider.execution.workingDirectory!;
+            expect(received, isNot(same(directory)));
+            expect(received.origin, origin);
+            expect(received.path, path);
+            expect(received.excludedComponent, directory.excludedComponent);
+            expect(provider.execution.probe.arguments, probe.arguments);
+          }
+        }
+      },
+    );
+
+    test(
+      'root-only execution never retries an unsupported selection',
+      () async {
+        provider.rootOnly = true;
+        provider.events = [opened, completed()];
+        await host.streamSystemProgram(id, execute([])).drain<void>();
+        expect(provider.opens, 1);
+        final external = EnvironmentDirectDirectory(
+          origin: EnvironmentFileOrigin.home,
+          path: '',
+          excludedComponent: null,
+        );
+        await expectLater(
+          host.streamSystemProgram(id, execute([], workingDirectory: external)),
+          emitsInOrder([
+            emitsError(
+              isA<EnvironmentFailure>().having(
+                (e) => e.code,
+                'code',
+                'system_program_working_directory_unavailable',
+              ),
+            ),
+            emitsDone,
+          ]),
+        );
+        expect(provider.opens, 2);
+        expect(provider.calls, 0);
+        expect(provider.unexpectedCalls, 0);
       },
     );
 
@@ -1026,7 +1089,37 @@ void main() {
           'probe': {'program': 'tool', 'arguments': <String>[]},
           'expectedObservationId': 'token',
           'arguments': <String>[],
+          'workingDirectory': null,
         };
+        const directory = <String, Object?>{
+          'origin': 'home',
+          'path': '',
+          'excludedComponent': null,
+        };
+        final badPaths = [
+          '/abs',
+          '.',
+          'a/..',
+          'a//b',
+          'a/',
+          '\x00',
+          '\ud800',
+          '${'\u00e9' * 4096}x',
+        ];
+        final badExclusions = ['', '.', '..', 'a/b', '\udc00', '\u00e9' * 128];
+        for (final (path, excluded) in [
+          for (final path in badPaths) (path, null),
+          for (final excluded in badExclusions) ('', excluded),
+        ]) {
+          expect(
+            () => EnvironmentDirectDirectory(
+              origin: EnvironmentFileOrigin.home,
+              path: path,
+              excludedComponent: excluded,
+            ),
+            throwsFormatException,
+          );
+        }
         final badIds = ['', ' ', 'a/b', 'x\n', '\ud800', 'x' * 257];
         final invalid = [
           for (final value in ['\ud800', '\udc00', '\x00', 'a' * 131072])
@@ -1055,6 +1148,8 @@ void main() {
           for (final key in valid.keys) {...valid}..remove(key),
           for (final key in [
             'program',
+            'executable',
+            'HOME',
             'handle',
             'runId',
             'relativeWorkingDirectory',
@@ -1062,8 +1157,22 @@ void main() {
             'shell',
             'environment',
             'timeoutSeconds',
+            'deadline',
           ])
             {...valid, key: 'forged'},
+          for (final value in [
+            '/native',
+            for (final key in directory.keys) {...directory}..remove(key),
+            {...directory, 'origin': 'native'},
+            {...directory, 'path': null},
+            {...directory, 'excludedComponent': 1},
+            {...directory, 'HOME': '/native'},
+            {...directory, 'nativePath': '/native'},
+            for (final path in badPaths) {...directory, 'path': path},
+            for (final excluded in badExclusions)
+              {...directory, 'excludedComponent': excluded},
+          ])
+            {...valid, 'workingDirectory': value},
           {
             ...valid,
             'probe': {'program': '/tool', 'arguments': <String>[]},
@@ -1391,6 +1500,7 @@ final class _SystemProvider extends _Provider
 final class _ExecutionProvider extends _SystemProvider
     implements EnvironmentSystemProgramExecutionProvider {
   int opens = 0;
+  bool rootOnly = false;
   late EnvironmentSystemProgramExecutionRequest execution;
   List<EnvironmentSystemProgramEvent> events = [];
   final controls = <(EnvironmentId, String)>[];
@@ -1404,6 +1514,13 @@ final class _ExecutionProvider extends _SystemProvider
     opens++;
     id = environmentId;
     execution = request;
+    if (rootOnly && request.workingDirectory != null) {
+      throw const EnvironmentFailure(
+        code: environmentSystemProgramWorkingDirectoryUnavailableCode,
+        message: 'Only default execution is available.',
+        details: {},
+      );
+    }
     yield* Stream.fromIterable(events);
     if (failure case final error?) throw error;
   }

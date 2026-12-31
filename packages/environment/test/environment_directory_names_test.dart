@@ -9,11 +9,11 @@ import 'package:test/test.dart';
 const _workspace = EnvironmentFileOrigin.workspace;
 final _id = EnvironmentId('fixture');
 
-EnvironmentDirectoryNamesRequest _request({
+EnvironmentDirectDirectory _request({
   String path = '',
   EnvironmentFileOrigin origin = _workspace,
   String? excluded,
-}) => EnvironmentDirectoryNamesRequest(
+}) => EnvironmentDirectDirectory(
   origin: origin,
   path: path,
   excludedComponent: excluded,
@@ -378,13 +378,13 @@ class _Base implements EnvironmentProvider {
 
 final class _Names extends _Base implements EnvironmentDirectoryNamesProvider {
   int calls = 0;
-  late EnvironmentDirectoryNamesRequest request;
+  late EnvironmentDirectDirectory request;
   late Stream<EnvironmentDirectoryNamesBatch> Function() source;
 
   @override
   Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
     EnvironmentId id,
-    EnvironmentDirectoryNamesRequest request,
+    EnvironmentDirectDirectory request,
   ) {
     calls++;
     expect(id, _id);

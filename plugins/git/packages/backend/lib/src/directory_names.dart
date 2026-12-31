@@ -7,7 +7,7 @@ final class _DirectoryListing {
 
   final GitWorktreeEnvironmentProvider owner;
   final EnvironmentId id;
-  final EnvironmentDirectoryNamesRequest request;
+  final EnvironmentDirectDirectory request;
   final _watch = Stopwatch();
   final _settled = Completer<void>();
   Completer<void>? _resume;

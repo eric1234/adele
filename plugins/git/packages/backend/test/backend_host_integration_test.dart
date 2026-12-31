@@ -131,7 +131,7 @@ void main() {
         );
         if (id == primary) {
           if (Abi.current() == Abi.linuxX64) {
-            await _stopQuietProgram(provider, id, root);
+            await _exerciseSystemProgram(provider, id, root);
           }
           final missing = 'adele-missing-system-program-$pid';
           await File(Platform.resolvedExecutable).copy('${root.path}/$missing');
@@ -175,7 +175,7 @@ void main() {
           final batches = await provider
               .streamDirectoryNames(
                 id,
-                EnvironmentDirectoryNamesRequest(
+                EnvironmentDirectDirectory(
                   origin: EnvironmentFileOrigin.workspace,
                   path: '',
                   excludedComponent: null,
@@ -2196,7 +2196,7 @@ Future<String> _git(Directory source, List<String> arguments) async {
   return result.stdout.toString().trim();
 }
 
-Future<void> _stopQuietProgram(
+Future<void> _exerciseSystemProgram(
   GeneratedEnvironmentProvider provider,
   EnvironmentId id,
   Directory root,
@@ -2210,6 +2210,53 @@ Future<void> _stopQuietProgram(
       .observeSystemProgram(id, probe)
       .timeout(bound);
   expect(observation.result.exitCode, 0);
+
+  final decoy = File('${root.path}/input');
+  final subdirectory = await Directory('${root.path}/payload').create();
+  try {
+    await decoy.writeAsString('wrong directory\n');
+    final input = utf8.encode('selected directory\n');
+    await File('${subdirectory.path}/input').writeAsBytes(input);
+    final expected = sha1.convert([
+      ...ascii.encode('blob ${input.length}\x00'),
+      ...input,
+    ]);
+    final events = await provider
+        .streamSystemProgram(
+          id,
+          EnvironmentSystemProgramExecutionRequest(
+            probe: probe,
+            expectedObservationId: observation.observationId,
+            arguments: ['hash-object', '--no-filters', '--', 'input'],
+            workingDirectory: EnvironmentDirectDirectory(
+              origin: EnvironmentFileOrigin.workspace,
+              path: 'payload',
+              excludedComponent: null,
+            ),
+          ),
+        )
+        .toList()
+        .timeout(bound);
+    expect(events.first.kind, EnvironmentSystemProgramEventKind.opened);
+    final output = events.where(
+      (event) => event.kind == EnvironmentSystemProgramEventKind.bytes,
+    );
+    expect(
+      output.map((event) => event.stream),
+      everyElement(EnvironmentProcessOutputStream.stdout),
+    );
+    expect(
+      output.expand((event) => base64Decode(event.bytesBase64!)),
+      ascii.encode('$expected\n'),
+    );
+    expect(events.last.kind, EnvironmentSystemProgramEventKind.completed);
+    expect(events.last.exitCode, 0);
+    expect(events.last.stop, isNull);
+  } finally {
+    await decoy.delete();
+    await subdirectory.delete(recursive: true);
+  }
+
   const name = 'quiet-input.fifo';
   final fifo = File('${root.absolute.path}/$name');
   final reader = StreamIterator(
@@ -2219,6 +2266,7 @@ Future<void> _stopQuietProgram(
         probe: probe,
         expectedObservationId: observation.observationId,
         arguments: ['hash-object', '--no-filters', '--', name],
+        workingDirectory: null,
       ),
     ),
   );
