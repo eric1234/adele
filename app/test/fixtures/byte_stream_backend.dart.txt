@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:adele_environment/process_output.dart';
+
 import 'byte_stream_contract.dart';
 import 'prepared_environment_capability_support.dart';
 
@@ -191,10 +193,12 @@ final class _Probe implements ByteStreamService {
       try {
         for (final pipe in _pipes) {
           final input = pipe.name == 'stdout' ? child.stdout : child.stderr;
-          pipe.subscription = input.listen(
-            (bytes) => _admit(pipe, bytes),
+          pipe.subscription = listenToProcessPipe(
+            input,
+            isAborted: () => _abort.isCompleted,
+            onData: (bytes) => _admit(pipe, bytes),
             onDone: pipe.eof.complete,
-            onError: _fail,
+            onFailure: _fail,
           );
         }
         await Future.any<void>([

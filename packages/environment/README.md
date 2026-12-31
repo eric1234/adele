@@ -6,7 +6,7 @@ foreground execution. Optional facets for external file reads, path inspection,
 directory names, search, shell, buffered processes, system programs and terminals
 belong to **that provider**, not separately selected Capabilities. Consumers use
 host-authorized views.
-The package neither selects the Session's Environment nor implements its I/O.
+This package does not select the Session's Environment or launch processes.
 
 The [public library](lib/adele_environment.dart) owns the interfaces, annotated
 services, DTOs, limits and failure constants. `EnvironmentProviderServiceAdapter`
@@ -269,6 +269,12 @@ both pipes and return separate outputs with the real exit code (including
 nonzero). Timeout, overflow, incomplete drain or I/O failure fails the whole
 call; never return truncated success. See the [all-byte roundtrip and bounds](test/environment_buffered_process_test.dart)
 and [authorized service fixture](test/authorized_environment_buffered_process_test.dart).
+
+Providers can import [process_output.dart](lib/process_output.dart) separately
+to collect bounded bytes or listen directly to an already launched child's
+pipes. No additional provider method is required. The provider still owns
+selection, launch, stdin, exit, deadlines, flow control and cleanup, including
+cancelling the subscriptions.
 
 ## System program observation
 

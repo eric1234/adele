@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_environment/process_output.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:crypto/crypto.dart';
 import 'package:glob/glob.dart';
