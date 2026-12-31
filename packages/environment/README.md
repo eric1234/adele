@@ -3,8 +3,9 @@
 `adele_environment` defines one public provider Capability. Implement
 `EnvironmentProvider` for lifecycle, text files, directory listings and direct
 foreground execution. Optional facets for external file reads, path inspection,
-search, shell, buffered processes, system programs and terminals belong to **that provider**,
-not separately selected Capabilities. Consumers use host-authorized views.
+directory names, search, shell, buffered processes, system programs and terminals
+belong to **that provider**, not separately selected Capabilities. Consumers use
+host-authorized views.
 The package neither selects the Session's Environment nor implements its I/O.
 
 The [public library](lib/adele_environment.dart) owns the interfaces, annotated
@@ -89,12 +90,21 @@ links. Compare only on the same live binding: metadata can miss changes and an
 ID is not a content revision, pin or atomic snapshot. Unsupported operations or
 origins fail with `path_inspection_unavailable`; never retry elsewhere. An item
 failure identifies only its zero-based `index` and invalidates the entire batch.
+See the [contract tests](test/environment_path_inspection_test.dart).
 
-This is **full provider access only**, not a read or Tool grant. The optional
-`excludedComponent` rejects a whole component after lowercasing and can reveal a
-match inside the provider's hidden HOME. See the [contract tests](test/environment_path_inspection_test.dart).
-Git requires Linux x64 with `statx`. Its 30-second deadline is cooperative:
-pending native I/O can outlast it, and abandoning a unary call proves no cancellation.
+`EnvironmentDirectoryNamesProvider.streamDirectoryNames` independently lists one
+direct directory at an explicit origin. Treat all literal basenames as provisional
+until the empty batch at the cumulative name offset **and clean EOF**. Cancellation
+abandons the listing. Unsupported operations or origins fail with
+`directory_names_unavailable`; overflow fails with `directory_too_large`, never
+truncation. See the [stream tests](test/environment_directory_names_test.dart).
+
+Both operations require **full provider access**, not a read or Tool grant.
+`excludedComponent` rejects a whole component after lowercasing before lookup,
+including inside the provider's hidden HOME. It never filters children.
+Git path inspection requires Linux x64 with `statx`. Both Git deadlines are
+30 seconds, including stream pauses. Pending native I/O can outlast them;
+abandoning a unary call proves no cancellation.
 
 ### Use the narrow grant
 

@@ -171,6 +171,28 @@ void main() {
             batch.entries.map((entry) => entry.observationId).toSet(),
             hasLength(paths.length),
           );
+        } else {
+          final batches = await provider
+              .streamDirectoryNames(
+                id,
+                EnvironmentDirectoryNamesRequest(
+                  origin: EnvironmentFileOrigin.workspace,
+                  path: '',
+                  excludedComponent: null,
+                ),
+              )
+              .toList();
+          final listed = batches.expand((batch) => batch.names).toList();
+          expect(
+            listed,
+            unorderedEquals([...names, 'README.md', 'relative-bin']),
+          );
+          expect(batches.last.names, isEmpty);
+          expect(batches.last.offset, listed.length);
+          print(
+            'AOT directory names=${listed.length} dataBatches=${batches.length - 1} '
+            'rawBytes=${utf8.encode(listed.join()).length} completion=${batches.last.offset} clean EOF',
+          );
         }
         await _git(root, ['add', '--', ...names]);
         final index = File(

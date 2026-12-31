@@ -7,13 +7,13 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:git_backend/git_backend.dart';
 import 'package:git_backend/src/foreground_process.dart';
-import 'package:plugin_runtime/plugin_runtime.dart';
 import 'package:test/test.dart';
+
+import 'support/credit_channel.dart';
 
 const _bound = Duration(seconds: 8);
 const _budget = 8 * 1024 * 1024;
@@ -185,7 +185,7 @@ void main() {
 
   group('generated provider', () {
     late GitWorktreeEnvironmentProvider provider;
-    late _CreditChannel channel;
+    late CreditChannel channel;
     late GeneratedEnvironmentProvider host;
     final other = EnvironmentId('other');
 
@@ -199,7 +199,7 @@ void main() {
         EnvironmentProviderServiceAdapter(backend),
       );
       addTearDown(dispatcher.close);
-      final transport = _CreditChannel(dispatcher);
+      final transport = CreditChannel(dispatcher);
       if (backend == provider) channel = transport;
       return GeneratedEnvironmentProvider(
         providerId: backend.providerId,
@@ -916,63 +916,6 @@ final class _CreditRun {
     expect(end.exitCode, 47);
     expect(end.stop!.initialAccepted, isTrue);
     expect(end.stop!.escalationAccepted, isNull);
-  }
-}
-
-final class _CreditChannel implements AdeleStreamChannel {
-  _CreditChannel(this.dispatcher);
-  final EnvironmentProviderServiceDispatcher dispatcher;
-  int _id = 0;
-  int credits = 0;
-
-  Object? _decode(Map<String, Object?> response) {
-    if (response['error'] case final Map<Object?, Object?> error) {
-      throw PluginRemoteFailure(
-        code: error['code'] as String,
-        message: error['message'] as String,
-        details: Map<String, Object?>.from(error['details'] as Map),
-        declaredFailureType: error['declaredFailureType'] as String?,
-      );
-    }
-    return response['payload'];
-  }
-
-  @override
-  Future<Object?> request(String method, Map<String, Object?> payload) async {
-    final response = await dispatcher.dispatch({
-      'kind': 'request',
-      'requestId': _id++,
-      'method': method,
-      'payload': payload,
-    });
-    return _decode(response);
-  }
-
-  @override
-  Stream<Object?> stream(String method, Map<String, Object?> payload) async* {
-    final id = _id++;
-    final frames = StreamController<Map<String, Object?>>();
-    final reader = StreamIterator(frames.stream);
-    Future<void> send(String kind) => dispatcher.handle({
-      'kind': kind,
-      'requestId': id,
-      if (kind == 'streamOpen') ...{'method': method, 'payload': payload},
-      if (kind == 'streamCredit') 'credit': 1,
-    }, frames.add);
-    try {
-      await send('streamOpen');
-      while (true) {
-        credits++;
-        await send('streamCredit');
-        if (!await reader.moveNext()) return;
-        if (reader.current['kind'] == 'streamDone') return;
-        yield _decode(reader.current);
-      }
-    } finally {
-      await send('streamCancel');
-      await reader.cancel();
-      await frames.close();
-    }
   }
 }
 
