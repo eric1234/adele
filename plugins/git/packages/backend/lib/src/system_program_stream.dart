@@ -230,13 +230,17 @@ final class GitSystemProgramInvocation {
       (EnvironmentProcessOutputStream.stdout, process.stdout),
       (EnvironmentProcessOutputStream.stderr, process.stderr),
     ]) {
-      _execution._listenToPipe(
-        source,
-        onData: (bytes) => _admit(pipe, bytes),
-        onDone: () {
-          _closedPipes++;
-          _wake();
-        },
+      subscriptions.add(
+        listenToProcessPipe(
+          source,
+          isAborted: () => _execution._failure != null,
+          onData: (bytes) => _admit(pipe, bytes),
+          onDone: () {
+            _closedPipes++;
+            _wake();
+          },
+          onFailure: _execution._outputFailed,
+        ),
       );
     }
     if (_controller.isPaused) _pauseReads();

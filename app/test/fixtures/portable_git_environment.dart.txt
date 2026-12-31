@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_environment/adele_environment.dart';
+import 'package:adele_environment/process_output.dart';
 import 'package:adele_product/adele_product.dart';
 
 import 'prepared_environment_capability_support.dart';
@@ -114,41 +114,8 @@ final class _BufferedEnvironment extends _Environment
       includeParentEnvironment: false,
       environment: const {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'},
     );
-    final stdout = BytesBuilder(copy: false);
-    final stderr = BytesBuilder(copy: false);
+    final output = BoundedProcessOutput();
     final subscriptions = <StreamSubscription<List<int>>>[];
-    Future<void> capture(
-      Stream<List<int>> stream,
-      BytesBuilder bytes,
-      int limit,
-    ) {
-      final done = Completer<void>();
-      subscriptions.add(
-        stream.listen(
-          (chunk) {
-            if (done.isCompleted) return;
-            if (bytes.length + chunk.length > limit) {
-              done.completeError(
-                const EnvironmentFailure(
-                  code: 'process_output_overflow',
-                  message: 'Independent fixture output bound exceeded.',
-                  details: {},
-                ),
-              );
-            } else {
-              bytes.add(chunk);
-            }
-          },
-          onDone: () {
-            if (!done.isCompleted) done.complete();
-          },
-          onError: (Object error, StackTrace trace) {
-            if (!done.isCompleted) done.completeError(error, trace);
-          },
-        ),
-      );
-      return done.future;
-    }
 
     Future<void> input() async {
       process.stdin.add(
@@ -163,25 +130,18 @@ final class _BufferedEnvironment extends _Environment
     try {
       final results = await Future.wait<Object?>([
         process.exitCode,
-        capture(process.stdout, stdout, environmentBufferedProcessStdoutLimit),
-        capture(process.stderr, stderr, environmentBufferedProcessStderrLimit),
+        output.collect(
+          stdout: process.stdout,
+          stderr: process.stderr,
+          onSubscription: subscriptions.add,
+        ),
         input(),
       ], eagerError: true).timeout(Duration(seconds: request.timeoutSeconds));
       final exitCode = results.first! as int;
       evidence['exitCode'] = exitCode;
       // Hold an actual completed child result, not synthetic process output.
       await state.checkpoint('process:completed');
-      return EnvironmentBufferedProcessResult(
-        exitCode: exitCode,
-        stdoutBase64: encodeEnvironmentProcessBytes(
-          stdout.takeBytes(),
-          maximumBytes: environmentBufferedProcessStdoutLimit,
-        ),
-        stderrBase64: encodeEnvironmentProcessBytes(
-          stderr.takeBytes(),
-          maximumBytes: environmentBufferedProcessStderrLimit,
-        ),
-      );
+      return output.takeResult(exitCode);
     } on TimeoutException {
       throw const EnvironmentFailure(
         code: 'process_timed_out',
@@ -189,6 +149,7 @@ final class _BufferedEnvironment extends _Environment
         details: {},
       );
     } finally {
+      output.discard();
       process.kill(ProcessSignal.sigkill);
       await Future.wait(
         subscriptions.map((subscription) => subscription.cancel()),

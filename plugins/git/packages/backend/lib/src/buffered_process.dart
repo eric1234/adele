@@ -72,8 +72,7 @@ final class GitBufferedProcessSupervisor {
     0,
     (total, execution) =>
         total +
-        execution._stdout.length +
-        execution._stderr.length +
+        execution._buffered.retainedBytes +
         (execution.invocation?.retainedBytes ?? 0),
   );
 
@@ -284,8 +283,7 @@ final class _BufferedProcessExecution {
   final Completer<void> _interrupted = Completer<void>();
   final Completer<bool> _finished = Completer<bool>();
   final Stopwatch _watch = Stopwatch();
-  final BytesBuilder _stdout = BytesBuilder();
-  final BytesBuilder _stderr = BytesBuilder();
+  final _buffered = BoundedProcessOutput();
   final List<StreamSubscription<Object?>> _subscriptions = [];
   Timer? _deadline;
   EnvironmentFailure? _failure;
@@ -473,24 +471,21 @@ final class _BufferedProcessExecution {
         'process_execution_failed',
       );
       final pipes = <Future<void>>[
-        if (stream == null) ...[
-          _collect(
-            process.stdout,
-            _stdout,
-            program == null
-                ? environmentBufferedProcessStdoutLimit
-                : environmentSystemProgramPipeLimit,
-            'stdout',
-          ),
-          _collect(
-            process.stderr,
-            _stderr,
-            program == null
-                ? environmentBufferedProcessStderrLimit
-                : environmentSystemProgramPipeLimit,
-            'stderr',
-          ),
-        ],
+        if (discovery != null) _consumeSearch(process.stdout, discovery),
+        if (stream == null)
+          _buffered
+              .collect(
+                stdout: discovery == null ? process.stdout : null,
+                stderr: process.stderr,
+                stdoutLimit: program == null
+                    ? environmentBufferedProcessStdoutLimit
+                    : environmentSystemProgramPipeLimit,
+                stderrLimit: program == null
+                    ? environmentBufferedProcessStderrLimit
+                    : environmentSystemProgramPipeLimit,
+                onSubscription: _subscriptions.add,
+              )
+              .onError<EnvironmentFailure>((error, _) => _outputFailed(error)),
       ];
       // Observe sink errors immediately, not only after awaiting flush/close.
       _stdinDone = _observe(process.stdin.done, 'process_stdin_failed');
@@ -506,7 +501,7 @@ final class _BufferedProcessExecution {
       ]);
       _requireLive();
       if (discovery != null) {
-        await discovery.seal(await _exitCode!, _stderr.toBytes());
+        await discovery.seal(await _exitCode!, _buffered.takeStderr());
         _requireLive();
       }
       await Future.any<void>([_cleanUp(), _interrupted.future]);
@@ -543,17 +538,9 @@ final class _BufferedProcessExecution {
         await program._validate(launcher);
         program._requireBinding();
       }
-      final result = EnvironmentBufferedProcessResult(
-        exitCode: await _exitCode!,
-        stdoutBase64: encodeEnvironmentProcessBytes(
-          _stdout.takeBytes(),
-          maximumBytes: environmentBufferedProcessStdoutLimit,
-        ),
-        stderrBase64: encodeEnvironmentProcessBytes(
-          _stderr.takeBytes(),
-          maximumBytes: environmentBufferedProcessStderrLimit,
-        ),
-      );
+      final result = discovery == null
+          ? _buffered.takeResult(await _exitCode!)
+          : null;
       _requireLive();
       _deadline?.cancel();
       _result.complete(result);
@@ -616,100 +603,52 @@ final class _BufferedProcessExecution {
     }
   }
 
-  void _listenToPipe(
-    Stream<List<int>> source, {
-    required void Function(List<int> bytes) onData,
-    required void Function() onDone,
-  }) {
-    _subscriptions.add(
-      source.listen(
-        (bytes) {
-          if (_failure == null) onData(bytes);
-        },
-        // Only EOF notifies the consumer. On cancellation _abort wakes the
-        // drain loop and interrupts the execution wait without needing onDone.
-        onDone: onDone,
-        onError: (Object _, StackTrace _) => _abort(
-          _error('process_output_failed', 'The process output read failed.'),
-        ),
-        cancelOnError: true,
-      ),
-    );
-  }
+  void _outputFailed(EnvironmentFailure failure) =>
+      _abort(_error(failure.code, failure.message, details: failure.details));
 
-  Future<void> _collect(
+  Future<void> _consumeSearch(
     Stream<List<int>> source,
-    BytesBuilder buffer,
-    int limit,
-    String pipe,
-  ) {
+    _SearchOutput<Object> discovery,
+  ) async {
     final done = Completer<void>();
-    final discovery = output;
-    if (discovery != null && pipe == 'stdout') {
-      // asyncMap pauses the native pipe until the worker acknowledges each
-      // chunk. Neither side queues arbitrary output while matching.
-      _subscriptions.add(
-        source
-            .asyncMap(discovery.consume)
-            .listen(
-              (stop) {
-                if (stop && !_leaderExited) {
-                  discovery.stopping = true;
-                  unawaited(
-                    _observe(
-                      _terminateProcessGroup(),
-                      'process_cleanup_failed',
-                    ),
-                  );
-                }
-              },
-              onDone: done.complete,
-              onError: done.completeError,
-              cancelOnError: true,
-            ),
-      );
-      return () async {
-        try {
-          await done.future;
-        } on Object catch (error) {
-          _abort(
-            error is EnvironmentFailure
-                ? error
-                : _error(
-                    'process_output_failed',
-                    'The process output read failed.',
-                  ),
-          );
-        }
-      }();
-    }
-    _listenToPipe(
-      source,
-      onData: (bytes) {
-        // BytesBuilder copies only the visible bytes, not their backing store.
-        if (bytes.length > limit - buffer.length) {
-          _abort(
-            _error(
-              'process_output_overflow',
-              'The buffered process output exceeded its byte limit.',
-              details: {'stream': pipe, 'maximumBytes': limit},
-            ),
-          );
-          return;
-        }
-        buffer.add(bytes);
-      },
-      onDone: done.complete,
+    // asyncMap pauses the native pipe until the worker acknowledges each
+    // chunk. Neither side queues arbitrary output while matching.
+    _subscriptions.add(
+      source
+          .asyncMap(discovery.consume)
+          .listen(
+            (stop) {
+              if (stop && !_leaderExited) {
+                discovery.stopping = true;
+                unawaited(
+                  _observe(_terminateProcessGroup(), 'process_cleanup_failed'),
+                );
+              }
+            },
+            onDone: done.complete,
+            onError: done.completeError,
+            cancelOnError: true,
+          ),
     );
-    return done.future;
+    try {
+      await done.future;
+    } on Object catch (error) {
+      _abort(
+        error is EnvironmentFailure
+            ? error
+            : _error(
+                'process_output_failed',
+                'The process output read failed.',
+              ),
+      );
+    }
   }
 
   void _abort(EnvironmentFailure failure) {
     if (_failure != null || _result.isCompleted) return;
     _failure = failure;
     _deadline?.cancel();
-    _stdout.clear();
-    _stderr.clear();
+    _buffered.discard();
     invocation?._discard();
     _interrupted.complete();
     unawaited(_failAfterCleanup());
