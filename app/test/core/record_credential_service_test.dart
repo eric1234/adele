@@ -223,6 +223,30 @@ void main() {
   }, skip: !Platform.isLinux);
 
   group('record credential associations', () {
+    test('credential-only operations do not signal ordinary edits', () async {
+      var changes = 0;
+      settings.observeRecordChanges(
+        recordTypes: {_fixtureType},
+        onChanged: () {
+          changes++;
+        },
+      );
+      final record = await create('work', type: _fixtureType);
+      expect(changes, 1);
+      final attached = await attach(record);
+      await service.inspect(attached, _apiKey);
+      final replaced = await service.replace(
+        attached,
+        _apiKey,
+        CredentialSecret(_replacement),
+      );
+      final forgotten = await service.forget(replaced.record, _apiKey);
+      await service.reconcile(forgotten.record, _apiKey);
+      expect(changes, 1);
+      await settings.deleteRecord(forgotten.record);
+      expect(changes, 2);
+    });
+
     test(
       'construction and inspection without a reference do not access storage',
       () async {

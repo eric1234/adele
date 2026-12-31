@@ -183,9 +183,11 @@ A running backend may explicitly request `currentRecords()` under its
 [generation-scoped infrastructure grant](../contracts-and-capabilities/infrastructure-access.md#backend-configuration-observation).
 The host fixes the scope to that exact installation's nonempty opt-in; the
 request cannot choose a plugin, type, collection or context. It enumerates
-current data afresh, through the same worker, without a Settings Reload,
-subscription or change to any previous snapshot. Serialization orders host
-operations, not all external changes across files.
+current data afresh, through the same worker, without a Settings Reload or
+change to any previous snapshot. Each call is a finite observation, not a
+subscription. A host-side [record invalidation](persistence.md#record-invalidation)
+provides neither this observation nor authority to request it. Serialization
+orders host operations, not all external changes across files.
 
 | Live read result | What the consumer can conclude |
 | --- | --- |

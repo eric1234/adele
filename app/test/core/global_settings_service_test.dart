@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -11,6 +12,7 @@ import 'package:adele_platform_storage/adele_platform_storage.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_settings_host/adele_settings_host.dart';
+import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_runtime/plugin_runtime.dart';
 
@@ -72,10 +74,11 @@ void main() {
   GlobalSettingsService createOwner({
     SettingsCatalog? settings,
     RecordCatalog? records,
+    PlatformStorageRoots? storage,
   }) {
     final result = GlobalSettingsService(
       catalog: settings ?? catalog,
-      roots: roots,
+      roots: storage ?? roots,
       records: records,
     );
     addTearDown(result.close);
@@ -864,6 +867,237 @@ void main() {
       recordFile(id).writeAsStringSync(source);
     }
 
+    int Function() trackJobChanges(GlobalSettingsService observer) {
+      var count = 0;
+      observer.observeRecordChanges(
+        recordTypes: {type},
+        onChanged: () {
+          count++;
+        },
+      );
+      return () => count;
+    }
+
+    group('record change notifications', () {
+      test('requires a nonempty scope in the subscribing catalog', () async {
+        var calls = 0;
+        void register(GlobalSettingsService observer, Set<RecordTypeId> types) {
+          observer.observeRecordChanges(
+            recordTypes: types,
+            onChanged: () {
+              calls++;
+            },
+          );
+        }
+
+        expect(() => register(recordService, {}), throwsArgumentError);
+        final unknown = RecordTypeId('${owner.value}.unknown');
+        expect(
+          () => register(recordService, {type, unknown}),
+          throwsA(isA<RecordTypeNotFound>()),
+        );
+        expect(
+          () => register(service, {type}),
+          throwsA(isA<RecordTypeNotFound>()),
+        );
+        expect(temporary.listSync(), isEmpty);
+        await recordService.createRecord(type, first, {'name': 'First'});
+        expect(calls, 0);
+      });
+
+      test(
+        'one hint per acknowledgement; a fresh read sees the result',
+        () async {
+          final reader = createOwner(records: records);
+          final reads = <Future<RecordCollectionView>>[];
+          recordService.observeRecordChanges(
+            recordTypes: {type},
+            onChanged: () {
+              reads.add(reader.loadRecords(collection));
+            },
+          );
+          expect(reads, isEmpty);
+          expect(temporary.listSync(), isEmpty);
+
+          Future<void> expectRead(List<String> names) async {
+            final view = await reads.single;
+            expect(view.diagnostics, isEmpty);
+            expect(view.records.map((record) => record.values['name']), names);
+            expect(reads, hasLength(1));
+            reads.clear();
+          }
+
+          final created = await recordService.createRecord(type, first, {
+            'name': 'First',
+          });
+          await expectRead(['First']);
+          final updated = await recordService.updateRecord(created, {
+            'name': 'Updated',
+          });
+          await expectRead(['Updated']);
+          final unchanged = await recordService.updateRecord(
+            updated,
+            updated.values,
+          );
+          await expectRead(['Updated']);
+          await recordService.deleteRecord(unchanged);
+          await expectRead([]);
+        },
+      );
+
+      test(
+        'matches the normalized root, collection and captured types across owners',
+        () async {
+          final sibling = RecordTypeId('${owner.value}.sibling');
+          final archived = RecordTypeId('${owner.value}.archived');
+          final archive = RecordCollectionId('archive');
+          RecordTypeDefinition declaration(
+            RecordTypeId id,
+            RecordCollectionId group,
+          ) => RecordTypeDefinition(
+            id: id,
+            owner: PluginId(owner.value),
+            collection: group,
+            collectionLabel: group == collection ? 'Jobs' : 'Archive',
+            label: 'Job',
+            fields: records.definitions.single.fields,
+          );
+          PlatformStorageRoots atRoot(String path) => PlatformStorageRoots(
+            operatingSystem: Platform.operatingSystem,
+            configurationRoot: path,
+            localStateRoot: roots.localStateRoot,
+            localDataRoot: roots.localDataRoot,
+            cacheRoot: roots.cacheRoot,
+          );
+          final shared = createOwner(
+            storage: atRoot('${roots.configurationRoot}/nested/..'),
+            records: RecordCatalog([
+              declaration(type, collection),
+              declaration(sibling, collection),
+              declaration(archived, archive),
+            ]),
+          );
+          final isolated = createOwner(
+            storage: atRoot('${temporary.path}/other'),
+            records: records,
+          );
+          final remapped = createOwner(
+            records: RecordCatalog([declaration(type, archive)]),
+          );
+          final jobs = trackJobChanges(recordService);
+          final otherRoot = trackJobChanges(isolated);
+          final otherCollection = trackJobChanges(remapped);
+          final types = {type, archived};
+          var both = 0;
+          shared.observeRecordChanges(
+            recordTypes: types,
+            onChanged: () {
+              both++;
+            },
+          );
+          types
+            ..clear()
+            ..add(sibling);
+          const values = {'name': 'Job'};
+          await shared.createRecord(sibling, second, values);
+          expect((jobs(), both, otherRoot(), otherCollection()), (0, 0, 0, 0));
+          await shared.createRecord(archived, first, values);
+          expect((jobs(), both, otherRoot(), otherCollection()), (0, 1, 0, 0));
+          await recordService.createRecord(type, first, values);
+          expect((jobs(), both, otherRoot(), otherCollection()), (1, 2, 0, 0));
+          await isolated.createRecord(type, first, values);
+          expect((jobs(), both, otherRoot(), otherCollection()), (1, 2, 1, 0));
+          await remapped.createRecord(type, second, values);
+          expect((jobs(), both, otherRoot(), otherCollection()), (1, 2, 1, 1));
+        },
+      );
+
+      test(
+        'delivery rechecks cancellation and close without replay to new listeners',
+        () async {
+          final closingOwner = createOwner(records: records);
+          final calls = <String>[];
+          late void Function() cancelSelf;
+          late void Function() cancelNext;
+          late Future<void> closing;
+          cancelSelf = recordService.observeRecordChanges(
+            recordTypes: {type},
+            onChanged: () {
+              calls.add('first');
+              cancelSelf();
+              cancelNext();
+              closing = closingOwner.close();
+              recordService.observeRecordChanges(
+                recordTypes: {type},
+                onChanged: () => calls.add('new'),
+              );
+            },
+          );
+          cancelNext = recordService.observeRecordChanges(
+            recordTypes: {type},
+            onChanged: () => calls.add('cancelled'),
+          );
+          final closed = trackJobChanges(closingOwner);
+          final live = trackJobChanges(recordService);
+          final saved = await recordService.createRecord(type, first, {
+            'name': 'First',
+          });
+          expect(calls, ['first']);
+          expect(closed(), 0);
+          expect(live(), 1);
+          cancelSelf();
+          cancelNext();
+          await closing;
+          expect(() => trackJobChanges(closingOwner), throwsStateError);
+          await recordService.deleteRecord(saved);
+          expect(calls, ['first', 'new']);
+          expect(closed(), 0);
+          expect(live(), 2);
+        },
+      );
+
+      test(
+        'listener failures are redacted and never block the writer or other listeners',
+        () async {
+          final errors = <FlutterErrorDetails>[];
+          final previous = FlutterError.onError;
+          FlutterError.onError = errors.add;
+          addTearDown(() => FlutterError.onError = previous);
+          final release = Completer<void>();
+          recordService.observeRecordChanges(
+            recordTypes: {type},
+            onChanged: () => throw StateError('private synchronous error'),
+          );
+          final cancel = recordService.observeRecordChanges(
+            recordTypes: {type},
+            onChanged: () async {
+              await release.future;
+              throw StateError('private asynchronous error');
+            },
+          );
+          final live = trackJobChanges(recordService);
+          final created = await recordService.createRecord(type, first, {
+            'name': 'First',
+          });
+          expect(live(), 1);
+          cancel();
+          await recordService.deleteRecord(created);
+          expect(live(), 2);
+          await recordService.close();
+          release.complete();
+          await service.load();
+          expect(errors, hasLength(3));
+          for (final error in errors) {
+            expect(
+              error.exceptionAsString(),
+              contains('record change observer'),
+            );
+            expect(error.toString(), isNot(contains('private')));
+          }
+        },
+      );
+    }, skip: !Platform.isLinux);
+
     group('saved managed presentation authority', () {
       RecordTypeDefinition declaration() => RecordTypeDefinition(
         id: type,
@@ -892,6 +1126,28 @@ void main() {
       const values = {'name': 'Identical'};
       late GlobalSettingsService a;
       setUp(() => a = createOwner(records: catalog));
+
+      test(
+        'a prewrite fence followed by a conditional failure is not an acknowledgement',
+        () async {
+          final saved = await a.createRecord(type, first, values);
+          final authority = a.savedRecordAuthority(saved, definition, slot)!;
+          final changes = trackJobChanges(recordService);
+          final external = recordSource(first, 'name = "External"\n');
+          // The worker waits for this root-isolate fence after validating the
+          // baseline and before entering the conditional file transaction.
+          authority.addListener(
+            () => recordFile(first).writeAsStringSync(external),
+          );
+          await expectLater(
+            a.updateRecord(saved, {'name': 'Not published'}),
+            throwsA(isA<ConfigurationConflictException>()),
+          );
+          expect(authority.value, isFalse);
+          expect(recordFile(first).readAsStringSync(), external);
+          expect(changes(), 0);
+        },
+      );
 
       test(
         'another owner writing even identical bytes retires just that record',
@@ -1304,6 +1560,7 @@ void main() {
     test(
       'duplicate IDs preserve valid, malformed and unknown-type occupants',
       () async {
+        final changes = trackJobChanges(recordService);
         final unknown = ConfigurationRecordId('unknown');
         seedRecord(first, recordSource(first, 'name = "Original"\n'));
         seedRecord(second, 'malformed = [');
@@ -1333,6 +1590,7 @@ void main() {
         expect(view.records.single.values, {'name': 'Original'});
         expect(view.diagnostics.map((item) => item.recordId), [null, unknown]);
         expect(file.existsSync(), isFalse);
+        expect(changes(), 0);
       },
       skip: !Platform.isLinux,
     );
@@ -1539,6 +1797,7 @@ void main() {
           final created = await recordService.createRecord(type, first, {
             'name': 'Created',
           });
+          final changes = trackJobChanges(other);
           final loaded = (await other.loadRecords(collection)).records.single;
           await expectLater(
             other.updateRecord(created, {'name': 'Wrong owner'}),
@@ -1553,6 +1812,7 @@ void main() {
             recordService.deleteRecord(loaded),
             throwsArgumentError,
           );
+          expect(changes(), 0);
           // Rejection cannot retire either owner's usable baseline.
           await other.updateRecord(loaded, loaded.values);
           await recordService.deleteRecord(created);
@@ -1579,7 +1839,9 @@ void main() {
               expect(recordFile(first).readAsBytesSync(), bytes);
               expect(recordFile(first).lastModifiedSync().toUtc(), modified);
             }
+            final changes = trackJobChanges(recordService);
             await expectRetired(recordService, before);
+            expect(changes(), 0);
             final fresh = await recordService.updateRecord(saved, {
               'name': 'Fresh',
             });
@@ -1673,6 +1935,7 @@ void main() {
       test(
         'records and scalar settings retain independent edit baselines',
         () async {
+          final changes = trackJobChanges(recordService);
           seedRecord(first, recordSource(first, 'name = "First"\n'));
           seedRecord(second, recordSource(second, 'name = "Second"\n'));
           final loaded = await recordService.loadRecords(collection);
@@ -1696,6 +1959,8 @@ void main() {
             (await recordService.loadRecords(collection)).records,
             isEmpty,
           );
+          // Only the three record updates and two deletes.
+          expect(changes(), 5);
         },
       );
 
@@ -1703,6 +1968,7 @@ void main() {
         test(
           'external $operation conflict retires the handle without retry',
           () async {
+            final changes = trackJobChanges(recordService);
             final original = recordSource(first, 'name = "Before"\n');
             seedRecord(first, original);
             seedRecord(second, recordSource(second, 'name = "Independent"\n'));
@@ -1725,6 +1991,7 @@ void main() {
             expect(before.values, {'name': 'Before'});
             recordFile(first).writeAsStringSync(original);
             await expectRetired(recordService, before);
+            expect(changes(), 0);
             await recordService.updateRecord(loaded.records.last, {
               'name': 'Still usable',
             });
@@ -1816,6 +2083,7 @@ void main() {
       test(
         'worker validation precedes I/O and preserves a usable handle',
         () async {
+          final changes = trackJobChanges(recordService);
           seedRecord(first, recordSource(first, 'name = "Before"\n'));
           final before = (await recordService.loadRecords(
             collection,
@@ -1865,6 +2133,7 @@ void main() {
             unknownField,
           );
           expect(recordFile(first).readAsBytesSync(), original);
+          expect(changes(), 0);
           obstruction.deleteSync();
           final saved = await recordService.updateRecord(before, {
             'name': 'Valid',
@@ -1924,6 +2193,7 @@ void main() {
         test(
           '$operation failure conservatively retires only its baseline',
           () async {
+            final changes = trackJobChanges(recordService);
             seedRecord(first, recordSource(first, 'name = "Before"\n'));
             seedRecord(second, recordSource(second, 'name = "Independent"\n'));
             final loaded = await recordService.loadRecords(collection);
@@ -1947,6 +2217,7 @@ void main() {
             expect(recordFile(first).readAsBytesSync(), original);
             obstruction.deleteSync();
             await expectRetired(recordService, before);
+            expect(changes(), 0);
             await recordService.deleteRecord(loaded.records.last);
             final fresh = (await recordService.loadRecords(
               collection,
@@ -2018,6 +2289,9 @@ void main() {
     test(
       'close fences and drains lock-blocked records plus another owner scalar save',
       () async {
+        final peer = createOwner(records: records);
+        final live = trackJobChanges(peer);
+        final fenced = trackJobChanges(recordService);
         final initial = await service.load();
         final lock = File(
           '${roots.localStateRoot}/configuration/settings.lock',
@@ -2049,6 +2323,7 @@ void main() {
         final saving = service.save(initial, enabled, true);
         final listing = recordService.loadRecords(collection);
         final recordClosing = recordService.close();
+        expect(() => trackJobChanges(recordService), throwsStateError);
         final scalarClosing = service.close();
         expect(recordService.close(), same(recordClosing));
         var closed = false;
@@ -2071,6 +2346,7 @@ void main() {
         expect(closed, isFalse);
         expect(file.existsSync(), isFalse);
         expect(recordFile(first).existsSync(), isFalse);
+        expect((live(), fenced()), (0, 0));
         expect(IsolateNameServer.lookupPortByName(workerName), isNotNull);
         process.stdin.writeln('release');
         await process.stdin.flush();
@@ -2079,14 +2355,18 @@ void main() {
         expectValue(await saving, enabled, true, SettingValueSource.global);
         expect((await listing).records.single.id, first);
         await closing;
+        expect((live(), fenced()), (1, 0));
+        await peer.close();
         expect(closed, isTrue);
         expect(IsolateNameServer.lookupPortByName(workerName), isNull);
         expect(recordFile(second).existsSync(), isFalse);
         final successor = createOwner(records: records);
-        expect(
-          (await successor.loadRecords(collection)).records.single.id,
-          first,
-        );
+        final fresh = trackJobChanges(successor);
+        final saved = (await successor.loadRecords(collection)).records.single;
+        expect(saved.id, first);
+        expect(fresh(), 0);
+        await successor.deleteRecord(saved);
+        expect((live(), fenced(), fresh()), (1, 0, 1));
         expectValue(
           await successor.load(),
           enabled,
