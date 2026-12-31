@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:git_backend/git_backend.dart';
+import 'package:git_backend/src/direct_child_names.dart';
 import 'package:git_backend/src/foreground_process.dart';
 import 'package:plugin_runtime/plugin_runtime.dart' show PluginRemoteFailure;
 import 'package:test/test.dart';
@@ -812,11 +814,56 @@ void main() {
     }
   }
 
+  test(
+    'name verification rechecks liveness before delivering a name',
+    () async {
+      final link = await Link(
+        rootFile('dangling\ufffd').path,
+      ).create('missing');
+      final stopped = StateError('Stopped');
+      var live = true;
+      final names = directChildNames(environment.root.path, () {
+        if (!live) throw stopped;
+      });
+      await IOOverrides.runZoned(
+        () => expectLater(
+          names('', (_) => fail('Delivered a name after cancellation')),
+          throwsA(same(stopped)),
+        ),
+        fseGetType: (path, followLinks) async {
+          expect(path, link.path);
+          expect(followLinks, isFalse);
+          live = false;
+          return FileSystemEntityType.link;
+        },
+      );
+    },
+  );
+
+  test('the cumulative limit stops the names source at sibling 2049', () async {
+    final parents = <String>[];
+    var siblings = 0;
+    await expectLater(
+      searchExclusions('pkg/lib/ok', (parent, visit) async {
+        parents.add(parent);
+        visit(parent.isEmpty ? 'pkg' : 'lib');
+        for (var i = 0; i < 1025; i++) {
+          siblings++;
+          visit('$i');
+        }
+      }),
+      throwsA(_failure('search_scope_overflow')),
+    );
+    expect(parents, ['', 'pkg']);
+    expect(siblings, 2049);
+  });
+
   group('content search', () {
     late EnvironmentSearchProfile profile;
     late File records;
     late File action;
     late File searching;
+    late File exclusions;
     setUp(() async {
       await install();
       profile = await provider.describeSearch(id);
@@ -824,6 +871,7 @@ void main() {
       await rootFile('ok').create();
       action = rootFile('mode');
       searching = rootFile('started');
+      exclusions = File('${temp.path}/exclusions');
     });
 
     Future<EnvironmentContentSearchResult> search({
@@ -843,6 +891,51 @@ void main() {
           ),
         )
         .single;
+
+    Future<void> checkExclusions(Set<String> escaped, {int? bytes}) async {
+      final raw = await exclusions.readAsBytes();
+      if (bytes != null) expect(raw, hasLength(bytes));
+      final arguments = utf8.decode(raw).split('\x00');
+      expect(arguments.removeLast(), isEmpty);
+      expect(arguments, hasLength(escaped.length));
+      expect(arguments.toSet(), {
+        for (final path in escaped) '--glob=!/{$path}',
+      });
+    }
+
+    test('workspace exclusions prefix only the nested siblings', () async {
+      await rootFile('pkg/lib/ok').create(recursive: true);
+      await rootFile('pkg/.git/HEAD').create(recursive: true);
+      const top = {'PKG', '.gitignore', 'é', 'e\u0301'};
+      const nested = {'LIB', '.ignore', '.rgignore', '\ufeffbom', ' a\nb '};
+      for (final name in top) {
+        await rootFile(name).create();
+      }
+      for (final name in nested) {
+        await rootFile('pkg/$name').create();
+      }
+      await rootFile(r'pkg/a\b[*]').create();
+      await Link(rootFile('pkg/alias').path).create('lib');
+      await Link(rootFile('pkg/dangling\ufffd').path).create('missing');
+      final fifo = await Process.run('mkfifo', [rootFile('pkg/pipe').path]);
+      expect(fifo.exitCode, 0, reason: '${fifo.stderr}');
+      await records.writeAsString(_content(1, name: 'pkg/lib/ok'));
+      expect(
+        (await search(scope: 'pkg/lib')).matches.single.path,
+        'pkg/lib/ok',
+      );
+      await checkExclusions({
+        'content',
+        'ok',
+        ...top,
+        for (final name in nested) 'pkg/$name',
+        r'pkg/a\\b\[\*\]',
+        'pkg/.git',
+        'pkg/alias',
+        'pkg/dangling\ufffd',
+        'pkg/pipe',
+      });
+    });
 
     test(
       'scope and hit validation do not require UTF-8 file contents',
@@ -1209,10 +1302,12 @@ void main() {
       late Directory lib;
       late File cwd;
       late File ok;
+      late File launches;
       setUp(() async {
         lib = await Directory('${home.path}/pkg/lib').create(recursive: true);
         cwd = await File('${temp.path}/cwd').writeAsString(lib.path);
         ok = await File('${lib.path}/ok').create();
+        launches = File('${temp.path}/launches');
       });
 
       Stream<EnvironmentExternalContentSearchResult> external(
@@ -1231,12 +1326,64 @@ void main() {
         ),
       );
 
+      Future<void> checkLimit(Set<String> siblings, {int? bytes}) async {
+        for (final name in siblings) {
+          File('${lib.path}/$name').createSync();
+        }
+        final result = await external('~/pkg/lib/ok').single;
+        expect(result.content.matches.single.path, 'pkg/lib/ok');
+        expect(await launches.readAsString(), 'PPC');
+        await checkExclusions(siblings, bytes: bytes);
+      }
+
+      Future<void> rejectBeforeTraversal(Matcher failure) async {
+        final before = await launches.readAsString();
+        await expectLater(
+          external('~/pkg/lib/ok'),
+          emitsInOrder([emitsError(failure), emitsDone]),
+        );
+        expect(await launches.readAsString(), '${before}P');
+      }
+
+      test('2048 siblings fit beside the selected file, 2049 fail', () async {
+        await checkLimit({for (var i = 0; i < 2048; i++) '$i'});
+        await File('${lib.path}/extra').create();
+        await rejectBeforeTraversal(_failure('search_scope_overflow'));
+      });
+
+      test('65536 UTF-8 bytes including terminators fit, 65537 fail', () async {
+        final names = {for (var i = 0; i < 256; i++) '$i'.padLeft(244, 'a')};
+        await checkLimit(names, bytes: 65536);
+        // Same character count, one more byte.
+        final longer = names.first.replaceFirst('a', 'é');
+        await File('${lib.path}/${names.first}').rename('${lib.path}/$longer');
+        await rejectBeforeTraversal(_failure('search_scope_overflow'));
+      });
+
+      test(
+        'a malformed sibling prevents traversal without disclosure',
+        () async {
+          await File.fromRawPath(
+            Uint8List.fromList([...utf8.encode('${lib.path}/private-'), 0xff]),
+          ).create();
+          await rejectBeforeTraversal(
+            _failure('search_traversal_failed')
+                .having((e) => e.details, 'details', isEmpty)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'A scope exclusion cannot be represented literally.',
+                ),
+          );
+          expect(await exclusions.exists(), isFalse);
+        },
+      );
+
       test(
         'walks the directory or parent with only literal sibling exclusions',
         () async {
           await File('${lib.path}/ok[*] ').create();
           await rootFile('content-all').writeAsString(_content(2));
-          final exclusions = File('${temp.path}/exclusions');
           for (final directory in ['~/pkg/lib', lib.path]) {
             for (final target in [directory, '$directory/ok']) {
               for (final all in [false, true]) {
@@ -1248,13 +1395,7 @@ void main() {
                   '$directory/ok',
                 );
                 expect(result.content.truncated, all);
-                expect(
-                  await exclusions.readAsString(),
-                  target == directory
-                      ? ''
-                      : r'--glob=!/{ok\[\*\] }'
-                            '\x00',
-                );
+                await checkExclusions({if (target != directory) r'ok\[\*\] '});
               }
             }
           }

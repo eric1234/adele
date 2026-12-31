@@ -17,35 +17,20 @@ const _contentFlags = ['--json', '--line-number', '--case-sensitive'];
 
 // Explicit paths and positive globs can override ignores. Exclude immediate
 // siblings along a workspace scope or beside a single external file instead.
-Future<List<String>> _exclusions(
-  Directory root,
+Future<List<String>> searchExclusions(
   String relativePath,
-  void Function() requireLive,
+  VisitChildNames visitNames,
 ) async {
+  if (relativePath.isEmpty) return const [];
   final special = RegExp(r'[\\*?\[\]{},]');
   final filters = <String>[];
   var bytes = 0;
-  var parent = root;
+  var parent = '';
   for (final component in relativePath.split('/')) {
-    requireLive();
-    final replacementNames = <String>{};
-    await for (final entry in parent.list(followLinks: false)) {
-      requireLive();
-      final name = p.basename(entry.path);
-      // Directory.list replaces malformed UTF-8. A literal U+FFFD in an
-      // existing name is valid unless another entry decodes to the same name.
-      if (name.contains('\ufffd') &&
-          (!replacementNames.add(name) ||
-              await FileSystemEntity.type(entry.path, followLinks: false) ==
-                  FileSystemEntityType.notFound)) {
-        throw const EnvironmentFailure(
-          code: 'search_traversal_failed',
-          message: 'A scope exclusion cannot be represented literally.',
-          details: {},
-        );
-      }
-      if (name == component) continue;
-      final path = p.relative(entry.path, from: root.path);
+    final prefix = parent.isEmpty ? '' : '$parent/';
+    await visitNames(parent, (name) {
+      if (name == component) return;
+      final path = '$prefix$name';
       final literal = path.replaceAllMapped(special, (m) => '\\${m[0]}');
       // A single brace alternative protects trailing whitespace from trimming.
       final filter = '--glob=!/{$literal}';
@@ -59,8 +44,8 @@ Future<List<String>> _exclusions(
         );
       }
       filters.add(filter);
-    }
-    parent = Directory(p.join(parent.path, component));
+    });
+    parent = '$prefix$component';
   }
   return filters;
 }
@@ -79,6 +64,10 @@ EnvironmentFailure _searchFailure(EnvironmentFailure failure) {
   );
 
   return switch (failure.code) {
+    'unrepresentable_directory_name' => mapped(
+      'search_traversal_failed',
+      'A scope exclusion cannot be represented literally.',
+    ),
     environmentSystemProgramUnavailableCode => mapped(
       _searchUnavailable.code,
       _searchUnavailable.message,
