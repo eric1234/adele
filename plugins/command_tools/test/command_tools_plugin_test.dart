@@ -961,7 +961,8 @@ void main() {
         expect(
           outcome.modelContent,
           endsWith(
-            'STDOUT:\n${'H' * 1024}\n[... omitted ...]\n${'T' * 1024}\nSTDERR:\n$stderrText',
+            'STDOUT:\n${'H' * 1024}\n[... 8192 UTF-16 code units omitted ...]\n'
+            '${'T' * 1024}\nSTDERR:\n$stderrText',
           ),
         );
         expect(process.executions, 1);
@@ -1150,16 +1151,27 @@ void main() {
         final first = await preview(events, head: 2);
         expect(
           first.modelContent,
-          endsWith('STDOUT:\nfixture\r\n\n\nSTDERR:\nold\rstep\r'),
+          endsWith(
+            'stdout shortened: 10 UTF-16 code units omitted, '
+            'stderr shortened: 5 UTF-16 code units omitted\n'
+            'STDOUT:\nfixture\r\n\n\nSTDERR:\nold\rstep\r',
+          ),
         );
         final last = await preview(events, tail: 1);
-        expect(last.modelContent, endsWith('STDOUT:\nlast\nSTDERR:\nnow\r\n'));
+        expect(
+          last.modelContent,
+          endsWith(
+            'stdout shortened: 16 UTF-16 code units omitted, '
+            'stderr shortened: 9 UTF-16 code units omitted\n'
+            'STDOUT:\nlast\nSTDERR:\nnow\r\n',
+          ),
+        );
         final both = await preview(events, head: 1, tail: 1);
         expect(
           both.modelContent,
           endsWith(
-            'STDOUT:\nfixture\r\n\n[... omitted ...]\nlast\n'
-            'STDERR:\nold\r\n[... omitted ...]\nnow\r\n',
+            'STDOUT:\nfixture\r\n\n[... 7 UTF-16 code units omitted ...]\nlast\n'
+            'STDERR:\nold\r\n[... 5 UTF-16 code units omitted ...]\nnow\r\n',
           ),
         );
         final overlap = await preview(events, head: 2, tail: 2);
@@ -1174,6 +1186,20 @@ void main() {
         expect(last.hostData, first.hostData);
       },
     );
+
+    test('a single omitted line break counts as one code unit', () async {
+      final result = await preview(
+        [_output(out, 'first\n\nlast'), _completed()],
+        head: 1,
+        tail: 1,
+      );
+      expect(
+        result.modelContent,
+        endsWith(
+          'STDOUT:\nfirst\n\n[... 1 UTF-16 code unit omitted ...]\nlast',
+        ),
+      );
+    });
 
     test(
       'compact exit zero preserves exact fits and scalar boundaries',
@@ -1190,7 +1216,7 @@ void main() {
         expect(
           result.modelContent,
           endsWith(
-            'STDOUT:\n$exact\nSTDERR:\n$prefix\n[... omitted ...]\n$suffix',
+            'STDOUT:\n$exact\nSTDERR:\n$prefix\n[... 10 UTF-16 code units omitted ...]\n$suffix',
           ),
         );
         expect(result.hostData['stderr'], text);
@@ -1210,7 +1236,11 @@ void main() {
         for (final (head, tail, expected) in [
           (1, 0, prefix),
           (0, 1, suffix),
-          (100, 100, '$prefix\n[... omitted ...]\n$suffix'),
+          (
+            100,
+            100,
+            '$prefix\n[... 10 UTF-16 code units omitted ...]\n$suffix',
+          ),
         ]) {
           final result = await preview(events, head: head, tail: tail);
           expect(result.modelContent, contains('clipped'));
@@ -1261,7 +1291,11 @@ void main() {
         final status = await preview(events, tail: 0);
         expect(
           five.modelContent,
-          endsWith('STDOUT:\n${line * 5}\nSTDERR:\n${line * 5}'),
+          endsWith(
+            'stdout shortened: 43945 UTF-16 code units omitted, '
+            'stderr shortened: 43945 UTF-16 code units omitted\n'
+            'STDOUT:\n${line * 5}\nSTDERR:\n${line * 5}',
+          ),
         );
         final reference = jsonEncode(_modelCaptureReference(status));
         expect(
@@ -1727,7 +1761,9 @@ void main() {
             isNot(contains('custom-dialect')),
             isNot(contains('preserve me')),
             contains('Exit code: 17'),
-            contains('${'H' * 4096}\n[... omitted ...]\n${'T' * 4096}'),
+            contains(
+              '${'H' * 4096}\n[... 2048 UTF-16 code units omitted ...]\n${'T' * 4096}',
+            ),
           ),
         );
         expect(outcome.modelContent, isNot(contains('Arguments:')));

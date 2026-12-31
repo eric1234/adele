@@ -83,6 +83,8 @@ the last five lines of each stream or `0` for status only) or `previewHeadLines`
 for the first lines. Setting either defaults the other to zero. This leaves live
 output and capture intact, unlike piping the command through `tail`. Without
 either count, complete zero exits get a smaller preview than diagnostics.
+Shortened previews report how many UTF-16 code units of observed output were
+omitted per stream, in the gap or in the status for a head-only or tail-only view.
 Check capture status and use the returned
 Run/invocation reference to [search the committed output](retained-output-search.md),
 not another `run_command`. For a stalled pipe or timeout during delivery, see
