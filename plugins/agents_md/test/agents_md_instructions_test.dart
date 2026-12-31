@@ -21,9 +21,10 @@ void main() {
       ]);
       expect(
         instructions.first.text,
-        'The following AGENTS.md material is project guidance from the '
-        'Session Environment root. Explicit user instructions and direct '
-        'user requests take precedence over AGENTS.md guidance.',
+        'The following AGENTS.md from the Session Environment root is '
+        'refreshed before each model call. No separate read is needed for '
+        'guidance. Explicit user instructions and direct user requests '
+        'take precedence over this guidance.',
       );
       expect(instructions.first.revision, isNull);
       expect(instructions.last.text, text);

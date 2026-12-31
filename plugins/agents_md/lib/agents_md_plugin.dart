@@ -51,9 +51,10 @@ List<InferenceInstructionMaterial> agentsMdInstructions(
     InferenceInstructionMaterial(
       key: 'semantics',
       text:
-          'The following AGENTS.md material is project guidance from the '
-          'Session Environment root. Explicit user instructions and direct '
-          'user requests take precedence over AGENTS.md guidance.',
+          'The following AGENTS.md from the Session Environment root is '
+          'refreshed before each model call. No separate read is needed for '
+          'guidance. Explicit user instructions and direct user requests '
+          'take precedence over this guidance.',
     ),
     InferenceInstructionMaterial(
       key: 'AGENTS.md',
