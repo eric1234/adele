@@ -9,6 +9,54 @@ final class GitPathInspector {
     return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
   }
 
+  /// Direct location and comparable directory evidence, not a snapshot.
+  Future<
+    ({String path, int mode, int size, DateTime modified, DateTime changed})
+  >
+  inspectDirectory(
+    WorktreeEnvironment environment,
+    EnvironmentDirectoryNamesRequest request,
+    void Function() requireLive,
+  ) async {
+    if (Platform.isWindows) {
+      throw const EnvironmentFailure(
+        code: environmentDirectoryNamesUnavailableCode,
+        message: 'Git directory names require a POSIX filesystem.',
+        details: {},
+      );
+    }
+    final excluded = request.excludedComponent;
+    if (excluded != null &&
+        environment._containsComponent(
+          request.origin,
+          request.path,
+          excluded,
+        )) {
+      throw _failure(
+        environmentPathComponentExcludedCode,
+        'The path contains an excluded component.',
+      );
+    }
+    final (:path, :stat) = await environment._inspectDirectPath(
+      request.origin,
+      request.path,
+      kind: 'directory',
+      requireLive: requireLive,
+      verifyObservation: true,
+    );
+    requireLive();
+    if (stat.type != FileSystemEntityType.directory) {
+      throw _failure('not_directory', 'Expected a direct directory.');
+    }
+    return (
+      path: path,
+      mode: stat.mode,
+      size: stat.size,
+      modified: stat.modified,
+      changed: stat.changed,
+    );
+  }
+
   Future<EnvironmentPathInspectionResult> inspect(
     WorktreeEnvironment environment,
     String environmentId,

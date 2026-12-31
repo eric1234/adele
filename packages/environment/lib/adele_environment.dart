@@ -27,6 +27,14 @@ const int environmentPathInspectionLimit = 128;
 const int environmentInspectionPathByteLimit = 8192;
 const int environmentExcludedComponentByteLimit = 255;
 
+const String environmentDirectoryNamesUnavailableCode =
+    'directory_names_unavailable';
+const String environmentDirectoryTooLargeCode = 'directory_too_large';
+const int environmentDirectoryNamesBatchLimit = 256;
+const int environmentDirectoryNamesBatchByteLimit = 64 * 1024;
+const int environmentDirectoryNamesLimit = 4096;
+const int environmentDirectoryNamesByteLimit = 128 * 1024;
+
 /// Failure code for a rejected stale conditional text-file mutation.
 const String environmentRevisionConflictCode = 'revision_conflict';
 
@@ -480,6 +488,16 @@ void _requireInspectionBatch(int count, Iterable<String> paths) {
   }
 }
 
+void _requireExcludedComponent(String? component) {
+  if (component == null) return;
+  if (component.contains('/') ||
+      convert.utf8.encode(component).length >
+          environmentExcludedComponentByteLimit) {
+    throw const FormatException('Expected one bounded path component.');
+  }
+  _requireCanonicalFilePath(component);
+}
+
 @AdeleValue('environment.pathInspectionRequest')
 final class EnvironmentPathInspectionRequest {
   EnvironmentPathInspectionRequest({
@@ -491,14 +509,7 @@ final class EnvironmentPathInspectionRequest {
     for (final path in this.paths) {
       _requireInspectionPath(path);
     }
-    if (excludedComponent case final component?) {
-      if (component.contains('/') ||
-          convert.utf8.encode(component).length >
-              environmentExcludedComponentByteLimit) {
-        throw const FormatException('Expected one bounded path component.');
-      }
-      _requireCanonicalFilePath(component);
-    }
+    _requireExcludedComponent(excludedComponent);
   }
 
   final EnvironmentFileOrigin origin;
@@ -559,6 +570,113 @@ final class EnvironmentPathInspectionResult {
 
   final EnvironmentFileOrigin origin;
   final List<EnvironmentPathInspectionEntry> entries;
+}
+
+@AdeleValue('environment.directoryNamesRequest')
+final class EnvironmentDirectoryNamesRequest {
+  EnvironmentDirectoryNamesRequest({
+    required this.origin,
+    required this.path,
+    required this.excludedComponent,
+  }) {
+    _requireInspectionPath(path);
+    _requireExcludedComponent(excludedComponent);
+  }
+
+  final EnvironmentFileOrigin origin;
+
+  /// Literal directory relative to [origin], or empty for the origin itself.
+  final String path;
+
+  /// As for [EnvironmentPathInspectionRequest.excludedComponent], before
+  /// directory lookup. Never a filter on the names returned.
+  final String? excludedComponent;
+
+  Stream<EnvironmentDirectoryNamesBatch> _validate(
+    Stream<EnvironmentDirectoryNamesBatch> source,
+  ) {
+    final seen = <String>{};
+    var bytes = 0;
+    var completed = false;
+    return source.transform(
+      async.StreamTransformer.fromHandlers(
+        handleData: (batch, sink) {
+          bytes += batch._nameBytes();
+          if (completed ||
+              batch.origin != origin ||
+              batch.path != path ||
+              batch.offset != seen.length ||
+              seen.length + batch.names.length >
+                  environmentDirectoryNamesLimit ||
+              bytes > environmentDirectoryNamesByteLimit ||
+              !batch.names.every(seen.add)) {
+            sink.addError(
+              const AdeleProtocolException('Invalid directory names stream.'),
+            );
+            sink.close();
+            return;
+          }
+          completed = batch.names.isEmpty;
+          sink.add(batch);
+        },
+        handleError: (error, stack, sink) {
+          sink.addError(error, stack);
+          sink.close();
+        },
+        handleDone: (sink) {
+          if (!completed) {
+            sink.addError(
+              const AdeleProtocolException(
+                'Incomplete directory names stream.',
+              ),
+            );
+          }
+          sink.close();
+        },
+      ),
+    );
+  }
+}
+
+@AdeleValue('environment.directoryNamesBatch')
+final class EnvironmentDirectoryNamesBatch {
+  EnvironmentDirectoryNamesBatch({
+    required this.origin,
+    required this.path,
+    required this.offset,
+    required List<String> names,
+  }) : names = List<String>.unmodifiable(names) {
+    _requireInspectionPath(path);
+    if (offset < 0 ||
+        offset > environmentDirectoryNamesLimit ||
+        this.names.length > environmentDirectoryNamesBatchLimit) {
+      throw const FormatException('Invalid directory names batch.');
+    }
+    for (final name in this.names) {
+      if (name.length > environmentDirectoryNamesBatchByteLimit ||
+          name.contains('/')) {
+        throw const FormatException('Expected a bounded basename.');
+      }
+      _requireCanonicalFilePath(name);
+    }
+    if (_nameBytes() > environmentDirectoryNamesBatchByteLimit) {
+      throw const FormatException(
+        'Directory names batch exceeds the byte limit.',
+      );
+    }
+  }
+
+  final EnvironmentFileOrigin origin;
+  final String path;
+
+  /// Number of names in preceding batches, not a byte position or cursor.
+  final int offset;
+
+  /// Literal basenames in enumeration order. Empty only for the final marker.
+  final List<String> names;
+
+  int _nameBytes() =>
+      names.fold(0, (n, name) => n + convert.utf8.encode(name).length);
 }
 
 /// A literal search target, not a pattern or a host filesystem mapping.
@@ -1879,6 +1997,12 @@ abstract interface class EnvironmentProviderService {
     EnvironmentPathInspectionRequest request,
   );
 
+  @AdeleMethod('streamDirectoryNames')
+  Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
+    String environmentId,
+    EnvironmentDirectoryNamesRequest request,
+  );
+
   /// Creates a text file only when no filesystem entity occupies its path.
   ///
   /// An existing target fails with [environmentFileAlreadyExistsCode].
@@ -2248,6 +2372,7 @@ final class GeneratedEnvironmentProvider
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
         EnvironmentPathInspectionProvider,
+        EnvironmentDirectoryNamesProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentSystemProgramExecutionProvider,
         EnvironmentScopedFileDiscoveryProvider,
@@ -2312,6 +2437,14 @@ final class GeneratedEnvironmentProvider
     EnvironmentPathInspectionRequest request,
   ) async => request.validateResult(
     await _service.inspectPaths(environmentId.value, request),
+  );
+
+  @override
+  Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
+    product.EnvironmentId environmentId,
+    EnvironmentDirectoryNamesRequest request,
+  ) => request._validate(
+    _service.streamDirectoryNames(environmentId.value, request),
   );
 
   @override
@@ -2633,6 +2766,23 @@ final class EnvironmentProviderServiceAdapter
   }
 
   @override
+  Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
+    String environmentId,
+    EnvironmentDirectoryNamesRequest request,
+  ) async* {
+    final id = _environmentId(environmentId);
+    if (_provider case final EnvironmentDirectoryNamesProvider provider) {
+      yield* request._validate(provider.streamDirectoryNames(id, request));
+      return;
+    }
+    throw const EnvironmentFailure(
+      code: environmentDirectoryNamesUnavailableCode,
+      message: 'This Environment provider does not support directory names.',
+      details: {},
+    );
+  }
+
+  @override
   Future<EnvironmentTextFileCreation> createTextFile(
     String environmentId,
     String relativePath,
@@ -2948,6 +3098,19 @@ abstract interface class EnvironmentPathInspectionProvider {
   Future<EnvironmentPathInspectionResult> inspectPaths(
     product.EnvironmentId environmentId,
     EnvironmentPathInspectionRequest request,
+  );
+}
+
+/// All immediate names of one direct directory, including links and hidden
+/// entries. Unsupported operations or origins fail with
+/// [environmentDirectoryNamesUnavailableCode]; exceeding the count or raw
+/// UTF-8 byte bounds fails with [environmentDirectoryTooLargeCode]. Never
+/// truncate. Batches are provisional until one empty marker and clean EOF.
+/// Cancellation abandons the listing. Not a Session or Model Tool grant.
+abstract interface class EnvironmentDirectoryNamesProvider {
+  Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
+    product.EnvironmentId environmentId,
+    EnvironmentDirectoryNamesRequest request,
   );
 }
 

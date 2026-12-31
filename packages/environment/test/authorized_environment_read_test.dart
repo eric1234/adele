@@ -16,6 +16,21 @@ void main() {
   });
   tearDown(() => dispatcher.close());
 
+  test('neither read grant admits directory name streams', () async {
+    final external = AuthorizedEnvironmentExternalFileReadServiceDispatcher(
+      _ExternalRead(),
+    );
+    addTearDown(external.close);
+    for (final grant in <AdeleBackendDispatcher>[dispatcher, external]) {
+      final frames = <Map<String, Object?>>[];
+      await grant.handle({
+        ..._request(environmentProviderServiceStreamDirectoryNamesId, {}),
+        'kind': 'streamOpen',
+      }, frames.add);
+      expect((frames.single['error']! as Map)['code'], 'invalid_request');
+    }
+  });
+
   group('external file read', () {
     late _ExternalRead service;
     late AuthorizedEnvironmentExternalFileReadServiceDispatcher dispatcher;
@@ -78,6 +93,8 @@ void main() {
         authorizedEnvironmentReadServiceReadDirectoryId,
         environmentProviderServiceReadExternalFileId,
         environmentProviderServiceInspectPathsId,
+        environmentProviderServiceStreamDirectoryNamesId,
+        'authorizedEnvironmentExternalFileRead.streamDirectoryNames',
         'authorizedEnvironmentExternalFileRead.inspectPaths',
       ]) {
         final response = await dispatcher.dispatch(_request(other, {}));
@@ -274,6 +291,8 @@ void main() {
         environmentProviderServiceReadFileId,
         environmentProviderServiceReadExternalFileId,
         environmentProviderServiceInspectPathsId,
+        environmentProviderServiceStreamDirectoryNamesId,
+        'authorizedEnvironmentRead.streamDirectoryNames',
         environmentProviderServiceRunBufferedProcessId,
         'authorizedEnvironmentRead.inspectPaths',
         'authorizedEnvironmentRead.readExternalFile',

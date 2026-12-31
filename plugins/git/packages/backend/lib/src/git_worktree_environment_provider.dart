@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
@@ -5,12 +7,15 @@ import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 
+import 'direct_child_names.dart';
 import 'foreground_process.dart';
 import 'git_process_environment.dart';
 import 'git_task_anchor_schema.dart';
 import 'ids.dart';
 import 'terminal_resources.dart';
 import 'worktree_environment.dart';
+
+part 'directory_names.dart';
 
 const int gitEnvironmentProviderStateSchemaVersion = 2;
 
@@ -19,6 +24,7 @@ final class GitWorktreeEnvironmentProvider
         EnvironmentProvider,
         EnvironmentExternalFileReadProvider,
         EnvironmentPathInspectionProvider,
+        EnvironmentDirectoryNamesProvider,
         EnvironmentTerminalProvider,
         EnvironmentBufferedProcessProvider,
         EnvironmentSystemProgramExecutionProvider,
@@ -32,7 +38,8 @@ final class GitWorktreeEnvironmentProvider
   /// child environments, without changing direct processes or terminals.
   /// [searchInstallationDirectories] replaces the fixed system installation
   /// roots for controlled tests only. Never derive these from Project data.
-  /// Tests can also reduce the supervisor's stream deadline and chunk size.
+  /// Tests can reduce the program and directory stream deadline and the
+  /// program supervisor's chunk size.
   GitWorktreeEnvironmentProvider({
     LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>? liveObjects,
     GitTerminalDriver? terminalDriver,
@@ -45,6 +52,7 @@ final class GitWorktreeEnvironmentProvider
   }) : liveObjects =
            liveObjects ??
            LiveObjectRegistry<EnvironmentId, WorktreeEnvironment>(),
+       _streamDeadline = streamDeadline,
        _bufferedProcesses = GitBufferedProcessSupervisor(
          searchInstallationDirectories: searchInstallationDirectories,
          streamDeadline: streamDeadline,
@@ -63,6 +71,8 @@ final class GitWorktreeEnvironmentProvider
   final ProviderId providerId = ProviderId(gitWorktreeEnvironmentProviderId);
   final LiveObjectRegistry<EnvironmentId, WorktreeEnvironment> liveObjects;
   final _pathInspector = GitPathInspector();
+  final Duration _streamDeadline;
+  final _listings = <_DirectoryListing>{};
   final GitForegroundProcessSupervisor _processes;
   final GitBufferedProcessSupervisor _bufferedProcesses;
   final GitTerminalSupervisor _terminals;
@@ -335,6 +345,12 @@ final class GitWorktreeEnvironmentProvider
       },
     );
   }
+
+  @override
+  Stream<EnvironmentDirectoryNamesBatch> streamDirectoryNames(
+    EnvironmentId environmentId,
+    EnvironmentDirectoryNamesRequest request,
+  ) => _DirectoryListing(this, environmentId, request).stream;
 
   @override
   Future<EnvironmentTextFileCreation> createTextFile(
@@ -653,6 +669,7 @@ final class GitWorktreeEnvironmentProvider
   Future<void> _close() async {
     try {
       await Future.wait<void>([
+        for (final listing in _listings) listing.stop(),
         _terminals.close(),
         _processes.close(),
         _bufferedProcesses.close(),
