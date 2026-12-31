@@ -157,6 +157,219 @@ void main() {
   });
 
   test(
+    'resolution round trips only the ordered, immutable choice metadata',
+    () async {
+      final service = _Selection();
+      final dispatcher = ModelPresetSelectionServiceDispatcher(service);
+      addTearDown(dispatcher.close);
+      final choices = [
+        for (final (id, name, provider, effort) in [
+          ('z', ' Alpha ', 'dev.offline.personal', null),
+          ('a', 'Beta', 'dev.offline.work', 'none'),
+          ('b', 'Beta', 'dev.offline.work', 'xhigh'),
+        ])
+          ModelPresetSelectionChoice(
+            presetId: id,
+            name: name,
+            model: ModelPresetModelReference(
+              providerId: provider,
+              modelId: _exactModel,
+            ),
+            reasoningEffort: effort,
+          ),
+      ];
+      service.resolution = ModelPresetSelectionResolution(
+        selection: ModelPresetSelectionSnapshot(
+          sessionId: 'session',
+          selectedPresetId: 'z',
+          revision: 4,
+        ),
+        isComplete: false,
+        choices: choices,
+      );
+      choices.clear();
+      expect(service.resolution.choices.clear, throwsUnsupportedError);
+      final channel = _Channel.dispatch(dispatcher);
+      final client = ModelPresetSelectionServiceClient(channel);
+      final result = await client.resolveSessionSelection('session');
+      expect(
+        channel.calls.single.$1,
+        'modelPresetSelection.resolveSessionSelection',
+      );
+      expect(channel.calls.single.$2, {'sessionId': 'session'});
+      expect(channel.reply, {
+        'selection': {
+          'sessionId': 'session',
+          'selectedPresetId': 'z',
+          'revision': 4,
+        },
+        'isComplete': false,
+        'choices': [
+          _choice,
+          for (final (id, effort) in [('a', 'none'), ('b', 'xhigh')])
+            {
+              'presetId': id,
+              'name': 'Beta',
+              'model': {
+                'providerId': 'dev.offline.work',
+                'modelId': _exactModel,
+              },
+              'reasoningEffort': effort,
+            },
+        ],
+      });
+      expect(result.isComplete, isFalse);
+      expect(result.selection.sessionId, 'session');
+      expect(result.selection.selectedPresetId, 'z');
+      expect(result.selection.revision, 4);
+      expect(result.choices.clear, throwsUnsupportedError);
+      expect(
+        result.choices.first.model,
+        isNot(same(service.resolution.choices.first.model)),
+      );
+      expect(
+        result.choices.map(
+          (c) => (
+            c.presetId,
+            c.name,
+            c.model.providerId,
+            c.model.modelId,
+            c.reasoningEffort,
+          ),
+        ),
+        [
+          ('z', ' Alpha ', 'dev.offline.personal', _exactModel, null),
+          ('a', 'Beta', 'dev.offline.work', _exactModel, 'none'),
+          ('b', 'Beta', 'dev.offline.work', _exactModel, 'xhigh'),
+        ],
+      );
+    },
+  );
+
+  test(
+    'resolution rejects malformed, ambiguous or overexposed responses',
+    () async {
+      const secret = '/private/records';
+      const valid = {
+        'selection': {
+          'sessionId': 'session',
+          'selectedPresetId': 'z',
+          'revision': 4,
+        },
+        'isComplete': true,
+        'choices': [_choice],
+      };
+      for (final invalid in [
+        for (final key in valid.keys) {...valid}..remove(key),
+        {...valid, 'diagnostic': secret},
+        {...valid, 'isComplete': 1},
+        {...valid, 'selection': null},
+        {...valid, 'choices': _choice},
+        {...valid, 'choices': <Object>[]},
+        {
+          ...valid,
+          'choices': [
+            _choice,
+            {..._choice, 'name': 'Duplicate'},
+          ],
+        },
+        {
+          ...valid,
+          'choices': [
+            _choice,
+            {..._choice, 'presetId': 'a'},
+          ],
+        },
+        for (final badChoice in [
+          for (final key in _choice.keys) {..._choice}..remove(key),
+          {..._choice, 'description': secret},
+          {..._choice, 'presetId': secret},
+          {..._choice, 'name': 1},
+          {..._choice, 'reasoningEffort': 'NONE'},
+          {..._choice, 'model': null},
+          for (final reference in [
+            for (final key in _reference.keys) {..._reference}..remove(key),
+            {..._reference, 'credential': secret},
+            {..._reference, 'providerId': secret},
+            {..._reference, 'providerId': ' Dev.Example '},
+            {..._reference, 'providerId': 'a.${'b' * 1023}'},
+            for (final modelId in [null, 7, '  ', 'a\nb', 'x\x7f', 'a' * 1025])
+              {..._reference, 'modelId': modelId},
+          ])
+            {..._choice, 'model': reference},
+        ])
+          {
+            ...valid,
+            'choices': [badChoice],
+          },
+      ]) {
+        await expectLater(
+          ModelPresetSelectionServiceClient(
+            _Channel(invalid),
+          ).resolveSessionSelection('session'),
+          throwsA(
+            isA<AdeleProtocolException>().having(
+              (e) => e.toString(),
+              'sanitized',
+              isNot(contains(secret)),
+            ),
+          ),
+        );
+      }
+    },
+  );
+
+  test(
+    'resolution rejects malformed requests and preserves declared failures',
+    () async {
+      final service = _Selection();
+      final dispatcher = ModelPresetSelectionServiceDispatcher(service);
+      addTearDown(dispatcher.close);
+      for (final invalid in [
+        <String, Object?>{},
+        {'sessionId': 1},
+        {'sessionId': 'session', 'providerId': '/private/config'},
+      ]) {
+        final response = await dispatcher.dispatch({
+          'kind': 'request',
+          'requestId': 1,
+          'method': modelPresetSelectionServiceResolveSessionSelectionId,
+          'payload': invalid,
+        });
+        expect(response['ok'], isFalse);
+        expect((response['error']! as Map)['code'], 'invalid_request');
+        expect(response.toString(), isNot(contains('/private/config')));
+      }
+      expect(service.resolutions, 0);
+      final client = ModelPresetSelectionServiceClient(
+        _Channel.dispatch(dispatcher),
+      );
+      for (final code in [
+        'invalid_request',
+        'storage_unavailable',
+        'corrupt_state',
+        'catalog_unavailable',
+        'revision_exhausted',
+        'outcome_uncertain',
+      ]) {
+        service.failure = ModelPresetSelectionFailure(
+          code: code,
+          message: 'Safe failure.',
+        );
+        await expectLater(
+          client.resolveSessionSelection('session'),
+          throwsA(
+            isA<ModelPresetSelectionFailure>()
+                .having((f) => f.code, 'code', code)
+                .having((f) => f.message, 'message', 'Safe failure.')
+                .having((f) => f.details, 'details', isEmpty),
+          ),
+        );
+      }
+    },
+  );
+
+  test(
     'selection decoding enforces required fields, portable IDs and revisions',
     () async {
       const valid = {
@@ -193,7 +406,7 @@ void main() {
   test(
     'dispatch rejects malformed updates before invoking selection',
     () async {
-      final service = _FailingSelection();
+      final service = _Selection();
       final dispatcher = ModelPresetSelectionServiceDispatcher(service);
       addTearDown(dispatcher.close);
       const valid = {
@@ -235,8 +448,20 @@ void main() {
   );
 }
 
-final class _FailingSelection implements ModelPresetSelectionService {
+final class _Selection implements ModelPresetSelectionService {
   int updates = 0;
+  int resolutions = 0;
+  late ModelPresetSelectionResolution resolution;
+  ModelPresetSelectionFailure? failure;
+
+  @override
+  Future<ModelPresetSelectionResolution> resolveSessionSelection(
+    String sessionId,
+  ) async {
+    resolutions++;
+    if (failure case final error?) throw error;
+    return resolution;
+  }
 
   @override
   Future<ModelPresetSelectionSnapshot> readSessionSelection(String sessionId) =>
@@ -256,6 +481,17 @@ final class _FailingSelection implements ModelPresetSelectionService {
   }
 }
 
+const _exactModel = r'  Org/Model.v2+Fine:Tuned@β$  ';
+const _reference = {
+  'providerId': 'dev.offline.personal',
+  'modelId': _exactModel,
+};
+const _choice = {
+  'presetId': 'z',
+  'name': ' Alpha ',
+  'model': _reference,
+  'reasoningEffort': null,
+};
 const _model = {
   'providerId': ' Configured:provider/V2 ',
   'modelId': ' org/Model.Mixed@v1+fine:tuned ',
@@ -269,13 +505,39 @@ const _preset = {
 };
 
 final class _Channel implements AdeleRequestChannel {
-  _Channel(this.response);
-  final Object? response;
+  _Channel(this.reply) : dispatcher = null;
+  _Channel.dispatch(this.dispatcher);
+  final AdeleBackendDispatcher? dispatcher;
+  Object? reply;
   final calls = <(String, Map<String, Object?>)>[];
 
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) async {
     calls.add((method, payload));
-    return response;
+    if (dispatcher case final target?) {
+      final response = await target.dispatch({
+        'kind': 'request',
+        'requestId': calls.length,
+        'method': method,
+        'payload': payload,
+      });
+      if (response['ok'] != true) throw _WireFailure(response['error']! as Map);
+      reply = response['payload'];
+    }
+    return reply;
   }
+}
+
+final class _WireFailure implements AdeleRemoteFailure {
+  const _WireFailure(this.error);
+  final Map<Object?, Object?> error;
+  @override
+  String? get declaredFailureType => error['declaredFailureType'] as String?;
+  @override
+  String get code => error['code'] as String;
+  @override
+  String get message => error['message'] as String;
+  @override
+  Map<String, Object?> get details =>
+      Map<String, Object?>.from(error['details'] as Map);
 }

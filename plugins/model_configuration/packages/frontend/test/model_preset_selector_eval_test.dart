@@ -518,6 +518,11 @@ final class _Backend
   }
 
   @override
+  Future<ModelPresetSelectionResolution> resolveSessionSelection(
+    String sessionId,
+  ) => throw UnsupportedError('The selector must not resolve automatically.');
+
+  @override
   Future<ModelPresetSelectionSnapshot> updateSessionSelection(
     String sessionId,
     String? selectedPresetId,

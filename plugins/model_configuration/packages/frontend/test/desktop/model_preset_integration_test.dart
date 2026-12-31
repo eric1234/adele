@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_desktop/core/application_plugin_bootstrap.dart';
+import 'package:adele_desktop/core/project_storage_host.dart';
 import 'package:adele_desktop/frontend/application_frontend_bootstrap.dart';
 import 'package:adele_desktop/ui/execution/session_execution_controller.dart';
 import 'package:adele_desktop/ui/settings/record_collection_panel.dart';
@@ -262,6 +263,101 @@ void main() {
   );
 
   test(
+    'resolution persists independent choices and lazily reconciles deletion after reopen',
+    () async {
+      final f = await start();
+      final source = await temporaryDirectory('model-preset-resolution-');
+      final graph = await f.sessions(source);
+      final session = graph.session.id.value;
+      final other = graph.otherSession.id.value;
+      final client = f.selections;
+      final empty = await client.resolveSessionSelection(session);
+      expect(empty.isComplete, isTrue);
+      expect(empty.choices, isEmpty);
+      expect(selectionTuple(empty.selection), (session, null, 0));
+      expect(f.rows(graph.project), isEmpty);
+
+      await f.create('a', {...presetValues, 'name': 'Work'});
+      final personal = await f.create('z', {
+        ...presetValues,
+        'name': 'Personal',
+        'description': 'private',
+        'reasoning-effort': 'none',
+      });
+      final initial = await client.resolveSessionSelection(session);
+      expect(selectionTuple(initial.selection), (session, 'z', 1));
+      expect(initial.choices.map((c) => c.presetId), ['z', 'a']);
+      expect(initial.choices.map((c) => c.reasoningEffort), ['none', null]);
+      expect(f.reads, 2, reason: 'One configuration read per resolution.');
+      expect(f.rows(graph.project), [
+        {'session_id': session, 'selected_preset_id': 'z', 'revision': 1},
+      ]);
+      await f.settings.updateRecord(personal, {
+        'name': 'Zed',
+        'model': {
+          'provider-id': 'dev.offline.renamed',
+          'model-id': ' Org/Mixed@v2 ',
+        },
+        'reasoning-effort': 'high',
+      });
+      final sibling = await client.resolveSessionSelection(other);
+      expect(selectionTuple(sibling.selection), (other, 'a', 1));
+      expectNoInference(f, graph);
+      await f.close();
+
+      final reopened = await start();
+      await reopened.open(source);
+      final fresh = reopened.selections;
+      final preserved = await fresh.resolveSessionSelection(session);
+      expect(selectionTuple(preserved.selection), (session, 'z', 1));
+      final choice = preserved.choices.last;
+      expect(
+        (
+          choice.presetId,
+          choice.name,
+          choice.model.providerId,
+          choice.model.modelId,
+          choice.reasoningEffort,
+        ),
+        ('z', 'Zed', 'dev.offline.renamed', ' Org/Mixed@v2 ', 'high'),
+      );
+      final records = (await reopened.settings.loadRecords(
+        RecordCollectionId('model-presets'),
+      )).records;
+      await reopened.settings.deleteRecord(
+        records.singleWhere((r) => r.id.value == 'z'),
+      );
+      expect(selectionTuple(await fresh.readSessionSelection(session)), (
+        session,
+        'z',
+        1,
+      ));
+      final replaced = await fresh.resolveSessionSelection(session);
+      expect(selectionTuple(replaced.selection), (session, 'a', 2));
+      await reopened.settings.deleteRecord(
+        records.singleWhere((r) => r.id.value == 'a'),
+      );
+      final cleared = await fresh.resolveSessionSelection(session);
+      expect(selectionTuple(cleared.selection), (session, null, 3));
+      expect(
+        selectionTuple(
+          (await fresh.resolveSessionSelection(session)).selection,
+        ),
+        (session, null, 3),
+      );
+      expect(selectionTuple(await fresh.readSessionSelection(other)), (
+        other,
+        'a',
+        1,
+      ));
+      await reopened.create('new');
+      final restored = await fresh.resolveSessionSelection(session);
+      expect(selectionTuple(restored.selection), (session, 'new', 4));
+      expectNoInference(reopened, graph);
+    },
+  );
+
+  test(
     'partial observations allow positive evidence; clearing needs no observation',
     () async {
       final f = await start();
@@ -275,6 +371,10 @@ void main() {
       final partial = await f.catalog.readPresets();
       expect(partial.isComplete, isFalse);
       expect(partial.presets.single.presetId, 'visible');
+      final unselected = await f.selections.resolveSessionSelection(id);
+      expect(unselected.isComplete, isFalse);
+      expect(selectionTuple(unselected.selection), (id, null, 0));
+      expect(f.rows(graph.project), isEmpty);
       await expectLater(
         f.selections.updateSessionSelection(id, 'missing', 0),
         _failure('catalog_incomplete'),
@@ -285,7 +385,15 @@ void main() {
         ),
         (id, 'visible', 1),
       );
+      final present = await f.selections.resolveSessionSelection(id);
+      expect(present.isComplete, isFalse);
+      expect(present.choices.single.presetId, 'visible');
+      expect(selectionTuple(present.selection), (id, 'visible', 1));
       await f.settings.deleteRecord(record);
+      final omitted = await f.selections.resolveSessionSelection(id);
+      expect(omitted.isComplete, isFalse);
+      expect(omitted.choices, isEmpty);
+      expect(selectionTuple(omitted.selection), (id, 'visible', 1));
       final allInvalid = await f.catalog.readPresets();
       expect(allInvalid.presets, isEmpty);
       expect(allInvalid.isComplete, isFalse);
@@ -315,6 +423,10 @@ void main() {
         f.selections.updateSessionSelection(id, 'visible', 1),
         _failure('catalog_unavailable'),
       );
+      await expectLater(
+        f.selections.resolveSessionSelection(id),
+        _failure('catalog_unavailable'),
+      );
       final reads = f.reads;
       expect(
         selectionTuple(await f.selections.updateSessionSelection(id, null, 1)),
@@ -329,75 +441,147 @@ void main() {
     },
   );
 
-  test(
-    'retirement fences an admitted write and both retained clients',
-    () async {
-      final f = await start(gateStorage: true);
-      final graph = await f.sessions(temporary, volatile: true);
-      final id = graph.session.id.value;
-      final other = await f.sessions(
-        await temporaryDirectory('model-preset-other-'),
-        volatile: true,
-      );
-      await f.create('known');
-      final catalog = f.catalog;
-      final selections = f.selections;
-      final gate = f.storage.holdTransaction(afterCommit: true);
-      addTearDown(gate.release);
-      final pending = expectLater(
-        selections.updateSessionSelection(id, 'known', 0),
-        _failure('outcome_uncertain'),
-      );
-      final bound = const Duration(seconds: 10);
-      await gate.entered.future.timeout(bound);
-      f.connection.revokeInfrastructureContext();
-      await pending.timeout(bound);
-      gate.release();
-      await gate.settled.future.timeout(bound);
-      expect(
-        f.storage.calls.where(
-          (c) => c == projectStorageServiceTransactionForSessionId,
-        ),
-        hasLength(1),
-      );
-      await f.bootstrap.close();
-      await expectLater(
-        selections.readSessionSelection(id),
-        throwsA(isA<PluginConnectionClosed>()),
-      );
-      await expectLater(
-        catalog.readPresets(),
-        throwsA(isA<PluginConnectionClosed>()),
-      );
-      await f.start(installations, prepared, gateStorage: true);
-      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
-        id,
-        'known',
-        1,
-      ));
-      expect(
-        selectionTuple(
-          await f.selections.readSessionSelection(other.session.id.value),
-        ),
-        (other.session.id.value, null, 0),
-      );
-      expect(f.rows(other.project), isEmpty);
-      final path = File(
-        f.runtime.lifecycle.existingDatabaseForProject(graph.project)!.path,
-      );
-      expect(await path.exists(), isTrue);
-      await f.close();
-      expect(await path.exists(), isFalse);
-      final fresh = await start();
-      final recreated = await fresh.sessions(temporary, volatile: true);
-      expect(recreated.session.id, graph.session.id);
-      expect(selectionTuple(await fresh.selections.readSessionSelection(id)), (
-        id,
-        null,
-        0,
-      ));
-    },
-  );
+  for (final revision in [0, 1]) {
+    test(
+      'automatic write at revision $revision cannot overwrite a competing commit',
+      () async {
+        final f = await start(gateStorage: true);
+        final graph = await f.sessions(temporary, volatile: true);
+        final id = graph.session.id.value;
+        await f.create('auto', {...presetValues, 'name': 'Auto'});
+        await f.create('winner');
+        if (revision == 1) {
+          await f.selections.updateSessionSelection(id, null, 0);
+        }
+        final before = f.storage.calls.length;
+        final gate = f.storage.holdTransaction();
+        addTearDown(gate.release);
+        final failed = expectLater(
+          f.selections.resolveSessionSelection(id),
+          _failure('outcome_uncertain'),
+        );
+        await gate.entered.future.timeout(presetWaitBound);
+        // A separate writer wins after the backend's authoritative read.
+        await ProjectStorageHost(
+          lifecycle: f.runtime.lifecycle,
+          owner: PluginId(modelConfigurationPluginId),
+          validateAccess: f.connection.validateInfrastructureContext,
+        ).transactionForSession(id, [
+          RelationalStatement(
+            sql: revision == 0
+                ? 'INSERT INTO adele_model_preset_selections (session_id, selected_preset_id, revision) VALUES (:session, :preset, :next)'
+                : 'UPDATE adele_model_preset_selections SET selected_preset_id = :preset, revision = :next WHERE session_id = :session',
+            parameters: {
+              ':session': id,
+              ':preset': 'winner',
+              ':next': revision + 1,
+            },
+            expectedRows: 1,
+          ),
+        ], ProjectStorageAccessMode.durableOrTemporary);
+        gate.release();
+        await gate.settled.future.timeout(presetWaitBound);
+        await failed.timeout(presetWaitBound);
+        expect(
+          f.storage.calls
+              .skip(before)
+              .where((c) => c == projectStorageServiceTransactionForSessionId),
+          hasLength(1),
+        );
+        expect(f.rows(graph.project), [
+          {
+            'session_id': id,
+            'selected_preset_id': 'winner',
+            'revision': revision + 1,
+          },
+        ]);
+        expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+          id,
+          'winner',
+          revision + 1,
+        ));
+        expect(f.reads, 1);
+        expectNoInference(f, graph);
+      },
+    );
+  }
+
+  for (final automatic in [false, true]) {
+    test(
+      'retirement fences an admitted ${automatic ? 'resolution' : 'update'} and both retained clients',
+      () async {
+        final f = await start(gateStorage: true);
+        final graph = await f.sessions(temporary, volatile: true);
+        final id = graph.session.id.value;
+        final other = await f.sessions(
+          await temporaryDirectory('model-preset-other-'),
+          volatile: true,
+        );
+        await f.create('known');
+        final catalog = f.catalog;
+        final selections = f.selections;
+        final gate = f.storage.holdTransaction(afterCommit: true);
+        addTearDown(gate.release);
+        final pending = expectLater(
+          automatic
+              ? selections.resolveSessionSelection(id)
+              : selections.updateSessionSelection(id, 'known', 0),
+          _failure('outcome_uncertain'),
+        );
+        final bound = const Duration(seconds: 10);
+        await gate.entered.future.timeout(bound);
+        expect(f.rows(graph.project), [
+          {'session_id': id, 'selected_preset_id': 'known', 'revision': 1},
+        ]);
+        f.connection.revokeInfrastructureContext();
+        await pending.timeout(bound);
+        gate.release();
+        await gate.settled.future.timeout(bound);
+        expect(
+          f.storage.calls.where(
+            (c) => c == projectStorageServiceTransactionForSessionId,
+          ),
+          hasLength(1),
+        );
+        await f.bootstrap.close();
+        await expectLater(
+          selections.readSessionSelection(id),
+          throwsA(isA<PluginConnectionClosed>()),
+        );
+        await expectLater(
+          catalog.readPresets(),
+          throwsA(isA<PluginConnectionClosed>()),
+        );
+        await f.start(installations, prepared, gateStorage: true);
+        expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+          id,
+          'known',
+          1,
+        ));
+        expect(
+          selectionTuple(
+            await f.selections.readSessionSelection(other.session.id.value),
+          ),
+          (other.session.id.value, null, 0),
+        );
+        expect(f.rows(other.project), isEmpty);
+        final path = File(
+          f.runtime.lifecycle.existingDatabaseForProject(graph.project)!.path,
+        );
+        expect(await path.exists(), isTrue);
+        expectNoInference(f, graph);
+        await f.close();
+        expect(await path.exists(), isFalse);
+        final fresh = await start();
+        final recreated = await fresh.sessions(temporary, volatile: true);
+        expect(recreated.session.id, graph.session.id);
+        expect(
+          selectionTuple(await fresh.selections.readSessionSelection(id)),
+          (id, null, 0),
+        );
+      },
+    );
+  }
 
   testWidgets(
     'a Session selects a Settings-created Model Preset by name with no provider installed',

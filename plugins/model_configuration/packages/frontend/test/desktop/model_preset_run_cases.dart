@@ -89,6 +89,42 @@ void _registerRunCases(
   })
   start,
 ) {
+  test(
+    'resolution chooses offline Personal over registered Work without invoking either',
+    () async {
+      final runs = await start();
+      final f = runs.fixture;
+      final session = runs.owner.session;
+      await f.create('work', {..._firstValues, 'name': 'Work'});
+      await f.create('personal', {
+        ...presetValues,
+        'name': 'Personal',
+        'reasoning-effort': 'max',
+      });
+      final result = await f.selections.resolveSessionSelection(
+        session.id.value,
+      );
+      expect(selectionTuple(result.selection), (
+        session.id.value,
+        'personal',
+        1,
+      ));
+      expect(
+        result.choices.map(
+          (c) => (c.model.providerId, c.model.modelId, c.reasoningEffort),
+        ),
+        [
+          (offlineModel['provider-id'], _sharedModel, 'max'),
+          (_first, _sharedModel, 'none'),
+        ],
+      );
+      expect(f.connection.capabilityExposures, isEmpty);
+      expect(await runs.requests(), isEmpty);
+      expect(f.runtime.store.runsForSession(session.id), isEmpty);
+      expect(f.runtime.lifecycle.runActivitiesForSession(session.id), isEmpty);
+    },
+  );
+
   testWidgets(
     'stock selection fixes the route across approval; fresh Runs recapture and clear selects no model',
     (tester) => tester.runAsync(() async {
