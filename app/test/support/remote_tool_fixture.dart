@@ -20,14 +20,18 @@ enum RemoteToolBackend {
     'conservative_tool_policy',
   ),
   command('dev.adele.plugin.command-tools', 'command_tools'),
-  git('dev.adele.plugin.git', 'git');
+  git('dev.adele.plugin.git', 'git'),
+  modelToolProbe.fixture(
+    'dev.adele.test.remote-model-tool',
+    'app/test/core/fixtures/remote_model_tool_probe.dart',
+  );
 
-  const RemoteToolBackend(this.pluginId, this.directory);
+  const RemoteToolBackend(this.pluginId, String directory)
+    : entrypoint =
+          'plugins/$directory/packages/backend/bin/${directory}_backend.dart';
+  const RemoteToolBackend.fixture(this.pluginId, this.entrypoint);
   final String pluginId;
-  final String directory;
-
-  String get entrypoint =>
-      'plugins/$directory/packages/backend/bin/${directory}_backend.dart';
+  final String entrypoint;
 }
 
 /// Only compiled snapshots live for the suite. Each case starts its own host
@@ -78,12 +82,14 @@ final class RemoteToolFixture {
 
   Future<PluginBackendActivation> start(
     RemoteToolBackend backend, {
+    List<String> arguments = const [],
     Map<String, Object> settings = const {},
     Map<String, AdeleBackendDispatcher> Function(PluginBackendConnection)?
     createInfrastructureServices,
   }) async {
     final connection = await host.startPlugin(
       pluginId: backend.pluginId,
+      arguments: arguments,
       settings: settings,
       artifactUri: _artifact(backend.name).uri,
       createInfrastructureServices: createInfrastructureServices,

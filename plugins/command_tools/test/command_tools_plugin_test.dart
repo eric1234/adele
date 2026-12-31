@@ -2983,6 +2983,12 @@ final class _ProcessFacet implements AuthorizedEnvironmentProcessFacet {
   }
 
   @override
+  void Function() onRetire(void Function() observer) {
+    validateBinding();
+    return () {};
+  }
+
+  @override
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentForegroundProcessRequest request,
   ) {

@@ -198,8 +198,13 @@ Each tool binding keeps its profile, neither durable nor shared across Sessions 
 catalogs. Shell requires an uncertain process-execution effect. The host checks
 the request against that profile; the [provider](../../../plugins/git/packages/backend/lib/src/foreground_process.dart)
 checks its current selection before launch. A fresh catalog may capture a new
-profile; an old catalog never refreshes it. Shell-provider retirement revokes even an idle or paused shell-bound
-execution. See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
+profile; an old catalog never refreshes it.
+
+Direct process and shell [streams](../../../app/lib/core/model_tool_host.dart)
+observe retirement of the exact provider registration. For either dependency,
+retirement revokes the enclosing remote execution even before a reverse call,
+while idle or paused, or between a terminal item and outer EOF.
+See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
 and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
 
 **Single searches.** The exposure may declare either or both single-search
@@ -241,9 +246,8 @@ outer EOF. Cancellation requests cleanup without proving process termination.
 **Native Environment settlement gap.** In the [native Environment facets](../../../app/lib/core/model_tool_host.dart),
 `_SessionEnvironmentAuthority._perform` validates before workspace file reads and mutations
 but does not recheck the binding after `await`. The original provider can return a
-late result; no retargeting is involved. The native direct-process facet likewise
-checks on listen, not on every item or normal close. Shell discovery does recheck
-in `finally`, and shell streams observe provider retirement ([facet tests](../../../app/test/core/model_tool_host_test.dart)).
+late result; no retargeting is involved. Shell discovery does recheck
+in `finally` ([facet tests](../../../app/test/core/model_tool_host_test.dart)).
 Remote tool and contextual unary adapters add settlement checks: the [remote `read_file` test](../../../app/test/core/remote_model_tool_integration_test.dart)
 rejects a held read after Environment retirement.
 

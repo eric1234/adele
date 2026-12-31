@@ -53,6 +53,7 @@ Future<
     MaterializedToolSet tools,
     PluginBackendActivation command,
     PluginBackendActivation git,
+    Directory source,
     Directory worktree,
     SessionModelToolHostContext context,
     ProductLifecycleCoordinator lifecycle,
@@ -118,6 +119,7 @@ createCommandFixture(RemoteToolFixture remote) async {
     command: command,
     git: git,
     lifecycle: lifecycle,
+    source: source,
     worktree: Directory(gitWorktreeFixturePath(project, created.environment)),
     context: SessionModelToolHostContext(
       sessionId: session.id,
@@ -387,7 +389,7 @@ final class ObservedCommandProcess
 
   @override
   void Function() onRetire(void Function() observer) =>
-      _shell!.onRetire(observer);
+      delegate.onRetire(observer);
 
   @override
   Stream<EnvironmentProcessEvent> runShellCommand(

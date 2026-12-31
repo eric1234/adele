@@ -1887,6 +1887,10 @@ abstract interface class AuthorizedEnvironmentFileMutationFacet
 /// Foreground process operations over the same authorized Environment.
 abstract interface class AuthorizedEnvironmentProcessFacet
     implements AuthorizedEnvironmentAuthority {
+  /// Observes retirement of this exact provider registration, not a replacement.
+  /// Returns an idempotent detach callback; stale bindings reject subscription.
+  void Function() onRetire(void Function() observer);
+
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentForegroundProcessRequest request,
   );

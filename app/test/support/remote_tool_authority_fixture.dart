@@ -48,6 +48,7 @@ final class RemoteToolShell
     dialect: 'bash',
   );
   Object? discoveryFailure;
+  void Function()? beforeObserve;
   bool retired = false;
   int descriptions = 0;
   int starts = 0;
@@ -69,6 +70,7 @@ final class RemoteToolShell
 
   @override
   void Function() onRetire(void Function() observer) {
+    beforeObserve?.call();
     validateBinding();
     observers.add(observer);
     return () => observers.remove(observer);
@@ -132,6 +134,7 @@ final class RemoteToolFiles
   final reads = <String>[];
   final mutations = <Map<String, Object?>>[];
   final processRequests = <EnvironmentForegroundProcessRequest>[];
+  final observers = <void Function()>{};
   Stream<EnvironmentProcessEvent>? processStream;
   Completer<void> entered = Completer<void>();
   Completer<void>? release;
@@ -144,6 +147,13 @@ final class RemoteToolFiles
   @override
   void validateBinding() {
     if (bindingFailure case final Object error) throw error;
+  }
+
+  @override
+  void Function() onRetire(void Function() observer) {
+    validateBinding();
+    observers.add(observer);
+    return () => observers.remove(observer);
   }
 
   @override

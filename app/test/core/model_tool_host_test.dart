@@ -510,7 +510,7 @@ void main() {
     );
   }
 
-  test('active process stream translates retired generation closure', () async {
+  test('active process stream translates temporary endpoint loss', () async {
     final ModelToolHostFixture fixture = await createModelToolHostFixture();
     final SessionModelToolHostContext context = SessionModelToolHostContext(
       sessionId: fixture.sessionId,
@@ -540,18 +540,18 @@ void main() {
     expect(await progress, isTrue);
     expect(events.current.output!.text, 'started');
 
-    await fixture.registration.close();
-    final Future<bool> afterRetirement = events.moveNext();
+    fixture.endpoint.available = false;
+    final Future<bool> afterDisconnect = events.moveNext();
     const PluginConnectionClosed transportFailure = PluginConnectionClosed(
       'Generation A closed during the process stream.',
     );
     providerStream.addError(transportFailure);
 
     await expectLater(
-      afterRetirement,
+      afterDisconnect,
       throwsA(
-        isA<AuthorizedEnvironmentBindingStale>().having(
-          (AuthorizedEnvironmentBindingStale error) => error.cause,
+        isA<AuthorizedEnvironmentBindingUnavailable>().having(
+          (AuthorizedEnvironmentBindingUnavailable error) => error.cause,
           'cause',
           same(transportFailure),
         ),
@@ -559,6 +559,8 @@ void main() {
     );
     await events.cancel();
     await providerStream.close();
+    fixture.endpoint.available = true;
+    expect(process.validateBinding, returnsNormally);
   });
 
   test(
@@ -912,48 +914,66 @@ void main() {
     },
   );
 
-  for (final paused in [false, true]) {
-    test(
-      'exact shell provider retirement cancels ${paused ? 'paused' : 'idle'} streams',
-      () async {
-        final provider = _ShellProvider();
-        final fixture = await createModelToolHostFixture(
-          selectedProvider: provider,
-        );
-        final shell = await SessionModelToolHostContext(
-          sessionId: fixture.sessionId,
-          environmentRuntime: fixture.runtime,
-        ).requireHostService<AuthorizedEnvironmentShellFacet>();
-        final cancelled = Completer<void>();
-        final producer = StreamController<EnvironmentProcessEvent>(
-          sync: true,
-          onCancel: cancelled.complete,
-        );
-        addTearDown(producer.close);
-        provider.shellStream = producer.stream;
-        final errors = <Object>[];
-        final done = Completer<void>();
-        final subscription = shell
-            .runShellCommand(_shellRequest())
-            .listen((_) {}, onError: errors.add, onDone: done.complete);
-        addTearDown(subscription.cancel);
-        if (paused) subscription.pause();
-        var retirements = 0;
-        final detach = shell.onRetire(() => retirements++);
-        await fixture.registration.close();
-        await cancelled.future.timeout(const Duration(seconds: 1));
-        expect(retirements, 1);
-        detach();
-        detach();
-        if (paused) subscription.resume();
-        await done.future.timeout(const Duration(seconds: 1));
-        expect(errors, [isA<AuthorizedEnvironmentBindingStale>()]);
-        expect(
-          () => shell.onRetire(() {}),
-          throwsA(isA<AuthorizedEnvironmentBindingStale>()),
-        );
-      },
-    );
+  for (final direct in [false, true]) {
+    for (final paused in [false, true]) {
+      test(
+        'exact ${direct ? 'process' : 'shell'} provider retirement cancels ${paused ? 'paused' : 'idle'} streams',
+        () async {
+          final provider = _ShellProvider();
+          final fixture = await createModelToolHostFixture(
+            selectedProvider: provider,
+          );
+          final context = SessionModelToolHostContext(
+            sessionId: fixture.sessionId,
+            environmentRuntime: fixture.runtime,
+          );
+          final cancelled = Completer<void>();
+          final producer = StreamController<EnvironmentProcessEvent>(
+            sync: true,
+            onCancel: cancelled.complete,
+          );
+          addTearDown(producer.close);
+          final Stream<EnvironmentProcessEvent> stream;
+          final void Function() Function(void Function()) onRetire;
+          if (direct) {
+            provider.processStream = producer.stream;
+            final process = await context
+                .requireHostService<AuthorizedEnvironmentProcessFacet>();
+            stream = process.runForegroundProcess(_processRequest());
+            onRetire = process.onRetire;
+          } else {
+            provider.shellStream = producer.stream;
+            final shell = await context
+                .requireHostService<AuthorizedEnvironmentShellFacet>();
+            stream = shell.runShellCommand(_shellRequest());
+            onRetire = shell.onRetire;
+          }
+          final errors = <Object>[];
+          final done = Completer<void>();
+          final subscription = stream.listen(
+            (_) {},
+            onError: errors.add,
+            onDone: done.complete,
+          );
+          addTearDown(subscription.cancel);
+          if (paused) subscription.pause();
+          var retirements = 0;
+          final detach = onRetire(() => retirements++);
+          await fixture.registration.close();
+          await cancelled.future.timeout(const Duration(seconds: 1));
+          expect(retirements, 1);
+          detach();
+          detach();
+          if (paused) subscription.resume();
+          await done.future.timeout(const Duration(seconds: 1));
+          expect(errors, [isA<AuthorizedEnvironmentBindingStale>()]);
+          expect(
+            () => onRetire(() {}),
+            throwsA(isA<AuthorizedEnvironmentBindingStale>()),
+          );
+        },
+      );
+    }
   }
 
   test('fresh host context receives fresh provider facet bindings', () async {

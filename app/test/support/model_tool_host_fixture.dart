@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 Future<ModelToolHostFixture> createModelToolHostFixture({
   ModelToolHostProvider? selectedProvider,
   int identity = 1,
+  bool restoredAdditional = false,
 }) async {
   final ProviderId providerId = ProviderId('dev.adele.environment.host-test');
   final ModelToolHostProvider provider =
@@ -41,19 +42,57 @@ Future<ModelToolHostFixture> createModelToolHostFixture({
     providerForBinding: (binding) =>
         binding.endpointAs<ModelToolHostEndpoint>().provider,
   );
-  final Project project = lifecycle.createProject(Uri.parse('file:///source'));
-  final TaskCreationResult created = await lifecycle.createTask(
-    projectId: project.id,
-    title: 'Host tools',
-    providerId: providerId,
-  );
-  final Session session = lifecycle.createSession(
-    taskId: created.task.id,
-    strategyId: chatStrategyId,
-  );
+  final source = Uri.parse('file:///source');
+  final Session session;
+  final EnvironmentId environmentId;
+  if (restoredAdditional) {
+    final task = Task(
+      id: TaskId('task'),
+      projectId: ProjectId('project'),
+      title: 'Host tools',
+    );
+    session = Session(
+      id: SessionId('restored'),
+      taskId: task.id,
+      strategyId: chatStrategyId,
+    );
+    environmentId = EnvironmentId('additional');
+    store.publishRestoredProject(
+      project: Project(id: task.projectId, sourceLocation: source),
+      tasks: [task],
+      environments: [
+        for (final role in [
+          EnvironmentRole.primary,
+          EnvironmentRole.additional,
+        ])
+          Environment(
+            id: EnvironmentId(role.name),
+            taskId: task.id,
+            role: role,
+            providerId: providerId,
+            providerState: const {'ready': true},
+          ),
+      ],
+      sessions: [session],
+      authorities: [(session.id, environmentId)],
+      runRecords: const [],
+    );
+  } else {
+    final project = lifecycle.createProject(source);
+    final created = await lifecycle.createTask(
+      projectId: project.id,
+      title: 'Host tools',
+      providerId: providerId,
+    );
+    session = lifecycle.createSession(
+      taskId: created.task.id,
+      strategyId: chatStrategyId,
+    );
+    environmentId = created.environment.id;
+  }
   return ModelToolHostFixture(
     session.id,
-    created.environment.id,
+    environmentId,
     lifecycle,
     extensions,
     provider,
@@ -118,6 +157,7 @@ class ModelToolHostProvider implements EnvironmentProvider {
   final List<EnvironmentId> fileEnvironmentIds = <EnvironmentId>[];
   final List<EnvironmentId> directoryEnvironmentIds = <EnvironmentId>[];
   final List<EnvironmentId> processEnvironmentIds = <EnvironmentId>[];
+  final processRequests = <EnvironmentForegroundProcessRequest>[];
   Stream<EnvironmentProcessEvent>? processStream;
   final List<({EnvironmentId environmentId, String relativePath, String text})>
   creations =
@@ -250,6 +290,7 @@ class ModelToolHostProvider implements EnvironmentProvider {
     EnvironmentForegroundProcessRequest request,
   ) {
     processEnvironmentIds.add(environmentId);
+    processRequests.add(request);
     return processStream ??
         Stream<EnvironmentProcessEvent>.value(
           EnvironmentProcessEvent(

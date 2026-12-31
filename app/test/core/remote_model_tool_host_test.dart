@@ -58,6 +58,7 @@ import '../support/model_tool_host_fixture.dart';
 import '../support/remote_tool_authority_fixture.dart';
 
 part 'remote_model_tool_external_read_cases.dart';
+part 'remote_model_tool_process_cases.dart';
 part 'remote_model_tool_search_cases.dart';
 part 'remote_model_tool_single_search_cases.dart';
 
@@ -164,6 +165,7 @@ void main() {
 
   group('remote search', () => _searchCases(start, () => extensions));
   group('remote single-file read', () => _externalReadCases(start));
+  group('process-only count', () => _processCases(start));
   group('remote single search', () => _singleSearchCases(start));
 
   for (final count in [0, 1, 3]) {
@@ -1298,6 +1300,84 @@ void main() {
     },
   );
 
+  test('process observers detach on cancellation and ordinary EOF', () async {
+    final probe = await start(
+      options: {'countFile': true, 'hold': 'done', 'cancellableHold': true},
+    );
+    addTearDown(
+      () => _control(probe.connection, 'release', {'operation': 'done'}),
+    );
+    final tool = (await materialize()).single.executable;
+    expect(context.requested, [AuthorizedEnvironmentProcessFacet]);
+    final process = context.process;
+    Stream<ToolExecutionEvent> count() {
+      process.processStream = Stream.fromIterable(_countEvents());
+      return tool.execute(CanonicalToolArguments({'unit': 'lines'}), execution);
+    }
+
+    final stream = count();
+    expect(process.observers, isEmpty);
+    final subscription = stream.listen(null);
+    addTearDown(subscription.cancel);
+    await _control(probe.connection, 'ready', {'operation': 'done'});
+    expect(process.observers, hasLength(1));
+    await subscription.cancel().timeout(_bound);
+    expect(process.observers, isEmpty);
+    _expectDenied(await _control(probe.connection, 'processReplay'));
+    await _control(probe.connection, 'release', {'operation': 'done'});
+    final result = await collectToolExecution(count()).timeout(_bound);
+    expect(result.outcome.modelContent, '12');
+    expect(process.observers, isEmpty);
+    expect(process.processRequests, hasLength(2));
+  });
+
+  test(
+    'partial observer setup unwinds on failure or reentrant retirement',
+    () async {
+      final probe = await start(
+        options: {
+          'metadata': {
+            'hostServices': [
+              authorizedEnvironmentProcessServiceId,
+              authorizedEnvironmentShellServiceId,
+            ],
+          },
+          'executionServices': [
+            [authorizedEnvironmentProcessServiceId],
+          ],
+        },
+      );
+      final tool = (await materialize()).single.executable;
+      for (final retire in [false, true]) {
+        context.shell.beforeObserve = () {
+          final observer = context.process.observers.single;
+          if (!retire) {
+            throw const AuthorizedEnvironmentBindingUnavailable('Offline');
+          }
+          observer();
+          observer();
+        };
+        await expectLater(
+          tool
+              .execute(CanonicalToolArguments({'value': 'ignored'}), execution)
+              .toList()
+              .timeout(_bound),
+          throwsA(
+            retire
+                ? isA<StaleToolBindingException>()
+                : isA<ToolBindingUnavailableException>(),
+          ),
+        );
+        expect(context.process.observers, isEmpty);
+        expect(context.shell.observers, isEmpty);
+      }
+      expect(
+        (await _records(probe.connection)).single['operation'],
+        'materialize',
+      );
+    },
+  );
+
   test(
     'process binding retirement rejects late authority-free materialization and description',
     () async {
@@ -1907,19 +1987,7 @@ Future<Object?> _mutationReplay(
 Future<Object?> _processReplay(
   PluginBackendConnection connection,
   Object? token,
-) => _control(connection, 'replay', {
-  'token': token,
-  'service': authorizedEnvironmentProcessServiceId,
-  'method': authorizedEnvironmentProcessServiceRunForegroundProcessId,
-  'payload': {
-    'request': {
-      'program': 'forbidden',
-      'arguments': <String>[],
-      'relativeWorkingDirectory': '',
-      'timeoutSeconds': 1,
-    },
-  },
-});
+) => _control(connection, 'processReplay', {'token': token});
 
 void _expectPrePolicyDenied(Map<String, Object?> record) {
   expect(record.containsKey('token'), isFalse);

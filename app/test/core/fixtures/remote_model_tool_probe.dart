@@ -9,6 +9,8 @@ import 'package:adele_model_tool/remote_model_tool.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 import 'package:adele_product/adele_product.dart' show EnvironmentId;
 
+const _countServices = [authorizedEnvironmentProcessServiceId];
+
 Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final bootstrap = bootstrapMessage! as Map;
   final responses = bootstrap['responsePort'] as SendPort;
@@ -31,7 +33,9 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         extensionId: arguments.first,
         serviceId: options['serviceId'] as String? ?? remoteModelToolServiceId,
         configurationContext: configuration,
-        metadata: options.containsKey('metadata')
+        metadata: probe.countFile
+            ? const {'hostServices': _countServices}
+            : options.containsKey('metadata')
             ? Map<String, Object?>.from(options['metadata'] as Map)
             : {
                 'hostServices': [
@@ -162,6 +166,9 @@ final class _Probe implements RemoteModelToolService {
   String? malformed;
   String? lastExecutionToken;
   Stream<Object>? delayedSearch;
+  AuthorizedEnvironmentProcessServiceClient? retainedProcess;
+
+  bool get countFile => options['countFile'] == true;
 
   bool singleFile(String routeId) =>
       routes[routeId]!.contains(authorizedEnvironmentExternalFileReadServiceId);
@@ -215,6 +222,7 @@ final class _Probe implements RemoteModelToolService {
             : const {'relativePath': 'probe.txt'},
       ),
       'shellReplay' => await shellReplay(payload),
+      'processReplay' => await processReplay(payload),
       'searchReplay' => await searchReplay(payload),
       'listenLate' => await listenLate(),
       _ => throw StateError('Unknown probe command ${request['method']}'),
@@ -234,6 +242,36 @@ final class _Probe implements RemoteModelToolService {
       return 'unexpected success';
     } on AdeleRemoteFailure catch (error) {
       return error.code;
+    }
+  }
+
+  AuthorizedEnvironmentProcessServiceClient processClient(String token) =>
+      AuthorizedEnvironmentProcessServiceClient(
+        hostRequests.bind(
+          hostInvocationContext: token,
+          serviceId: authorizedEnvironmentProcessServiceId,
+        ),
+      );
+
+  Future<Map<String, Object?>> processReplay(
+    Map<String, Object?> payload,
+  ) async {
+    final client = payload.containsKey('token')
+        ? processClient(payload['token'] as String? ?? 'invented-pre-policy')
+        : retainedProcess!;
+    try {
+      await client.runForegroundProcess(_countRequest('lines')).drain<void>();
+      return {'ok': true};
+    } on AdeleRemoteFailure catch (error) {
+      return {
+        'ok': false,
+        'error': {'code': error.code},
+      };
+    } on EnvironmentFailure catch (error) {
+      return {
+        'ok': false,
+        'error': {'code': error.code},
+      };
     }
   }
 
@@ -388,8 +426,29 @@ final class _Probe implements RemoteModelToolService {
     final generation = nextMaterialization++;
     final profile = materialization.searchProfile;
     final search = options['search'] == true;
+    final defaultRoutes = countFile ? 0 : options['count'] as int? ?? 1;
     final descriptors = [
-      for (var index = 0; index < (options['count'] as int? ?? 1); index++)
+      if (countFile)
+        RemoteToolDescriptor(
+          toolId: 'probe-count',
+          toolDescription: 'Count lines or bytes in probe.txt',
+          modelAlias: 'probe_count',
+          modelDescription: 'Count lines or bytes in probe.txt',
+          argumentsSchema: const {
+            'type': 'object',
+            'properties': {
+              'unit': {
+                'type': 'string',
+                'enum': ['lines', 'bytes'],
+              },
+            },
+            'required': ['unit'],
+            'additionalProperties': false,
+          },
+          routeId: 'count-$generation',
+          executionHostServices: _countServices,
+        ),
+      for (var index = 0; index < defaultRoutes; index++)
         // Only the first probe depends on search. Explicit subsets can also
         // exercise invalid descriptors, even when the profile is absent.
         if (!search ||
@@ -488,6 +547,18 @@ final class _Probe implements RemoteModelToolService {
       'arguments': proposedArguments,
     };
     await operation(record);
+    if (countFile) {
+      final unit = proposedArguments['unit'];
+      if (proposedArguments.length != 1 ||
+          (unit != 'lines' && unit != 'bytes')) {
+        throw const RemoteToolArgumentValidationFailure(
+          code: 'invalid_arguments',
+          message: 'Expected only unit: lines or bytes.',
+          details: {},
+        );
+      }
+      return RemoteCanonicalToolArguments(snapshot: {'unit': unit});
+    }
     if (singleSearches[routeId] case (final kind, final profile)) {
       final query = ToolSearchQuery.normalize(kind, profile, proposedArguments);
       final snapshot = {
@@ -537,6 +608,23 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
     });
     final services = routes[routeId]!;
+    if (countFile) {
+      return RemoteEffectDescription.fromLocal(
+        EffectDescription(
+          effects: const [ToolEffect.fileRead],
+          targets: [
+            EffectTarget(
+              uri: Uri(
+                scheme: 'adele-environment',
+                pathSegments: ['', environmentId!, 'probe.txt'],
+              ),
+              scope: FileSystemScope.workspace,
+            ),
+          ],
+          summary: 'Count ${arguments.snapshot['unit']} in probe.txt',
+        ),
+      );
+    }
     if (singleSearches[routeId] case (final kind, final profile)) {
       final query = ToolSearchQuery.normalize(
         options['effectOperation'] == null
@@ -655,6 +743,15 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
       'token': hostInvocationContext,
     };
+    if (countFile) {
+      final client = retainedProcess = processClient(hostInvocationContext!);
+      await operation(record);
+      yield* _count(
+        client.runForegroundProcess(_countRequest(arguments.snapshot['unit'])),
+      );
+      await hold('done');
+      return;
+    }
     await operation(record);
     if (singleFile(routeId)) {
       final address = EnvironmentFileAddress.parse(
@@ -947,6 +1044,74 @@ final class _Probe implements RemoteModelToolService {
       ),
     );
     await hold('done');
+  }
+
+  EnvironmentForegroundProcessRequest _countRequest(Object? unit) =>
+      EnvironmentForegroundProcessRequest(
+        program: '/usr/bin/wc',
+        arguments: switch (unit) {
+          'lines' => const ['-l', '--', './probe.txt'],
+          'bytes' => const ['-c', '--', './probe.txt'],
+          _ => throw StateError('Invalid count unit.'),
+        },
+        relativeWorkingDirectory: '',
+        timeoutSeconds: 5,
+      );
+
+  Stream<RemoteToolExecutionEvent> _count(
+    Stream<EnvironmentProcessEvent> events,
+  ) async* {
+    final text = StringBuffer();
+    var completed = false;
+    const invalid = EnvironmentFailure(
+      code: 'invalid_count',
+      message: 'Incomplete or invalid wc output.',
+      details: {},
+    );
+    ToolOutcome outcome;
+    try {
+      await for (final event in events) {
+        if (completed) throw invalid;
+        if (event.output case final output?) {
+          if (output.stream != EnvironmentProcessOutputStream.stdout ||
+              text.length + output.text.length > 64) {
+            throw invalid;
+          }
+          if (text.isEmpty) {
+            yield RemoteToolExecutionEvent.fromLocal(
+              ToolExecutionProgress(ToolProgress(content: 'Counting')),
+            );
+          }
+          text.write(output.text);
+        } else {
+          final result = event.completed!;
+          if (result.termination != EnvironmentProcessTermination.exited ||
+              result.exitCode != 0 ||
+              result.stdoutTruncated ||
+              result.stderrTruncated) {
+            throw invalid;
+          }
+          completed = true;
+        }
+      }
+      final match = RegExp(
+        r'^([0-9]+) \./probe\.txt\n$',
+      ).firstMatch(text.toString());
+      if (!completed || match == null) throw invalid;
+      outcome = ToolOutcome(
+        disposition: ToolOutcomeDisposition.success,
+        effectCertainty: EffectCertainty.knownOccurred,
+        modelContent: match[1]!,
+      );
+    } on EnvironmentFailure catch (error) {
+      outcome = ToolOutcome(
+        disposition: ToolOutcomeDisposition.failure,
+        failureKind: ToolFailureKind.domain,
+        effectCertainty: EffectCertainty.uncertain,
+        modelContent: error.message,
+      );
+    }
+    yield RemoteToolExecutionEvent.fromLocal(ToolExecutionTerminal(outcome));
   }
 
   void close() {
