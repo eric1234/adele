@@ -124,39 +124,74 @@ void main() {
     },
   );
 
+  GitBufferedProcessStarter withStdout(
+    Stream<List<int>> Function(Stream<List<int>>) transform,
+  ) =>
+      (
+        executable,
+        arguments, {
+        required workingDirectory,
+        required environment,
+      }) async {
+        final process = await Process.start(
+          executable,
+          arguments,
+          workingDirectory: workingDirectory,
+          environment: environment,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+        return _ProcessView(process, output: transform(process.stdout));
+      };
+
+  test(
+    'buffered output copies only the visible bytes of a small view',
+    () async {
+      var starts = 0;
+      final buffered = GitBufferedProcessSupervisor(
+        maximumPendingBytes: 32,
+        startProcess: withStdout((pipe) {
+          starts++;
+          return pipe.map((bytes) {
+            final data = Uint8List(128)
+              ..fillRange(0, 128, 0xa5)
+              ..setAll(7, bytes);
+            return Uint8List.sublistView(data, 7, 7 + bytes.length);
+          });
+        }),
+      );
+      addTearDown(buffered.close);
+      const input = [0, 255, 128, 13, 10];
+      final result = await buffered.run(
+        environmentId: _environmentId,
+        environment: environment,
+        request: _request(['echo', '23'], input: input),
+      );
+      expect(starts, 1);
+      expect(_stdout(result), input);
+      expect(_stderr(result), binaryStderr);
+      expect(result.exitCode, 23);
+      expect(buffered.retainedOutputBytes, 0);
+      await _until(() => buffered.activeExecutionCount == 0);
+    },
+  );
+
   test(
     'a pipe read error never publishes collected output as a result',
     () async {
       final failing = GitBufferedProcessSupervisor(
-        startProcess:
-            (
-              executable,
-              arguments, {
-              required workingDirectory,
-              required environment,
-            }) async {
-              final process = await Process.start(
-                executable,
-                arguments,
-                workingDirectory: workingDirectory,
-                environment: environment,
-                includeParentEnvironment: false,
-                runInShell: false,
-              );
-              return _ProcessView(
-                process,
-                output: process.stdout.transform(
-                  StreamTransformer<List<int>, List<int>>.fromHandlers(
-                    handleData: (bytes, sink) {
-                      sink.add(bytes);
-                      sink.addError(
-                        const FileSystemException('injected read failure'),
-                      );
-                    },
-                  ),
-                ),
-              );
-            },
+        startProcess: withStdout(
+          (pipe) => pipe.transform(
+            StreamTransformer<List<int>, List<int>>.fromHandlers(
+              handleData: (bytes, sink) {
+                sink.add(bytes);
+                sink.addError(
+                  const FileSystemException('injected read failure'),
+                );
+              },
+            ),
+          ),
+        ),
       );
       addTearDown(failing.close);
       await expectLater(

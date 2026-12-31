@@ -616,6 +616,27 @@ final class _BufferedProcessExecution {
     }
   }
 
+  void _listenToPipe(
+    Stream<List<int>> source, {
+    required void Function(List<int> bytes) onData,
+    required void Function() onDone,
+  }) {
+    _subscriptions.add(
+      source.listen(
+        (bytes) {
+          if (_failure == null) onData(bytes);
+        },
+        // Only EOF notifies the consumer. On cancellation _abort wakes the
+        // drain loop and interrupts the execution wait without needing onDone.
+        onDone: onDone,
+        onError: (Object _, StackTrace _) => _abort(
+          _error('process_output_failed', 'The process output read failed.'),
+        ),
+        cancelOnError: true,
+      ),
+    );
+  }
+
   Future<void> _collect(
     Stream<List<int>> source,
     BytesBuilder buffer,
@@ -662,33 +683,23 @@ final class _BufferedProcessExecution {
         }
       }();
     }
-    _subscriptions.add(
-      source.listen(
-        (bytes) {
-          if (_failure != null) return;
-          // Do not retain even a view of an oversized SDK read. BytesBuilder's
-          // copying mode owns only admitted bytes, not a larger backing buffer.
-          if (bytes.length > limit - buffer.length) {
-            _abort(
-              _error(
-                'process_output_overflow',
-                'The buffered process output exceeded its byte limit.',
-                details: {'stream': pipe, 'maximumBytes': limit},
-              ),
-            );
-            return;
-          }
-          buffer.add(bytes);
-        },
-        onDone: done.complete,
-        onError: (Object _, StackTrace _) {
+    _listenToPipe(
+      source,
+      onData: (bytes) {
+        // BytesBuilder copies only the visible bytes, not their backing store.
+        if (bytes.length > limit - buffer.length) {
           _abort(
-            _error('process_output_failed', 'The process output read failed.'),
+            _error(
+              'process_output_overflow',
+              'The buffered process output exceeded its byte limit.',
+              details: {'stream': pipe, 'maximumBytes': limit},
+            ),
           );
-          done.complete();
-        },
-        cancelOnError: true,
-      ),
+          return;
+        }
+        buffer.add(bytes);
+      },
+      onDone: done.complete,
     );
     return done.future;
   }
