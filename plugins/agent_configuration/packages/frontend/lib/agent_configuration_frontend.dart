@@ -9,15 +9,13 @@ Widget buildAgentSelector() => _AgentSelector(
   AgentSelectionServiceClient(
     OwningBackendRequestChannel(agentSelectionServiceId),
   ),
-  AgentCatalogServiceClient(OwningBackendRequestChannel(agentCatalogServiceId)),
 );
 
 class _AgentSelector extends StatefulWidget {
-  _AgentSelector(this.sessionId, this.selections, this.catalog);
+  _AgentSelector(this.sessionId, this.selections);
 
   final String sessionId;
   final AgentSelectionServiceClient selections;
-  final AgentCatalogServiceClient catalog;
 
   @override
   State<_AgentSelector> createState() => _AgentSelectorState();
@@ -40,7 +38,7 @@ class _AgentSelectorState extends State<_AgentSelector> {
   @override
   void initState() {
     super.initState();
-    refresh(true);
+    refresh();
   }
 
   @override
@@ -49,13 +47,15 @@ class _AgentSelectorState extends State<_AgentSelector> {
     super.dispose();
   }
 
-  Future<void> refresh(bool readSelection) async {
+  Future<void> refresh() async {
     if (disposed || reading || saving) return;
     setState(() {
       reading = true;
     });
-    if (readSelection) {
-      final AgentSelectionServiceClient client = widget.selections;
+    final AgentSelectionServiceClient client = widget.selections;
+    // Both resolution and explicit selection may have committed despite a
+    // failure. Reconciliation consumes this Refresh; never resolve as a retry.
+    if (needsReconciliation) {
       final result = await settleOwningBackendOperation(
         client.readSessionSelection(widget.sessionId),
       );
@@ -63,34 +63,50 @@ class _AgentSelectorState extends State<_AgentSelector> {
       selection = null;
       if (result[0] == true) {
         final next = result[1] as AgentSelectionSnapshot;
-        if (next.sessionId == widget.sessionId &&
-            next.revision >= 0 &&
-            (next.revision > 0 || next.selectedAgentId == null)) {
-          selection = next;
-          needsReconciliation = false;
-        }
+        if (validSelection(next)) selection = next;
       }
-    }
-    final AgentCatalogServiceClient client = widget.catalog;
-    final result = await settleOwningBackendOperation(client.readAgents());
-    if (disposed) return;
-    if (result[0] == true) {
-      showCatalog(result[1] as AgentCatalogSnapshot);
     } else {
+      final result = await settleOwningBackendOperation(
+        client.resolveSessionSelection(widget.sessionId),
+      );
+      if (disposed) return;
+      selection = null;
       catalogComplete = null;
       ids = <String>[];
       labels = <String, String>{};
+      if (result[0] == true) {
+        showResolution(result[1] as AgentSelectionResolution);
+      }
     }
     setState(() {
+      needsReconciliation = selection == null;
+      if (needsReconciliation || ids.isEmpty) expanded = false;
       reading = false;
     });
   }
 
-  void showCatalog(AgentCatalogSnapshot snapshot) {
+  // The interpreted client decodes wire types, not native DTO constructors.
+  bool validSelection(AgentSelectionSnapshot next) {
+    final id = next.selectedAgentId;
+    return next.sessionId == widget.sessionId &&
+        next.revision >= 0 &&
+        next.revision <= 2147483647 &&
+        (id == null || (next.revision > 0 && validId(id)));
+  }
+
+  bool validId(String id) =>
+      id.length <= 64 &&
+      RegExp(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$').hasMatch(id) &&
+      !RegExp(r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$').hasMatch(id);
+
+  void showResolution(AgentSelectionResolution snapshot) {
+    final next = snapshot.selection;
+    if (!validSelection(next)) return;
     final nextIds = <String>[];
     final names = <String, String>{};
     final counts = <String, int>{};
-    for (final agent in snapshot.agents) {
+    for (final agent in snapshot.choices) {
+      if (!validId(agent.id) || names.containsKey(agent.id)) return;
       final name = agent.name.trim();
       // Text.maxLines/overflow are not exposed by the pinned Flutter bridge.
       final label = name.isEmpty
@@ -100,20 +116,24 @@ class _AgentSelectorState extends State<_AgentSelector> {
       names[agent.id] = label;
       counts[label] = (counts[label] ?? 0) + 1;
     }
+    final selectedId = next.selectedAgentId;
+    if (snapshot.isComplete) {
+      if (selectedId == null) {
+        if (nextIds.isNotEmpty) return;
+      } else if (!names.containsKey(selectedId)) {
+        return;
+      }
+    }
     for (final id in nextIds) {
       final name = names[id]!;
-      if (counts[name]! > 1 || name == 'No Agent') names[id] = '$name ($id)';
+      if (counts[name]! > 1 || name == 'No Agent' || name.endsWith('...')) {
+        names[id] = '$name ($id)';
+      }
     }
+    selection = next;
     labels = names;
-    nextIds.sort((String a, String b) => compareNames(a, b));
     ids = nextIds;
     catalogComplete = snapshot.isComplete;
-  }
-
-  // Keep the native sort callback independent of the evaluator's loop locals.
-  int compareNames(String a, String b) {
-    final order = labels[a]!.compareTo(labels[b]!);
-    return order == 0 ? a.compareTo(b) : order;
   }
 
   void toggleChoices() {
@@ -121,16 +141,17 @@ class _AgentSelectorState extends State<_AgentSelector> {
         reading ||
         saving ||
         needsReconciliation ||
+        ids.isEmpty ||
         selection == null) {
       return;
     }
     setState(() {
       expanded = !expanded;
     });
-    if (expanded) refresh(false);
+    if (expanded) refresh();
   }
 
-  Future<void> choose(String? id, int offeredRevision) async {
+  Future<void> choose(String id, int offeredRevision) async {
     final current = selection;
     if (disposed ||
         reading ||
@@ -142,7 +163,7 @@ class _AgentSelectorState extends State<_AgentSelector> {
     }
     // A callback from the previous frame cannot borrow a newer baseline.
     if (current.revision != offeredRevision) return;
-    if (id != null && !labels.containsKey(id)) return;
+    if (!labels.containsKey(id)) return;
     setState(() {
       saving = true;
       expanded = false;
@@ -158,9 +179,9 @@ class _AgentSelectorState extends State<_AgentSelector> {
     needsReconciliation = true;
     if (result[0] == true) {
       final next = result[1] as AgentSelectionSnapshot;
-      if (next.sessionId == widget.sessionId &&
+      if (validSelection(next) &&
           next.selectedAgentId == id &&
-          next.revision > current.revision) {
+          next.revision == offeredRevision + 1) {
         selection = next;
         needsReconciliation = false;
       }
@@ -172,15 +193,11 @@ class _AgentSelectorState extends State<_AgentSelector> {
 
   String selectedLabel(AgentSelectionSnapshot current) {
     final id = current.selectedAgentId;
-    if (id == null) return 'No Agent';
-    final name = labels[id];
-    if (name != null) return name;
-    return catalogComplete == true
-        ? 'Missing Agent: $id'
-        : 'Unresolved Agent: $id';
+    if (id == null) return catalogComplete == true ? 'No Agent' : 'Unresolved';
+    return labels[id] ?? 'Unresolved Agent: $id';
   }
 
-  Widget choice(String? id, String label, int revision) =>
+  Widget choice(String id, String label, int revision) =>
       TextButton(onPressed: () => choose(id, revision), child: Text(label));
 
   Widget choices(
@@ -192,10 +209,9 @@ class _AgentSelectorState extends State<_AgentSelector> {
     child: ListView.builder(
       primary: false,
       shrinkWrap: true,
-      itemCount: offeredIds.length + 1,
+      itemCount: offeredIds.length,
       itemBuilder: (BuildContext context, int index) {
-        if (index == 0) return choice(null, 'No Agent', revision);
-        final id = offeredIds[index - 1];
+        final id = offeredIds[index];
         return choice(id, offeredLabels[id]!, revision);
       },
     ),
@@ -211,7 +227,7 @@ class _AgentSelectorState extends State<_AgentSelector> {
       header.add(
         Expanded(
           flex: 3,
-          child: reading || saving || needsReconciliation
+          child: reading || saving || needsReconciliation || ids.isEmpty
               ? title
               : TextButton(onPressed: () => toggleChoices(), child: title),
         ),
@@ -219,7 +235,7 @@ class _AgentSelectorState extends State<_AgentSelector> {
     }
     if (!reading && !saving) {
       header.add(
-        TextButton(onPressed: () => refresh(true), child: Text('Refresh')),
+        TextButton(onPressed: () => refresh(), child: Text('Refresh')),
       );
     }
     if (header.isNotEmpty) widgets.add(Row(children: header));
@@ -229,7 +245,13 @@ class _AgentSelectorState extends State<_AgentSelector> {
       if (saving) widgets.add(Text('Saving selection...'));
       if (current == null) widgets.add(Text('Agent selection is unavailable.'));
       if (catalogComplete == null) {
-        widgets.add(Text('Agent catalog is unavailable.'));
+        widgets.add(
+          Text(
+            current == null
+                ? 'Agent catalog is unavailable.'
+                : 'Refresh to load Agent choices.',
+          ),
+        );
       } else if (catalogComplete == false) {
         widgets.add(Text('Agent catalog is incomplete.'));
       } else if (ids.isEmpty) {

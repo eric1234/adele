@@ -59,7 +59,7 @@ boundaries:
 
 | Source lifetime | When and what the host captures |
 | --- | --- |
-| Once per Run | Before strategy materialization, discover all Run-bound registrations before awaiting any of them, then call them sequentially in lexical Extension ID order. [Agent Configuration](../../../plugins/agent_configuration/README.md#instructions-during-a-run) reads the selected Agent's instructions here. This read and the model preference read are not one transaction with each other or with Settings. |
+| Once per Run | Before strategy materialization, discover all Run-bound registrations before awaiting any of them, then call them sequentially in lexical Extension ID order. [Agent Configuration](../../../plugins/agent_configuration/README.md#instructions-during-a-run) resolves and may persist the Session selection even without a selector. It contributes instructions from that same catalog observation. Resolution and the model preference read are not one transaction with each other or with Settings. |
 | Once per inference | Discover ordinary registrations afresh before callbacks, including on a tool continuation or after approval. Each source owns its freshness policy. The [root `AGENTS.md` source](../../../plugins/agents_md/README.md) rereads the Session-authorized Environment; other sources need not reread a file. |
 
 At either boundary, validate the exact registration before calling it and after

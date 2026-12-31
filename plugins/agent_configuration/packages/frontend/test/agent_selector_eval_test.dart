@@ -45,189 +45,203 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('mount reads the captured Session without choosing a default', (
-    tester,
-  ) async {
-    final gate = backend.selectionReadGate = Completer<void>();
+  testWidgets('mount resolves once and never polls on rebuild', (tester) async {
+    final gate = backend.resolutionGate = Completer<void>();
     await mount(tester);
     expect(find.text('Loading Agents...'), findsOneWidget);
-    expect(find.text('Agent: No Agent'), findsNothing);
-    expect(backend.reads, [
+    expect(find.textContaining('Agent:'), findsNothing);
+    expect(backend.resolutions, [
       {'sessionId': _session},
     ]);
-    expect(backend.writes, isEmpty);
     gate.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Agent: No Agent'), findsOneWidget);
+    expect(find.text('Agent: Reviewer'), findsOneWidget);
     expect(find.text('Writer'), findsNothing);
-    expect(backend.catalogReads, <Map<String, Object?>>[{}]);
-    // An ordinary host rebuild and idle time do not poll or write a default.
     await mount(tester);
     await tester.pump(const Duration(minutes: 1));
-    expect(backend.reads, hasLength(1));
-    expect(backend.catalogReads, hasLength(1));
+    expect(backend.resolutions, hasLength(1));
+    expect(backend.reads, isEmpty);
     expect(backend.writes, isEmpty);
   });
 
   testWidgets(
-    'opening obtains current choices; stable IDs disambiguate names',
+    'opening takes both order and baseline from the fresh resolution',
     (tester) async {
       await mount(tester);
+      final prefix = 'A' * 45;
+      final clipped = '${'A' * 37}...';
       backend.agents = [
-        _agent('beta', 'Writer'),
+        _agent('z', '${prefix}a'),
+        _agent('a', '${prefix}b'),
         _agent('blank', '  '),
-        _agent('alpha', 'Writer'),
       ];
-      await _tap(tester, 'Agent: No Agent');
-      expect(backend.catalogReads, <Map<String, Object?>>[{}, {}]);
-      expect(find.text('No Agent'), findsOneWidget);
-      expect(find.text('Writer (alpha)'), findsOneWidget);
-      expect(find.text('Writer (beta)'), findsOneWidget);
+      backend.selection = _selection('a', 7);
+      await _tap(tester, 'Agent: Reviewer');
+      expect(backend.resolutions, hasLength(2));
+      expect(find.text('Agent: $clipped (a)'), findsOneWidget);
+      expect(find.text('No Agent'), findsNothing);
       expect(find.text('blank'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('Writer (alpha)')).dy,
-        lessThan(tester.getTopLeft(find.text('Writer (beta)')).dy),
+        tester.getTopLeft(find.text('$clipped (z)')).dy,
+        lessThan(tester.getTopLeft(find.text('$clipped (a)')).dy),
       );
-      expect(find.textContaining(_private), findsNothing);
-      await _tap(tester, 'Writer (beta)');
-      expect(backend.writes, [_write('beta', 0)]);
-      expect(find.text('No Agent'), findsNothing);
-      expect(find.text('Agent: Writer (beta)'), findsOneWidget);
-      await _tap(tester, 'Agent: Writer (beta)');
-      await _tap(tester, 'Writer (alpha)');
-      expect(find.text('Agent: Writer (alpha)'), findsOneWidget);
-      expect(backend.writes, [_write('beta', 0), _write('alpha', 1)]);
+      await _tap(tester, '$clipped (z)');
+      expect(backend.writes, [_write('z', 7)]);
+      expect(find.text('Agent: $clipped (z)'), findsOneWidget);
     },
   );
 
-  testWidgets(
-    'selection is not optimistic; duplicate activation writes once, then clear uses the ack revision',
-    (tester) async {
-      backend.selection = _selection(null, 7);
-      await mount(tester);
-      await _tap(tester, 'Agent: No Agent');
-      final gate = backend.writeGate = Completer<void>();
-      // Two activations before Flutter can rebuild the enabled button. Merely
-      // disabling it on the next frame would admit both writes.
-      await tester.tap(find.text('Writer'));
-      await tester.tap(find.text('Writer'));
-      await tester.pumpAndSettle();
-      expect(find.text('Saving selection...'), findsOneWidget);
-      expect(find.text('Agent: Writer'), findsNothing);
-      expect(backend.writes, [_write('author', 7)]);
-      gate.complete();
-      await tester.pumpAndSettle();
-      expect(find.text('Agent: Writer'), findsOneWidget);
-      await _tap(tester, 'Agent: Writer');
-      await _tap(tester, 'No Agent');
-      expect(find.text('Agent: No Agent'), findsOneWidget);
-      expect(backend.writes, [_write('author', 7), _write(null, 8)]);
-    },
-  );
+  testWidgets('duplicate labels and an authored No Agent remain real choices', (
+    tester,
+  ) async {
+    backend.agents = [
+      _agent('actual', 'No Agent'),
+      _agent('author', 'Writer'),
+      _agent('review', 'Writer'),
+    ];
+    await mount(tester);
+    await _tap(tester, 'Agent: Writer (review)');
+    expect(find.text('No Agent'), findsNothing);
+    expect(find.text('Writer (author)'), findsOneWidget);
+    expect(find.text('Writer (review)'), findsOneWidget);
+    await _tap(tester, 'No Agent (actual)');
+    expect(find.text('Agent: No Agent (actual)'), findsOneWidget);
+    expect(backend.writes, [_write('actual', 1)]);
+  });
+
+  testWidgets('no optimistic selection, duplicate write or borrowed revision', (
+    tester,
+  ) async {
+    await mount(tester);
+    await _tap(tester, 'Agent: Reviewer');
+    final stale = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, 'Writer'))
+        .onPressed!;
+    backend.selection = _selection('review', 7);
+    await _tap(tester, 'Refresh');
+    stale();
+    expect(backend.writes, isEmpty);
+    final gate = backend.writeGate = Completer<void>();
+    // Activate twice before Flutter can rebuild the enabled button.
+    await tester.tap(find.text('Writer'));
+    await tester.tap(find.text('Writer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saving selection...'), findsOneWidget);
+    expect(find.text('Agent: Writer'), findsNothing);
+    expect(backend.writes, [_write('author', 7)]);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Agent: Writer'), findsOneWidget);
+    await _tap(tester, 'Agent: Writer');
+    await _tap(tester, 'Reviewer');
+    expect(backend.writes, [_write('author', 7), _write('review', 8)]);
+  });
 
   testWidgets(
-    'Refresh reflects create, rename and delete without mutating selection',
+    'empty is not selectable; Refresh reflects creation, rename and deletion',
     (tester) async {
       backend.agents = [];
+      backend.selection = _selection(null, 0);
       await mount(tester);
-      await _tap(tester, 'Agent: No Agent');
       expect(find.text(_empty), findsOneWidget);
-      expect(find.text(_incomplete), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Agent: No Agent'), findsNothing);
+      expect(find.text('No Agent'), findsNothing);
       backend.agents = [_agent('author', 'Writer')];
+      backend.selection = _selection('author', 1);
       await _tap(tester, 'Refresh');
       expect(find.text(_empty), findsNothing);
-      await _tap(tester, 'Writer');
-      backend.agents = [_agent('author', 'Renamed')];
+      expect(find.text('Agent: Writer'), findsOneWidget);
+      backend.agents = [_agent('early', 'Early'), _agent('author', 'Renamed')];
       await _tap(tester, 'Refresh');
       expect(find.text('Agent: Renamed'), findsOneWidget);
-      backend.agents = [];
+      backend.agents.removeLast();
+      backend.selection = _selection('early', 2);
       await _tap(tester, 'Refresh');
-      expect(find.text('Agent: Missing Agent: author'), findsOneWidget);
-      expect(find.text('Agent: No Agent'), findsNothing);
-      expect(backend.writes, [_write('author', 0)]);
-      await _tap(tester, 'Agent: Missing Agent: author');
-      await _tap(tester, 'No Agent');
-      expect(backend.writes, [_write('author', 0), _write(null, 1)]);
+      expect(find.text('Agent: Early'), findsOneWidget);
+      backend.agents.clear();
+      backend.selection = _selection(null, 3);
+      await _tap(tester, 'Refresh');
+      expect(find.text(_empty), findsOneWidget);
+      expect(find.text('Agent: No Agent'), findsOneWidget);
+      expect(find.byType(TextButton), findsOneWidget);
+      expect(backend.resolutions, hasLength(5));
+      expect(backend.writes, isEmpty);
     },
   );
 
   testWidgets(
-    'incomplete and unavailable are neither empty nor evidence of deletion',
+    'incomplete is not empty and allows a positively observed choice',
     (tester) async {
       backend.selection = _selection('omitted', 4);
       backend.complete = false;
-      await mount(tester);
-      await _tap(tester, 'Agent: Unresolved Agent: omitted');
-      expect(find.text('Writer'), findsOneWidget);
-      expect(find.text(_incomplete), findsOneWidget);
       backend.agents = [];
-      await _tap(tester, 'Refresh');
-      expect(find.text('Writer'), findsNothing);
+      await mount(tester);
       expect(find.text(_incomplete), findsOneWidget);
       expect(find.text(_empty), findsNothing);
-      backend.catalogFails = true;
-      await _tap(tester, 'Refresh');
-      expect(find.text(_unavailable), findsOneWidget);
-      expect(find.text(_incomplete), findsNothing);
-      expect(find.text(_empty), findsNothing);
-      expect(find.textContaining('Missing Agent'), findsNothing);
       expect(find.text('Agent: Unresolved Agent: omitted'), findsOneWidget);
-      expect(find.textContaining(_private), findsNothing);
-      expect(backend.writes, isEmpty);
-      // Clearing an acknowledged selection does not require a working catalog.
-      await _tap(tester, 'No Agent');
-      expect(backend.writes, [_write(null, 4)]);
-      expect(find.text('Agent: No Agent'), findsOneWidget);
-      // A partial catalog can still positively identify an observed record.
-      backend.catalogFails = false;
       backend.agents = [_agent('author', 'Writer')];
-      await _tap(tester, 'Agent: No Agent');
+      await _tap(tester, 'Refresh');
+      await _tap(tester, 'Agent: Unresolved Agent: omitted');
       await _tap(tester, 'Writer');
       expect(find.text('Agent: Writer'), findsOneWidget);
       expect(find.text(_incomplete), findsOneWidget);
-      expect(backend.writes, [_write(null, 4), _write('author', 5)]);
+      expect(backend.writes, [_write('author', 4)]);
+      backend.selection = _selection(null, 6);
+      await _tap(tester, 'Refresh');
+      await _tap(tester, 'Agent: Unresolved');
+      expect(find.text('Writer'), findsOneWidget);
+      expect(find.text('No Agent'), findsNothing);
     },
   );
 
-  testWidgets(
-    'failed selection read is not revision zero and cannot authorize a write',
-    (tester) async {
-      backend.selectionFails = true;
-      await mount(tester);
-      expect(find.text('Agent selection is unavailable.'), findsOneWidget);
-      expect(find.text('Agent: No Agent'), findsNothing);
-      expect(find.textContaining(_private), findsNothing);
-      expect(find.text('Writer'), findsNothing);
-      backend.selectionFails = false;
-      backend.selection = _selection('author', 14);
-      await tester.pump(const Duration(minutes: 1));
-      expect(backend.reads, hasLength(1));
-      expect(backend.writes, isEmpty);
-      await _tap(tester, 'Refresh');
-      expect(find.text('Agent: Writer'), findsOneWidget);
-      await _tap(tester, 'Agent: Writer');
-      await _tap(tester, 'No Agent');
-      expect(backend.writes, [_write(null, 14)]);
-    },
-  );
+  for (final code in ['catalog_unavailable', 'outcome_uncertain']) {
+    testWidgets(
+      '$code during resolution requires a read, never automatic replay',
+      (tester) async {
+        backend.resolutionFailure = code;
+        if (code == 'catalog_unavailable') {
+          backend.selection = _selection(null, 0);
+        }
+        await mount(tester);
+        expect(find.text(_unavailable), findsOneWidget);
+        expect(find.text(_unconfirmed), findsOneWidget);
+        expect(find.textContaining(_private), findsNothing);
+        expect(find.text(_empty), findsNothing);
+        expect(find.textContaining('Agent:'), findsNothing);
+        backend.resolutionFailure = null;
+        backend.selectionFails = true;
+        await _tap(tester, 'Refresh');
+        expect(find.text('Agent selection is unavailable.'), findsOneWidget);
+        expect(find.text(_unconfirmed), findsOneWidget);
+        expect(find.text('Agent: No Agent'), findsNothing);
+        expect(find.textContaining(_private), findsNothing);
+        backend.selectionFails = false;
+        await _tap(tester, 'Refresh');
+        expect(find.text(_unconfirmed), findsNothing);
+        expect(find.text('Refresh to load Agent choices.'), findsOneWidget);
+        if (code == 'outcome_uncertain') {
+          expect(find.text('Agent: Unresolved Agent: review'), findsOneWidget);
+        }
+        await tester.pump(const Duration(minutes: 1));
+        expect(backend.reads, List.filled(2, {'sessionId': _session}));
+        expect(backend.resolutions, hasLength(1));
+        backend.selection = _selection('review', 1);
+        await _tap(tester, 'Refresh');
+        expect(find.text('Agent: Reviewer'), findsOneWidget);
+        expect(backend.resolutions, hasLength(2));
+        expect(backend.writes, isEmpty);
+      },
+    );
+  }
 
   for (final code in ['stale_revision', 'outcome_uncertain']) {
     testWidgets(
-      '$code does not replay or claim success; explicit refresh reconciles before the next write',
+      '$code on update requires reconciliation before the next write',
       (tester) async {
-        backend.selection = _selection(null, 2);
-        backend.agents = [
-          _agent('author', 'Writer'),
-          _agent('other', 'Reviewer'),
-        ];
         await mount(tester);
-        await _tap(tester, 'Agent: No Agent');
-        final reads = backend.reads.length;
-        final catalogs = backend.catalogReads.length;
-        // In one case a different writer won; in the other the original write
-        // commits and only its acknowledgement is lost.
+        await _tap(tester, 'Agent: Reviewer');
         final uncertain = code == 'outcome_uncertain';
-        if (!uncertain) backend.selection = _selection('other', 8);
+        if (!uncertain) backend.selection = _selection('review', 8);
         backend.writeFailure = code;
         await _tap(tester, 'Writer');
         expect(find.text(_unconfirmed), findsOneWidget);
@@ -235,48 +249,109 @@ void main() {
         expect(find.textContaining(_private), findsNothing);
         backend.writeFailure = null;
         await tester.pump(const Duration(minutes: 1));
-        expect(backend.writes, [_write('author', 2)]);
-        expect(backend.reads, hasLength(reads));
-        expect(backend.catalogReads, hasLength(catalogs));
-        expect(find.text('No Agent'), findsNothing);
+        expect(backend.reads, isEmpty);
         backend.selectionFails = true;
         await _tap(tester, 'Refresh');
         expect(find.text(_unconfirmed), findsOneWidget);
-        expect(find.text('No Agent'), findsNothing);
-        expect(backend.writes, [_write('author', 2)]);
+        expect(find.textContaining('Agent:'), findsNothing);
         backend.selectionFails = false;
         await _tap(tester, 'Refresh');
         final label = uncertain ? 'Agent: Writer' : 'Agent: Reviewer';
         expect(find.text(label), findsOneWidget);
         expect(find.text(_unconfirmed), findsNothing);
-        expect(backend.reads, hasLength(reads + 2));
-        expect(backend.writes, [_write('author', 2)]);
+        expect(backend.reads, hasLength(2));
+        expect(backend.resolutions, hasLength(2));
+        expect(backend.writes, [_write('author', 1)]);
         await _tap(tester, label);
-        await _tap(tester, 'No Agent');
+        await _tap(tester, uncertain ? 'Reviewer' : 'Writer');
         expect(backend.writes, [
-          _write('author', 2),
-          _write(null, uncertain ? 3 : 8),
+          _write('author', 1),
+          _write(uncertain ? 'review' : 'author', uncertain ? 2 : 8),
         ]);
       },
     );
   }
 
-  testWidgets('a read for a different Session is not a selection baseline', (
+  testWidgets(
+    'foreign Session responses cannot authorize a change or recovery',
+    (tester) async {
+      backend.selection = _selection('author', 5, session: 'not-presented');
+      await mount(tester);
+      await _tap(tester, 'Refresh');
+      expect(find.text('Agent selection is unavailable.'), findsOneWidget);
+      expect(find.text('Agent: Writer'), findsNothing);
+      expect(find.text(_unconfirmed), findsOneWidget);
+      expect(backend.resolutions, hasLength(1));
+      expect(backend.reads, hasLength(1));
+      expect(backend.writes, isEmpty);
+    },
+  );
+
+  testWidgets('inconsistent complete resolution retires even open choices', (
     tester,
   ) async {
-    backend.selection = _selection('author', 5, session: 'not-presented');
     await mount(tester);
-    expect(find.text('Agent selection is unavailable.'), findsOneWidget);
-    expect(find.text('Agent: Writer'), findsNothing);
-    expect(find.text('Agent: No Agent'), findsNothing);
+    await _tap(tester, 'Agent: Reviewer');
+    backend.selection = _selection('missing', 2);
+    await _tap(tester, 'Refresh');
+    expect(find.text(_unconfirmed), findsOneWidget);
+    expect(find.text('Writer'), findsNothing);
+    expect(find.text(_empty), findsNothing);
     expect(backend.writes, isEmpty);
+  });
+
+  for (final ack in [
+    _selection('author', 2, session: 'wrong'),
+    _selection('review', 2),
+    _selection('author', 3),
+  ]) {
+    testWidgets(
+      'malformed update ack ${ack.sessionId}/${ack.selectedAgentId}/${ack.revision} needs a read',
+      (tester) async {
+        await mount(tester);
+        await _tap(tester, 'Agent: Reviewer');
+        backend.invalidAck = ack;
+        await _tap(tester, 'Writer');
+        expect(find.text(_unconfirmed), findsOneWidget);
+        expect(find.text('Agent: Writer'), findsNothing);
+        await _tap(tester, 'Refresh');
+        expect(backend.reads, hasLength(1));
+        expect(backend.resolutions, hasLength(2));
+        expect(find.text('Agent: Writer'), findsOneWidget);
+        expect(backend.writes, [_write('author', 1)]);
+      },
+    );
+  }
+
+  testWidgets('a late automatic resolution cannot replace the next Session', (
+    tester,
+  ) async {
+    final gate = backend.resolutionGate = Completer<void>();
+    await mount(tester);
+    expect(find.text('Loading Agents...'), findsOneWidget);
+    final other = _Backend(session: 'other')
+      ..selection = _selection('author', 4, session: 'other');
+    await tester.pumpWidget(_host(generation, other));
+    await tester.pumpAndSettle();
+    expect(find.text('Agent: Writer'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Agent: Writer'), findsOneWidget);
+    expect(find.text('Agent: Reviewer'), findsNothing);
+    expect(backend.resolutions, [
+      {'sessionId': _session},
+    ]);
+    expect(other.resolutions, [
+      {'sessionId': 'other'},
+    ]);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('retirement rejects a still-visible choice before unmount', (
     tester,
   ) async {
     await mount(tester);
-    await _tap(tester, 'Agent: No Agent');
+    await _tap(tester, 'Agent: Reviewer');
     generation.invalidate();
     // Flutter has not rebuilt yet, and the button was enabled on the last frame.
     await tester.tap(find.text('Writer'));
@@ -290,10 +365,10 @@ void main() {
     tester,
   ) async {
     await mount(tester);
-    await _tap(tester, 'Agent: No Agent');
+    await _tap(tester, 'Agent: Reviewer');
     final gate = backend.writeGate = Completer<void>();
     await _tap(tester, 'Writer');
-    expect(backend.writes, [_write('author', 0)]);
+    expect(backend.writes, [_write('author', 1)]);
     // Retire before Flutter removes the old subtree/callbacks. A new
     // presentation has a distinct runtime even when it uses identical bytes.
     generation.invalidate();
@@ -306,10 +381,10 @@ void main() {
     await tester.pumpAndSettle();
     gate.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Agent: No Agent'), findsOneWidget);
+    expect(find.text('Agent: Reviewer'), findsOneWidget);
     expect(find.text('Agent: Writer'), findsNothing);
-    expect(backend.writes, [_write('author', 0)]);
-    expect(other.reads, [
+    expect(backend.writes, [_write('author', 1)]);
+    expect(other.resolutions, [
       {'sessionId': 'different-session'},
     ]);
     expect(other.writes, isEmpty);
@@ -330,10 +405,7 @@ Widget _host(PreparedFrontend generation, _Backend backend) => MaterialApp(
       entrypoint: 'buildAgentSelector',
       createBridge: () {
         final owning = OwningBackendBridge(
-          channels: {
-            agentSelectionServiceId: backend.selectionChannel,
-            agentCatalogServiceId: backend.catalogChannel,
-          },
+          channels: {agentSelectionServiceId: backend.selectionChannel},
           validateBinding: () {},
         );
         return PreparedFrontendBridges([
@@ -349,13 +421,8 @@ Widget _host(PreparedFrontend generation, _Backend backend) => MaterialApp(
   ),
 );
 
-AgentDefinition _agent(String id, String name) => AgentDefinition(
-  id: id,
-  name: name,
-  description: null,
-  whenToUse: null,
-  instructions: _private,
-);
+AgentSelectionChoice _agent(String id, String name) =>
+    AgentSelectionChoice(id: id, name: name);
 
 AgentSelectionSnapshot _selection(
   String? id,
@@ -367,43 +434,34 @@ AgentSelectionSnapshot _selection(
   revision: revision,
 );
 
-Map<String, Object?> _write(String? id, int revision) => {
+Map<String, Object?> _write(String id, int revision) => {
   'sessionId': _session,
   'selectedAgentId': id,
   'expectedRevision': revision,
 };
 
-final class _Backend implements AgentCatalogService, AgentSelectionService {
+final class _Backend implements AgentSelectionService {
   _Backend({this.session = _session});
   final String session;
   late final selectionChannel = _Channel(AgentSelectionServiceDispatcher(this));
-  late final catalogChannel = _Channel(AgentCatalogServiceDispatcher(this));
+  List<Map<String, Object?>> get resolutions =>
+      selectionChannel.payloads(agentSelectionServiceResolveSessionSelectionId);
   List<Map<String, Object?>> get reads =>
       selectionChannel.payloads(agentSelectionServiceReadSessionSelectionId);
   List<Map<String, Object?>> get writes =>
       selectionChannel.payloads(agentSelectionServiceUpdateSessionSelectionId);
-  List<Map<String, Object?>> get catalogReads =>
-      catalogChannel.payloads(agentCatalogServiceReadAgentsId);
-  late var selection = _selection(null, 0, session: session);
-  var agents = [_agent('author', 'Writer')];
+  late var selection = _selection('review', 1, session: session);
+  var agents = [_agent('review', 'Reviewer'), _agent('author', 'Writer')];
   var complete = true;
   var selectionFails = false;
-  var catalogFails = false;
+  String? resolutionFailure;
+  AgentSelectionSnapshot? invalidAck;
   String? writeFailure;
-  Completer<void>? selectionReadGate;
+  Completer<void>? resolutionGate;
   Completer<void>? writeGate;
 
   @override
-  Future<AgentCatalogSnapshot> readAgents() async {
-    if (catalogFails) {
-      throw const AgentCatalogFailure(code: 'unavailable', message: _private);
-    }
-    return AgentCatalogSnapshot(agents: agents, isComplete: complete);
-  }
-
-  @override
   Future<AgentSelectionSnapshot> readSessionSelection(String sessionId) async {
-    await selectionReadGate?.future;
     if (selectionFails) {
       throw const AgentSelectionFailure(
         code: 'storage_unavailable',
@@ -414,8 +472,19 @@ final class _Backend implements AgentCatalogService, AgentSelectionService {
   }
 
   @override
-  Future<AgentSelectionResolution> resolveSessionSelection(String sessionId) =>
-      throw UnsupportedError('The selector must not reconcile selection.');
+  Future<AgentSelectionResolution> resolveSessionSelection(
+    String sessionId,
+  ) async {
+    await resolutionGate?.future;
+    if (resolutionFailure case final code?) {
+      throw AgentSelectionFailure(code: code, message: _private);
+    }
+    return AgentSelectionResolution(
+      selection: selection,
+      isComplete: complete,
+      choices: agents,
+    );
+  }
 
   @override
   Future<AgentSelectionSnapshot> updateSessionSelection(
@@ -433,7 +502,8 @@ final class _Backend implements AgentCatalogService, AgentSelectionService {
       if (code == 'outcome_uncertain') selection = next;
       throw AgentSelectionFailure(code: code, message: _private);
     }
-    return selection = next;
+    selection = next;
+    return invalidAck ?? next;
   }
 }
 

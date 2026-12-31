@@ -1,49 +1,46 @@
 import 'package:adele_orchestration/remote_inference_context.dart';
 import 'package:agent_configuration_contract/agent_configuration_contract.dart';
 
+import 'agent_selection_backend.dart';
+
 /// Returns only the selected Agent's instructions; the host owns the Run capture.
 final class AgentInferenceContextBackend
     implements RemoteRunBoundInferenceContextSourceService {
-  const AgentInferenceContextBackend(this._selection, this._catalog);
+  const AgentInferenceContextBackend(this._selection);
 
-  final AgentSelectionService _selection;
-  final AgentCatalogService _catalog;
+  final AgentSelectionBackend _selection;
 
   @override
   Future<List<RemoteInferenceInstruction>> captureRun(
     String sessionId,
     String runId,
   ) async {
-    final String? selectedId;
+    final ({
+      AgentSelectionResolution resolution,
+      AgentDefinition? selectedAgent,
+    })
+    result;
     try {
-      final selection = await _selection.readSessionSelection(sessionId);
-      selectedId = selection.selectedAgentId;
+      result = await _selection.resolveSessionSelectionWithDefinition(
+        sessionId,
+      );
     } on Object {
-      throw StateError('Agent selection could not be read.');
+      throw StateError('Agent selection could not be resolved.');
     }
-    if (selectedId == null) return const [];
-
-    final AgentCatalogSnapshot catalog;
-    try {
-      catalog = await _catalog.readAgents();
-    } on Object {
-      throw StateError('Agent configuration could not be read.');
+    final agent = result.selectedAgent;
+    if (agent == null) {
+      if (result.resolution.isComplete) return const [];
+      throw StateError(
+        'Agent selection is unresolved in the incomplete catalog.',
+      );
     }
-    for (final agent in catalog.agents) {
-      if (agent.id != selectedId) continue;
-      if (agent.instructions.trim().isEmpty) return const [];
-      return [
-        RemoteInferenceInstruction(
-          key: 'instructions',
-          text: agent.instructions,
-          revision: null,
-        ),
-      ];
-    }
-    throw StateError(
-      catalog.isComplete
-          ? 'The selected Agent does not exist.'
-          : 'The selected Agent was not observed in the incomplete catalog.',
-    );
+    if (agent.instructions.trim().isEmpty) return const [];
+    return [
+      RemoteInferenceInstruction(
+        key: 'instructions',
+        text: agent.instructions,
+        revision: null,
+      ),
+    ];
   }
 }

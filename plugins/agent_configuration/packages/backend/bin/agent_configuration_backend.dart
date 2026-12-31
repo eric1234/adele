@@ -45,7 +45,7 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         agentSelectionServiceId: AgentSelectionServiceDispatcher(selection),
         remoteRunBoundInferenceContextSourceServiceId:
             RemoteRunBoundInferenceContextSourceServiceDispatcher(
-              AgentInferenceContextBackend(selection, catalog),
+              AgentInferenceContextBackend(selection),
             ),
       },
     },

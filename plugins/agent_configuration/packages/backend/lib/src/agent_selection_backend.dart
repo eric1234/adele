@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:adele_project_storage/adele_project_storage.dart';
 import 'package:agent_configuration_contract/agent_configuration_contract.dart';
 
 /// Project storage is authoritative; no selection or schema cache is retained.
 final class AgentSelectionBackend implements AgentSelectionService {
-  const AgentSelectionBackend(this._storage, this._catalog);
+  AgentSelectionBackend(this._storage, this._catalog);
 
   final ProjectStorageService _storage;
   final AgentCatalogService _catalog;
+  final _resolutionTails = <String, Future<void>>{};
 
   static const _access = ProjectStorageAccessMode.durableOrTemporary;
   static const _schema =
@@ -83,6 +86,26 @@ CREATE TABLE adele_agent_selections (
     ({AgentSelectionResolution resolution, AgentDefinition? selectedAgent})
   >
   resolveSessionSelectionWithDefinition(String sessionId) async {
+    // Selection and Run capture have independent dispatchers. Queue only their
+    // resolutions, never the result or error: every caller observes fresh state.
+    final previous = _resolutionTails[sessionId];
+    final done = Completer<void>();
+    _resolutionTails[sessionId] = done.future;
+    try {
+      if (previous != null) await previous;
+      return await _resolve(sessionId);
+    } finally {
+      if (_resolutionTails[sessionId] == done.future) {
+        _resolutionTails.remove(sessionId);
+      }
+      done.complete();
+    }
+  }
+
+  Future<
+    ({AgentSelectionResolution resolution, AgentDefinition? selectedAgent})
+  >
+  _resolve(String sessionId) async {
     var selection = await readSessionSelection(sessionId);
     final catalog = await _readCatalog();
     final byId = <String, AgentDefinition>{};

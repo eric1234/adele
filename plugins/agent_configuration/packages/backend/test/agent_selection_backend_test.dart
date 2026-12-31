@@ -223,6 +223,35 @@ void main() {
       },
     );
 
+    test(
+      'a failed automatic write releases queued fresh observations',
+      () async {
+        final entered = Completer<void>();
+        final ack = Completer<void>();
+        storage.transact = () {
+          entered.complete();
+          return ack.future;
+        };
+        final failed = expectLater(
+          backend.resolveSessionSelection('session'),
+          throwsA(_failure('outcome_uncertain')),
+        );
+        await entered.future;
+        final second = backend.resolveSessionSelectionWithDefinition('session');
+        final third = backend.resolveSessionSelection('session');
+        expect(storage.calls, ['schema', 'query', 'transaction']);
+        // The commit succeeded but the first caller never received an ack.
+        storage.query = () async => [_row()];
+        ack.completeError(StateError('private failure'));
+        await failed;
+        expect((await second).selectedAgent, same(_agent));
+        expect((await third).selection.revision, 1);
+        expect(storage.writes, hasLength(1));
+        expect(catalog.reads, 3);
+        expect(storage.calls.where((call) => call == 'query'), hasLength(3));
+      },
+    );
+
     test('exhaustion only prevents a required change', () async {
       const max = AgentSelectionLimits.maxRevision;
       storage.query = () async => [_row(revision: max)];

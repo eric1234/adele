@@ -1427,7 +1427,7 @@ void main() {
           'entrypoint': 'buildAgentSelector',
           'location': 'execution-configuration',
           'order': 100,
-          'backendServices': ['agentCatalog', 'agentSelection'],
+          'backendServices': ['agentSelection'],
         });
         expect(agents.settingsSchema, isNull);
         expect(agents.backendConsumedCapabilities, isEmpty);

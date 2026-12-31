@@ -995,6 +995,43 @@ void main() {
     );
 
     test(
+      'Run capture and selection dispatchers share one initial write',
+      () async {
+        await fixture.createAgent('reviewer', instructions: 'Review this.');
+        final gate = fixture.probe.holdTransaction();
+        addTearDown(gate.release);
+        final run = capture(firstRun);
+        await gate.entered.future.timeout(_bound);
+        final resolution = fixture.client.resolveSessionSelection(
+          session.id.value,
+        );
+        // Round-trip through the independent catalog dispatcher on this same
+        // connection while capture's INSERT is still held before SQL.
+        await fixture.catalog.readAgents().timeout(_bound);
+        expect(fixture.probe.calls, [
+          projectStorageServiceEnsureSchemaForSessionId,
+          projectStorageServiceQueryForSessionId,
+          projectStorageServiceTransactionForSessionId,
+        ]);
+        gate.release();
+        final captured = await run;
+        expect(_fields((await resolution.timeout(_bound)).selection), (
+          session.id.value,
+          'reviewer',
+          1,
+        ));
+        expect(await instructions(firstRun, captured), 'Review this.');
+        expect(
+          fixture.probe.calls.where(
+            (c) => c == projectStorageServiceTransactionForSessionId,
+          ),
+          hasLength(1),
+        );
+        expect(fixture.recordReads, 3); // Both resolutions plus the round-trip.
+      },
+    );
+
+    test(
       'Run captures exact instructions once; edits and reselection wait for a new Run',
       () async {
         final firstText =
@@ -1005,24 +1042,19 @@ void main() {
           instructions: firstText,
         );
         await fixture.createAgent('writer', instructions: 'Write a summary.');
-        await fixture.client.updateSessionSelection(
-          session.id.value,
-          'reviewer',
-          0,
-        );
-        expect(_inspect(source, _selectionRows).single, {
-          'session_id': session.id.value,
-          'selected_agent_id': 'reviewer',
-          'revision': 1,
-        });
-
         final reads = fixture.recordReads;
         final before = fixture.probe.calls.length;
         final original = await capture(firstRun);
         expect(fixture.probe.calls.skip(before), [
           projectStorageServiceEnsureSchemaForSessionId,
           projectStorageServiceQueryForSessionId,
+          projectStorageServiceTransactionForSessionId,
         ]);
+        expect(_inspect(source, _selectionRows).single, {
+          'session_id': session.id.value,
+          'selected_agent_id': 'reviewer',
+          'revision': 1,
+        });
         expect(fixture.recordReads, reads + 1);
         final first = await compose(firstRun, original);
         final result = first.sourceResults.single;
@@ -1058,7 +1090,7 @@ void main() {
       'capture with no Agent remains empty after a later selection',
       () async {
         final empty = await capture(firstRun);
-        expect(fixture.recordReads, 0);
+        expect(fixture.recordReads, 1);
         expect(fixture.probe.calls, [
           projectStorageServiceEnsureSchemaForSessionId,
           projectStorageServiceQueryForSessionId,
@@ -1086,7 +1118,10 @@ void main() {
           'reviewer',
           instructions: 'Original reviewer.',
         );
-        await fixture.createAgent('writer');
+        final writer = await fixture.createAgent(
+          'writer',
+          instructions: 'Write.',
+        );
         await fixture.client.updateSessionSelection(
           session.id.value,
           'reviewer',
@@ -1102,29 +1137,32 @@ void main() {
         expect(await instructions(firstRun, original), 'Original reviewer.');
 
         await fixture.settings.deleteRecord(reviewer);
-        for (final complete in [false, true]) {
-          if (complete) await broken.delete();
-          final observed = await catalog.readAgents();
-          expect(observed.isComplete, complete);
-          expect(observed.agents.map((a) => a.id), ['writer']);
-          await expectLater(
-            capture(RunId('missing-$complete')),
-            captureFailure,
-          );
-          expect(_inspect(source, _selectionRows), selected);
-          expect(await instructions(firstRun, original), 'Original reviewer.');
-        }
-        // Reusing the path with a different ID cannot repair the selection.
-        final replacement = await fixture.createAgent(
-          'replacement',
-          name: 'reviewer',
-          instructions: 'Not the selected definition.',
-        );
-        await expectLater(capture(RunId('same-filename')), captureFailure);
+        final observed = await catalog.readAgents();
+        expect(observed.isComplete, isFalse);
+        expect(observed.agents.map((a) => a.id), ['writer']);
+        await expectLater(capture(RunId('missing-partial')), captureFailure);
         expect(_inspect(source, _selectionRows), selected);
         expect(await instructions(firstRun, original), 'Original reviewer.');
-        await fixture.settings.deleteRecord(replacement);
-        // Only explicitly restoring the same semantic ID resolves it again.
+
+        await broken.delete();
+        final replacementRun = RunId('replacement');
+        final replacement = await capture(replacementRun);
+        expect(await instructions(replacementRun, replacement), 'Write.');
+        final id = session.id.value;
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          'writer',
+          2,
+        ));
+        await fixture.settings.deleteRecord(writer);
+        final emptyRun = RunId('empty');
+        expect(await instructions(emptyRun, await capture(emptyRun)), isEmpty);
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          null,
+          3,
+        ));
+        expect(await instructions(replacementRun, replacement), 'Write.');
         await fixture.createAgent(
           'reviewer',
           name: 'Restored reviewer',
@@ -1341,9 +1379,9 @@ void main() {
     );
 
     Future<StorageTransactionGate> selectAndHold(WidgetTester tester) async {
+      await waitForText(tester, 'Agent: writer');
       await fixture.createAgent('reviewer');
-      await waitForText(tester, 'Agent: No Agent');
-      await tester.tap(find.text('Agent: No Agent'));
+      await tester.tap(find.text('Agent: writer'));
       await waitForText(tester, 'reviewer');
       final gate = fixture.probe.holdTransaction(afterCommit: true);
       addTearDown(gate.release);
@@ -1367,6 +1405,59 @@ void main() {
         expect(fixture.recordReads, 0);
         expect(fixture.probe.calls, isEmpty);
       },
+    );
+
+    testWidgets(
+      'Refresh persists the first Agent and reconciles later deletion',
+      (tester) => tester.runAsync(() async {
+        registerPane();
+        await present(tester, graph.session);
+        const empty = 'No Agents configured. Create Agents in Global Settings.';
+        await waitForText(tester, empty);
+        final id = graph.session.id.value;
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          null,
+          0,
+        ));
+        final writer = await fixture.createAgent('writer');
+        await tester.tap(find.text('Refresh'));
+        await waitForText(tester, 'Agent: writer');
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          'writer',
+          1,
+        ));
+        final renamed = await fixture.settings.updateRecord(writer, {
+          'name': 'Writer',
+          'instructions': 'Write.',
+        });
+        final earlier = await fixture.createAgent('editor', name: 'Editor');
+        await tester.tap(find.text('Refresh'));
+        await waitForText(tester, 'Agent: Writer');
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          'writer',
+          1,
+        ));
+        await fixture.settings.deleteRecord(renamed);
+        await tester.tap(find.text('Refresh'));
+        await waitForText(tester, 'Agent: Editor');
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          'editor',
+          2,
+        ));
+        await fixture.settings.deleteRecord(earlier);
+        await tester.tap(find.text('Refresh'));
+        await waitForText(tester, empty);
+        expect(_fields(await fixture.client.readSessionSelection(id)), (
+          id,
+          null,
+          3,
+        ));
+        _expectNoExecution(fixture.runtime, graph);
+      }),
     );
 
     testWidgets(
@@ -1417,6 +1508,7 @@ void main() {
             ),
           );
           addTearDown(sibling.close);
+          await fixture.createAgent('writer');
           await present(tester, graph.session);
           final gate = await selectAndHold(tester);
           if (backendReplacement) {
@@ -1451,7 +1543,7 @@ void main() {
           expect(_fields(await fixture.client.readSessionSelection(a)), (
             a,
             'reviewer',
-            1,
+            2,
           ));
           expect(tester.takeException(), isNull);
         }),
