@@ -192,7 +192,7 @@ final class GitSystemProgramInvocation {
   }
 
   void _admit(EnvironmentProcessOutputStream pipe, List<int> bytes) {
-    if (_execution._failure != null || bytes.isEmpty) return;
+    if (bytes.isEmpty) return;
     _pauseReads();
     final size = bytes is Uint8List ? bytes.buffer.lengthInBytes : bytes.length;
     if (_pending != null || size > _probe._owner.maximumPendingBytes) {
@@ -230,21 +230,13 @@ final class GitSystemProgramInvocation {
       (EnvironmentProcessOutputStream.stdout, process.stdout),
       (EnvironmentProcessOutputStream.stderr, process.stderr),
     ]) {
-      subscriptions.add(
-        source.listen(
-          (bytes) => _admit(pipe, bytes),
-          onDone: () {
-            _closedPipes++;
-            _wake();
-          },
-          onError: (Object _, StackTrace _) => _execution._abort(
-            _execution._error(
-              'process_output_failed',
-              'The process output read failed.',
-            ),
-          ),
-          cancelOnError: true,
-        ),
+      _execution._listenToPipe(
+        source,
+        onData: (bytes) => _admit(pipe, bytes),
+        onDone: () {
+          _closedPipes++;
+          _wake();
+        },
       );
     }
     if (_controller.isPaused) _pauseReads();
