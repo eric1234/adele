@@ -19,6 +19,7 @@ void main() {
   for (final failure in [
     'missing anchor',
     'wrong branch',
+    'detached HEAD',
     'unavailable commit',
   ]) {
     test('stock Task comparison fails closed for $failure', () async {
@@ -44,9 +45,8 @@ void main() {
           created.environment.providerState!['worktreeRelativePath']! as String,
         ),
       );
-      await File(
-        '${worktree.path}/progress.txt',
-      ).writeAsString('Task progress.\n');
+      final progress = File('${worktree.path}/progress.txt');
+      await progress.writeAsString('Task progress.\n');
       await git(worktree, ['add', 'progress.txt']);
       await git(worktree, ['commit', '-m', 'Later Task commit']);
       await git(source, [
@@ -59,6 +59,8 @@ void main() {
         taskId: created.task.id,
         strategyId: registerGitTestStrategy(original.extensions),
       );
+      final initialBranch =
+          created.environment.providerState!['branch']! as String;
       if (failure == 'missing anchor') {
         backing.executePluginTransaction([
           RelationalStatement(
@@ -67,18 +69,38 @@ void main() {
             expectedRows: 1,
           ),
         ]);
+      } else if (failure == 'wrong branch') {
+        await git(worktree, ['switch', '-c', 'feature/part-2']);
+        await git(worktree, ['branch', '-d', initialBranch]);
+      } else if (failure == 'detached HEAD') {
+        await git(worktree, ['switch', '--detach']);
       }
+      final head = await git(worktree, ['rev-parse', 'HEAD']);
+      await progress.writeAsString('Staged progress.\n');
+      await git(worktree, ['add', 'progress.txt']);
+      await progress.writeAsString('Working progress.\n');
+      await File('${worktree.path}/scratch.txt').writeAsString('Notes.\n');
       await original.close();
-      final reopened = await suite.start(NoAllocationIds());
+      final ids = NoAllocationIds();
+      final reopened = await suite.start(ids);
       final reopenedProject = await reopened.lifecycle.openProject(
         sourceLocation: source.uri,
         provider: reopened.lifecycle.resolveProjectProvider(
           localDirectoryProviderId,
         ),
       );
-      final restored = await reopened.lifecycle.environmentRuntime.materialize(
-        created.environment.id,
+      final retainedSession = reopened.store
+          .sessionsForTask(created.task.id)
+          .single;
+      expect(retainedSession.id, session.id);
+      final authority = reopened.store.requireSessionAuthority(
+        retainedSession.id,
       );
+      expect(authority.environmentId, created.environment.id);
+      final restored = await reopened.lifecycle.environmentRuntime.materialize(
+        authority.environmentId,
+      );
+      expect(restored.environment.id, created.environment.id);
       expect(
         restored.environment.providerState,
         created.environment.providerState,
@@ -88,15 +110,12 @@ void main() {
           created.environment.id,
           'progress.txt',
         )).text,
-        'Task progress.\n',
+        'Working progress.\n',
       );
       final reopenedBacking = reopened.lifecycle.existingDatabaseForProject(
         reopenedProject,
       )!;
-      final retainedSession = reopened.store.session(session.id)!;
-      if (failure == 'wrong branch') {
-        await git(worktree, ['switch', '-c', 'unexpected-task-branch']);
-      } else if (failure == 'unavailable commit') {
+      if (failure == 'unavailable commit') {
         // Remove the exact originally stored loose object, not a guessed HEAD.
         final object = File(
           '${source.path}/.git/objects/${baseline.substring(0, 2)}/${baseline.substring(2)}',
@@ -109,14 +128,21 @@ void main() {
         retainedSession,
         (client) => client.snapshotUnstaged(),
       );
-      expect(unstaged.files, isEmpty);
+      const workingFiles = ['progress.txt', 'scratch.txt'];
+      expect(
+        unstaged.files.map((file) => file.relativePath),
+        unorderedEquals(workingFiles),
+      );
       final uncommitted = await invokeChangeSet(
         reopened,
         retainedSession,
         (client) => client.snapshotUncommitted(),
       );
-      expect(uncommitted.staged.files, isEmpty);
-      expect(uncommitted.unstaged.files, isEmpty);
+      expect(uncommitted.staged.files.single.relativePath, 'progress.txt');
+      expect(
+        uncommitted.unstaged.files.map((file) => file.relativePath),
+        unorderedEquals(workingFiles),
+      );
       await expectLater(
         invokeChangeSet(
           reopened,
@@ -127,9 +153,11 @@ void main() {
           isA<ChangeSetFailure>().having(
             (error) => error.code,
             'code',
-            failure == 'wrong branch'
-                ? 'unexpected_branch'
-                : 'baseline_unavailable',
+            switch (failure) {
+              'wrong branch' => 'unexpected_branch',
+              'detached HEAD' => 'detached_head',
+              _ => 'baseline_unavailable',
+            },
           ),
         ),
       );
@@ -142,6 +170,29 @@ void main() {
       expect(
         reopened.store.environment(created.environment.id)!.providerState,
         isNot(contains('baselineCommit')),
+      );
+      expect(ids.calls, 0);
+      expect(await git(worktree, ['rev-parse', 'HEAD']), head);
+      if (failure == 'wrong branch') {
+        expect(
+          (await git(worktree, ['symbolic-ref', 'HEAD'])).trim(),
+          'refs/heads/feature/part-2',
+        );
+        expect(
+          await git(worktree, ['branch', '--list', initialBranch]),
+          isEmpty,
+        );
+      } else if (failure == 'detached HEAD') {
+        expect(await git(worktree, ['branch', '--show-current']), isEmpty);
+      }
+      expect(
+        await git(worktree, ['show', ':progress.txt']),
+        'Staged progress.\n',
+      );
+      expect(await progress.readAsString(), 'Working progress.\n');
+      expect(
+        await File('${worktree.path}/scratch.txt').readAsString(),
+        'Notes.\n',
       );
     });
   }

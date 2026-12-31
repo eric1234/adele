@@ -37,7 +37,7 @@ Placement is Git policy; Git neither selects the database path nor edits the
 repository's ignore rules. Storage components must be direct directories, not
 links even to other in-source directories.
 
-Core retains Git's opaque Environment state: the exact Environment and branch,
+Core retains Git's opaque Environment state: the Environment ID, original branch,
 the source scope relative to its repository and the checkout path relative to
 the selected source. No absolute checkout path is restoration authority. Git
 also supplies a required [initial anchor](packages/backend/lib/src/git_task_anchor_schema.dart)
@@ -57,21 +57,20 @@ on disk. There is no general rollback of those external effects.
 
 Reopen a moved Project with its database at the new source; [Project opening](../../docs/architecture/product-model/project-storage.md#opening-and-publication)
 loads records, not checkouts. When asked to materialize an Environment, Git
-resolves its retained paths against the **current** canonical source. It needs
-the same nested scope, linked checkout, common repository and attached Task
-branch. A healthy registration needs no repair. Missing comparison history
-can disable Task inspection but does not prevent ordinary restore, filesystem
-access or process execution.
+resolves the retained checkout and nested scope against the **current** canonical
+source. The checkout's gitfile, linked metadata and registration in the common
+repository must agree. A Session keeps that checkout across branch switches,
+renames, deletion or reuse of the original branch, and a valid detached HEAD.
+The original branch and baseline still govern [Task comparison](change-inspection.md#task-comparison-anchors),
+not restoration, file access or process execution.
 
-After a whole-Project move, Git can repair a stale registration **only** if
-the expected in-Project checkout already exists, the retained branch has a
-unique registration and the old path is verifiably absent. An old path that
-still exists (even a symlink) is a conflict, not permission to take over a
-second copy. Worktree repair can touch sibling registrations too: the provider
-checks their identity before repair and refuses foreign, aliased or ambiguous
-live checkouts. It then checks the inventory, linked checkout, branch and scope
-again; a successful Git command alone is not enough. Restore never allocates
-a new branch, substitutes another checkout or reinserts the original anchor.
+A healthy checkout needs no repair. After a whole-Project move, the existing
+checkout must match a unique stale registration by relative placement and Git
+metadata. The old path must be verifiably absent, not a copy or symlink.
+Git repair can touch siblings, so the provider checks live siblings and rechecks
+the inventory before repair, refusing foreign, aliased or ambiguous checkouts.
+It verifies the repaired registration, checkout and scope before binding. Restore
+never switches branches, substitutes a checkout or rewrites the original anchor.
 
 Using ordinary linked worktrees and repairing only on relocation works with
 maintained Git installations that predate native relative worktrees. A move

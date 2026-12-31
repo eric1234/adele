@@ -962,7 +962,7 @@ void main() {
 
   for (final String scope in <String>['', 'project-source']) {
     test(
-      'restores ${scope.isEmpty ? 'root' : 'scoped'} source after a real repository move',
+      'restores ${scope.isEmpty ? 'root' : 'scoped'} source after a branch change and repository move',
       () async {
         final fixture = await _createRepository();
         addTearDown(() => fixture.container.delete(recursive: true));
@@ -1004,6 +1004,12 @@ void main() {
           oldLiveRoot.path,
           scope.isEmpty ? oldWorktree.path : '${oldWorktree.path}/$scope',
         );
+        await _gitOutput(oldWorktree, ['switch', '-c', 'feature/part-2']);
+        await _gitOutput(oldWorktree, [
+          'branch',
+          '-d',
+          state['branch']! as String,
+        ]);
         await _gitOutput(oldWorktree, <String>[
           'commit',
           '--allow-empty',
@@ -1101,7 +1107,11 @@ void main() {
         );
         expect(
           await _gitOutput(movedWorktree, <String>['symbolic-ref', 'HEAD']),
-          'refs/heads/${state['branch']}',
+          'refs/heads/feature/part-2',
+        );
+        expect(
+          await _branchNames(movedRepository),
+          isNot(contains(state['branch'])),
         );
         expect(
           await _gitOutput(movedWorktree, <String>['rev-parse', 'HEAD']),
@@ -1384,60 +1394,186 @@ void main() {
     );
   });
 
-  test(
-    'rejects a worktree no longer registered on the retained branch',
-    () async {
+  for (final change in [
+    'rename',
+    'switch and delete',
+    'sibling reuse',
+    'detach',
+    'paused rebase',
+  ]) {
+    test('restores the same edited checkout after $change', () async {
       final fixture = await _createRepository();
       addTearDown(() => fixture.container.delete(recursive: true));
-      final GitWorktreeEnvironmentProvider generationA =
-          GitWorktreeEnvironmentProvider();
+      final generationA = GitWorktreeEnvironmentProvider();
       addTearDown(generationA.close);
-      final LocalEnvironment environment = _environment(
+      final environment = _environment(
         fixture.source.uri,
-        taskId: 'task-branch-mismatch',
-        environmentId: 'environment-branch-mismatch',
-        title: 'Branch mismatch',
+        taskId: 'task-branch',
+        environmentId: 'environment-branch',
+        title: 'Follow-up work',
       );
-      final EnvironmentProviderResult established = await generationA.establish(
-        environment,
-      );
-      final Directory root = _worktreeRoot(
-        fixture.source,
-        established.providerState,
-      );
+      final state = (await generationA.establish(environment)).providerState;
+      final root = _worktreeRoot(fixture.source, state);
+      final original = state['branch']! as String;
       await generationA.close();
-      await _gitOutput(root, <String>['checkout', '-b', 'replacement-branch']);
-      final String inventory = await _gitOutput(fixture.source, <String>[
-        'worktree',
-        'list',
-        '--porcelain',
-        '-z',
-      ]);
-      final GitWorktreeEnvironmentProvider generationB =
-          GitWorktreeEnvironmentProvider();
+      const next = 'feature/part-2';
+      if (change == 'rename') {
+        await _gitOutput(root, ['branch', '-m', next]);
+      } else if (change == 'detach') {
+        await _gitOutput(root, ['switch', '--detach']);
+      } else if (change == 'paused rebase') {
+        await File('${root.path}/README.md').writeAsString('first part\n');
+        await _gitOutput(root, ['commit', '-am', 'First part']);
+        // Stop after replaying the commit, while Git still owns detached HEAD.
+        final paused = await Process.run('git', [
+          '-C',
+          root.path,
+          'rebase',
+          '--exec',
+          'false',
+          'HEAD^',
+        ]);
+        expect(paused.exitCode, isNot(0));
+      } else {
+        await _gitOutput(root, ['switch', '-c', next]);
+        await _gitOutput(root, ['branch', '-d', original]);
+        if (change == 'sibling reuse') {
+          await _gitOutput(root, [
+            'worktree',
+            'add',
+            '-b',
+            original,
+            '${fixture.container.path}/sibling',
+            'HEAD',
+          ]);
+        }
+      }
+      await File('${root.path}/README.md').writeAsString('unfinished work\n');
+      final inventory = await _gitInventory(fixture.source);
+      final branches = await _branchNames(fixture.source);
+      final generationB = GitWorktreeEnvironmentProvider();
       addTearDown(generationB.close);
-      await expectLater(
-        generationB.restore(
-          _retainedEnvironment(environment, established.providerState),
-        ),
-        throwsA(_failureWithCode('restore_branch_mismatch')),
+      final restored = await generationB.restore(
+        _retainedEnvironment(environment, state),
       );
-      expect(generationB.liveObjects.length, 0);
+      expect(restored.providerState, state);
+      expect(restored.initialState, isNull);
       expect(
-        await _gitOutput(root, <String>['branch', '--show-current']),
-        'replacement-branch',
+        generationB.liveObjects.resolve(environment.id).root.path,
+        root.path,
       );
       expect(
-        await _gitOutput(fixture.source, <String>[
-          'worktree',
-          'list',
-          '--porcelain',
-          '-z',
-        ]),
-        inventory,
+        (await generationB.readFile(environment.id, 'README.md')).text,
+        'unfinished work\n',
       );
-    },
-  );
+      expect(
+        await _gitOutput(root, ['rev-parse', '--symbolic-full-name', 'HEAD']),
+        change == 'detach' || change == 'paused rebase'
+            ? 'HEAD'
+            : 'refs/heads/$next',
+      );
+      expect(await _gitInventory(fixture.source), inventory);
+      expect(await _branchNames(fixture.source), branches);
+      if (change == 'paused rebase') {
+        await _gitOutput(root, ['rebase', '--quit']);
+      }
+    });
+  }
+
+  test('does not treat an unborn HEAD as a detached commit', () async {
+    final fixture = await _createRepository();
+    addTearDown(() => fixture.container.delete(recursive: true));
+    final environment = _environment(
+      fixture.source.uri,
+      taskId: 'task-unborn',
+      environmentId: 'environment-unborn',
+      title: 'Invalid HEAD',
+    );
+    final original = GitWorktreeEnvironmentProvider();
+    addTearDown(original.close);
+    final state = (await original.establish(environment)).providerState;
+    await original.close();
+    final root = _worktreeRoot(fixture.source, state);
+    await _gitOutput(root, ['symbolic-ref', 'HEAD', 'refs/heads/unborn']);
+    final provider = GitWorktreeEnvironmentProvider();
+    addTearDown(provider.close);
+    await expectLater(
+      provider.restore(_retainedEnvironment(environment, state)),
+      throwsA(_failureWithCode('restore_worktree_mismatch')),
+    );
+    expect(provider.liveObjects.length, 0);
+    expect(
+      await _gitOutput(root, ['symbolic-ref', 'HEAD']),
+      'refs/heads/unborn',
+    );
+  });
+
+  for (final move in [false, true]) {
+    test(
+      'rejects a detached sibling marker at identical HEAD (move: $move)',
+      () async {
+        final fixture = await _createRepository();
+        addTearDown(() => fixture.container.delete(recursive: true));
+        final environment = _environment(
+          fixture.source.uri,
+          taskId: 'task-marker',
+          environmentId: 'environment-marker',
+          title: 'Checkout identity',
+        );
+        // Reproduce a saved v2 checkout whose metadata ID Git had to disambiguate.
+        final state = <String, Object?>{
+          'schemaVersion': 2,
+          'environmentId': environment.id.value,
+          'sourceRelativePath': '',
+          'worktreeRelativePath': '.adele/worktrees/task',
+          'branch': 'adele-task',
+        };
+        final original = _worktreeRoot(fixture.source, state);
+        final sibling = Directory('${fixture.source.path}/other/task');
+        for (final root in [sibling, original]) {
+          await _gitOutput(fixture.source, [
+            'worktree',
+            'add',
+            '--detach',
+            root.path,
+            'HEAD',
+          ]);
+        }
+        final siblingMarker = await File('${sibling.path}/.git').readAsString();
+        final source = move
+            ? await fixture.source.rename('${fixture.container.path}/moved')
+            : fixture.source;
+        final root = _worktreeRoot(source, state);
+        final marker = File('${root.path}/.git');
+        final expected = await marker.readAsString();
+        expect(expected, isNot(siblingMarker));
+        await marker.writeAsString(siblingMarker);
+        final inventory = await _gitInventory(source);
+        final provider = GitWorktreeEnvironmentProvider();
+        addTearDown(provider.close);
+        final retained = _retainedEnvironment(
+          environment,
+          state,
+          sourceLocation: source.uri,
+        );
+        await expectLater(
+          provider.restore(retained),
+          throwsA(_failureWithCode('restore_worktree_mismatch')),
+        );
+        expect(provider.liveObjects.length, 0);
+        expect(await _gitInventory(source), inventory);
+        expect(await marker.readAsString(), siblingMarker);
+
+        await marker.writeAsString(expected);
+        expect((await provider.restore(retained)).providerState, state);
+        expect(
+          provider.liveObjects.resolve(environment.id).root.path,
+          root.path,
+        );
+        expect(await _gitOutput(root, ['branch', '--show-current']), isEmpty);
+      },
+    );
+  }
 
   test('restoration does not require the original comparison commit', () async {
     final fixture = await _createRepository();
