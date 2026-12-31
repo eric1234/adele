@@ -782,9 +782,7 @@ final class _BoundedCommandOutput {
       maximumRetainedCommandOutputCharacters - _head.length;
 
   void add(String text) {
-    _observed = _observed > maximumRetainedCommandOutputCharacters - text.length
-        ? maximumRetainedCommandOutputCharacters + 1
-        : _observed + text.length;
+    _observed += text.length;
     int offset = 0;
     if (_headRemaining > 0) {
       final int requestedEnd = text.length < _headRemaining
@@ -858,6 +856,17 @@ final class _BoundedCommandOutput {
       clipped: truncated && (end == prefix.length || start == 0),
     );
   }
+
+  _StreamPreview _shortened(String head, String tail, {required bool clipped}) {
+    final omitted = _observed - head.length - tail.length;
+    final gap =
+        '$omitted UTF-16 code ${omitted == 1 ? 'unit' : 'units'} omitted';
+    final status = clipped ? 'shortened (lines may be clipped)' : 'shortened';
+    if (head.isEmpty || tail.isEmpty) {
+      return (status: '$status: $gap', body: '$head$tail');
+    }
+    return (status: status, body: '$head\n[... $gap ...]\n$tail');
+  }
 }
 
 typedef _StreamPreview = ({String status, String body});
@@ -868,14 +877,6 @@ List<int> _lineOffsets(String text) => [
   for (final match in RegExp(r'\r\n?|\n').allMatches(text)) match.end,
   if (!text.endsWith('\n') && !text.endsWith('\r')) text.length,
 ];
-
-_StreamPreview _shortened(String head, String tail, {required bool clipped}) =>
-    (
-      status: clipped ? 'shortened (lines may be clipped)' : 'shortened',
-      body: head.isEmpty || tail.isEmpty
-          ? '$head$tail'
-          : '$head\n[... omitted ...]\n$tail',
-    );
 
 String _prefixWithin(String text, int limit) {
   final end = _isHighSurrogate(text.codeUnitAt(limit - 1)) ? limit - 1 : limit;
