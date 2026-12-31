@@ -49,120 +49,126 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('mount resolves once and never polls on rebuild', (tester) async {
+    final gate = backend.resolutionGate = Completer<void>();
+    await mount(tester);
+    expect(find.text('Loading Model Presets...'), findsOneWidget);
+    expect(find.text(_unselected), findsNothing);
+    expect(backend.resolutions, [
+      {'sessionId': _session},
+    ]);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Model Preset: Reviewer'), findsOneWidget);
+    expect(
+      find.text('Model Preset changes apply to newly prepared Runs.'),
+      findsOneWidget,
+    );
+    await mount(tester);
+    await tester.pump(const Duration(minutes: 1));
+    expect(backend.resolutions, hasLength(1));
+    expect(backend.reads, isEmpty);
+    expect(backend.writes, isEmpty);
+  });
+
   testWidgets(
-    'mount reads the captured Session; empty stays empty on rebuild',
+    'empty is not selectable; Refresh reflects creation, rename, replacement and clearing',
     (tester) async {
+      backend.selected = _selection(null, 0);
       backend.presets = [];
-      final gate = backend.readGate = Completer<void>();
       await mount(tester);
-      expect(find.text('Loading Model Presets...'), findsOneWidget);
-      expect(find.text(_unselected), findsNothing);
-      expect(backend.reads, [
-        {'sessionId': _session},
-      ]);
-      gate.complete();
-      await tester.pumpAndSettle();
-      expect(find.text(_unselected), findsOneWidget);
       expect(find.text(_empty), findsOneWidget);
-      expect(
-        find.text('Model Preset changes apply to newly prepared Runs.'),
-        findsOneWidget,
-      );
-      await mount(tester);
-      await tester.pump(const Duration(minutes: 1));
-      expect(backend.reads, hasLength(1));
-      expect(backend.catalogReads, <Map<String, Object?>>[{}]);
+      expect(find.text(_unselected), findsOneWidget);
+      expect(find.widgetWithText(TextButton, _unselected), findsNothing);
+      backend.presets = [_preset('work', 'Writer')];
+      backend.selected = _selection('work', 1);
+      await _tap(tester, 'Refresh');
+      expect(find.text(_empty), findsNothing);
+      expect(find.text('Model Preset: Writer'), findsOneWidget);
+      backend.presets = [_preset('a', 'Early'), _preset('work', 'Renamed')];
+      await _tap(tester, 'Refresh');
+      expect(find.text('Model Preset: Renamed'), findsOneWidget);
+      backend.presets.removeLast();
+      backend.selected = _selection('a', 2);
+      await _tap(tester, 'Refresh');
+      expect(find.text('Model Preset: Early'), findsOneWidget);
+      backend.presets = [];
+      backend.selected = _selection(null, 3);
+      await _tap(tester, 'Refresh');
+      expect(find.text(_empty), findsOneWidget);
+      expect(find.textContaining('Configured '), findsNothing);
+      expect(find.textContaining('Requested effort'), findsNothing);
+      expect(backend.resolutions, hasLength(5));
+      expect(backend.reads, isEmpty);
       expect(backend.writes, isEmpty);
     },
   );
 
-  testWidgets('Refresh exposes creates, renames and deletion without writing', (
-    tester,
-  ) async {
-    backend.presets = [];
-    await mount(tester);
-    await _tap(tester, _unselected);
-    expect(find.text(_empty), findsOneWidget);
-    backend.presets = [_preset('work', 'Writer')];
-    await _tap(tester, 'Refresh');
-    expect(backend.reads, hasLength(2));
-    expect(backend.catalogReads, hasLength(3));
-    expect(find.text(_empty), findsNothing);
-    await _tap(tester, 'Writer');
-    backend.presets = [_preset('work', 'Renamed')];
-    await _tap(tester, 'Refresh');
-    expect(find.text('Model Preset: Renamed'), findsOneWidget);
-    backend.presets = [];
-    await _tap(tester, 'Refresh');
-    expect(
-      find.text('Model Preset: Missing Model Preset: work'),
-      findsOneWidget,
-    );
-    expect(find.text(_unselected), findsNothing);
-    expect(backend.writes, [_write('work', 0)]);
-  });
-
-  testWidgets('opening reads fresh choices; equal labels sort by stable ID', (
-    tester,
-  ) async {
-    await mount(tester);
-    backend.presets = [
-      _preset('beta', 'Draft'),
-      _preset('blank', '  '),
-      _preset('alpha', 'Draft'),
-    ];
-    await _tap(tester, _unselected);
-    expect(backend.catalogReads, <Map<String, Object?>>[{}, {}]);
-    expect(backend.reads, hasLength(1));
-    expect(find.text('Writer'), findsNothing);
-    double row(String label) => tester.getTopLeft(find.text(label)).dy;
-    expect(row('Draft (alpha)'), lessThan(row('Draft (beta)')));
-    expect(row('Draft (beta)'), lessThan(row('blank')));
-    await _tap(tester, 'Draft (beta)');
-    expect(backend.writes, [_write('beta', 0)]);
-    expect(find.text('Model Preset: Draft (beta)'), findsOneWidget);
-    await _tap(tester, 'Model Preset: Draft (beta)');
-    await _tap(tester, 'Draft (alpha)');
-    expect(backend.writes, [_write('beta', 0), _write('alpha', 1)]);
-  });
-
   testWidgets(
-    'clipped names and the unselected option remain distinct choices',
+    'opening refreshes the baseline and disambiguates authored qualified labels',
     (tester) async {
-      final prefix = 'M' * 50;
-      final clipped = '${'M' * 37}...';
-      backend.presets = [
-        _preset('long-b', '${prefix}B'),
-        _preset('long-a', '${prefix}A'),
-        _preset('named-none', _clear),
-      ];
       await mount(tester);
-      await _tap(tester, _unselected);
-      expect(find.textContaining(prefix), findsNothing);
-      expect(find.text('$clipped (long-a)'), findsOneWidget);
-      expect(find.text('$clipped (long-b)'), findsOneWidget);
-      expect(find.text(_clear), findsOneWidget);
-      await _tap(tester, '$clipped (long-b)');
-      await _tap(tester, 'Model Preset: $clipped (long-b)');
-      await tester.scrollUntilVisible(find.text('$_clear (named-none)'), 64);
-      await _tap(tester, '$_clear (named-none)');
-      await _tap(tester, 'Model Preset: $_clear (named-none)');
-      await _tap(tester, _clear);
-      expect(find.text(_unselected), findsOneWidget);
-      expect(backend.writes, [
-        _write('long-b', 0),
-        _write('named-none', 1),
-        _write(null, 2),
-      ]);
+      backend.selected = _selection('alpha', 5);
+      backend.presets = [
+        _preset('alpha', 'Draft'),
+        _preset('beta', 'Draft'),
+        _preset('lookalike', 'Draft (alpha)'),
+        _preset('blank', '  '),
+      ];
+      await _tap(tester, 'Model Preset: Reviewer');
+      expect(backend.resolutions, hasLength(2));
+      expect(backend.reads, isEmpty);
+      expect(find.text('Writer'), findsNothing);
+      expect(find.text('Model Preset: Draft (alpha)'), findsOneWidget);
+      double row(String label) => tester.getTopLeft(find.text(label)).dy;
+      expect(row('Draft (alpha)'), lessThan(row('Draft (beta)')));
+      expect(row('Draft (beta)'), lessThan(row('Draft (alpha) (lookalike)')));
+      expect(row('Draft (alpha) (lookalike)'), lessThan(row('blank')));
+      await _tap(tester, 'Draft (beta)');
+      expect(backend.writes, [_write('beta', 5)]);
+      expect(find.text('Model Preset: Draft (beta)'), findsOneWidget);
+      await _tap(tester, 'Model Preset: Draft (beta)');
+      await _tap(tester, 'Draft (alpha)');
+      expect(backend.writes, [_write('beta', 5), _write('alpha', 6)]);
     },
   );
 
   testWidgets(
-    'details show compact authored values and distinguish unspecified effort from none',
+    'clipped choices keep full-name order and No Model Preset is a real record only',
+    (tester) async {
+      final prefix = 'M' * 50;
+      final clipped = '${'M' * 37}...';
+      backend.selected = _selection('long-b', 1);
+      backend.presets = [
+        _preset('long-b', '${prefix}A'),
+        _preset('long-a', '${prefix}B'),
+        _preset('named-none', _clear),
+      ];
+      await mount(tester);
+      await _tap(tester, 'Model Preset: $clipped (long-b)');
+      expect(find.textContaining(prefix), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('$clipped (long-b)')).dy,
+        lessThan(tester.getTopLeft(find.text('$clipped (long-a)')).dy),
+      );
+      expect(find.text(_clear), findsNothing);
+      await _tap(tester, '$clipped (long-a)');
+      await _tap(tester, 'Model Preset: $clipped (long-a)');
+      await _tap(tester, '$_clear (named-none)');
+      expect(find.text('Model Preset: $_clear (named-none)'), findsOneWidget);
+      expect(backend.writes, [_write('long-a', 1), _write('named-none', 2)]);
+    },
+  );
+
+  testWidgets(
+    'metadata refreshes at the same revision and display stays bounded',
     (tester) async {
       backend.selected = _selection('work', 1);
       await mount(tester);
-      expect(find.text('Configured provider:  Local:Work/V2 '), findsOneWidget);
+      expect(
+        find.text('Configured provider: test.local.work-v2'),
+        findsOneWidget,
+      );
       expect(
         find.text('Configured model:  Org/Model.Mixed+v2 '),
         findsOneWidget,
@@ -172,18 +178,19 @@ void main() {
         backend.presets = [
           _preset(
             'work',
-            'Writer',
+            'Renamed',
             effort: effort,
             model: 'x' * 200,
-            provider: 'P' * 200,
+            provider: '${'p' * 200}.work',
           ),
         ];
         await _tap(tester, 'Refresh');
+        expect(find.text('Model Preset: Renamed'), findsOneWidget);
         expect(find.text('Requested effort: $effort'), findsOneWidget);
         expect(find.text('Requested effort: unspecified'), findsNothing);
         expect(find.text('Configured model: ${'x' * 37}...'), findsOneWidget);
         expect(
-          find.text('Configured provider: ${'P' * 37}...'),
+          find.text('Configured provider: ${'p' * 37}...'),
           findsOneWidget,
         );
       }
@@ -191,103 +198,216 @@ void main() {
     },
   );
 
-  testWidgets(
-    'partial catalogs can identify a choice but cannot establish deletion',
-    (tester) async {
-      backend.selected = _selection('omitted', 6);
-      backend.complete = false;
-      backend.presets = [];
-      await mount(tester);
-      const unresolved = 'Model Preset: Unresolved Model Preset: omitted';
-      expect(find.text(unresolved), findsOneWidget);
-      expect(find.text(_incomplete), findsOneWidget);
-      expect(find.text(_empty), findsNothing);
-      expect(find.text(_unselected), findsNothing);
-      backend.presets = [_preset('work', 'Writer')];
-      await _tap(tester, unresolved);
-      await _tap(tester, 'Writer');
-      expect(find.text('Model Preset: Writer'), findsOneWidget);
-      expect(find.text(_incomplete), findsOneWidget);
-      expect(backend.writes, [_write('work', 6)]);
-    },
-  );
-
-  testWidgets(
-    'catalog failure is not empty or missing; an acknowledged selection can still be cleared',
-    (tester) async {
-      backend.selected = _selection('work', 4);
-      await mount(tester);
-      backend.catalogFails = true;
-      await _tap(tester, 'Model Preset: Writer');
-      expect(
-        find.text('Model Preset: Unresolved Model Preset: work'),
-        findsOneWidget,
-      );
-      expect(find.text(_catalogUnavailable), findsOneWidget);
-      expect(find.text(_empty), findsNothing);
-      expect(find.text('Writer'), findsNothing);
-      expect(find.textContaining('Missing Model Preset'), findsNothing);
-      expect(find.textContaining(_private), findsNothing);
-      expect(backend.writes, isEmpty);
-      await _tap(tester, _clear);
-      expect(find.text(_unselected), findsOneWidget);
-      expect(backend.writes, [_write(null, 4)]);
-    },
-  );
-
-  testWidgets('a failed read or wrong Session is unknown, not revision zero', (
+  testWidgets('partial catalogs never imply empty, deletion or a default', (
     tester,
   ) async {
-    backend.readFails = true;
+    backend.selected = _selection('omitted', 6);
+    backend.complete = false;
+    backend.presets = [];
     await mount(tester);
-    expect(find.text(_selectionUnavailable), findsOneWidget);
+    const unresolved = 'Model Preset: Unresolved Model Preset: omitted';
+    expect(find.text(unresolved), findsOneWidget);
+    expect(find.text(_incomplete), findsOneWidget);
+    expect(find.text(_empty), findsNothing);
     expect(find.text(_unselected), findsNothing);
-    expect(find.textContaining(_private), findsNothing);
-    backend.readFails = false;
-    backend.selected = _selection('work', 7, session: 'session-B');
+    backend.presets = [_preset('work', 'Writer')];
     await _tap(tester, 'Refresh');
-    expect(find.text(_selectionUnavailable), findsOneWidget);
-    expect(find.text('Model Preset: Writer'), findsNothing);
-    expect(find.text(_clear), findsNothing);
-    expect(backend.writes, isEmpty);
-    backend.selected = _selection('work', 21);
+    await _tap(tester, unresolved);
+    await _tap(tester, 'Writer');
     await _tap(tester, 'Refresh');
-    await _tap(tester, 'Model Preset: Writer');
-    await _tap(tester, _clear);
-    expect(backend.writes, [_write(null, 21)]);
+    expect(find.text('Model Preset: Writer'), findsOneWidget);
+    expect(find.text('Requested effort: unspecified'), findsOneWidget);
+    expect(find.text(_incomplete), findsOneWidget);
+    backend.selected = _selection(null, 8);
+    await _tap(tester, 'Refresh');
+    expect(find.textContaining('Configured '), findsNothing);
+    await _tap(tester, 'Model Preset: Unresolved');
+    await _tap(tester, 'Writer');
+    expect(backend.writes, [_write('work', 6), _write('work', 8)]);
   });
 
+  for (final failure in ['catalog_unavailable', 'outcome_uncertain']) {
+    testWidgets(
+      '$failure on resolution requires read-only recovery, never replay',
+      (tester) async {
+        await mount(tester);
+        backend.resolutionFailure = failure;
+        if (failure == 'outcome_uncertain') {
+          backend.selected = _selection('work', 2);
+        }
+        await _tap(tester, 'Model Preset: Reviewer');
+        expect(find.text(_catalogUnavailable), findsOneWidget);
+        expect(find.text(_selectionUnavailable), findsOneWidget);
+        expect(find.text(_unconfirmed), findsOneWidget);
+        expect(find.textContaining('Configured '), findsNothing);
+        expect(find.text(_empty), findsNothing);
+        expect(find.text('Writer'), findsNothing);
+        expect(find.textContaining(_private), findsNothing);
+        backend.resolutionFailure = null;
+        await tester.pump(const Duration(minutes: 1));
+        expect(backend.reads, isEmpty);
+        backend.readFails = true;
+        await _tap(tester, 'Refresh');
+        expect(find.text(_unconfirmed), findsOneWidget);
+        backend.readFails = false;
+        await _tap(tester, 'Refresh');
+        expect(find.text(_unconfirmed), findsNothing);
+        expect(
+          find.text('Refresh to load Model Preset choices.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'Model Preset: Unresolved Model Preset: ${backend.selected.selectedPresetId}',
+          ),
+          findsOneWidget,
+        );
+        expect(backend.reads, hasLength(2));
+        expect(backend.resolutions, hasLength(2));
+        await _tap(tester, 'Refresh');
+        final label = failure == 'outcome_uncertain' ? 'Writer' : 'Reviewer';
+        expect(find.text('Model Preset: $label'), findsOneWidget);
+        expect(backend.resolutions, hasLength(3));
+        expect(backend.writes, isEmpty);
+      },
+    );
+  }
+
   testWidgets(
-    'two activations admit one update; only the acknowledgement permits the next change',
+    'a foreign Session cannot supply a resolution or recovery baseline',
     (tester) async {
-      backend.selected = _selection(null, 7);
+      backend.selected = _selection('work', 7, session: 'session-B');
       await mount(tester);
-      await _tap(tester, _unselected);
+      await _tap(tester, 'Refresh');
+      expect(find.text(_selectionUnavailable), findsOneWidget);
+      expect(find.text('Model Preset: Writer'), findsNothing);
+      expect(backend.resolutions, hasLength(1));
+      expect(backend.reads, hasLength(1));
+      expect(backend.writes, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'invalid wire resolutions discard open choices and require reconciliation',
+    (tester) async {
+      const choice = {
+        'presetId': 'other',
+        'name': 'Reviewer',
+        'model': {'providerId': 'test.review', 'modelId': 'R'},
+        'reasoningEffort': null,
+      };
+      const selection = {
+        'sessionId': _session,
+        'selectedPresetId': 'other',
+        'revision': 1,
+      };
+      await mount(tester);
+      for (final invalid in [
+        {
+          'choices': [choice, choice],
+        },
+        {
+          'choices': [
+            choice,
+            {...choice, 'presetId': 'aux'},
+          ],
+        },
+        {
+          'choices': [
+            {...choice, 'reasoningEffort': _private},
+          ],
+        },
+        {
+          'choices': [
+            {
+              ...choice,
+              'model': {'providerId': _private, 'modelId': 'M'},
+            },
+          ],
+        },
+        {
+          'selection': {...selection, 'revision': 0},
+        },
+        {
+          'selection': {...selection, 'revision': 2147483648},
+        },
+        {
+          'selection': {...selection, 'selectedPresetId': null},
+        },
+        {
+          'selection': {...selection, 'selectedPresetId': 'missing'},
+        },
+        {
+          'isComplete': false,
+          'selection': {...selection, 'selectedPresetId': 'not valid'},
+        },
+      ]) {
+        await _tap(tester, 'Model Preset: Reviewer');
+        final stale = _button(tester, 'Writer');
+        backend.selectionChannel.invalidReply = {
+          'selection': selection,
+          'isComplete': true,
+          'choices': [choice],
+          ...invalid,
+        };
+        await _tap(tester, 'Refresh');
+        stale();
+        await tester.pumpAndSettle();
+        expect(find.text(_unconfirmed), findsOneWidget, reason: '$invalid');
+        expect(find.text('Writer'), findsNothing);
+        expect(find.textContaining(_private), findsNothing);
+        backend.selectionChannel.invalidReply = null;
+        final before = backend.resolutions.length;
+        await _tap(tester, 'Refresh');
+        expect(backend.resolutions, hasLength(before));
+        await _tap(tester, 'Refresh');
+      }
+      expect(backend.writes, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'only a single acknowledged activation changes details, without reloading',
+    (tester) async {
+      backend.selected = _selection('other', 7);
+      await mount(tester);
+      await _tap(tester, 'Model Preset: Reviewer');
       final gate = backend.ackGate = Completer<void>();
-      // Both taps reach the enabled control before its next frame.
       await tester.tap(find.text('Writer'));
       await tester.tap(find.text('Writer'));
       await tester.pumpAndSettle();
       expect(find.text('Saving selection...'), findsOneWidget);
       expect(find.text('Model Preset: Writer'), findsNothing);
+      expect(find.text('Configured provider: test.review'), findsOneWidget);
+      expect(find.text('Requested effort: none'), findsOneWidget);
       expect(backend.writes, [_write('work', 7)]);
       gate.complete();
       await tester.pumpAndSettle();
+      expect(
+        find.text('Configured provider: test.local.work-v2'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Configured model:  Org/Model.Mixed+v2 '),
+        findsOneWidget,
+      );
+      expect(find.text('Requested effort: unspecified'), findsOneWidget);
+      expect(backend.resolutions, hasLength(2));
+      expect(backend.reads, isEmpty);
       await _tap(tester, 'Model Preset: Writer');
-      await _tap(tester, _clear);
-      expect(find.text(_unselected), findsOneWidget);
-      expect(backend.writes, [_write('work', 7), _write(null, 8)]);
+      await _tap(tester, 'Reviewer');
+      expect(backend.writes, [_write('work', 7), _write('other', 8)]);
     },
   );
 
   testWidgets('a retained choice cannot borrow the revision read by Refresh', (
     tester,
   ) async {
-    backend.selected = _selection(null, 2);
+    backend.selected = _selection('other', 2);
     await mount(tester);
-    await _tap(tester, _unselected);
+    await _tap(tester, 'Model Preset: Reviewer');
     final chooseAtTwo = _button(tester, 'Writer');
-    backend.selected = _selection(null, 5);
+    backend.selected = _selection('other', 5);
     await _tap(tester, 'Refresh');
     chooseAtTwo();
     await tester.pumpAndSettle();
@@ -300,10 +420,9 @@ void main() {
     testWidgets('$failure requires explicit reconciliation, never replay', (
       tester,
     ) async {
-      backend.selected = _selection(null, 2);
-      backend.presets.add(_preset('other', 'Reviewer'));
+      backend.selected = _selection('other', 2);
       await mount(tester);
-      await _tap(tester, _unselected);
+      await _tap(tester, 'Model Preset: Reviewer');
       final committed = failure == 'outcome_uncertain';
       if (!committed) backend.selected = _selection('other', 13);
       backend.writeFailure = failure;
@@ -311,11 +430,10 @@ void main() {
       expect(find.text(_unconfirmed), findsOneWidget);
       expect(find.text('Model Preset: Writer'), findsNothing);
       expect(find.textContaining(_private), findsNothing);
-      expect(find.text(_clear), findsNothing);
+      expect(find.textContaining('Configured '), findsNothing);
       backend.writeFailure = null;
       await tester.pump(const Duration(minutes: 1));
-      expect(backend.reads, hasLength(1));
-      expect(backend.catalogReads, hasLength(2));
+      expect(backend.reads, isEmpty);
       expect(backend.writes, [_write('work', 2)]);
       backend.readFails = true;
       await _tap(tester, 'Refresh');
@@ -323,39 +441,86 @@ void main() {
       backend.readFails = false;
       await _tap(tester, 'Refresh');
       expect(find.text(_unconfirmed), findsNothing);
-      final current = committed
-          ? 'Model Preset: Writer'
-          : 'Model Preset: Reviewer';
-      await _tap(tester, current);
-      await _tap(tester, _clear);
+      expect(
+        find.text('Refresh to load Model Preset choices.'),
+        findsOneWidget,
+      );
+      expect(backend.reads, hasLength(2));
+      expect(backend.resolutions, hasLength(2));
+      await _tap(tester, 'Refresh');
+      expect(backend.writes, [_write('work', 2)]);
+      await _tap(
+        tester,
+        committed ? 'Model Preset: Writer' : 'Model Preset: Reviewer',
+      );
+      await _tap(tester, committed ? 'Reviewer' : 'Writer');
       expect(backend.writes, [
         _write('work', 2),
-        _write(null, committed ? 3 : 13),
+        committed ? _write('other', 3) : _write('work', 13),
       ]);
     });
   }
 
-  testWidgets(
-    'a successful reply for another Session is not an acknowledgement',
-    (tester) async {
-      await mount(tester);
-      await _tap(tester, _unselected);
-      backend.writeReply = _selection('work', 1, session: 'session-B');
-      await _tap(tester, 'Writer');
-      expect(find.text(_unconfirmed), findsOneWidget);
-      expect(find.text('Model Preset: Writer'), findsNothing);
-      await _tap(tester, 'Refresh');
-      expect(find.text(_unconfirmed), findsNothing);
-      expect(find.text('Model Preset: Writer'), findsOneWidget);
-      expect(backend.writes, [_write('work', 0)]);
-    },
-  );
+  for (final reply in [
+    _selection('work', 2, session: 'session-B'),
+    _selection('other', 2),
+    _selection(null, 2),
+    _selection('work', 1),
+    _selection('work', 3),
+  ]) {
+    testWidgets(
+      'ack ${reply.sessionId}/${reply.selectedPresetId}/${reply.revision} cannot authorize another write',
+      (tester) async {
+        await mount(tester);
+        await _tap(tester, 'Model Preset: Reviewer');
+        backend.writeReply = reply;
+        await _tap(tester, 'Writer');
+        expect(find.text(_unconfirmed), findsOneWidget);
+        expect(find.text('Model Preset: Writer'), findsNothing);
+        await _tap(tester, 'Refresh');
+        expect(find.text(_unconfirmed), findsNothing);
+        expect(backend.reads, hasLength(1));
+        expect(backend.resolutions, hasLength(2));
+        expect(backend.writes, [_write('work', 1)]);
+      },
+    );
+  }
+
+  testWidgets('a late resolution cannot replace the next Session', (
+    tester,
+  ) async {
+    backend.selected = _selection('work', 1);
+    final gate = backend.resolutionGate = Completer<void>();
+    await mount(tester);
+    final next = _Backend(session: 'session-B');
+    await mount(tester, next);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Model Preset: Reviewer'), findsOneWidget);
+    expect(find.text('Model Preset: Writer'), findsNothing);
+    expect(next.resolutions, [
+      {'sessionId': 'session-B'},
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('presentation retirement fences a still visible button', (
+    tester,
+  ) async {
+    await mount(tester);
+    await _tap(tester, 'Model Preset: Reviewer');
+    frontend.invalidate();
+    await tester.tap(find.text('Writer'));
+    await tester.pumpAndSettle();
+    expect(backend.writes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'an admitted update can commit without publishing its late reply to the next Session',
     (tester) async {
       await mount(tester);
-      await _tap(tester, _unselected);
+      await _tap(tester, 'Model Preset: Reviewer');
       final gate = backend.ackGate = Completer<void>();
       await _tap(tester, 'Writer');
       expect(backend.selected.selectedPresetId, 'work');
@@ -363,10 +528,10 @@ void main() {
       await mount(tester, next);
       gate.complete();
       await tester.pumpAndSettle();
-      expect(find.text(_unselected), findsOneWidget);
+      expect(find.text('Model Preset: Reviewer'), findsOneWidget);
       expect(find.text('Model Preset: Writer'), findsNothing);
-      expect(backend.writes, [_write('work', 0)]);
-      expect(next.reads, [
+      expect(backend.writes, [_write('work', 1)]);
+      expect(next.resolutions, [
         {'sessionId': 'session-B'},
       ]);
       expect(next.writes, isEmpty);
@@ -378,7 +543,7 @@ void main() {
     tester,
   ) async {
     await mount(tester);
-    await _tap(tester, _unselected);
+    await _tap(tester, 'Model Preset: Reviewer');
     final oldChoice = _button(tester, 'Writer');
     backend.owning.invalidate();
     oldChoice();
@@ -386,13 +551,13 @@ void main() {
     expect(backend.writes, isEmpty);
     final replacement = _Backend();
     await mount(tester, replacement);
-    await _tap(tester, _unselected);
+    await _tap(tester, 'Model Preset: Reviewer');
     oldChoice();
     await tester.pumpAndSettle();
     expect(backend.writes, isEmpty);
     expect(replacement.writes, isEmpty);
     await _tap(tester, 'Writer');
-    expect(replacement.writes, [_write('work', 0)]);
+    expect(replacement.writes, [_write('work', 1)]);
     expect(tester.takeException(), isNull);
   });
 }
@@ -427,16 +592,15 @@ Widget _host(PreparedFrontend frontend, _Backend backend) => MaterialApp(
   ),
 );
 
-ModelPresetDefinition _preset(
+ModelPresetSelectionChoice _preset(
   String id,
   String name, {
   String? effort,
-  String provider = ' Local:Work/V2 ',
+  String provider = 'test.local.work-v2',
   String model = ' Org/Model.Mixed+v2 ',
-}) => ModelPresetDefinition(
+}) => ModelPresetSelectionChoice(
   presetId: id,
   name: name,
-  description: null,
   model: ModelPresetModelReference(providerId: provider, modelId: model),
   reasoningEffort: effort,
 );
@@ -451,27 +615,20 @@ ModelPresetSelectionSnapshot _selection(
   revision: revision,
 );
 
-Map<String, Object?> _write(String? id, int revision) => {
+Map<String, Object?> _write(String id, int revision) => {
   'sessionId': _session,
   'selectedPresetId': id,
   'expectedRevision': revision,
 };
 
-final class _Backend
-    implements ModelPresetCatalogService, ModelPresetSelectionService {
+final class _Backend implements ModelPresetSelectionService {
   _Backend({this.session = _session});
   final String session;
   late final selectionChannel = _Channel(
     ModelPresetSelectionServiceDispatcher(this),
   );
-  late final catalogChannel = _Channel(
-    ModelPresetCatalogServiceDispatcher(this),
-  );
   late final owning = OwningBackendBridge(
-    channels: {
-      modelPresetCatalogServiceId: catalogChannel,
-      modelPresetSelectionServiceId: selectionChannel,
-    },
+    channels: {modelPresetSelectionServiceId: selectionChannel},
     validateBinding: () {},
   );
   List<Map<String, Object?>> get reads => selectionChannel.payloads(
@@ -480,34 +637,32 @@ final class _Backend
   List<Map<String, Object?>> get writes => selectionChannel.payloads(
     modelPresetSelectionServiceUpdateSessionSelectionId,
   );
-  List<Map<String, Object?>> get catalogReads =>
-      catalogChannel.payloads(modelPresetCatalogServiceReadPresetsId);
-  late var selected = _selection(null, 0, session: session);
-  var presets = [_preset('work', 'Writer')];
+  List<Map<String, Object?>> get resolutions => selectionChannel.payloads(
+    modelPresetSelectionServiceResolveSessionSelectionId,
+  );
+  late var selected = _selection('other', 1, session: session);
+  var presets = [
+    _preset(
+      'other',
+      'Reviewer',
+      provider: 'test.review',
+      model: 'R',
+      effort: 'none',
+    ),
+    _preset('work', 'Writer'),
+  ];
   var complete = true;
   var readFails = false;
-  var catalogFails = false;
+  String? resolutionFailure;
   String? writeFailure;
   ModelPresetSelectionSnapshot? writeReply;
-  Completer<void>? readGate;
+  Completer<void>? resolutionGate;
   Completer<void>? ackGate;
-
-  @override
-  Future<ModelPresetCatalogSnapshot> readPresets() async {
-    if (catalogFails) {
-      throw const ModelPresetCatalogFailure(
-        code: 'unavailable',
-        message: _private,
-      );
-    }
-    return ModelPresetCatalogSnapshot(presets: presets, isComplete: complete);
-  }
 
   @override
   Future<ModelPresetSelectionSnapshot> readSessionSelection(
     String sessionId,
   ) async {
-    await readGate?.future;
     if (readFails) {
       throw const ModelPresetSelectionFailure(
         code: 'storage_unavailable',
@@ -520,7 +675,17 @@ final class _Backend
   @override
   Future<ModelPresetSelectionResolution> resolveSessionSelection(
     String sessionId,
-  ) => throw UnsupportedError('The selector must not resolve automatically.');
+  ) async {
+    await resolutionGate?.future;
+    if (resolutionFailure case final code?) {
+      throw ModelPresetSelectionFailure(code: code, message: _private);
+    }
+    return ModelPresetSelectionResolution(
+      selection: selected,
+      isComplete: complete,
+      choices: presets,
+    );
+  }
 
   @override
   Future<ModelPresetSelectionSnapshot> updateSessionSelection(
@@ -548,6 +713,7 @@ final class _Channel implements AdeleRequestChannel {
   _Channel(this.dispatcher);
   final AdeleBackendDispatcher dispatcher;
   final calls = <(String, Map<String, Object?>)>[];
+  Object? invalidReply;
 
   List<Map<String, Object?>> payloads(String method) => [
     for (final call in calls)
@@ -557,6 +723,7 @@ final class _Channel implements AdeleRequestChannel {
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) async {
     calls.add((method, payload));
+    if (invalidReply case final reply?) return reply;
     final response = await dispatcher.dispatch({
       'kind': 'request',
       'requestId': calls.length,

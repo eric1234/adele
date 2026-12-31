@@ -441,6 +441,88 @@ void main() {
     },
   );
 
+  test(
+    'selection and Run dispatchers share one initial write but observe separately',
+    () async {
+      final f = await start(gateStorage: true);
+      final graph = await f.sessions(temporary, volatile: true);
+      final id = graph.session.id.value;
+      final capture = RemoteRunModelPreferenceServiceClient(
+        f.connection.channelFor(
+          f.connection.defaultConfigurationContext,
+          remoteRunModelPreferenceServiceId,
+        ),
+      );
+      final first = await f.create('personal', {
+        ...presetValues,
+        'name': 'Personal',
+      });
+      await f.create('work', {..._firstValues, 'name': 'Work'});
+      final gate = f.storage.holdTransaction();
+      addTearDown(gate.release);
+      final resolution = f.selections.resolveSessionSelection(id);
+      await gate.entered.future.timeout(presetWaitBound);
+      final run = capture.captureRun(id, 'initial-run');
+      // Change the definition and order while the selector's INSERT is held.
+      // Round-trip on a third dispatcher before letting the first write finish.
+      await f.settings.updateRecord(first, {
+        'name': 'Zed',
+        'model': {...offlineModel, 'model-id': ' Edited/Personal '},
+        'reasoning-effort': 'none',
+      });
+      await f.catalog.readPresets().timeout(presetWaitBound);
+      expect(f.storage.calls, [
+        projectStorageServiceEnsureSchemaForSessionId,
+        projectStorageServiceQueryForSessionId,
+        projectStorageServiceTransactionForSessionId,
+      ]);
+      gate.release();
+      final observed = await resolution.timeout(presetWaitBound);
+      expect(selectionTuple(observed.selection), (id, 'personal', 1));
+      final choice = observed.choices.first;
+      expect(
+        (
+          choice.presetId,
+          choice.model.providerId,
+          choice.model.modelId,
+          choice.reasoningEffort,
+        ),
+        (
+          'personal',
+          offlineModel['provider-id'],
+          offlineModel['model-id'],
+          null,
+        ),
+      );
+      final preference = (await run.timeout(presetWaitBound))!;
+      expect(
+        (preference.providerId, preference.modelId, preference.reasoningEffort),
+        (offlineModel['provider-id'], ' Edited/Personal ', 'none'),
+      );
+      expect(
+        f.storage.calls.where(
+          (call) => call == projectStorageServiceTransactionForSessionId,
+        ),
+        hasLength(1),
+      );
+      expect(
+        f.storage.calls.where(
+          (call) => call == projectStorageServiceQueryForSessionId,
+        ),
+        hasLength(2),
+      );
+      expect(
+        f.reads,
+        3,
+        reason: 'Both resolutions plus the catalog round-trip.',
+      );
+      expect(f.rows(graph.project), [
+        {'session_id': id, 'selected_preset_id': 'personal', 'revision': 1},
+      ]);
+      expectNoInference(f, graph);
+    },
+  );
+
   for (final revision in [0, 1]) {
     test(
       'automatic write at revision $revision cannot overwrite a competing commit',
@@ -584,7 +666,7 @@ void main() {
   }
 
   testWidgets(
-    'a Session selects a Settings-created Model Preset by name with no provider installed',
+    'a Session automatically selects and reconciles Settings presets without a provider',
     (tester) => tester.runAsync(() async {
       final root = await temporaryDirectory('generated-preset-selector-');
       await prepared.installModel(
@@ -694,14 +776,21 @@ void main() {
         0,
       ));
       await SelectorPane(f).present(tester, graph.session);
-      await chooseSelector(tester, noModelPreset, name, 'Model Preset: $name');
+      await waitForText(tester, 'Model Preset: $name');
       expect(selectionTuple(await f.selections.readSessionSelection(session)), (
         session,
         saved.id.value,
         1,
       ));
       const renamed = 'Renamed offline preset';
-      await f.settings.updateRecord(saved, {...saved.values, 'name': renamed});
+      final updated = await f.settings.updateRecord(saved, {
+        ...saved.values,
+        'name': renamed,
+      });
+      final earlier = await f.create('early', {
+        ...presetValues,
+        'name': 'Earlier',
+      });
       await tapText(tester, 'Refresh');
       await waitForText(tester, 'Model Preset: $renamed');
       expect(selectionTuple(await f.selections.readSessionSelection(session)), (
@@ -713,6 +802,32 @@ void main() {
         await file.readAsString(),
         contents.replaceFirst('name = "$name"', 'name = "$renamed"'),
       );
+      await f.settings.deleteRecord(updated);
+      await tapText(tester, 'Refresh');
+      await waitForText(tester, 'Model Preset: Earlier');
+      expect(selectionTuple(await f.selections.readSessionSelection(session)), (
+        session,
+        'early',
+        2,
+      ));
+      await f.settings.deleteRecord(earlier);
+      await tapText(tester, 'Refresh');
+      await waitForText(tester, noModelPreset);
+      expect(find.widgetWithText(TextButton, noModelPreset), findsNothing);
+      expect(find.textContaining('Configured provider:'), findsNothing);
+      expect(selectionTuple(await f.selections.readSessionSelection(session)), (
+        session,
+        null,
+        3,
+      ));
+      await f.create('new');
+      await tapText(tester, 'Refresh');
+      await waitForText(tester, 'Model Preset: Same name');
+      expect(selectionTuple(await f.selections.readSessionSelection(session)), (
+        session,
+        'new',
+        4,
+      ));
       expectNoInference(f, graph);
       expect(tester.takeException(), isNull);
     }),

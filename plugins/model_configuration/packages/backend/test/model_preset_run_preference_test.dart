@@ -6,26 +6,21 @@ import 'package:model_configuration_contract/model_configuration_contract.dart';
 import 'package:test/test.dart';
 
 void main() {
-  late _Sources sources;
+  late _Selections selections;
   late ModelPresetRunPreferenceBackend backend;
   setUp(() {
-    sources = _Sources();
-    backend = ModelPresetRunPreferenceBackend(sources, sources);
+    selections = _Selections();
+    backend = ModelPresetRunPreferenceBackend(selections);
   });
-  tearDown(() => expect(sources.writes, 0));
+  tearDown(() => expect(selections.unexpectedCalls, isEmpty));
 
-  test(
-    'untouched and cleared selections abstain without reading records',
-    () async {
-      sources.observe = () => throw StateError(_private);
-      for (final revision in [0, 3]) {
-        sources.selection = _selection(null, revision: revision);
-        expect(await backend.captureRun('session', 'run-$revision'), isNull);
-      }
-      expect(sources.sessionReads, ['session', 'session']);
-      expect(sources.catalogReads, 0);
-    },
-  );
+  test('only confirmed empty configuration permits abstention', () async {
+    for (final revision in [0, 3]) {
+      selections.observe = () => _resolution(null, [], revision: revision);
+      expect(await backend.captureRun('session', 'run-$revision'), isNull);
+    }
+    expect(selections.resolutions, ['session', 'session']);
+  });
 
   test(
     'invalid Session or Run identity is rejected before selection',
@@ -41,18 +36,17 @@ void main() {
           throwsFormatException,
         );
       }
-      expect(sources.sessionReads, isEmpty);
-      expect(sources.catalogReads, 0);
+      expect(selections.resolutions, isEmpty);
     },
   );
 
   test('even a null selection must belong to the requested Session', () async {
-    sources.selection = _selection(null, session: 'other');
+    selections.observe = () => _resolution(null, [], session: 'other');
     await expectLater(
       backend.captureRun('session', 'run'),
       _stateFailure('Model Preset selection does not match the Session.'),
     );
-    expect(sources.catalogReads, 0);
+    expect(selections.resolutions, ['session']);
   });
 
   test(
@@ -60,7 +54,7 @@ void main() {
     () async {
       final efforts = [null, ...ModelReasoningEffort.values];
       for (final (i, effort) in efforts.indexed) {
-        sources.observe = () => _catalog([
+        selections.observe = () => _resolution('review', [
           // Same editable name, different record ID.
           _preset(id: 'other', model: 'do-not-use'),
           _preset(effort: effort?.name),
@@ -69,8 +63,7 @@ void main() {
         expect(result.providerId, _unregisteredProvider);
         expect(result.modelId, _model);
         expect(result.reasoningEffort, effort?.name);
-        expect(sources.catalogReads, i + 1);
-        expect(sources.sessionReads, List.filled(i + 1, 'session'));
+        expect(selections.resolutions, List.filled(i + 1, 'session'));
       }
     },
   );
@@ -89,93 +82,83 @@ void main() {
         (_unregisteredProvider, '$_private\nmodel'),
         (_unregisteredProvider, 'x' * (modelCatalogMaxModelIdLength + 1)),
       ]) {
-        sources.observe = () =>
-            _catalog([_preset(provider: provider, model: model)]);
-        await expectLater(
-          backend.captureRun('session', 'run'),
-          throwsA(
-            isA<RunModelPreferenceFailure>()
-                .having(
-                  (f) => f.kind,
-                  'kind',
-                  RunModelPreferenceFailureKind.malformed,
-                )
-                .having(
-                  (f) => f.toString(),
-                  'safe diagnostic',
-                  'Malformed Run model preference.',
-                ),
-          ),
-        );
+        selections.observe = () =>
+            _resolution('review', [_preset(provider: provider, model: model)]);
+        await expectLater(backend.captureRun('session', 'run'), _failed);
       }
     },
   );
 
+  test('one fresh definition per Run even at the same revision', () async {
+    final original = (await backend.captureRun('session', 'run-a'))!;
+    selections.observe = () => _resolution('review', [
+      _preset(provider: 'test.provider', model: 'new-model', effort: 'none'),
+    ]);
+    final edited = (await backend.captureRun('session', 'run-b'))!;
+    expect(
+      (edited.providerId, edited.modelId, edited.reasoningEffort),
+      ('test.provider', 'new-model', 'none'),
+    );
+    expect(
+      (original.providerId, original.modelId, original.reasoningEffort),
+      (_unregisteredProvider, _model, null),
+    );
+    expect(selections.resolutions, ['session', 'session']);
+  });
+
   test(
-    'deletion leaves the stored ID unresolved until it is observed again',
+    'partial observations never prove absence or authorize substitution',
     () async {
-      final original = (await backend.captureRun('session', 'run-a'))!;
-      final stored = sources.selection;
-      for (final complete in [true, false]) {
-        sources.observe = () =>
-            _catalog([_preset(id: 'other')], complete: complete);
-        await expectLater(
-          backend.captureRun('session', 'run-without-definition'),
-          _stateFailure(
-            complete
-                ? 'The selected Model Preset does not exist.'
-                : 'The selected Model Preset was not observed in the incomplete catalog.',
-          ),
-        );
+      for (final id in [null, 'omitted']) {
+        for (final visible in [false, true]) {
+          selections.observe = () =>
+              _resolution(id, [if (visible) _preset()], complete: false);
+          await expectLater(
+            backend.captureRun('session', 'run'),
+            _stateFailure(
+              'Model Preset selection is unresolved in the incomplete catalog.',
+            ),
+          );
+        }
       }
-      sources.observe = () => _catalog([_preset(model: 'new-model')]);
-      final recreated = (await backend.captureRun('session', 'run-b'))!;
-      expect(recreated.modelId, 'new-model');
-      expect(original.modelId, _model);
-      expect(sources.catalogReads, 4);
-      expect(sources.selection, same(stored));
     },
   );
 
   test(
-    'read failures discard private diagnostics and never use a previous result',
+    'resolution failures never disclose diagnostics or reuse a preference',
     () async {
       expect(await backend.captureRun('session', 'first'), isNotNull);
-      sources.selectionFailure = StateError(_private);
-      await expectLater(
-        backend.captureRun('session', 'selection-failure'),
-        _stateFailure('Model Preset selection could not be read.'),
-      );
-      expect(sources.catalogReads, 1);
-      sources.selectionFailure = null;
-      sources.observe = () => throw StateError(_private);
-      await expectLater(
-        backend.captureRun('session', 'catalog-failure'),
-        _stateFailure('Model Preset configuration could not be read.'),
-      );
-      expect(sources.catalogReads, 2);
+      for (final code in [
+        'corrupt_state',
+        'storage_unavailable',
+        'catalog_unavailable',
+        'outcome_uncertain',
+      ]) {
+        selections.observe = () =>
+            throw ModelPresetSelectionFailure(code: code, message: _private);
+        await expectLater(backend.captureRun('session', code), _failed);
+      }
+      expect(selections.resolutions, hasLength(5));
     },
   );
 
-  test('malformed definition or ambiguous selected ID fails closed', () async {
-    sources.observe = () => _catalog([_preset(effort: _private)]);
-    await expectLater(
-      backend.captureRun('session', 'bad-definition'),
-      _stateFailure('Model Preset configuration could not be read.'),
-    );
-    sources.observe = () => _catalog([_preset(), _preset(model: _private)]);
-    await expectLater(
-      backend.captureRun('session', 'ambiguous'),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.toString(),
-          'safe diagnostic',
-          isNot(contains(_private)),
-        ),
-      ),
-    );
-  });
+  test(
+    'malformed, ambiguous or inconsistent resolutions fail closed',
+    () async {
+      for (final observe in [
+        () => _resolution('review', [_preset(effort: _private)]),
+        () => _resolution('review', [_preset(), _preset(model: _private)]),
+        () => _resolution('missing', [_preset()]),
+        () => _resolution(null, [_preset()]),
+      ]) {
+        selections.observe = observe;
+        await expectLater(backend.captureRun('session', 'bad'), _failed);
+      }
+    },
+  );
 }
+
+final _failed = _stateFailure('Model Preset selection could not be resolved.');
 
 const _private = '/private/records SELECT credential-reference';
 const _unregisteredProvider = 'dev.adele.unregistered.account-42';
@@ -185,70 +168,51 @@ Matcher _stateFailure(String message) => throwsA(
   isA<StateError>().having((e) => e.message, 'safe diagnostic', message),
 );
 
-ModelPresetDefinition _preset({
+ModelPresetSelectionChoice _preset({
   String id = 'review',
   String provider = _unregisteredProvider,
   String model = _model,
   String? effort,
-}) => ModelPresetDefinition(
+}) => ModelPresetSelectionChoice(
   presetId: id,
   name: 'review',
-  description: _private,
   model: ModelPresetModelReference(providerId: provider, modelId: model),
   reasoningEffort: effort,
 );
 
-ModelPresetCatalogSnapshot _catalog(
-  List<ModelPresetDefinition> records, {
-  bool complete = true,
-}) => ModelPresetCatalogSnapshot(presets: records, isComplete: complete);
-
-ModelPresetSelectionSnapshot _selection(
-  String? id, {
+ModelPresetSelectionResolution _resolution(
+  String? id,
+  List<ModelPresetSelectionChoice> choices, {
   String session = 'session',
   int revision = 1,
-}) => ModelPresetSelectionSnapshot(
-  sessionId: session,
-  selectedPresetId: id,
-  revision: revision,
+  bool complete = true,
+}) => ModelPresetSelectionResolution(
+  selection: ModelPresetSelectionSnapshot(
+    sessionId: session,
+    selectedPresetId: id,
+    revision: revision,
+  ),
+  isComplete: complete,
+  choices: choices,
 );
 
-final class _Sources
-    implements ModelPresetCatalogService, ModelPresetSelectionService {
-  ModelPresetSelectionSnapshot selection = _selection('review');
-  Object? selectionFailure;
-  ModelPresetCatalogSnapshot Function() observe = () => _catalog([_preset()]);
-  final sessionReads = <String>[];
-  int catalogReads = 0;
-  int writes = 0;
-
-  @override
-  Future<ModelPresetCatalogSnapshot> readPresets() async {
-    catalogReads++;
-    return observe();
-  }
-
-  @override
-  Future<ModelPresetSelectionSnapshot> readSessionSelection(
-    String sessionId,
-  ) async {
-    sessionReads.add(sessionId);
-    if (selectionFailure case final error?) throw error;
-    return selection;
-  }
+final class _Selections implements ModelPresetSelectionService {
+  ModelPresetSelectionResolution Function() observe = () =>
+      _resolution('review', [_preset()]);
+  final resolutions = <String>[];
+  final unexpectedCalls = <Symbol>[];
 
   @override
   Future<ModelPresetSelectionResolution> resolveSessionSelection(
     String sessionId,
-  ) => throw UnsupportedError('Capture must only read the stored selection.');
+  ) async {
+    resolutions.add(sessionId);
+    return observe();
+  }
 
   @override
-  Future<ModelPresetSelectionSnapshot> updateSessionSelection(
-    String sessionId,
-    String? selectedPresetId,
-    int expectedRevision,
-  ) async {
-    writes++;
-    throw UnsupportedError('Capture must never change the stored selection.');
+  dynamic noSuchMethod(Invocation invocation) {
+    unexpectedCalls.add(invocation.memberName);
+    throw UnsupportedError('Run capture must only resolve.');
   }
 }

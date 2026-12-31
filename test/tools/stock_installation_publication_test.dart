@@ -1486,7 +1486,7 @@ void main() {
           'entrypoint': 'buildModelPresetSelector',
           'location': 'execution-configuration',
           'order': 200,
-          'backendServices': ['modelPresetCatalog', 'modelPresetSelection'],
+          'backendServices': ['modelPresetSelection'],
         });
         expect(
           presetFrontend.presentations

@@ -36,9 +36,11 @@ create a Chat Session.
    **Browse models...**. Select the model on the intended provider, choose
    **Use model**, then **Create**. For manual entry or unavailable catalogs,
    see [choosing a Model Preset](../plugins/model_configuration/README.md#choosing-a-model-preset).
-3. **In the Session**, open **Model Preset** and choose the saved preset.
-   Saving a provider or preset does **not** select it. **No Model Preset** means
-   no selected model. Drafts and history need no model.
+3. **In the Session**, check **Model Preset**. The selector and new Run
+   preparation automatically choose the first saved preset if the current one
+   is unset or confirmed deleted. Use **Refresh** after editing Settings, or
+   open the choices to switch. Runs need a configured model; drafts and history
+   do not.
 
 Model Configuration owns the choice. The app binds the exact provider for each
 new Run; an active Run does not switch models, even across an approval wait.

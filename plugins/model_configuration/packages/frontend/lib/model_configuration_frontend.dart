@@ -9,17 +9,13 @@ Widget buildModelPresetSelector() => _ModelPresetSelector(
   ModelPresetSelectionServiceClient(
     OwningBackendRequestChannel(modelPresetSelectionServiceId),
   ),
-  ModelPresetCatalogServiceClient(
-    OwningBackendRequestChannel(modelPresetCatalogServiceId),
-  ),
 );
 
 class _ModelPresetSelector extends StatefulWidget {
-  _ModelPresetSelector(this.sessionId, this.selections, this.catalog);
+  _ModelPresetSelector(this.sessionId, this.selections);
 
   final String sessionId;
   final ModelPresetSelectionServiceClient selections;
-  final ModelPresetCatalogServiceClient catalog;
 
   @override
   State<_ModelPresetSelector> createState() => _ModelPresetSelectorState();
@@ -35,8 +31,8 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
   bool? catalogComplete = null;
   List<String> ids = <String>[];
   Map<String, String> labels = <String, String>{};
-  Map<String, ModelPresetDefinition> presets =
-      <String, ModelPresetDefinition>{};
+  Map<String, ModelPresetSelectionChoice> presets =
+      <String, ModelPresetSelectionChoice>{};
   bool reading = false;
   bool saving = false;
   bool expanded = false;
@@ -46,7 +42,7 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
   @override
   void initState() {
     super.initState();
-    refresh(true);
+    refresh();
   }
 
   @override
@@ -55,52 +51,91 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
     super.dispose();
   }
 
-  Future<void> refresh(bool readSelection) async {
+  void clearObservation() {
+    selection = null;
+    catalogComplete = null;
+    ids = <String>[];
+    labels = <String, String>{};
+    presets = <String, ModelPresetSelectionChoice>{};
+  }
+
+  Future<void> refresh() async {
     if (disposed || reading || saving) return;
     setState(() {
       reading = true;
     });
-    if (readSelection) {
-      final ModelPresetSelectionServiceClient client = widget.selections;
+    final ModelPresetSelectionServiceClient client = widget.selections;
+    // Resolution can write too. After either operation loses its reply, this
+    // Refresh only reconciles storage; a later Refresh loads fresh metadata.
+    if (unconfirmed) {
       final result = await settleOwningBackendOperation(
         client.readSessionSelection(widget.sessionId),
       );
       if (disposed) return;
-      selection = null;
       if (result[0] == true) {
         final next = result[1] as ModelPresetSelectionSnapshot;
-        if (next.sessionId == widget.sessionId &&
-            next.revision >= 0 &&
-            (next.revision != 0 || next.selectedPresetId == null)) {
-          selection = next;
-          unconfirmed = false;
-        }
+        if (validSelection(next)) selection = next;
+      }
+    } else {
+      final result = await settleOwningBackendOperation(
+        client.resolveSessionSelection(widget.sessionId),
+      );
+      if (disposed) return;
+      clearObservation();
+      if (result[0] == true) {
+        showResolution(result[1] as ModelPresetSelectionResolution);
       }
     }
-    final ModelPresetCatalogServiceClient client = widget.catalog;
-    final result = await settleOwningBackendOperation(client.readPresets());
-    if (disposed) return;
-    if (result[0] == true) {
-      showCatalog(result[1] as ModelPresetCatalogSnapshot);
-    } else {
-      catalogComplete = null;
-      ids = <String>[];
-      labels = <String, String>{};
-      presets = <String, ModelPresetDefinition>{};
-    }
     setState(() {
+      unconfirmed = selection == null;
+      if (ids.isEmpty) expanded = false;
       reading = false;
     });
   }
 
-  void showCatalog(ModelPresetCatalogSnapshot snapshot) {
+  // The interpreted client decodes wire types, not native DTO constructors.
+  bool validSelection(ModelPresetSelectionSnapshot next) {
+    final id = next.selectedPresetId;
+    return next.sessionId == widget.sessionId &&
+        next.revision >= 0 &&
+        next.revision <= 2147483647 &&
+        (id == null || (next.revision > 0 && validId(id)));
+  }
+
+  bool validId(String id) =>
+      id.length <= 64 &&
+      RegExp(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$').hasMatch(id) &&
+      !RegExp(r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$').hasMatch(id);
+
+  bool validChoice(ModelPresetSelectionChoice choice) {
+    final provider = choice.model.providerId;
+    final model = choice.model.modelId;
+    final effort = choice.reasoningEffort;
+    return validId(choice.presetId) &&
+        provider.length <= 1024 &&
+        RegExp(
+          r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)+$',
+        ).hasMatch(provider) &&
+        model.length <= 1024 &&
+        model.trim().isNotEmpty &&
+        !RegExp(r'[\x00-\x1f\x7f]').hasMatch(model) &&
+        (effort == null ||
+            RegExp(
+              r'^(none|minimal|low|medium|high|xhigh|max)$',
+            ).hasMatch(effort));
+  }
+
+  void showResolution(ModelPresetSelectionResolution snapshot) {
+    final next = snapshot.selection;
+    if (!validSelection(next)) return;
     final nextIds = <String>[];
     final names = <String, String>{};
-    final definitions = <String, ModelPresetDefinition>{};
+    final definitions = <String, ModelPresetSelectionChoice>{};
     final counts = <String, int>{};
     final qualifiedLabels = <String, bool>{};
-    for (final preset in snapshot.presets) {
+    for (final preset in snapshot.choices) {
       final id = preset.presetId;
+      if (!validChoice(preset) || definitions.containsKey(id)) return;
       final name = preset.name.trim();
       final label = name.isEmpty
           ? id
@@ -111,6 +146,14 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
       counts[label] = (counts[label] ?? 0) + 1;
       qualifiedLabels['$label ($id)'] = true;
     }
+    final selectedId = next.selectedPresetId;
+    if (snapshot.isComplete) {
+      if (selectedId == null) {
+        if (nextIds.isNotEmpty) return;
+      } else if (!definitions.containsKey(selectedId)) {
+        return;
+      }
+    }
     for (final id in nextIds) {
       final label = names[id]!;
       // An authored name can itself look like another choice's qualified label.
@@ -120,30 +163,29 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
         names[id] = '$label ($id)';
       }
     }
+    selection = next;
     labels = names;
     presets = definitions;
-    // Keep the evaluator's native sort callback independent of loop locals.
-    nextIds.sort((String a, String b) => compareLabels(a, b));
     ids = nextIds;
     catalogComplete = snapshot.isComplete;
   }
 
-  int compareLabels(String a, String b) {
-    final order = labels[a]!.compareTo(labels[b]!);
-    return order == 0 ? a.compareTo(b) : order;
-  }
-
   void toggleChoices() {
-    if (disposed || reading || saving || unconfirmed || selection == null) {
+    if (disposed ||
+        reading ||
+        saving ||
+        unconfirmed ||
+        ids.isEmpty ||
+        selection == null) {
       return;
     }
     setState(() {
       expanded = !expanded;
     });
-    if (expanded) refresh(false);
+    if (expanded) refresh();
   }
 
-  Future<void> choose(String? id, int offeredRevision) async {
+  Future<void> choose(String id, int offeredRevision) async {
     final current = selection;
     if (disposed ||
         reading ||
@@ -155,7 +197,7 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
     }
     // Old buttons may survive a frame. They cannot borrow a newer baseline.
     if (current.revision != offeredRevision) return;
-    if (id != null && !presets.containsKey(id)) return;
+    if (!presets.containsKey(id)) return;
     setState(() {
       saving = true;
       expanded = false;
@@ -170,13 +212,14 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
     unconfirmed = true;
     if (result[0] == true) {
       final next = result[1] as ModelPresetSelectionSnapshot;
-      if (next.sessionId == widget.sessionId &&
+      if (validSelection(next) &&
           next.selectedPresetId == id &&
           next.revision == offeredRevision + 1) {
         selection = next;
         unconfirmed = false;
       }
     }
+    if (unconfirmed) clearObservation();
     setState(() {
       saving = false;
     });
@@ -184,15 +227,11 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
 
   String selectedLabel(ModelPresetSelectionSnapshot current) {
     final id = current.selectedPresetId;
-    if (id == null) return _noPreset;
-    final label = labels[id];
-    if (label != null) return label;
-    return catalogComplete == true
-        ? 'Missing Model Preset: $id'
-        : 'Unresolved Model Preset: $id';
+    if (id == null) return catalogComplete == true ? _noPreset : 'Unresolved';
+    return labels[id] ?? 'Unresolved Model Preset: $id';
   }
 
-  Widget choice(String? id, String label, int revision) =>
+  Widget choice(String id, String label, int revision) =>
       TextButton(onPressed: () => choose(id, revision), child: Text(label));
 
   Widget choices(
@@ -204,10 +243,9 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
     child: ListView.builder(
       primary: false,
       shrinkWrap: true,
-      itemCount: offeredIds.length + 1,
+      itemCount: offeredIds.length,
       itemBuilder: (BuildContext context, int index) {
-        if (index == 0) return choice(null, _noPreset, revision);
-        final id = offeredIds[index - 1];
+        final id = offeredIds[index];
         return choice(id, offeredLabels[id]!, revision);
       },
     ),
@@ -242,7 +280,7 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
         Expanded(
           // The pinned eval bridge does not supply Flutter's default flex.
           flex: 1,
-          child: reading || saving || unconfirmed
+          child: reading || saving || unconfirmed || ids.isEmpty
               ? title
               : TextButton(onPressed: () => toggleChoices(), child: title),
         ),
@@ -250,7 +288,7 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
     }
     if (!reading && !saving) {
       header.add(
-        TextButton(onPressed: () => refresh(true), child: Text('Refresh')),
+        TextButton(onPressed: () => refresh(), child: Text('Refresh')),
       );
     }
     if (header.isNotEmpty) widgets.add(Row(children: header));
@@ -264,7 +302,13 @@ class _ModelPresetSelectorState extends State<_ModelPresetSelector> {
         addDetails(widgets, current.selectedPresetId);
       }
       if (catalogComplete == null) {
-        widgets.add(Text('Model Preset catalog is unavailable.'));
+        widgets.add(
+          Text(
+            current == null
+                ? 'Model Preset catalog is unavailable.'
+                : 'Refresh to load Model Preset choices.',
+          ),
+        );
       } else if (catalogComplete == false) {
         widgets.add(Text('Model Preset catalog is incomplete.'));
       } else if (ids.isEmpty) {

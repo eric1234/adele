@@ -31,11 +31,11 @@ changes share the conditional insert or revision-checked update. Each advances
 the revision once. Unchanged resolutions write nothing. On `outcome_uncertain`,
 read current state; do not automatically retry or infer rollback.
 
-Neither the selector nor `ModelPresetRunPreferenceBackend` calls resolution yet.
-The contributor reads selection and catalog in process. It returns null for a
-confirmed null selection, or projects the one visible selected preset into a
-bounded semantic preference. Each new Run observes
-the saved definition even if its Session selection and revision are unchanged.
-Failed or incomplete reads never authorize another model. The backend neither
+The selector dispatcher and `ModelPresetRunPreferenceBackend` share the same
+selection backend. Capture validates both Session and Run identities, resolves
+once and projects the selected choice from that observation into a bounded
+preference. Each new Run sees definition edits even at an unchanged selection
+revision. Only a complete empty catalog returns null. Unconfirmed writes, failed
+reads and unresolved choices in partial catalogs fail capture. The backend neither
 resolves providers nor stores Run state. See the
 [Run capture boundary](../../../../docs/architecture/execution-model/inference.md#run-model-preferences).

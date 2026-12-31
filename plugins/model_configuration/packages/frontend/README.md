@@ -27,11 +27,14 @@ saved, never a catalog snapshot, provider handle or claim of model support.
 ## Session selector
 
 [`buildModelPresetSelector`](lib/model_configuration_frontend.dart) mounts at
-`execution-configuration` for one Session. It reads **saved presets**, not the
-provider's models, through the installation's [catalog and selection services](../contract/README.md).
-A choice submits the revision at which it was offered. Only an acknowledgement
-for that Session, preset ID (or clear) and next revision confirms the update.
-A failed or mismatched reply requires an explicit refresh, never a replay.
+`execution-configuration` for one Session. Mount, opening the choices and normal
+Refresh each call the installation's [selection service](../contract/README.md)
+once for the snapshot, completeness and ordered choices with details. Rebuilds
+do not poll. The empty state is not selectable. An explicit choice submits its
+ID and offered revision. Only an acknowledgement for that Session, preset ID
+and next revision confirms the update. After an unsuccessful resolution or
+update, Refresh only reads stored state until confirmed. A separate Refresh
+loads choices again; no requested change is replayed.
 Leaving the Session discards the view, not an already admitted write. The
 selector does not bind the provider or capture preferences for a Run.
 

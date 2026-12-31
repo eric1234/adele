@@ -27,8 +27,11 @@ selection happens in this order:
    is not absence; a same-ID registration from another origin cannot stand in.
 2. **During preparation**, call that exact source once with the canonical Session
    and Run ID. Validate its registration and captured origin before and after
-   the asynchronous read. Retirement invalidates even a late null answer. The
-   normal desktop has no implicit model: without a source or with an explicit
+   asynchronous capture. Retirement invalidates even a late null answer. Stock
+   Model Configuration resolves the Session selection at capture and may persist
+   a change. It returns the exact target from that observation or, only for a
+   confirmed empty preset catalog, null. The normal desktop has no implicit
+   model: without a source or with an explicit
    null answer a Session can exist, but execution needs a [Model Preset](../profiles-and-configuration/configured-instances.md#model-presets).
    A standalone native controller may use an explicitly supplied direct
    selection in those two cases only; with no source it pins that provider at

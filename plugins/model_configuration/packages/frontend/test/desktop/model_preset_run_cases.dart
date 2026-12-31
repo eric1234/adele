@@ -90,7 +90,7 @@ void _registerRunCases(
   start,
 ) {
   test(
-    'resolution chooses offline Personal over registered Work without invoking either',
+    'initial Run selects offline Personal and fails exact binding without invoking Work',
     () async {
       final runs = await start();
       final f = runs.fixture;
@@ -101,6 +101,26 @@ void _registerRunCases(
         'name': 'Personal',
         'reasoning-effort': 'max',
       });
+      expect(
+        selectionTuple(
+          await f.selections.readSessionSelection(session.id.value),
+        ),
+        (session.id.value, null, 0),
+      );
+      await runs.expectPreparationFailure(
+        isA<ProviderUnavailable>().having(
+          (e) => e.providerId,
+          'providerId',
+          ProviderId(offlineModel['provider-id']!),
+        ),
+      );
+      expect(f.reads, 1);
+      expect(
+        selectionTuple(
+          await f.selections.readSessionSelection(session.id.value),
+        ),
+        (session.id.value, 'personal', 1),
+      );
       final result = await f.selections.resolveSessionSelection(
         session.id.value,
       );
@@ -126,7 +146,7 @@ void _registerRunCases(
   );
 
   testWidgets(
-    'stock selection fixes the route across approval; fresh Runs recapture and clear selects no model',
+    'stock selection fixes the route across approval; fresh Runs recapture and reconcile deletion',
     (tester) => tester.runAsync(() async {
       final runs = await start(selector: true);
       final f = runs.fixture;
@@ -152,16 +172,11 @@ void _registerRunCases(
       ));
 
       final beforeSelection = f.reads;
-      await runs.advance(RunState.failed);
+      await runs.expectPreparationFailure(isA<InvalidRunOperation>());
       expect(runs.owner.failureMessage, contains('Model Preset'));
-      expect(await runs.requests(), isEmpty);
-      expect(
-        f.reads,
-        beforeSelection,
-        reason: 'Untouched selection does not consult the catalog.',
-      );
+      expect(f.reads, beforeSelection + 1);
 
-      await f.create('review', _firstValues);
+      final review = await f.create('review', _firstValues);
       final initial = await f.create('later', {
         ..._secondValues,
         'name': 'Later review',
@@ -174,24 +189,22 @@ void _registerRunCases(
       });
       // The same mounted selector must observe the newly authored records.
       await tapText(tester, 'Refresh');
-      await pumpUntil(
-        tester,
-        () =>
-            find.text(emptyMessage).evaluate().isEmpty &&
-            find.text('Refresh').evaluate().isNotEmpty,
-        'refreshed Model Preset catalog',
-      );
-      expect(find.text(noModelPreset), findsOneWidget);
+      await waitForText(tester, 'Model Preset: Review (later)');
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+        id,
+        'later',
+        1,
+      ));
       await chooseSelector(
         tester,
-        noModelPreset,
+        'Model Preset: Review (later)',
         'Review (review)',
         'Model Preset: Review (review)',
       );
       expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'review',
-        1,
+        2,
       ));
       final beforeA = f.reads;
       final runA = await runs.advance(RunState.waiting);
@@ -208,10 +221,10 @@ void _registerRunCases(
       expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'later',
-        2,
+        3,
       ));
       // Capturing values at selection time would use Before-edit/high for B.
-      await f.settings.updateRecord(later, _secondValues);
+      final edited = await f.settings.updateRecord(later, _secondValues);
       final afterChanges = f.reads;
       await runs.approve();
       expect(runs.owner.failure, isNull);
@@ -227,23 +240,18 @@ void _registerRunCases(
       final runB = await runs.advance(RunState.completed);
       expect(runB, isNot(runA));
       expect(f.reads, afterChanges + 1);
-      await tapText(tester, 'Model Preset: Review (later)');
-      await waitForText(tester, 'No Model Preset');
+      await f.settings.deleteRecord(review);
+      await f.settings.deleteRecord(edited);
       final beforeClear = f.reads;
-      await tapText(tester, 'No Model Preset');
-      await waitForText(tester, noModelPreset);
+      await runs.advance(RunState.failed);
+      expect(runs.owner.failure, isA<InvalidRunOperation>());
+      expect(runs.owner.failureMessage, contains('Model Preset'));
+      expect(f.reads, beforeClear + 1);
       expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         null,
-        3,
+        4,
       ));
-      await runs.advance(RunState.failed);
-      expect(runs.owner.failureMessage, contains('Model Preset'));
-      expect(
-        f.reads,
-        beforeClear,
-        reason: 'Cleared selection does not consult the catalog.',
-      );
       expect(await runs.requests(), [
         _firstRequest,
         _continuedRequest,
@@ -261,12 +269,7 @@ void _registerRunCases(
       final frontends = await startPresetFrontends(f);
       await f.create('review', _firstValues);
       await SelectorPane(f).present(tester, runs.owner.session);
-      await chooseSelector(
-        tester,
-        noModelPreset,
-        'Review',
-        'Model Preset: Review',
-      );
+      await waitForText(tester, 'Model Preset: Review');
 
       final waiting = await runs.advance(RunState.waiting);
       expect(await runs.requests(), [_firstRequest]);
@@ -316,24 +319,99 @@ void _registerRunCases(
   );
 
   test(
-    'a deleted selected definition in a complete or incomplete catalog never invokes a provider',
+    'deleting A during approval changes the Session to B, not the captured Run',
+    () async {
+      final runs = await start();
+      final f = runs.fixture;
+      final id = runs.owner.session.id.value;
+      final first = await f.create('a', _firstValues);
+      await f.create('b', {..._secondValues, 'name': 'Writer'});
+      final waiting = await runs.advance(RunState.waiting);
+      expect(f.reads, 1);
+      expect(await runs.requests(), [_firstRequest]);
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+        id,
+        'a',
+        1,
+      ));
+      await f.settings.deleteRecord(first);
+      expect(
+        selectionTuple(
+          (await f.selections.resolveSessionSelection(id)).selection,
+        ),
+        (id, 'b', 2),
+      );
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+        id,
+        'b',
+        2,
+      ));
+      final beforeResume = f.reads;
+      await runs.approve();
+      expect(runs.owner.stateForRun(waiting), RunState.completed);
+      expect(f.reads, beforeResume);
+      expect(await runs.requests(), [_firstRequest, _continuedRequest]);
+      await runs.advance(RunState.completed);
+      expect(f.reads, beforeResume + 1);
+      expect(await runs.requests(), [
+        _firstRequest,
+        _continuedRequest,
+        _secondRequest,
+        _secondRequest,
+      ]);
+    },
+  );
+
+  test(
+    'Run resolution replaces a deleted choice and reconciles an explicit clear',
+    () async {
+      final runs = await start();
+      final f = runs.fixture;
+      final id = runs.owner.session.id.value;
+      final first = await f.create('saved', _firstValues);
+      await f.create('other', {..._secondValues, 'name': 'Writer'});
+      await runs.select('saved', 0);
+      await f.settings.deleteRecord(first);
+      await runs.advance(RunState.completed);
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+        id,
+        'other',
+        2,
+      ));
+      await runs.select(null, 2);
+      await runs.advance(RunState.completed);
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+        id,
+        'other',
+        4,
+      ));
+      expect(await runs.requests(), List.filled(4, _secondRequest));
+    },
+  );
+
+  test(
+    'an incomplete catalog requires positive evidence, not a substitute or abstention',
     () async {
       final runs = await start();
       final f = runs.fixture;
       final record = await f.create('saved', _secondValues);
-      await runs.select('saved', 0);
-      await f.settings.deleteRecord(record);
-      expect((await f.catalog.readPresets()).isComplete, isTrue);
-      await runs.expectPreparationFailure(isA<RunModelPreferenceFailure>());
-
+      await f.create('other', {..._firstValues, 'name': 'Other'});
       await File(
         '${f.roots.configurationRoot}/model-presets/broken.toml',
       ).writeAsString('invalid = [');
       final partial = await f.catalog.readPresets();
       expect(partial.isComplete, isFalse);
-      expect(partial.presets, isEmpty);
+      expect(partial.presets, hasLength(2));
       await runs.expectPreparationFailure(isA<RunModelPreferenceFailure>());
       final id = runs.owner.session.id.value;
+      expect(selectionTuple(await f.selections.readSessionSelection(id)), (
+        id,
+        null,
+        0,
+      ));
+      await runs.select('saved', 0);
+      await f.settings.deleteRecord(record);
+      await runs.expectPreparationFailure(isA<RunModelPreferenceFailure>());
       expect(selectionTuple(await f.selections.readSessionSelection(id)), (
         id,
         'saved',
@@ -395,12 +473,7 @@ void _registerRunCases(
       final record = await f.create('saved', _secondValues);
       await startPresetFrontends(f);
       await SelectorPane(f).present(tester, runs.owner.session);
-      await chooseSelector(
-        tester,
-        noModelPreset,
-        'Review',
-        'Model Preset: Review',
-      );
+      await waitForText(tester, 'Model Preset: Review');
       // An external edit can invalidate a selected preset, but must not change
       // the selection, invoke a fallback provider or repair the file.
       final file = File(
@@ -442,12 +515,7 @@ void _registerRunCases(
       await f.create('review', _firstValues);
       await startPresetFrontends(f);
       await SelectorPane(f).present(tester, runs.owner.session);
-      await chooseSelector(
-        tester,
-        noModelPreset,
-        'Review',
-        'Model Preset: Review',
-      );
+      await waitForText(tester, 'Model Preset: Review');
       final runA = await runs.advance(RunState.waiting);
       final binding = f.runtime.registry.resolveExact(
         modelProviderCapability,

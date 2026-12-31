@@ -574,7 +574,7 @@ void main() {
       ('failed', 'could not read'),
       ('missing provider', 'not registered'),
       ('unavailable endpoint', 'endpoint is unavailable'),
-      ('null without direct model', 'Select a Model Preset'),
+      ('null without direct model', 'Configure a Model Preset'),
     ]) {
       test(
         '$problem fails preparation without substituting a provider',
@@ -3529,7 +3529,10 @@ Future<Object?> snapshot() => requestOwningBackend('probe', 'snapshot', <String,
     () async {
       final controller = fixture.owners().getOrCreate(fixture.session);
       expect(controller.canStart, isFalse);
-      expect(controller.unavailableReason, contains('Select a Model Preset'));
+      expect(
+        controller.unavailableReason,
+        contains('Configure a Model Preset'),
+      );
       await expectLater(controller.startRun(), throwsStateError);
       expect(fixture.ids.values, isEmpty);
       expect(controller.latestRunId, isNull);

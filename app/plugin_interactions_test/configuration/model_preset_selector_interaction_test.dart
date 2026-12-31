@@ -21,6 +21,7 @@ import '../../test/support/model_preset_fixture.dart';
 import '../../test/support/selection_sessions.dart';
 
 const _defaultAgent = 'Agent: Editor';
+const _defaultPreset = 'Model Preset: Edit model';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -82,11 +83,13 @@ void main() {
         {'name': 'Editor', 'instructions': 'Edit the request.'},
       );
       await f.create('review', {...presetValues, 'name': 'Review model'});
+      await f.create('edit', {...presetValues, 'name': 'Edit model'});
     }
 
     testWidgets(
       'a strategy omitting the location shows and queries neither selector',
-      (tester) async {
+      (tester) => tester.runAsync(() async {
+        await createRecords();
         final pane = SelectorPane(f, placeLocation: false);
         await pane.present(tester, graph.session);
         await tester.pumpAndSettle();
@@ -96,7 +99,7 @@ void main() {
         expect(f.reads, 0);
         expect(f.storage.calls, isEmpty);
         expectNoInference(f, graph);
-      },
+      }),
     );
 
     testWidgets(
@@ -106,14 +109,15 @@ void main() {
         final pane = SelectorPane(f);
         await pane.present(tester, graph.session);
         await waitForText(tester, _defaultAgent);
-        await waitForText(tester, noModelPreset);
+        await waitForText(tester, _defaultPreset);
+        expectNoInference(f, graph);
         expect(
           tester
               .widgetList<Text>(
                 find.textContaining(RegExp('^(Agent|Model Preset):')),
               )
               .map((w) => w.data),
-          [_defaultAgent, noModelPreset],
+          [_defaultAgent, _defaultPreset],
           reason: 'Both contributions are mounted in declared order.',
         );
         await chooseSelector(
@@ -122,7 +126,7 @@ void main() {
           'Reviewer',
           'Agent: Reviewer',
         );
-        await tapText(tester, noModelPreset);
+        await tapText(tester, _defaultPreset);
         await waitForText(tester, 'Review model');
         final gate = f.storage.holdTransaction(afterCommit: true);
         addTearDown(gate.release);
@@ -136,7 +140,7 @@ void main() {
         await waitForText(tester, 'Loading Model Presets...');
         gate.release();
         await waitForText(tester, _defaultAgent);
-        await waitForText(tester, noModelPreset);
+        await waitForText(tester, _defaultPreset);
         expect(find.text('Agent: Reviewer'), findsNothing);
         expect(find.text('Model Preset: Review model'), findsNothing);
         expect(
@@ -145,7 +149,7 @@ void main() {
               graph.otherSession.id.value,
             ),
           ),
-          (graph.otherSession.id.value, null, 0),
+          (graph.otherSession.id.value, 'edit', 1),
         );
         await pane.present(tester, graph.session);
         await waitForText(tester, 'Agent: Reviewer');
@@ -154,7 +158,7 @@ void main() {
           selectionTuple(
             await f.selections.readSessionSelection(graph.session.id.value),
           ),
-          (graph.session.id.value, 'review', 1),
+          (graph.session.id.value, 'review', 2),
         );
         expectNoInference(f, graph);
         expect(tester.takeException(), isNull);
@@ -185,7 +189,7 @@ void main() {
               ? 'Model Preset selection is unavailable.'
               : 'Agent selection is unavailable.';
           await waitForText(tester, failure);
-          final idle = modelFailed ? _defaultAgent : noModelPreset;
+          final idle = modelFailed ? _defaultAgent : _defaultPreset;
           final choice = modelFailed ? 'Reviewer' : 'Review model';
           final selected = modelFailed
               ? 'Agent: Reviewer'
@@ -202,7 +206,7 @@ void main() {
           await chooseSelector(
             tester,
             selected,
-            modelFailed ? 'Editor' : 'No Model Preset',
+            modelFailed ? 'Editor' : 'Edit model',
             idle,
           );
           expectNoInference(f, graph);
@@ -220,7 +224,7 @@ void main() {
         await waitForText(tester, _defaultAgent);
         await chooseSelector(
           tester,
-          noModelPreset,
+          _defaultPreset,
           'Review model',
           'Model Preset: Review model',
         );
@@ -291,9 +295,12 @@ void main() {
         expect(selectionTuple(await selections.readSessionSelection(id)), (
           id,
           'review',
-          1,
+          2,
         ));
-        expect((await presets.readPresets()).presets.single.presetId, 'review');
+        expect((await presets.readPresets()).presets.map((p) => p.presetId), [
+          'edit',
+          'review',
+        ]);
         expect(
           f.storage.calls,
           contains(projectStorageServiceQueryForSessionId),

@@ -98,10 +98,11 @@ design: an Agent, a model preference and an action, not three aliases for a stra
   configured provider instance and exact model*, with optional reasoning effort; the
   name is not a cross-provider class. Renaming it keeps its ID. In
   [Model Configuration](../../../plugins/model_configuration/README.md#choosing-a-model-preset),
-  browse the catalog or enter IDs directly, save the preset, then select it for the
-  Session. Global Settings starts with no presets; saving one selects nothing. Stock
-  definitions await general configuration defaults. The normal desktop requires a
-  selection to run Chat.
+  browse the catalog or enter IDs directly and save the preset. The selector and
+  new Run preparation automatically select the first saved preset when a choice
+  is unset or confirmed deleted. Use **Model Preset** to switch or **Refresh**
+  after editing Settings. Global Settings starts with no presets; unlike Agents,
+  a configured model is required to run Chat on the normal desktop.
 - **Changing the next Run:** Agent and Model Configuration supply independent
   [execution controls](../../architecture/plugin-system/presentation.md#session-semantic-locations).
   Edit or select either while a Run is waiting for approval: on resume that Run still

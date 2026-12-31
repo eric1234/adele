@@ -25,7 +25,7 @@ command-line probe or separate installation per account is needed.
    not that OpenAI accepted the key. If not applied, use **Retry application**
    when offered; if **Restart required**, restart ADELE. Neither case calls for
    storing the same key again.
-4. [Create a Model Preset and select it in your Session](../model_configuration/README.md#choosing-a-model-preset).
+4. [Create a Model Preset and check the Session's choice](../model_configuration/README.md#choosing-a-model-preset).
    Choose the model on the intended provider; one provider can serve several
    presets. A listed model is not a test of inference. If a custom endpoint does
    not support model discovery, the preset editor also accepts a manual model ID.
