@@ -6,6 +6,7 @@ import 'package:adele_capabilities/adele_capabilities.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
+import 'package:path/path.dart' as p;
 
 import 'direct_child_names.dart';
 import 'foreground_process.dart';
@@ -232,49 +233,12 @@ final class GitWorktreeEnvironmentProvider
         environmentId: environment.id,
       );
     }
-    await _restoreRegistration(
+    final checkout = await _restoreRegistration(
       environment.id,
       repository,
       worktreeRoot,
-      state.branch,
     );
     await _providerDirectory(source.scope, state.worktreeRelativePath);
-    final _GitRepository worktree = await _inspectRepository(
-      worktreeRoot,
-      failureCode: 'restore_worktree_invalid',
-      failureMessage: 'The retained path is not a usable Git worktree.',
-    );
-    if (worktree.root.path != worktreeRoot.path ||
-        worktree.commonDirectory.path != repository.commonDirectory.path) {
-      throw _environmentFailure(
-        'restore_worktree_mismatch',
-        'The retained path is not the expected linked Git worktree.',
-        environmentId: environment.id,
-      );
-    }
-    await _requireLinkedWorktree(
-      environment.id,
-      worktreeRoot,
-      repository.commonDirectory,
-    );
-    final String branchRef = await _gitOutput(
-      worktreeRoot,
-      const <String>['symbolic-ref', '--quiet', 'HEAD'],
-      code: 'restore_branch_invalid',
-      message: 'The retained Git worktree is not on its expected branch.',
-    );
-    final String expectedBranchRef = 'refs/heads/${state.branch}';
-    if (branchRef != expectedBranchRef) {
-      throw _environmentFailure(
-        'restore_branch_mismatch',
-        'The retained Git worktree branch changed unexpectedly.',
-        environmentId: environment.id,
-        details: <String, Object?>{
-          'expectedBranchRef': expectedBranchRef,
-          'actualBranchRef': branchRef,
-        },
-      );
-    }
     final WorktreeEnvironment live = await _scopedWorktreeEnvironment(
       environmentId: environment.id,
       projectRepositoryRoot: repository.root,
@@ -284,6 +248,15 @@ final class GitWorktreeEnvironmentProvider
       failureMessage:
           'The retained worktree does not contain the Project source scope.',
     );
+    final liveCheckout = live.gitCheckout!;
+    if (liveCheckout.marker != checkout.marker ||
+        !_sameLocalPath(liveCheckout.gitDirectory.path, checkout.metadata)) {
+      throw _environmentFailure(
+        'restore_worktree_mismatch',
+        'The linked Git checkout changed during restoration.',
+        environmentId: environment.id,
+      );
+    }
     _requireOpen();
     liveObjects.bind(environment.id, live);
     return EnvironmentProviderResult(
@@ -737,7 +710,10 @@ typedef _GitWorktreeRegistration = ({
   String path,
   String? branchRef,
   String? head,
+  bool detached,
 });
+
+typedef _LinkedCheckout = ({String metadata, String marker});
 
 final class _GitSource {
   const _GitSource({
@@ -1105,42 +1081,6 @@ Future<WorktreeEnvironment> _scopedWorktreeEnvironment({
   return live;
 }
 
-Future<void> _requireLinkedWorktree(
-  EnvironmentId environmentId,
-  Directory worktree,
-  Directory commonDirectory,
-) async {
-  final String gitDirectoryPath = await _gitOutput(
-    worktree,
-    const <String>['rev-parse', '--absolute-git-dir'],
-    code: 'restore_worktree_invalid',
-    message: 'The retained path is not a linked Git worktree.',
-  );
-  final Directory gitDirectory;
-  try {
-    gitDirectory = Directory(
-      await Directory(gitDirectoryPath).resolveSymbolicLinks(),
-    );
-  } on FileSystemException {
-    throw _environmentFailure(
-      'restore_worktree_invalid',
-      'The retained linked-worktree metadata is unavailable.',
-      environmentId: environmentId,
-    );
-  }
-  final String linkedMetadataRoot =
-      '${commonDirectory.path}${Platform.pathSeparator}worktrees';
-  final String linkedMetadataPrefix =
-      '$linkedMetadataRoot${Platform.pathSeparator}';
-  if (!gitDirectory.path.startsWith(linkedMetadataPrefix)) {
-    throw _environmentFailure(
-      'restore_worktree_mismatch',
-      'The retained path is not a provider-managed linked Git worktree.',
-      environmentId: environmentId,
-    );
-  }
-}
-
 Map<String, Object?> _providerState({
   required EnvironmentId environmentId,
   required _GitSource source,
@@ -1383,20 +1323,29 @@ List<_GitWorktreeRegistration> _parseWorktreeInventory(String output) {
   String? path;
   String? branchRef;
   String? head;
+  bool detached = false;
   for (final String field in output.split('\u0000')) {
     if (field.isEmpty) {
       if (path != null) {
-        registrations.add((path: path, branchRef: branchRef, head: head));
+        registrations.add((
+          path: path,
+          branchRef: branchRef,
+          head: head,
+          detached: detached,
+        ));
       }
       path = null;
       branchRef = null;
       head = null;
+      detached = false;
     } else if (field.startsWith('worktree ')) {
       path = field.substring('worktree '.length);
     } else if (field.startsWith('branch ')) {
       branchRef = field.substring('branch '.length);
     } else if (field.startsWith('HEAD ')) {
       head = field.substring('HEAD '.length);
+    } else if (field == 'detached') {
+      detached = true;
     }
   }
   return registrations;
@@ -1413,46 +1362,65 @@ Future<List<_GitWorktreeRegistration>> _worktreeInventory(
   ),
 );
 
-Future<void> _restoreRegistration(
+Future<_LinkedCheckout> _restoreRegistration(
   EnvironmentId environmentId,
   _GitRepository repository,
   Directory worktree,
-  String branch,
 ) async {
-  final String expectedRef = 'refs/heads/$branch';
   final inventory = await _worktreeInventory(repository.root);
-  final registrations = inventory
-      .where((entry) => entry.branchRef == expectedRef)
+  final current = inventory
+      .where((entry) => _sameLocalPath(entry.path, worktree.path))
       .toList();
-  if (registrations.length != 1) {
-    throw _environmentFailure(
-      'restore_branch_mismatch',
-      'Git must register exactly one worktree for the retained branch.',
-      environmentId: environmentId,
-    );
+  if (current.length == 1) {
+    return _validateRegistration(repository, worktree, current.single);
   }
-  final String registeredPath = registrations.single.path;
-  if (_sameLocalPath(registeredPath, worktree.path)) return;
-  if (inventory.any((entry) => !_isAbsolutePath(entry.path))) {
-    throw _environmentFailure(
-      'restore_worktree_invalid',
-      'Git repair requires absolute registered worktree paths.',
-      environmentId: environmentId,
-    );
-  }
-  if (!await _pathIsAbsent(registeredPath)) {
+  if (current.isNotEmpty ||
+      inventory.any(
+        (entry) =>
+            !_isAbsolutePath(entry.path) ||
+            !_sameLocalPath(p.normalize(entry.path), entry.path),
+      )) {
     throw _environmentFailure(
       'restore_worktree_conflict',
-      'The retained branch is registered at another existing path.',
+      'Git repair requires unambiguous absolute worktree paths.',
       environmentId: environmentId,
     );
   }
 
-  await _validateRepairGitfile(
+  // A whole-repository move changes the prefix, not the Project scope or
+  // allocated checkout path. Neither the creation branch nor HEAD identifies it.
+  final placement = p.relative(worktree.path, from: repository.root.path);
+  final candidates = inventory
+      .skip(1)
+      .where(
+        (entry) => p.normalize(entry.path).endsWith('${p.separator}$placement'),
+      )
+      .toList();
+  if (candidates.length != 1) {
+    throw _environmentFailure(
+      'restore_worktree_mismatch',
+      'Git must register exactly one checkout at the retained placement.',
+      environmentId: environmentId,
+    );
+  }
+  final registration = candidates.single;
+  final registeredPath = registration.path;
+  if (!await _pathIsAbsent(registeredPath)) {
+    throw _environmentFailure(
+      'restore_worktree_conflict',
+      'The registered checkout still exists at its previous path.',
+      environmentId: environmentId,
+    );
+  }
+
+  final checkout = await _validateRegistration(
     repository,
     worktree,
-    registrations.single,
-    allowStale: true,
+    registration,
+    oldRoot: registeredPath.substring(
+      0,
+      registeredPath.length - placement.length,
+    ),
   );
   // Git repair also visits every other registered linked checkout. Validate
   // those live paths first so it cannot "fix" a foreign checkout or alias.
@@ -1476,11 +1444,13 @@ Future<void> _restoreRegistration(
         environmentId: environmentId,
       );
     }
-    await _validateRepairGitfile(repository, Directory(entry.path), entry);
+    await _validateRegistration(repository, Directory(entry.path), entry);
   }
   final latest = await _worktreeInventory(repository.root);
   if (latest.length != inventory.length ||
-      inventory.indexed.any((entry) => latest[entry.$1] != entry.$2)) {
+      inventory.indexed.any((entry) => latest[entry.$1] != entry.$2) ||
+      !await _pathIsAbsent(registeredPath) ||
+      await readGitWorktreeMarker(worktree) != checkout.marker) {
     throw _environmentFailure(
       'restore_worktree_conflict',
       'Git worktree registrations changed during repair validation.',
@@ -1495,17 +1465,33 @@ Future<void> _restoreRegistration(
         'Git could not repair the moved worktree. Relocation requires '
         'Git worktree repair support.',
   );
-  final repaired = (await _worktreeInventory(
-    repository.root,
-  )).where((entry) => entry.branchRef == expectedRef).toList();
+  final after = await _worktreeInventory(repository.root);
+  final repaired = after
+      .where((entry) => _sameLocalPath(entry.path, worktree.path))
+      .toList();
   if (repaired.length != 1 ||
-      !_sameLocalPath(repaired.single.path, worktree.path)) {
+      after.any((entry) => _sameLocalPath(entry.path, registeredPath)) ||
+      repaired.single.head != registration.head ||
+      repaired.single.branchRef != registration.branchRef) {
     throw _environmentFailure(
       'restore_worktree_mismatch',
-      'Git repair did not register the retained branch at its expected path.',
+      'Git repair did not register the retained checkout at its expected path.',
       environmentId: environmentId,
     );
   }
+  final validated = await _validateRegistration(
+    repository,
+    worktree,
+    repaired.single,
+  );
+  if (!_sameLocalPath(validated.metadata, checkout.metadata)) {
+    throw _environmentFailure(
+      'restore_worktree_mismatch',
+      'Git repair changed the linked worktree identity.',
+      environmentId: environmentId,
+    );
+  }
+  return validated;
 }
 
 Future<bool> _pathIsAbsent(String path) async {
@@ -1532,14 +1518,18 @@ Future<bool> _pathIsAbsent(String path) async {
   );
 }
 
-Future<void> _validateRepairGitfile(
+bool _pointsTo(String target, String expected, {required String from}) =>
+    _sameLocalPath(target, expected) ||
+    _sameLocalPath(target, p.relative(expected, from: from));
+
+Future<_LinkedCheckout> _validateRegistration(
   _GitRepository repository,
   Directory worktree,
   _GitWorktreeRegistration registration, {
-  bool allowStale = false,
+  String? oldRoot,
 }) async {
   const String code = 'restore_worktree_mismatch';
-  const String message = 'A worktree Git marker cannot be safely repaired.';
+  const String message = 'The Git worktree does not match its registration.';
   const failure = EnvironmentFailure(
     code: code,
     message: message,
@@ -1554,60 +1544,56 @@ Future<void> _validateRepairGitfile(
             FileSystemEntityType.file) {
       throw failure;
     }
-    String gitDirectory;
-    bool stale = false;
+    final String marker;
     try {
-      // Resolve the gitfile without loading a possibly foreign configuration.
-      gitDirectory = await _gitOutput(
+      marker = await readGitWorktreeMarker(worktree);
+    } on EnvironmentFailure {
+      throw const EnvironmentFailure(
+        code: 'restore_worktree_invalid',
+        message:
+            'The retained path must contain a direct linked-worktree gitfile.',
+        details: {},
+      );
+    }
+    final target = _stripTerminalLineEnding(
+      marker,
+    ).substring('gitdir: '.length);
+    // Git assigns the metadata ID, possibly with a collision suffix. Only the
+    // gitfile can supply it, and only a direct child of worktrees is eligible.
+    final id = p.basename(target);
+    if (id.isEmpty || id == '.' || id == '..' || id.contains('\x00')) {
+      throw failure;
+    }
+    final commonPath = repository.commonDirectory.path;
+    final gitDirectory = p.join(commonPath, 'worktrees', id);
+    final stale = !_pointsTo(target, gitDirectory, from: worktree.path);
+    if (stale) {
+      if (oldRoot == null ||
+          !RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(id) ||
+          !p.isWithin(repository.root.path, commonPath)) {
+        throw failure;
+      }
+      final oldMetadata = p.join(
+        oldRoot,
+        p.relative(gitDirectory, from: repository.root.path),
+      );
+      if (!_sameLocalPath(target, oldMetadata) ||
+          !await _pathIsAbsent(target)) {
+        throw failure;
+      }
+    } else {
+      // Resolve without loading a possibly foreign checkout configuration.
+      final resolved = await _gitOutput(
         repository.root,
         <String>['rev-parse', '--resolve-git-dir', gitfile.path],
         code: code,
         message: message,
       );
-    } on EnvironmentFailure catch (error) {
-      if (!allowStale || error.code != code) rethrow;
-      stale = true;
-      // Inspect only the documented checkout gitfile, never private worktree
-      // registration files. Git remains authoritative for branch/registration.
-      if (await gitfile.length() > 16384) throw failure;
-      final String marker = _stripTerminalLineEnding(
-        await gitfile.readAsString(),
-      );
-      if (!marker.startsWith('gitdir: ')) throw failure;
-      final String target = marker.substring('gitdir: '.length);
-      final String oldGitDirectory = _isAbsolutePath(target)
-          ? target
-          : _childPath(worktree.path, target);
-      if (!await _pathIsAbsent(oldGitDirectory)) {
-        throw failure;
-      }
-      final String id = target
-          .split(Platform.isWindows ? RegExp(r'[\\/]') : '/')
-          .last;
-      if (!RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(id) ||
-          RegExp(r'[\x00-\x1f\x7f]').hasMatch(id)) {
-        throw failure;
-      }
-      gitDirectory = _childPath(
-        _childPath(repository.commonDirectory.path, 'worktrees'),
-        id,
-      );
-    }
-    if (Platform.isWindows) {
-      gitDirectory = gitDirectory.replaceAll('/', Platform.pathSeparator);
-    }
-    final String relative = _relativePathWithin(
-      repository.commonDirectory,
-      Directory(gitDirectory),
-      failureCode: code,
-      failureMessage: message,
-    );
-    if (relative.split('/').length != 2 || !relative.startsWith('worktrees/')) {
-      throw failure;
+      if (!_sameLocalPath(resolved, gitDirectory)) throw failure;
     }
     final Directory metadata = await _providerDirectory(
       repository.commonDirectory,
-      relative,
+      'worktrees/$id',
     );
     final String backlinkPath = await _gitOutput(
       repository.root,
@@ -1625,12 +1611,19 @@ Future<void> _validateRepairGitfile(
             FileSystemEntityType.file) {
       throw failure;
     }
-    // Git omits unreadable/empty backlinks from inventory. Check membership
-    // prerequisites without parsing private registration contents; also forbid
-    // a symlink here because repair writes this file.
+    // Porcelain lists checkout paths, not metadata IDs. Check the reverse link
+    // too: two detached siblings can have identical HEAD observations.
     final RandomAccessFile backlink = await File(backlinkPath).open();
     try {
-      if (await backlink.readByte() == -1) throw failure;
+      final bytes = await backlink.read(16385);
+      if (bytes.length > 16384 ||
+          !_pointsTo(
+            _stripTerminalLineEnding(utf8.decode(bytes)),
+            _childPath(registration.path, '.git'),
+            from: metadata.path,
+          )) {
+        throw failure;
+      }
     } finally {
       await backlink.close();
     }
@@ -1653,7 +1646,12 @@ Future<void> _validateRepairGitfile(
     }
     final String actualHead = await _gitOutput(
       repository.root,
-      <String>['--git-dir=${metadata.path}', 'rev-parse', 'HEAD'],
+      <String>[
+        '--git-dir=${metadata.path}',
+        'rev-parse',
+        '--verify',
+        'HEAD^{commit}',
+      ],
       code: code,
       message: message,
     );
@@ -1668,7 +1666,9 @@ Future<void> _validateRepairGitfile(
       code: code,
       message: message,
     );
-    if (actualHead != registration.head ||
+    if (registration.detached != (registration.branchRef == null) ||
+        (!registration.detached && !actualRef.startsWith('refs/heads/')) ||
+        actualHead != registration.head ||
         actualRef != (registration.branchRef ?? 'HEAD')) {
       throw failure;
     }
@@ -1686,6 +1686,7 @@ Future<void> _validateRepairGitfile(
         throw failure;
       }
     }
+    return (metadata: metadata.path, marker: marker);
   } on FileSystemException {
     throw failure;
   } on FormatException {
