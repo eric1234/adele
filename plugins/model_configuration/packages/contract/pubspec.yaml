@@ -11,6 +11,7 @@ resolution: workspace
 dependencies:
   adele_contract: ^0.1.0
   adele_model_provider: ^0.1.0
+  adele_plugin_api: ^0.1.0
   adele_settings: ^0.1.0
 
 dev_dependencies:

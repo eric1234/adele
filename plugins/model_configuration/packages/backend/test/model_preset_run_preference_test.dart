@@ -238,6 +238,11 @@ final class _Sources
   }
 
   @override
+  Future<ModelPresetSelectionResolution> resolveSessionSelection(
+    String sessionId,
+  ) => throw UnsupportedError('Capture must only read the stored selection.');
+
+  @override
   Future<ModelPresetSelectionSnapshot> updateSessionSelection(
     String sessionId,
     String? selectedPresetId,
