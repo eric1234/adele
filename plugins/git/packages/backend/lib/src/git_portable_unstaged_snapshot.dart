@@ -48,6 +48,8 @@ final class GitTaskComparisonAnchor {
   });
 
   final String baselineCommit;
+
+  /// The original local branch at enrollment, not a constraint on current HEAD.
   final String expectedBranchRef;
 }
 
@@ -197,7 +199,7 @@ final class _PortableSnapshot {
           anchor.expectedBranchRef.contains(RegExp(r'[\x00-\x20\x7f]'))) {
         throw _failure(
           'invalid_branch',
-          'Task changes require a full branch ref.',
+          'The retained Task branch must be a full local ref.',
         );
       }
       final valid = await git([
@@ -214,17 +216,9 @@ final class _PortableSnapshot {
     final head = includeStaged ? await readHead() : null;
     if (anchor != null) {
       if (head!.commit.length != oidWidth) throw _malformed();
-      if (head.reference.isEmpty) {
-        throw _failure(
-          'detached_head',
-          'Task changes require the retained branch.',
-        );
-      }
-      if (head.reference != '${anchor.expectedBranchRef}\n') {
-        throw _failure(
-          'unexpected_branch',
-          'HEAD is not on the retained Task branch.',
-        );
+      if (head.reference.isNotEmpty &&
+          !head.reference.startsWith('refs/heads/')) {
+        throw _malformed();
       }
       if (head.commit != anchor.baselineCommit) {
         await validateCommit(head.commit, oidWidth!, baseline: false);

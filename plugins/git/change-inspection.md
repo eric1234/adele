@@ -10,7 +10,14 @@ not stage changes. For index writes, see [Git review approval](review-approval.m
 | --- | --- |
 | Unstaged | Index to working content, including nonignored untracked additions. Does not require a HEAD commit. Unmerged paths appear as inline conflict entries. |
 | Uncommitted | Staged (HEAD to resolved index) and Unstaged separately, with unmerged paths in a separate conflict collection rather than either layer. Requires a HEAD commit; a detached HEAD is sufficient. |
-| Task | Committed (fixed Task baseline to current HEAD), plus the same Uncommitted layers and conflicts. Requires the [selected Environment's anchor](#task-comparison-anchors) and attached expected branch. Not a commit log or a baseline-to-working diff. |
+| Task / Branch | Committed (the [selected Environment's fixed baseline](#task-comparison-anchors) tree to the captured HEAD tree), plus the same Uncommitted layers and conflicts. HEAD can be on any local branch or detached at a commit. |
+
+Each refresh, including after reopening a Session, uses the current checkout.
+Committed shows the net tree difference, not a history of the Task's branches
+or authors. It includes upstream edits brought into the new branch and omits
+work left only on an abandoned branch. No ancestry is required. A change to
+HEAD detected *during* inspection invalidates the whole snapshot, even a branch
+switch at the same commit.
 
 With HEAD `A`, index `B`, working `A`, both changes matter: Staged shows `A` to
 `B`; Unstaged shows `B` to `A`. A staged deletion followed by a working-file
@@ -101,15 +108,15 @@ There are two different places to investigate a failed Task snapshot:
    takes a trusted `GitTaskComparisonAnchor` at construction, independent of SQL.
    The original full SHA-1 or SHA-256 ID must match the repository's object
    format and identify an available, verified **commit**, not a tag to peel or a
-   revision expression. HEAD must be attached to the exact retained
-   `refs/heads/...` ref. `baseline_unavailable` can mean no retained row **or**
-   an unavailable commit; distinguish these before investigating the branch.
-   `detached_head` and `unexpected_branch` are branch failures. There is no
-   current-HEAD, merge-base or default-branch fallback. A missing or invalid
+   revision expression. The original `refs/heads/...` name is immutable enrollment
+   metadata: Git validates its syntax but never follows it. Renaming, deleting or
+   reusing that name does not move the baseline. `baseline_unavailable` can mean
+   no retained row **or** an unavailable commit. There is no current-HEAD,
+   merge-base or default-branch fallback. A missing or invalid
    anchor does not prevent ordinary Environment restore, Unstaged or Uncommitted.
 
 For a stock Worktree, [establishment](packages/backend/lib/src/git_worktree_environment_provider.dart)
-captures the original commit and expected branch once; core commits the required
+captures the original commit and branch once; core commits the required
 [Git anchor row](packages/backend/lib/src/git_task_anchor_schema.dart) with Task
 and Environment creation. The row is not duplicated in the live checkout or
 provider state; restore does not recreate it. For an independent compatible
@@ -152,7 +159,7 @@ comments, including how it displays outdated or uninspected anchors.
 | Question | Start with |
 | --- | --- |
 | Is Git returning the wrong repository, layer, or hunk? | Plain-Dart [discovery](packages/backend/test/git_portable_discovery_test.dart), [portable snapshots and scaling](packages/backend/test/git_portable_unstaged_snapshot_test.dart), [pure parsing](packages/backend/test/git_snapshot_parsing_test.dart) and [real-Git object diff tests](packages/backend/test/git_portable_cached_diff_test.dart). |
-| Is a Task failure in setup, routing, or the repository? | [Adapter deadline and failure tests](packages/backend/test/git_persisted_change_set_source_test.dart); [real Project storage and enrollment](packages/desktop_tests/test/git_task_anchor_store_test.dart); [missing row, missing object and wrong branch after reopen](packages/desktop_tests/test/durable_task_git_comparison_test.dart). A storage double does not demonstrate durability. |
+| Is a Task failure in setup, routing, or the repository? | [Adapter deadline and failure tests](packages/backend/test/git_persisted_change_set_source_test.dart); [real Project storage and enrollment](packages/desktop_tests/test/git_task_anchor_store_test.dart); [branch changes, detached HEAD and missing evidence after reopen](packages/desktop_tests/test/durable_task_git_comparison_test.dart). A storage double does not demonstrate durability. |
 | Is the failure at a component boundary? | [Hosted Git service](packages/desktop_tests/test/prepared_portable_git_service_integration_test.dart) uses an independent Environment and compiled test consumer; [desktop authority tests](../../app/test/prepared_portable_git_integration_test.dart) own host admission; [stock Diff/Git interaction](../../app/plugin_interactions_test/review/prepared_portable_git_stock_integration_test.dart) exercises the actual pane. |
 
 Use the [testing guide](../../docs/development/testing.md) for setup and target

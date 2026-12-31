@@ -51,7 +51,7 @@ backing](project-storage.md#storage-scope-and-limits), never a storage-error
 fallback. Ordinary Environment-addressed plugin writes are available only
 after publication and cannot join this transaction.
 
-For example, Git retains its original comparison commit and expected branch as
+For example, Git retains its original comparison commit and original branch as
 Git-owned rows, not operational state that restore should recreate. See the
 [`EnvironmentInitialState` bounds](../../../packages/environment/lib/adele_environment.dart),
 [admission and rollback tests](../../../app/test/core/environment_initial_state_lifecycle_test.dart)
