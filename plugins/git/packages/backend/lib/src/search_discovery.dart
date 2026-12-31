@@ -93,7 +93,7 @@ EnvironmentFailure _searchFailure(EnvironmentFailure failure) {
 }
 
 GitSystemProgramProbe _searchProbe(
-  GitBufferedProcessSupervisor supervisor,
+  GitProcessSupervisor supervisor,
   EnvironmentId environmentId,
   WorktreeEnvironment environment,
   int Function() requireBinding,

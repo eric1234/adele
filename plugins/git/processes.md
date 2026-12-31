@@ -21,11 +21,12 @@ allows a directory symlink if its resolved target stays in that root. This
 confines the **starting directory**, not the executable or what it can access.
 Rechecking the path is not atomic with spawn.
 
-For noninteractive commands, the [foreground supervisor's launch helpers](packages/backend/lib/src/foreground_process.dart)
+For noninteractive commands, the [launch helpers](packages/backend/lib/src/foreground_process.dart)
 check executable access and require util-linux `setsid` at `/usr/bin/setsid` or
 `/bin/setsid`, not an arbitrary launcher from `PATH`. Starting `setsid` does
 not prove its later `exec` succeeded: 126/127 can mean a handoff failure **or**
-a real child exit code. Cleanup targets the owned process group on leader exit,
+a real child exit code. The [process supervisor](packages/backend/lib/src/process_supervisor.dart)
+targets the owned process group on leader exit,
 timeout, stream cancellation or shutdown. Even a late native start remains
 owned, but a detached descendant can escape. Cleanup does not roll back effects.
 
@@ -77,7 +78,7 @@ uses TERM then KILL if needed; ordinary group cleanup after exit is not stop evi
 ## Search discovery
 
 `describeSearch` is a provider observation, not a user command. [Discovery](packages/backend/lib/src/search_discovery.dart)
-uses the same installation rules for `rg`. The [buffered supervisor](packages/backend/lib/src/buffered_process.dart)
+uses the same installation rules for `rg`. The [process supervisor](packages/backend/lib/src/process_supervisor.dart)
 launches ripgrep directly through `setsid` with provider-built arguments and only
 `LC_ALL=C` in the environment. The [bounded probe](packages/backend/test/search_discovery_test.dart)
 checks enumeration, exclusion and JSON flags with `--version` from `/`.
@@ -159,7 +160,7 @@ Use `runBufferedProcess` for a single literal argv invocation requiring exact
 stdin followed by EOF, separate byte-exact stdout and stderr, and the actual
 exit code (including nonzero). Both pipes are drained concurrently. The
 [binary contract](../../packages/environment/lib/adele_environment.dart) defines
-canonical Base64 and independent byte limits; the [buffered supervisor](packages/backend/lib/src/buffered_process.dart)
+canonical Base64 and independent byte limits; [buffered execution](packages/backend/lib/src/buffered_process.dart)
 enforces them without spooling. Input refusal, incomplete I/O, timeout or overflow
 fails the whole call, even if the leader exits zero. There is no partial result.
 
@@ -228,7 +229,7 @@ boundary that failed:
 | --- | --- |
 | Wrong cwd, shell profile, missing text or incomplete drain | [Worktree provider tests](packages/backend/test/git_worktree_environment_provider_test.dart); [AOT shared-host tests](packages/backend/test/backend_host_integration_test.dart) for generated transport. Only the terminal checks use the PTY helper. |
 | Stock search without a PTY helper, including after restart | [Prepared self-development integration](packages/desktop_tests/test/prepared_search_integration_test.dart) in `git_desktop_tests`. Set `ADELE_REQUIRE_RIPGREP=1` to require the real system search case locally. |
-| Partial binary input/output or late process start | [Buffered supervisor tests](packages/backend/test/buffered_process_test.dart); [prepared Git integration](packages/desktop_tests/test/prepared_git_buffered_process_integration_test.dart) for exact bytes through a separate caller. |
+| Partial binary input/output or late process start | [Process supervisor tests](packages/backend/test/buffered_process_test.dart); [prepared Git integration](packages/desktop_tests/test/prepared_git_buffered_process_integration_test.dart) for exact bytes through a separate caller. |
 | Wrong terminal resource, blocked close or failed cleanup | [Terminal supervisor tests](packages/backend/test/terminal_resources_test.dart) for handles and admission; [native PTY host tests](packages/backend/test/pty_host_test.dart) for real job control, overflow and helper loss. |
 | Authority or host retention rather than provider execution | Host [buffered grant and retirement](../../app/test/prepared_environment_buffered_process_integration_test.dart) or [terminal integration](../../app/test/environment_terminal_integration_test.dart) tests. |
 | Stock Command or Terminal interaction | [Remote Command/Git tests](../../app/plugin_interactions_test/execution/remote_model_tool_interaction_test.dart) for profile drift and process cleanup. The [workbench suite](../../app/plugin_interactions_test/workbench/normal_product_workbench_interaction_test.dart) runs the [console cases](../../app/plugin_interactions_test/workbench/command_console_workbench_cases.dart): S2b uses foreground pipes; T2 and T3b use real PTYs. |

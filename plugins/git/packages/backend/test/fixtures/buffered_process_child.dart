@@ -83,6 +83,9 @@ Future<void> main(List<String> arguments) async {
           arguments[2] == 'stdout' ? stdout : stderr,
           3 * 1024 * 1024,
         );
+      } else {
+        stdout.write('ready');
+        await stdout.flush();
       }
       await Future<void>.delayed(const Duration(seconds: 60));
     case 'holder':

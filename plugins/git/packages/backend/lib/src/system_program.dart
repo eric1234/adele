@@ -4,7 +4,7 @@ part of 'foreground_process.dart';
 /// Only the owning library can reuse the selection for a subsequent launch.
 final class GitSystemProgramProbe {
   GitSystemProgramProbe({
-    required GitBufferedProcessSupervisor supervisor,
+    required GitProcessSupervisor supervisor,
     required EnvironmentId environmentId,
     required WorktreeEnvironment environment,
     required int Function() requireBinding,
@@ -15,7 +15,7 @@ final class GitSystemProgramProbe {
        _requireBinding = requireBinding,
        _request = request;
 
-  final GitBufferedProcessSupervisor _owner;
+  final GitProcessSupervisor _owner;
   final EnvironmentId _environmentId;
   final WorktreeEnvironment _environment;
   final int Function() _requireBinding;
@@ -72,7 +72,7 @@ final class GitSystemProgramProbe {
       utf8.encode(
         jsonEncode([
           domain,
-          _owner._generation,
+          _owner._systemGeneration,
           _requireBinding(),
           _environmentId.value,
           _environment.root.path,

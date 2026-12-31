@@ -148,12 +148,12 @@ void main() {
       arguments: literal,
     );
     late GeneratedEnvironmentProvider host;
-    late GitBufferedProcessSupervisor supervisor;
+    late GitProcessSupervisor supervisor;
     late File program;
 
     setUp(() async {
       host = _generated(provider);
-      supervisor = GitBufferedProcessSupervisor(
+      supervisor = GitProcessSupervisor(
         searchInstallationDirectories: [installation.path],
       );
       addTearDown(supervisor.close);
@@ -691,7 +691,7 @@ void main() {
   for (final content in [false, true]) {
     final operation = content ? 'content search' : 'enumeration';
     Stream<Object> execute(
-      GitBufferedProcessSupervisor supervisor,
+      GitProcessSupervisor supervisor,
       EnvironmentSearchProfile profile, {
       int limit = 100,
     }) => content
@@ -713,7 +713,7 @@ void main() {
         'the deadline kills and reaps $operation held at $limit matches',
         () async {
           await install();
-          final supervisor = GitBufferedProcessSupervisor(
+          final supervisor = GitProcessSupervisor(
             searchDeadline: const Duration(seconds: 1),
             searchInstallationDirectories: [installation.path],
           );
@@ -751,7 +751,7 @@ void main() {
       final pending = Completer<Process>();
       final release = Completer<void>();
       var listening = false;
-      final supervisor = GitBufferedProcessSupervisor(
+      final supervisor = GitProcessSupervisor(
         searchInstallationDirectories: [installation.path],
         startProcess:
             (

@@ -18,6 +18,7 @@ import 'direct_child_names.dart';
 import 'worktree_environment.dart';
 
 part 'buffered_process.dart';
+part 'process_supervisor.dart';
 part 'search_content.dart';
 part 'search_discovery.dart';
 part 'search_files.dart';
@@ -31,7 +32,6 @@ part 'system_program_stream.dart';
 // not SDK byte/conversion buffers or emitted message copies. Two maximum SDK
 // reads need not fit; excess decoded admission fails rather than being queued.
 const int _maximumPendingOutputCharacters = 8 * 1024 * 1024;
-const Duration _processTerminationGrace = Duration(milliseconds: 250);
 const Duration _processPipeCloseGrace = Duration(seconds: 1);
 const Duration _processMaximumDrain = Duration(seconds: 10);
 const int _atCurrentWorkingDirectory = -100;
@@ -63,141 +63,6 @@ const Set<String> _retainedEnvironmentVariables = <String>{
   'XDG_DATA_HOME',
   'XDG_RUNTIME_DIR',
 };
-
-final class GitForegroundProcessSupervisor {
-  GitForegroundProcessSupervisor({
-    this.maximumPendingOutputCharacters = _maximumPendingOutputCharacters,
-    this.maximumEventCharacters = environmentProcessTextLimit,
-    this.drainClock,
-    Map<String, String>? shellEnvironment,
-  }) : _shellEnvironment = Map<String, String>.unmodifiable(
-         shellEnvironment ?? Platform.environment,
-       ) {
-    if (maximumPendingOutputCharacters < 1 ||
-        maximumPendingOutputCharacters > _maximumPendingOutputCharacters) {
-      throw ArgumentError.value(maximumPendingOutputCharacters);
-    }
-    if (maximumEventCharacters < 2 ||
-        maximumEventCharacters > environmentProcessTextLimit) {
-      throw ArgumentError.value(maximumEventCharacters);
-    }
-  }
-
-  final int maximumPendingOutputCharacters;
-  final int maximumEventCharacters;
-  final GitForegroundProcessDrainClock? drainClock;
-  final Map<String, String> _shellEnvironment;
-  late final String _shellGeneration = _newProfileGeneration();
-  final Set<Future<void>> _shellDiscoveries = <Future<void>>{};
-  final Set<_ForegroundProcessExecution> _active =
-      <_ForegroundProcessExecution>{};
-  bool _closing = false;
-  Future<void>? _closeFuture;
-
-  /// Full decoded Strings retained across active executions, including prefixes.
-  int get pendingOutputCharacters => _active.fold(
-    0,
-    (total, execution) => total + execution._pendingCharacters,
-  );
-
-  Stream<EnvironmentProcessEvent> run({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required EnvironmentForegroundProcessRequest request,
-  }) => _run(
-    environmentId: environmentId,
-    environment: environment,
-    request: request,
-  );
-
-  Future<EnvironmentShellProfile> describeShell({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-  }) async {
-    void requireOpen() {
-      if (_closing) {
-        throw const EnvironmentFailure(
-          code: 'process_provider_closed',
-          message: 'The Environment provider is shutting down.',
-          details: <String, Object?>{},
-        );
-      }
-    }
-
-    requireOpen();
-    final settled = Completer<void>();
-    _shellDiscoveries.add(settled.future);
-    try {
-      final root = await environment.resolveProcessWorkingDirectory('');
-      requireOpen();
-      final shell = await _resolveShell(
-        environmentId,
-        root,
-        _shellEnvironment,
-        _shellGeneration,
-      );
-      requireOpen();
-      return shell.profile;
-    } finally {
-      _shellDiscoveries.remove(settled.future);
-      settled.complete();
-    }
-  }
-
-  Stream<EnvironmentProcessEvent> runShell({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    required EnvironmentShellCommandRequest request,
-  }) => _run(
-    environmentId: environmentId,
-    environment: environment,
-    shellRequest: request,
-  );
-
-  Stream<EnvironmentProcessEvent> _run({
-    required EnvironmentId environmentId,
-    required WorktreeEnvironment environment,
-    EnvironmentForegroundProcessRequest? request,
-    EnvironmentShellCommandRequest? shellRequest,
-  }) {
-    late final _ForegroundProcessExecution execution;
-    execution = _ForegroundProcessExecution(
-      environmentId: environmentId,
-      environment: environment,
-      request: request,
-      shellRequest: shellRequest,
-      shellEnvironment: _shellEnvironment,
-      resolveShell: () => _resolveShell(
-        environmentId,
-        environment.root,
-        _shellEnvironment,
-        _shellGeneration,
-      ),
-      maximumPendingOutputCharacters: maximumPendingOutputCharacters,
-      maximumEventCharacters: maximumEventCharacters,
-      drainClock: drainClock ?? GitForegroundProcessDrainClock(),
-      canStart: () => !_closing,
-      onStarted: () => _active.add(execution),
-      onFinished: () => _active.remove(execution),
-    );
-    return execution.stream;
-  }
-
-  Future<void> close() => _closeFuture ??= _close();
-
-  Future<void> _close() async {
-    _closing = true;
-    await Future.wait<void>([
-      ..._shellDiscoveries,
-      ..._active
-          .toList(growable: false)
-          .map(
-            (_ForegroundProcessExecution execution) =>
-                execution.cancel(closeStream: true),
-          ),
-    ]);
-  }
-}
 
 /// Supervisor-local monotonic clock seam; not an Environment request setting.
 class GitForegroundProcessDrainClock {
@@ -249,46 +114,28 @@ final class _LinuxEffectiveAccess {
 final _LinuxEffectiveAccess _linuxEffectiveAccess = _LinuxEffectiveAccess();
 
 final class _ForegroundProcessExecution {
-  _ForegroundProcessExecution({
-    required this.environmentId,
-    required this.environment,
-    required this.request,
-    required this.shellRequest,
-    required this.shellEnvironment,
-    required this.resolveShell,
-    required this.maximumPendingOutputCharacters,
-    required this.maximumEventCharacters,
-    required this.drainClock,
-    required bool Function() canStart,
-    required void Function() onStarted,
-    required void Function() onFinished,
-  }) : _canStart = canStart,
-       _onStarted = onStarted,
-       _onFinished = onFinished {
+  _ForegroundProcessExecution(
+    this.owner,
+    this.environmentId,
+    this.environment, {
+    this.request,
+    this.shellRequest,
+  }) : drainClock = owner.drainClock ?? GitForegroundProcessDrainClock() {
     _controller = StreamController<EnvironmentProcessEvent>(
       sync: true,
-      onListen: () {
-        if (_canStart()) _onStarted();
-        unawaited(_run());
-      },
+      onListen: () => unawaited(_run()),
       onPause: _pauseOutputSubscriptions,
       onResume: _scheduleOutput,
       onCancel: () => _producerClosing ? null : cancel(),
     );
   }
 
+  final GitProcessSupervisor owner;
   final EnvironmentId environmentId;
   final WorktreeEnvironment environment;
   final EnvironmentForegroundProcessRequest? request;
   final EnvironmentShellCommandRequest? shellRequest;
-  final Map<String, String> shellEnvironment;
-  final Future<_ResolvedShell> Function() resolveShell;
-  final int maximumPendingOutputCharacters;
-  final int maximumEventCharacters;
   final GitForegroundProcessDrainClock drainClock;
-  final bool Function() _canStart;
-  final void Function() _onStarted;
-  final void Function() _onFinished;
   final Completer<void> _finished = Completer<void>();
   final Completer<void> _stdoutDone = Completer<void>();
   final Completer<void> _stderrDone = Completer<void>();
@@ -298,10 +145,9 @@ final class _ForegroundProcessExecution {
   // Emitted prefixes remain charged until their entire String leaves the queue.
   int _pendingCharacters = 0;
   EnvironmentProcessOutputStream? _lastReadStream;
-  Process? _process;
+  _ProcessGroup? _child;
   StreamSubscription<String>? _stdoutSubscription;
   StreamSubscription<String>? _stderrSubscription;
-  Future<int>? _exitCode;
   Timer? _timeout;
   Timer? _outputPump;
   Timer? _drainTimer;
@@ -310,10 +156,8 @@ final class _ForegroundProcessExecution {
   Duration _drainHardRemaining = _processMaximumDrain;
   bool _draining = false;
   Future<void>? _outputCancellation;
-  Future<void>? _terminationFuture;
   bool _cancelled = false;
   bool _timedOut = false;
-  bool _leaderExited = false;
   bool _producerClosing = false;
   String? _outputFailure;
   bool _stdoutTruncated = false;
@@ -346,18 +190,16 @@ final class _ForegroundProcessExecution {
       } else {
         _requireShellSupportedPlatform();
       }
-      if (!_canStart()) {
-        throw _failure(
-          'process_provider_closed',
-          'The Environment provider is shutting down.',
-        );
-      }
+      owner._requireOpen(environmentId);
+      owner._foreground.add(this);
       Directory workingDirectory = await environment
           .resolveProcessWorkingDirectory(_relativeWorkingDirectory);
       if (_cancelled) return;
       final Map<String, String> childEnvironment = _childEnvironment(
         workingDirectory,
-        parentEnvironment: shellRequest == null ? null : shellEnvironment,
+        parentEnvironment: shellRequest == null
+            ? null
+            : owner._shellEnvironment,
       );
       late final String executable;
       late final List<String> arguments;
@@ -385,12 +227,17 @@ final class _ForegroundProcessExecution {
         );
       }
       workingDirectory = revalidated;
-      if (_cancelled || !_canStart()) return;
+      if (_cancelled || owner._closing) return;
 
       if (shellRequest case final shellCommand?) {
         // Discovery stays inside this execution's ownership. Cancellation/close
         // waits for it and fences spawn, including a late Process.start result.
-        final shell = await resolveShell();
+        final shell = await _resolveShell(
+          environmentId,
+          environment.root,
+          owner._shellEnvironment,
+          owner._shellGeneration,
+        );
         if (shell.profile.profileId != shellCommand.expectedProfileId) {
           throw _failure(
             environmentShellProfileChangedCode,
@@ -399,19 +246,17 @@ final class _ForegroundProcessExecution {
         }
         executable = shell.invocation;
         arguments = <String>[...shell.arguments, shellCommand.command];
-        if (_cancelled || !_canStart()) return;
+        if (_cancelled || owner._closing) return;
       }
 
-      final Process process;
+      final _ProcessGroup child;
       try {
-        process = await Process.start(
-          launcher,
-          <String>['--', executable, ...arguments],
+        child = await owner._launch(
+          launcher: launcher,
+          executable: executable,
+          arguments: arguments,
           workingDirectory: workingDirectory.path,
           environment: childEnvironment,
-          includeParentEnvironment: false,
-          runInShell: false,
-          mode: ProcessStartMode.normal,
         );
       } on ProcessException catch (error) {
         throw _failure(
@@ -420,14 +265,9 @@ final class _ForegroundProcessExecution {
           details: <String, Object?>{'reason': error.message},
         );
       }
-      _process = process;
-      final Future<int> exitCodeFuture = process.exitCode.then((int value) {
-        _leaderExited = true;
-        return value;
-      });
-      _exitCode = exitCodeFuture;
-      unawaited(process.stdin.close().catchError((Object _) {}));
-      _listenToOutput(process);
+      _child = child;
+      unawaited(child.process.stdin.close().catchError((Object _) {}));
+      _listenToOutput(child.process);
       _timeout = Timer(Duration(seconds: _timeoutSeconds), () {
         if (_cancelled || _producerClosing) return;
         _timedOut = true;
@@ -436,13 +276,13 @@ final class _ForegroundProcessExecution {
         }
         unawaited(_terminateProcessGroup());
       });
-      if (_cancelled || !_canStart()) {
+      if (_cancelled || owner._closing) {
         await _terminateProcessGroup();
         await _cancelOutputSubscriptions();
         return;
       }
 
-      final int exitCode = await exitCodeFuture;
+      final int exitCode = await child.exitCode;
       _timeout?.cancel();
       await _terminateProcessGroup();
       if (_cancelled) {
@@ -499,7 +339,7 @@ final class _ForegroundProcessExecution {
       }
     } finally {
       _timeout?.cancel();
-      _onFinished();
+      owner._foreground.remove(this);
       if (!_finished.isCompleted) _finished.complete();
     }
   }
@@ -549,7 +389,8 @@ final class _ForegroundProcessExecution {
     // remainder here, not in the controller's otherwise unbounded paused queue.
     _pauseOutputSubscriptions();
     if (_cancelled || _outputFailure != null) return;
-    if (text.length > maximumPendingOutputCharacters - _pendingCharacters) {
+    if (text.length >
+        owner.maximumPendingOutputCharacters - _pendingCharacters) {
       _failOutput('process_output_overflow');
       return;
     }
@@ -597,7 +438,7 @@ final class _ForegroundProcessExecution {
       final int end = _safeBoundary(
         pending.text,
         pending.offset,
-        maximumEventCharacters,
+        owner.maximumEventCharacters,
       );
       final String text = pending.text.substring(pending.offset, end);
       pending.offset = end;
@@ -651,33 +492,12 @@ final class _ForegroundProcessExecution {
     unawaited(_terminateProcessGroup());
   }
 
-  Future<void> _terminateProcessGroup() {
-    final Process? process = _process;
-    if (process == null) return Future<void>.value();
-    return _terminationFuture ??= () async {
-      final bool leaderWasRunning = !_leaderExited;
-      final bool groupFound = _killProcessGroup(
-        process.pid,
-        ProcessSignal.sigterm,
-      );
-      final bool leaderFound = groupFound || _leaderExited
-          ? groupFound
-          : _killProcess(process.pid, ProcessSignal.sigterm);
-      if (leaderWasRunning || groupFound || leaderFound) {
-        await Future<void>.delayed(_processTerminationGrace);
-        // Re-probe the group after the grace period in case setsid won the
-        // creation race after the initial TERM attempt.
-        _killProcessGroup(process.pid, ProcessSignal.sigkill);
-        if (!_leaderExited) {
-          _killProcess(process.pid, ProcessSignal.sigkill);
-        }
-      }
-      try {
-        await (_exitCode ?? process.exitCode);
-      } on Object {
-        // Process termination remains best effort after a successful spawn.
-      }
-    }();
+  Future<void> _terminateProcessGroup() async {
+    try {
+      await _child?.terminate();
+    } on Object {
+      // Foreground termination remains best effort after a successful spawn.
+    }
   }
 
   Future<void> _settleOutputSubscriptions() async {
@@ -918,20 +738,4 @@ Future<bool> _isExecutableFile(String path) async {
   final FileStat stat = await FileStat.stat(path);
   return stat.type == FileSystemEntityType.file &&
       _linuxEffectiveAccess.canExecute(path);
-}
-
-bool _killProcessGroup(int processId, ProcessSignal signal) {
-  try {
-    return Process.killPid(-processId, signal);
-  } on Object {
-    return false;
-  }
-}
-
-bool _killProcess(int processId, ProcessSignal signal) {
-  try {
-    return Process.killPid(processId, signal);
-  } on Object {
-    return false;
-  }
 }
