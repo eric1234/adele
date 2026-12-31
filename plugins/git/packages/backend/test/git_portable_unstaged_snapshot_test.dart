@@ -2402,24 +2402,50 @@ void main() {
       });
     }
 
-    test('branch mismatch and detached HEAD fail explicitly', () async {
-      await expectLater(
-        task(
-          comparison: GitTaskComparisonAnchor(
-            baselineCommit: anchor.baselineCommit,
-            expectedBranchRef: 'refs/heads/other',
-          ),
-        ),
-        throwsA(code('unexpected_branch')),
-      );
-      await _git(repository, ['checkout', '--detach']);
-      await expectLater(task(), throwsA(code('detached_head')));
-      expect((await uncommitted()).staged.files, isEmpty);
+    test(
+      'refresh compares the fixed baseline to the current checkout',
+      () async {
+        final service = GitPortableUnstagedSnapshotService(
+          processes: processes,
+          taskAnchor: anchor,
+        );
+        await write('abandoned', 'first branch only\n');
+        await commit();
+        final first = await service.snapshotTaskChanges();
+        expect(first.committed.files.single.relativePath, 'abandoned');
+
+        // Leave the original tip intact, with no merge base for the new branch.
+        await _git(repository, ['switch', '--orphan', 'next']);
+        await write('baseline', 'next branch\n');
+        await commit();
+        final next = await service.snapshotTaskChanges();
+        final changed = next.committed.files.single;
+        expect(changed.relativePath, 'baseline');
+        expect(_lines(changed), ['deletion:baseline', 'addition:next branch']);
+        expect(changed.commentComparisonIdentity, isNotNull);
+
+        await _git(repository, ['switch', '--detach']);
+        final detached = await service.snapshotTaskChanges();
+        final sameChange = detached.committed.files.single;
+        expect(_lines(sameChange), _lines(changed));
+        expect(
+          sameChange.commentComparisonIdentity,
+          changed.commentComparisonIdentity,
+        );
+        expect(service.taskAnchor, same(anchor));
+      },
+    );
+
+    test('a symbolic HEAD outside local branches is not detached', () async {
+      await _git(repository, ['tag', 'checkpoint']);
+      await _git(repository, ['symbolic-ref', 'HEAD', 'refs/tags/checkpoint']);
+      await expectLater(task(), throwsA(code('invalid_git_output')));
     });
 
     for (final mutation in [
       'HEAD commit',
       'HEAD branch',
+      'HEAD attachment',
       'index',
       'working',
       'configuration',
@@ -2495,6 +2521,13 @@ void main() {
                     'symbolic-ref',
                     'HEAD',
                     'refs/heads/same-commit',
+                  ]);
+                case 'HEAD attachment':
+                  await _git(repository, [
+                    'update-ref',
+                    '--no-deref',
+                    'HEAD',
+                    capturedHead,
                   ]);
                 case 'index':
                   await _git(repository, ['add', '--all']);

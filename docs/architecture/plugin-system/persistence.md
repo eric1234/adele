@@ -74,7 +74,7 @@ before publishing either. An unused schema or external provider effects may
 remain after failure, not partially published records. Restore does not replay
 the plan. This is a [creation contract](../product-model/environment-lifecycle.md#prepared-establishment-state),
 not an initialization hook. Git uses it for the original comparison commit and
-expected branch. Its [anchor reader](../../../plugins/git/packages/backend/lib/src/git_task_anchor_store.dart)
+original branch. Its [anchor reader](../../../plugins/git/packages/backend/lib/src/git_task_anchor_store.dart)
 checks the stored association against the invocation's Environment. Worktree
 restore uses operational provider state; it does not recreate a missing baseline.
 

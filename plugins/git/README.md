@@ -41,7 +41,7 @@ Core retains Git's opaque Environment state: the Environment ID, original branch
 the source scope relative to its repository and the checkout path relative to
 the selected source. No absolute checkout path is restoration authority. Git
 also supplies a required [initial anchor](packages/backend/lib/src/git_task_anchor_schema.dart)
-for that Environment: original commit and expected Task branch. The host
+for that Environment: original commit and original Task branch. The host
 commits the Git row **with** the Task and primary Environment before publishing
 them. Neither the provider-state snapshot nor the live object holds a second
 comparison baseline. See [prepared establishment state](../../docs/architecture/product-model/environment-lifecycle.md#prepared-establishment-state)
@@ -61,8 +61,7 @@ resolves the retained checkout and nested scope against the **current** canonica
 source. The checkout's gitfile, linked metadata and registration in the common
 repository must agree. A Session keeps that checkout across branch switches,
 renames, deletion or reuse of the original branch, and a valid detached HEAD.
-The original branch and baseline still govern [Task comparison](change-inspection.md#task-comparison-anchors),
-not restoration, file access or process execution.
+For how Diff uses the retained anchor, see [Task comparison](change-inspection.md#task-comparison-anchors).
 
 A healthy checkout needs no repair. After a whole-Project move, the existing
 checkout must match a unique stale registration by relative placement and Git

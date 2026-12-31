@@ -1299,7 +1299,7 @@ void main() {
   );
 
   testWidgets(
-    'persisted Task replacement and durable reopen retain old baseline after HEAD changes without reenrollment',
+    'persisted Task survives replacement, reopen, branch rename and detached HEAD without reenrollment',
     (tester) async {
       final repository = (await tester.runAsync(() async {
         final name = 'persisted-reopen-${suite.nextSequence()}';
@@ -1409,6 +1409,8 @@ void main() {
         await old.close();
         await durable.lifecycle.close();
         final root = Directory(repository);
+        await runGit(root, ['branch', '-m', 'next-task']);
+        await runGit(root, ['branch', selectedBranch, suite.selectedBaseline]);
         await File(
           '$repository/after-enrollment.txt',
         ).writeAsString('committed after enrollment\n');
@@ -1450,7 +1452,29 @@ void main() {
       expect(snapshot, contains('after-enrollment.txt|added|text'));
       expect(snapshot, contains('addition:committed after enrollment:false'));
       expect(snapshot, endsWith('\nstaged\nunstaged\nconflicts'));
+      await tester.runAsync(
+        () => runGit(Directory(repository), ['switch', '--detach']),
+      );
+      pressPaneButton(tester, 'Task');
+      expect(await paneSnapshot(tester), snapshot);
       expect(anchorRows(reopened.lifecycle), retained);
+      final calls = (await tester.runAsync(() => semanticCalls(fixture)))!;
+      expect(calls.map((call) => call['method']), [
+        snapshotMethod('Uncommitted'),
+        snapshotMethod('Task'),
+        snapshotMethod('Task'),
+      ]);
+      for (final call in calls) {
+        expect(call['payload'], isEmpty);
+      }
+      final evidence = (await tester.runAsync(fixture.snapshot))!;
+      expect(evidence['reads'], isEmpty);
+      for (final process
+          in (evidence['processes'] as List).cast<Map<Object?, Object?>>()) {
+        expect(process['environmentId'], 'additional');
+        expect(process['providerId'], 'test.environment.a');
+        expect(process['cwd'], repository);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -1961,34 +1985,11 @@ void main() {
     ('invalid baseline', 'invalid_baseline'),
     ('unavailable baseline', 'baseline_unavailable'),
     ('invalid branch', 'invalid_branch'),
-    ('wrong branch', 'unexpected_branch'),
-    ('detached HEAD', 'detached_head'),
   ]) {
     testWidgets('Task $invalid fails without inferring or replacing its anchor', (
       tester,
     ) async {
-      var repository = suite.committedRoot;
-      if (invalid == 'wrong branch' || invalid == 'detached HEAD') {
-        repository = (await tester.runAsync(() async {
-          final name = 'invalid-anchor-${suite.nextSequence()}';
-          await runGit(suite.temporary, [
-            'clone',
-            '--no-hardlinks',
-            suite.committedRoot,
-            name,
-          ]);
-          final root = Directory('${suite.temporary.path}/$name');
-          await runGit(root, [
-            'checkout',
-            if (invalid == 'wrong branch') ...[
-              '-b',
-              'unexpected-task',
-            ] else
-              '--detach',
-          ]);
-          return root.resolveSymbolicLinks();
-        }))!;
-      }
+      final repository = suite.committedRoot;
       final fixture = await suite.mount(
         tester,
         additionalRoot: repository,
@@ -2024,8 +2025,7 @@ void main() {
       if (invalid == 'missing anchor') {
         expect(failedEvidence['processes'], isEmpty);
       }
-      // Optional Task metadata must not disable either existing scope, including
-      // on the detached checkout. These calls still inspect the selected root.
+      // Invalid Task metadata must not disable either existing scope.
       pressPaneButton(tester, 'Unstaged');
       await waitForPaneText(tester, 'snapshot');
       pressPaneButton(tester, 'Uncommitted');
