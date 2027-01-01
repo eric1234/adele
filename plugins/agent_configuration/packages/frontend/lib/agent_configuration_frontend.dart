@@ -29,7 +29,11 @@ class _AgentSelectorState extends State<_AgentSelector> {
   bool? catalogComplete = null;
   List<String> ids = <String>[];
   Map<String, String> labels = <String, String>{};
-  bool reading = false;
+  void Function() recordChanged = () {};
+  bool observing = false;
+  int observation = 0;
+  bool busy = false;
+  bool pending = false;
   bool saving = false;
   bool expanded = false;
   bool needsReconciliation = false;
@@ -38,51 +42,99 @@ class _AgentSelectorState extends State<_AgentSelector> {
   @override
   void initState() {
     super.initState();
-    refresh();
+    recordChanged = () {
+      refresh(false);
+    };
+    observing = subscribeSessionAccessoryRecordChanges(recordChanged);
+    refresh(false);
   }
 
   @override
   void dispose() {
     disposed = true;
+    unsubscribeSessionAccessoryRecordChanges(recordChanged);
     super.dispose();
   }
 
-  Future<void> refresh() async {
-    if (disposed || reading || saving) return;
-    setState(() {
-      reading = true;
-    });
-    final AgentSelectionServiceClient client = widget.selections;
-    // Both resolution and explicit selection may have committed despite a
-    // failure. Reconciliation consumes this Refresh; never resolve as a retry.
-    if (needsReconciliation) {
-      final result = await settleOwningBackendOperation(
-        client.readSessionSelection(widget.sessionId),
-      );
-      if (disposed) return;
-      selection = null;
-      if (result[0] == true) {
-        final next = result[1] as AgentSelectionSnapshot;
-        if (validSelection(next)) selection = next;
-      }
-    } else {
-      final result = await settleOwningBackendOperation(
-        client.resolveSessionSelection(widget.sessionId),
-      );
-      if (disposed) return;
-      selection = null;
-      catalogComplete = null;
-      ids = <String>[];
-      labels = <String, String>{};
-      if (result[0] == true) {
-        showResolution(result[1] as AgentSelectionResolution);
-      }
+  Future<void> refresh(bool open) async {
+    if (disposed) return;
+    if (busy) {
+      pending = true;
+      return;
     }
     setState(() {
-      needsReconciliation = selection == null;
-      if (needsReconciliation || ids.isEmpty) expanded = false;
-      reading = false;
+      busy = true;
     });
+    // A failed read fences even automatic writes. Only a new request can
+    // attempt recovery, and it must establish the stored baseline first.
+    if (needsReconciliation) {
+      pending = false;
+      await reconcile();
+      if (disposed) return;
+      if (needsReconciliation) {
+        finish();
+        return;
+      }
+    }
+
+    // Consume all demand up to admission, never a change during this call.
+    pending = false;
+    final AgentSelectionServiceClient client = widget.selections;
+    final result = await settleOwningBackendOperation(
+      client.resolveSessionSelection(widget.sessionId),
+    );
+    if (disposed) return;
+    observation++;
+    selection = null;
+    clearCatalog();
+    if (result[0] == true) {
+      showResolution(result[1] as AgentSelectionResolution);
+    }
+    if (selection == null) {
+      await reconcile();
+      if (disposed) return;
+    } else if (open) {
+      expanded = true;
+    }
+    finish();
+  }
+
+  void clearCatalog() {
+    catalogComplete = null;
+    ids = <String>[];
+    labels = <String, String>{};
+  }
+
+  // Either mutation may have committed. Read once without replaying it. A
+  // raw read can reuse known choices after an update, never restore a failed
+  // catalog observation or explain a conflicting selection outside that list.
+  Future<void> reconcile() async {
+    final AgentSelectionServiceClient client = widget.selections;
+    final result = await settleOwningBackendOperation(
+      client.readSessionSelection(widget.sessionId),
+    );
+    if (disposed) return;
+    selection = null;
+    if (result[0] == true) {
+      final next = result[1] as AgentSelectionSnapshot;
+      if (validSelection(next)) {
+        selection = next;
+        if (catalogComplete == true &&
+            !labels.containsKey(next.selectedAgentId)) {
+          clearCatalog();
+        }
+      }
+    }
+    needsReconciliation = selection == null;
+  }
+
+  void finish() {
+    setState(() {
+      if (needsReconciliation || ids.isEmpty) expanded = false;
+      saving = false;
+      busy = false;
+    });
+    if (pending) refresh(false);
   }
 
   // The interpreted client decodes wire types, not native DTO constructors.
@@ -137,34 +189,31 @@ class _AgentSelectorState extends State<_AgentSelector> {
   }
 
   void toggleChoices() {
-    if (disposed ||
-        reading ||
-        saving ||
-        needsReconciliation ||
-        ids.isEmpty ||
-        selection == null) {
-      return;
+    if (disposed || busy || ids.isEmpty || selection == null) return;
+    if (expanded) {
+      setState(() {
+        expanded = false;
+      });
+    } else {
+      refresh(true);
     }
-    setState(() {
-      expanded = !expanded;
-    });
-    if (expanded) refresh();
   }
 
-  Future<void> choose(String id, int offeredRevision) async {
+  Future<void> choose(
+    String id,
+    int offeredRevision,
+    int offeredObservation,
+  ) async {
     final current = selection;
-    if (disposed ||
-        reading ||
-        saving ||
-        !expanded ||
-        needsReconciliation ||
-        current == null) {
+    if (disposed || busy || !expanded || current == null) return;
+    // Definitions can change without advancing the stored selection revision.
+    if (observation != offeredObservation ||
+        current.revision != offeredRevision) {
       return;
     }
-    // A callback from the previous frame cannot borrow a newer baseline.
-    if (current.revision != offeredRevision) return;
     if (!labels.containsKey(id)) return;
     setState(() {
+      busy = true;
       saving = true;
       expanded = false;
     });
@@ -173,37 +222,42 @@ class _AgentSelectorState extends State<_AgentSelector> {
       client.updateSessionSelection(widget.sessionId, id, offeredRevision),
     );
     if (disposed) return;
-    // The eval settlement bridge intentionally withholds native failure codes.
-    // A conflict and a lost acknowledgement both require an authoritative read;
-    // neither permits replay. No requested ID is retained for a later attempt.
-    needsReconciliation = true;
+    // The bridge does not distinguish a conflict from a lost acknowledgement.
     if (result[0] == true) {
       final next = result[1] as AgentSelectionSnapshot;
       if (validSelection(next) &&
           next.selectedAgentId == id &&
           next.revision == offeredRevision + 1) {
         selection = next;
-        needsReconciliation = false;
+        finish();
+        return;
       }
     }
-    setState(() {
-      saving = false;
-    });
+    await reconcile();
+    if (!disposed) finish();
   }
 
   String selectedLabel(AgentSelectionSnapshot current) {
     final id = current.selectedAgentId;
-    if (id == null) return catalogComplete == true ? 'No Agent' : 'Unresolved';
+    if (id == null) return 'Unresolved';
     return labels[id] ?? 'Unresolved Agent: $id';
   }
 
-  Widget choice(String id, String label, int revision) =>
-      TextButton(onPressed: () => choose(id, revision), child: Text(label));
+  Widget choice(
+    String id,
+    String label,
+    int revision,
+    int offeredObservation,
+  ) => TextButton(
+    onPressed: () => choose(id, revision, offeredObservation),
+    child: Text(label),
+  );
 
   Widget choices(
     List<String> offeredIds,
     Map<String, String> offeredLabels,
     int revision,
+    int offeredObservation,
   ) => Container(
     constraints: BoxConstraints(maxHeight: 192),
     child: ListView.builder(
@@ -212,7 +266,7 @@ class _AgentSelectorState extends State<_AgentSelector> {
       itemCount: offeredIds.length,
       itemBuilder: (BuildContext context, int index) {
         final id = offeredIds[index];
-        return choice(id, offeredLabels[id]!, revision);
+        return choice(id, offeredLabels[id]!, revision, offeredObservation);
       },
     ),
   );
@@ -220,53 +274,54 @@ class _AgentSelectorState extends State<_AgentSelector> {
   @override
   Widget build(BuildContext context) {
     final current = selection;
+    // Keep the last confirmed empty presentation through background reads.
+    if (observing &&
+        catalogComplete == true &&
+        ids.isEmpty &&
+        current != null &&
+        current.selectedAgentId == null) {
+      return const SizedBox.shrink();
+    }
     final widgets = <Widget>[];
-    final header = <Widget>[];
-    if (current != null) {
+    if (current != null && (ids.isNotEmpty || catalogComplete != true)) {
       final title = Text('Agent: ${selectedLabel(current)}');
-      header.add(
-        Expanded(
-          flex: 3,
-          child: reading || saving || needsReconciliation || ids.isEmpty
-              ? title
-              : TextButton(onPressed: () => toggleChoices(), child: title),
+      widgets.add(
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: busy || ids.isEmpty
+                  ? title
+                  : TextButton(onPressed: () => toggleChoices(), child: title),
+            ),
+          ],
         ),
       );
     }
-    if (!reading && !saving) {
-      header.add(
-        TextButton(onPressed: () => refresh(), child: Text('Refresh')),
-      );
-    }
-    if (header.isNotEmpty) widgets.add(Row(children: header));
-    if (reading) {
-      widgets.add(Text('Loading Agents...'));
-    } else {
-      if (saving) widgets.add(Text('Saving selection...'));
-      if (current == null) widgets.add(Text('Agent selection is unavailable.'));
+    if (saving) widgets.add(Text('Saving selection...'));
+    if (busy && current == null) widgets.add(Text('Loading Agents...'));
+    if (!busy) {
+      if (needsReconciliation) {
+        widgets.add(Text('Agent selection is unavailable.'));
+      }
       if (catalogComplete == null) {
-        widgets.add(
-          Text(
-            current == null
-                ? 'Agent catalog is unavailable.'
-                : 'Refresh to load Agent choices.',
-          ),
-        );
+        widgets.add(Text('Agent catalog is unavailable.'));
       } else if (catalogComplete == false) {
         widgets.add(Text('Agent catalog is incomplete.'));
-      } else if (ids.isEmpty) {
+      }
+      if (!observing) {
         widgets.add(
-          Text('No Agents configured. Create Agents in Global Settings.'),
+          Text('Live Agent updates unavailable. Reopen the Session.'),
         );
       }
-      if (needsReconciliation) {
+      if (!observing || needsReconciliation || catalogComplete != true) {
         widgets.add(
-          Text('Change not confirmed. Refresh to check the current selection.'),
+          TextButton(onPressed: () => refresh(false), child: Text('Retry')),
         );
       }
-      if (expanded && !saving && !needsReconciliation && current != null) {
-        widgets.add(choices(ids, labels, current.revision));
-      }
+    }
+    if (expanded && current != null) {
+      widgets.add(choices(ids, labels, current.revision, observation));
     }
     return SizedBox(
       width: 300,

@@ -135,6 +135,9 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         }
 
         Future<void> choose(String previous, String next) async {
+          // Deliver the preceding Settings acknowledgement before waiting for
+          // the selector's interactive header, not just its retained label.
+          await composerFrames(tester);
           await tap(tester, 'Agent: $previous');
           await tap(tester, next);
           await pumpUntil(
@@ -277,11 +280,23 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         await newRun('Read the revised definition.', definitionOnlyEdit);
         expect(await readSelection(), selectedA);
         await settings.deleteRecord(revised);
-        expect(await readSelection(), selectedA);
+        await pumpUntil(
+          tester,
+          () => find.text('Agent: Writing Agent').evaluate().isNotEmpty,
+        );
+        expect(await readSelection(), ('writer', 4));
+        expect(fixture.runIds.values, hasLength(4));
+        expect(outbound, hasLength(5));
         await newRun('Use the remaining Agent.', writer);
         expect(await readSelection(), ('writer', 4));
         await settings.deleteRecord(b);
-        expect(await readSelection(), ('writer', 4));
+        await pumpUntil(
+          tester,
+          () => find.textContaining('Agent: ').evaluate().isEmpty,
+        );
+        expect(await readSelection(), (null, 5));
+        expect(fixture.runIds.values, hasLength(5));
+        expect(outbound, hasLength(6));
         await newRun('Continue without an Agent.', null);
         expect(await readSelection(), (null, 5));
         expect(fixture.runIds.values, hasLength(6));
@@ -562,6 +577,7 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         }
 
         await expectSelection();
+        final mountedComposer = composerOwner(tester);
         await openAgents();
         await terminalTap(tester, find.text(name));
         await terminalTap(tester, key('record-edit-agents-$agentId'));
@@ -579,6 +595,16 @@ void registerChatConfigurationWorkbenchCases(PreparedNormalProduct prepared) {
         );
         await terminalTap(tester, find.byTooltip('Close Settings'));
         await expectSavedAgent(renamed);
+        await pumpUntil(
+          tester,
+          () => find.text('Agent: $renamed').evaluate().isNotEmpty,
+        );
+        expect(find.text('Agent: $name'), findsNothing);
+        expect(currentSession(tester), same(session));
+        expect(composerOwner(tester), same(mountedComposer));
+        expect(accessory, findsOneWidget);
+        expect(outbound, isEmpty);
+        expect(fixture.runIds.values, isEmpty);
         await expectSelection();
         final chat = chatClient(
           runtime.plugins.backends

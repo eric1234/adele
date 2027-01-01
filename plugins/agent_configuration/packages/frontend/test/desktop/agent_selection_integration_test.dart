@@ -1303,6 +1303,7 @@ void main() {
       frontends = ApplicationFrontendBootstrap(
         extensions: fixture.runtime.extensions,
         backends: fixture.bootstrap,
+        presentationSettings: () => fixture.settings,
         loadSettings: (catalog) async =>
             PreparedSettingsSnapshot.resolve(catalog),
       );
@@ -1378,9 +1379,23 @@ void main() {
       'Waiting for "$label".',
     );
 
+    Future<void> waitForObservation(
+      WidgetTester tester,
+      int before,
+      String name,
+    ) => until(
+      tester,
+      () =>
+          fixture.recordReads > before &&
+          find.widgetWithText(TextButton, 'Agent: $name').evaluate().isNotEmpty,
+      'Waiting for an updated selector with $name selected.',
+    );
+
     Future<StorageTransactionGate> selectAndHold(WidgetTester tester) async {
       await waitForText(tester, 'Agent: writer');
+      final before = fixture.recordReads;
       await fixture.createAgent('reviewer');
+      await waitForObservation(tester, before, 'writer');
       await tester.tap(find.text('Agent: writer'));
       await waitForText(tester, 'reviewer');
       final gate = fixture.probe.holdTransaction(afterCommit: true);
@@ -1408,54 +1423,172 @@ void main() {
     );
 
     testWidgets(
-      'Refresh persists the first Agent and reconciles later deletion',
+      'saved definitions update the mounted selector and persist only selection changes',
       (tester) => tester.runAsync(() async {
         registerPane();
         await present(tester, graph.session);
-        const empty = 'No Agents configured. Create Agents in Global Settings.';
-        await waitForText(tester, empty);
         final id = graph.session.id.value;
-        expect(_fields(await fixture.client.readSessionSelection(id)), (
-          id,
-          null,
-          0,
-        ));
+        Future<void> expectStored(String? agent, int revision) async {
+          expect(_fields(await fixture.client.readSessionSelection(id)), (
+            id,
+            agent,
+            revision,
+          ));
+        }
+
+        Future<void> waitHidden() async {
+          await until(
+            tester,
+            () =>
+                fixture.recordReads > 0 &&
+                find.text('Loading Agents...').evaluate().isEmpty &&
+                find.textContaining('Agent:').evaluate().isEmpty,
+            'confirmed empty selector',
+          );
+          expect(find.textContaining('Agent'), findsNothing);
+          expect(find.byType(TextButton), findsNothing);
+          expect(
+            find.byWidgetPredicate((w) => w is SizedBox && w.width == 300),
+            findsNothing,
+          );
+        }
+
+        await waitHidden();
+        await expectStored(null, 0);
         final writer = await fixture.createAgent('writer');
-        await tester.tap(find.text('Refresh'));
         await waitForText(tester, 'Agent: writer');
-        expect(_fields(await fixture.client.readSessionSelection(id)), (
-          id,
-          'writer',
-          1,
-        ));
+        await expectStored('writer', 1);
+        expect(find.text('Refresh'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
         final renamed = await fixture.settings.updateRecord(writer, {
           'name': 'Writer',
           'instructions': 'Write.',
         });
-        final earlier = await fixture.createAgent('editor', name: 'Editor');
-        await tester.tap(find.text('Refresh'));
         await waitForText(tester, 'Agent: Writer');
-        expect(_fields(await fixture.client.readSessionSelection(id)), (
-          id,
+        final before = fixture.recordReads;
+        final edited = await fixture.settings.updateRecord(renamed, {
+          'name': 'Writer',
+          'instructions': 'New instructions.',
+        });
+        await waitForObservation(tester, before, 'Writer');
+        expect(find.text('Writer'), findsNothing);
+        await expectStored('writer', 1);
+
+        await tester.tap(find.text('Agent: Writer'));
+        await waitForText(tester, 'Writer');
+        final earlier = await fixture.createAgent('editor', name: 'Editor');
+        await waitForText(tester, 'Editor');
+        expect(
+          tester.getTopLeft(find.text('Editor')).dy,
+          lessThan(tester.getTopLeft(find.text('Writer')).dy),
+        );
+        final later = await fixture.settings.updateRecord(earlier, {
+          'name': 'Zed',
+          'instructions': 'Edit.',
+        });
+        await waitForText(tester, 'Zed');
+        expect(
+          tester.getTopLeft(find.text('Zed')).dy,
+          greaterThan(tester.getTopLeft(find.text('Writer')).dy),
+        );
+        final other = await fixture.createAgent('author', name: 'Author');
+        await waitForText(tester, 'Author');
+        await fixture.settings.deleteRecord(later);
+        await until(
+          tester,
+          () => find.text('Zed').evaluate().isEmpty,
+          'unselected Agent removed',
+        );
+        expect(find.text('Author'), findsOneWidget);
+        await expectStored('writer', 1);
+        await fixture.settings.deleteRecord(edited);
+        await waitForText(tester, 'Agent: Author');
+        expect(find.text('Author'), findsOneWidget);
+        await expectStored('author', 2);
+        await fixture.settings.deleteRecord(other);
+        await waitHidden();
+        await expectStored(null, 3);
+        await fixture.createAgent('again');
+        await waitForText(tester, 'Agent: again');
+        expect(find.text('again'), findsNothing);
+        await expectStored('again', 4);
+        _expectNoExecution(fixture.runtime, graph);
+      }),
+    );
+
+    testWidgets(
+      'a notification-triggered catalog failure reconciles storage and Retry observes repaired files',
+      (tester) => tester.runAsync(() async {
+        registerPane();
+        final writer = await fixture.createAgent('writer');
+        await present(tester, graph.session);
+        await waitForText(tester, 'Agent: writer');
+        final before = fixture.probe.calls.length;
+        await fixture.settings.updateRecord(writer, {
+          'name': 'Updated',
+          'instructions': 'Write.',
+        });
+        // The save is acknowledged, but delivery awaits the next frame.
+        final agents = Directory('${fixture.roots.configurationRoot}/agents');
+        final saved = await agents.rename('${agents.path}-saved');
+        final obstruction = await File(
+          agents.path,
+        ).writeAsString('private obstruction');
+        await waitForText(tester, 'Agent catalog is unavailable.');
+        expect(find.text('Agent: Unresolved Agent: writer'), findsOneWidget);
+        expect(find.textContaining('private obstruction'), findsNothing);
+        expect(find.textContaining(agents.path), findsNothing);
+        expect(
+          fixture.probe.calls
+              .skip(before)
+              .where((c) => c == projectStorageServiceQueryForSessionId),
+          hasLength(2),
+        );
+        expect(fixture.recordReads, 2);
+        await obstruction.delete();
+        await saved.rename(agents.path);
+        await tester.tap(find.text('Retry'));
+        await waitForText(tester, 'Agent: Updated');
+        expect(fixture.recordReads, 3);
+        expect(find.text('Retry'), findsNothing);
+        _expectNoExecution(fixture.runtime, graph);
+      }),
+    );
+
+    testWidgets(
+      'navigation fences queued work during automatic selection',
+      (tester) => tester.runAsync(() async {
+        registerPane();
+        await present(tester, graph.session);
+        await until(
+          tester,
+          () =>
+              fixture.recordReads == 1 &&
+              find.text('Loading Agents...').evaluate().isEmpty,
+          'initial empty resolution',
+        );
+        final gate = fixture.probe.holdTransaction(afterCommit: true);
+        addTearDown(gate.release);
+        await fixture.createAgent('writer');
+        await until(
+          tester,
+          () => gate.entered.isCompleted,
+          'automatic selection committed',
+        );
+        await fixture.createAgent('editor');
+        await tester.pump();
+        await present(tester, graph.otherSession);
+        await waitForText(tester, 'Loading Agents...');
+        gate.release();
+        await waitForText(tester, 'Agent: editor');
+        expect(fixture.recordReads, 3);
+        final a = graph.session.id.value;
+        expect(_fields(await fixture.client.readSessionSelection(a)), (
+          a,
           'writer',
           1,
         ));
-        await fixture.settings.deleteRecord(renamed);
-        await tester.tap(find.text('Refresh'));
-        await waitForText(tester, 'Agent: Editor');
-        expect(_fields(await fixture.client.readSessionSelection(id)), (
-          id,
-          'editor',
-          2,
-        ));
-        await fixture.settings.deleteRecord(earlier);
-        await tester.tap(find.text('Refresh'));
-        await waitForText(tester, empty);
-        expect(_fields(await fixture.client.readSessionSelection(id)), (
-          id,
-          null,
-          3,
-        ));
+        expect(find.text('Agent: writer'), findsNothing);
         _expectNoExecution(fixture.runtime, graph);
       }),
     );
@@ -1511,6 +1644,9 @@ void main() {
           await fixture.createAgent('writer');
           await present(tester, graph.session);
           final gate = await selectAndHold(tester);
+          await fixture.createAgent('pending');
+          await tester.pump(); // Queue demand behind the unacknowledged write.
+          final reads = fixture.recordReads;
           if (backendReplacement) {
             await fixture.replaceAgent();
           } else {
@@ -1519,13 +1655,15 @@ void main() {
           gate.release();
           await gate.settled.future.timeout(_bound);
           if (backendReplacement) {
-            await waitForText(
-              tester,
-              'Change not confirmed. Refresh to check the current selection.',
-            );
-            final reads = fixture.recordReads;
-            await tester.tap(find.text('Refresh'));
             await waitForText(tester, 'Agent selection is unavailable.');
+            await fixture.createAgent('another');
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Retry'));
+            await tester.pumpAndSettle();
+            expect(
+              find.text('Agent selection is unavailable.'),
+              findsOneWidget,
+            );
             expect(fixture.recordReads, reads);
             expect(
               fixture.probe.calls,
@@ -1534,7 +1672,8 @@ void main() {
             );
           } else {
             await tester.pumpAndSettle();
-            expect(find.text('Refresh'), findsNothing);
+            expect(fixture.recordReads, reads);
+            expect(find.text('Retry'), findsNothing);
             expect(find.textContaining('Agent:'), findsNothing);
           }
           await tester.tap(find.text('Sibling control'));

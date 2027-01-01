@@ -86,10 +86,11 @@ design: an Agent, a model preference and an action, not three aliases for a stra
 
 - **Agent today:** define a named set of instructions in
   [Agent Configuration](../../../plugins/agent_configuration/README.md#authoring-an-agent).
-  The selector and new Run preparation automatically select the first saved Agent
-  if the Session's choice is missing or deleted. Switch Agents with **Agent:** or
-  use **Refresh** after editing Settings. No Agent definition is provisioned;
-  with none configured, Chat can run without one. Selection neither installs tools
+  With no Agents configured, Chat hides **Agent:** and can run without one.
+  Creating the first Agent makes the control appear automatically. Use it to
+  switch Agents. Saved edits update the open Session. The selector and new Run
+  preparation select the first remaining Agent if the choice is missing or
+  confirmed deleted, or clear it if none remain. Selection neither installs tools
   nor changes providers. In the fuller design a configuration could
   supply role context, permitted tools, a default Model Preset and a submit label such
   as **Refine**. Requirements is a likely stock initial Agent once defaults exist;

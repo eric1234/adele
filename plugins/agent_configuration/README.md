@@ -27,32 +27,34 @@ see [creating and editing records](../../docs/architecture/profiles-and-configur
 
 ## Choosing an Agent
 
-The **Agent:** control in Chat automatically selects the first configured Agent
-when the Session has no selection. Open it to switch to another saved Agent.
-Choices are ordered by full trimmed name (case-sensitive), then stable record
-ID. The Session stores the ID, not the name or instructions. Renaming the Agent
-or adding an earlier name does not displace a valid selection. There is no
-manual clear option.
+With no Agents configured, Chat hides the **Agent:** control. Create your first
+Agent in Global Settings and it appears selected in the open Session. Open the
+control to switch Agents. Choices are ordered by full trimmed name (case-sensitive),
+then stable record ID. Duplicate or clipped labels show their IDs. The Session
+stores the ID, not the name or instructions. There is no manual clear option.
 
-Selection happens when the control loads, when you open the choices or choose
-**Refresh**, and when a new Run prepares, even without a visible control.
-Deleting an Agent does not scan Sessions. On the next complete observation, a
-Session that used it switches to the first remaining Agent. With none left,
-the selection clears and Runs can continue without Agent instructions. This
-never creates an Agent definition.
+The control updates after Global Settings confirms an Agent creation, edit or
+deletion, even while the choices are open. Renaming an Agent or adding an
+earlier name preserves a valid selection. If the selection is missing or
+confirmed deleted, the Session automatically saves the first remaining Agent.
+Deleting the last Agent clears the choice and hides the control until another
+Agent is created. Deletion itself does not scan Sessions.
+
+Opening the choices, reopening the Session and preparing a new Run each obtain
+fresh state. The control does not watch files or track other writers to Session
+selection storage. **Retry** is for recovery, not routine synchronization:
 
 | What you see | What to do |
 | --- | --- |
-| **No Agents configured** | Create an Agent in Global Settings, then choose **Refresh**. The empty label is not a choice. |
-| Choices look stale | Open the choices or choose **Refresh**. Changes are not pushed live. Duplicate or clipped labels show their IDs. |
-| **Agent catalog is incomplete** | An omitted Agent is unresolved, not necessarily deleted. You can still choose a listed Agent. |
-| **Agent selection is unavailable** | A failed read is not **No Agent**. Refresh to check the selection before making a change. |
-| **Change not confirmed** | **Refresh** only reads the stored selection. It does not replay the change. If choices are unavailable, refresh again to load them. |
+| **Agent catalog is incomplete** | An omitted Agent is unresolved, not necessarily deleted. Choose a listed Agent or correct the records and retry. |
+| **Agent catalog is unavailable** | The control cannot confirm the choices. Retry after correcting the problem. A failed observation is not an empty catalog. |
+| **Agent selection is unavailable** | The stored selection could not be confirmed. Retry reads it before allowing another change. An unconfirmed switch is never replayed. |
+| **Live Agent updates unavailable** | Retry to check choices manually. Reopen the Session for a new subscription attempt. |
 
 The [selector](packages/frontend/lib/agent_configuration_frontend.dart) belongs
 to Agent Configuration, not Chat. Its [prepared descriptor](../../tools/stock_frontend_descriptors.dart)
-declares the `execution-configuration` accessory location and access only to
-the selection service. See the [selector tests](packages/frontend/test/agent_selector_eval_test.dart)
+declares the `execution-configuration` accessory location, observation of Agent
+records and access only to the selection service. See the [selector tests](packages/frontend/test/agent_selector_eval_test.dart)
 for recovery and the [backend guide](packages/backend/README.md#selection-storage)
 for conditional writes and Project storage lifetime.
 

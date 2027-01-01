@@ -272,6 +272,7 @@ Future<ApplicationFrontendBootstrap> startPresetFrontends(
   final frontends = ApplicationFrontendBootstrap(
     extensions: f.runtime.extensions,
     backends: f.bootstrap,
+    presentationSettings: () => f.settings,
     loadSettings: (catalog) async => PreparedSettingsSnapshot.resolve(catalog),
   );
   addTearDown(frontends.close);
