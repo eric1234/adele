@@ -244,6 +244,10 @@ void _processCases(
       expect(executed['environmentId'], 'additional');
       expect(executed['sessionId'], fixture.sessionId.value);
       final token = executed['token']! as String;
+      expect(
+        await _control(connection, 'programReplay', {'token': token}),
+        'service_unavailable',
+      );
       for (final method in ['replay', 'shellReplay', 'searchReplay']) {
         _expectDenied(
           await _control(connection, method, {'token': token}),
@@ -437,3 +441,478 @@ List<EnvironmentProcessEvent> _countEvents({
     ),
   ),
 ];
+
+void _systemProgramCases(
+  Future<PluginBackendActivation> Function({
+    Map<String, Object?> options,
+    ExtensionRegistry? registry,
+  })
+  start,
+) {
+  late ModelToolHostFixture fixture;
+  late PluginBackendConnection connection;
+  late MaterializedToolSet tools;
+  late _ProgramProvider provider;
+  late AgentRun run;
+  var next = 0;
+  const gate = ToolPolicyGate();
+
+  Future<Object?> replay([Map<String, Object?> args = const {}]) =>
+      _control(connection, 'programReplay', args);
+  Future<Object?> barrier(String method, String name) =>
+      _control(connection, method, {'operation': name});
+
+  Future<void> prepare({
+    String? hold,
+    String? mismatch,
+    ModelToolHostProvider? generated,
+  }) async {
+    provider = _ProgramProvider();
+    fixture = await createModelToolHostFixture(
+      restoredAdditional: true,
+      selectedProvider: generated ?? provider,
+      generated: generated != null,
+    );
+    addTearDown(fixture.lifecycle.close);
+    connection = (await start(
+      registry: fixture.extensions,
+      options: {'systemProgram': true, 'hold': hold, 'mismatch': mismatch},
+    )).connection;
+    if (hold != null) addTearDown(() => barrier('release', hold));
+    expect(connection.extensionExposures.single.metadata, {
+      'hostServices': [authorizedEnvironmentSystemProgramServiceId],
+    });
+    tools = (await buildModelToolCatalogForSession(
+      sessionId: fixture.sessionId,
+      environmentRuntime: fixture.runtime,
+      extensions: fixture.extensions,
+    )).materialize();
+    run = AgentRun(id: RunId('files'), sessionId: fixture.sessionId)..start();
+  }
+
+  Future<ToolProposalResolution> resolve([
+    Map<String, Object?> args = const {},
+  ]) => const ToolInvocationResolver().resolve(
+    invocationId: ToolInvocationId('files-${next++}'),
+    proposal: ProviderToolProposal(
+      providerCallId: 'files',
+      alias: 'probe_files',
+      arguments: args,
+    ),
+    tools: tools,
+    runId: run.id,
+    sessionId: run.sessionId,
+  );
+
+  Future<Stream<ToolExecutionEvent>> dispatch() async {
+    final resolved = await resolve() as ResolvedToolProposal;
+    final allowed = await gate.evaluate(
+      invocation: resolved.invocation,
+      policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+      interruptionId: RunInterruptionId('files-$next'),
+    );
+    return run.startToolExecution(allowed as ToolExecutionAllowed).events();
+  }
+
+  Future<ToolOutcome> execute() async =>
+      (await collectToolExecution(await dispatch()).timeout(_bound)).outcome;
+
+  test('only approved listen admits a probe and one matching launch', () async {
+    await prepare(hold: 'done');
+    final invalid = await resolve({'path': '.'}) as RejectedToolProposal;
+    expect(invalid.failure.kind, ToolProposalFailureKind.invalidArguments);
+    for (final decision in ['deny', 'reject', 'approve']) {
+      final invocation = (await resolve() as ResolvedToolProposal).invocation;
+      final result = await gate.evaluate(
+        invocation: invocation,
+        policy: FixedToolPolicy(
+          decision == 'deny' ? ToolPolicyDecision.deny : ToolPolicyDecision.ask,
+        ),
+        interruptionId: RunInterruptionId(decision),
+      );
+      if (decision == 'deny') {
+        expect(result, isA<ToolExecutionDenied>());
+        continue;
+      }
+      final pending = (result as ToolApprovalRequired).interruption;
+      run.interrupt(pending);
+      expect(
+        pending.effects.targets.single.uri.toString(),
+        'adele-environment:/additional/',
+      );
+      await expectLater(
+        invocation.tool.executable
+            .execute(invocation.arguments, invocation.context)
+            .drain<void>(),
+        throwsStateError,
+      );
+      final resolved = run.resolveInterruption(
+        ToolApprovalResolution(
+          interruptionId: pending.id,
+          toolInvocationId: invocation.id,
+          approved: decision == 'approve',
+        ),
+      );
+      if (decision == 'reject') {
+        expect(
+          () => gate.approve(resolved),
+          throwsA(isA<InvalidRunOperation>()),
+        );
+        continue;
+      }
+      final dispatch = run.startToolExecution(gate.approve(resolved));
+      expect(dispatch.invocation, same(invocation));
+      expect(dispatch.effects, same(pending.effects));
+      final events = dispatch.events();
+      for (final record in await _records(connection)) {
+        _expectPrePolicyDenied(record);
+        expect(
+          (record['attempts'] as Map)['program'],
+          'host_invocation_unavailable',
+        );
+      }
+      expect(provider.probes, isEmpty);
+      expect(provider.launches, isEmpty);
+      final collected = collectToolExecution(events);
+      await barrier('ready', 'done');
+      final token = (await _records(connection)).last['token'];
+      _expectDenied(
+        await _processReplay(connection, token),
+        'service_unavailable',
+      );
+      expect(await replay({'handle': 'owned'}), 'inactive');
+      expect(await replay({'launch': true}), 'internal_error');
+      await barrier('release', 'done');
+      final outcome = (await collected.timeout(_bound)).outcome;
+      expect(outcome.modelContent, '3 files');
+      expect(await replay(), 'host_invocation_unavailable');
+      expect(provider.probes.single.arguments, ['--no-config', '--version']);
+      final launch = provider.launches.single;
+      expect(launch.probe.program, 'rg');
+      expect(launch.probe.arguments, provider.probes.single.arguments);
+      expect(launch.expectedObservationId, 'observed');
+      expect(launch.arguments, [
+        '--no-config',
+        '--files',
+        '--null',
+        '--sort',
+        'path',
+      ]);
+      expect(launch.workingDirectory, isNull);
+      expect(provider.stops, isEmpty);
+      expect(provider.processRequests, isEmpty);
+    }
+  });
+
+  test('generated observation-only provider cannot execute', () async {
+    final backend = _ObservationProvider();
+    await prepare(generated: backend);
+    expect(
+      (await execute()).modelContent,
+      environmentSystemProgramExecutionUnavailableCode,
+    );
+    expect(backend.probes, hasLength(1));
+    expect(backend.processRequests, isEmpty);
+  });
+
+  test('generated proxy reports missing observation support', () async {
+    await prepare(
+      generated: ModelToolHostProvider(
+        ProviderId('dev.adele.environment.host-test'),
+      ),
+    );
+    expect(
+      (await execute()).modelContent,
+      environmentSystemProgramObservationUnavailableCode,
+    );
+  });
+
+  test(
+    'absence, probe failure, incompatibility and fresh drift stay distinct',
+    () async {
+      await prepare();
+      for (final code in [
+        environmentSystemProgramUnavailableCode,
+        'probe_io',
+        'incompatible',
+      ]) {
+        provider.observe = () async {
+          if (code == 'incompatible') return _observation('other program');
+          throw EnvironmentFailure(
+            code: code,
+            message: 'Observation failed',
+            details: const {},
+          );
+        };
+        expect((await execute()).modelContent, code);
+      }
+      expect(provider.launches, isEmpty);
+      provider.observe = () async => _observation();
+      provider.events = Stream.error(
+        const EnvironmentFailure(
+          code: 'system_program_observation_changed',
+          message: 'Drift',
+          details: {},
+        ),
+      );
+      expect(
+        (await execute()).modelContent,
+        'system_program_observation_changed',
+      );
+      expect(provider.probes, hasLength(4));
+      expect(provider.launches, hasLength(1));
+      expect(provider.processRequests, isEmpty);
+    },
+  );
+
+  for (final mismatch in ['argv', 'id', 'cwd']) {
+    test('rejects mismatched $mismatch before provider launch', () async {
+      await prepare(mismatch: mismatch, hold: 'done');
+      final result = execute();
+      await barrier('ready', 'done');
+      expect(await replay({'launch': true}), 'internal_error');
+      await barrier('release', 'done');
+      expect(
+        (await result).modelContent,
+        mismatch == 'cwd'
+            ? environmentSystemProgramWorkingDirectoryUnavailableCode
+            : 'system_program_observation_changed',
+      );
+      expect(provider.probes, hasLength(1));
+      expect(provider.launches, isEmpty);
+    });
+  }
+
+  test(
+    'malformed native streams and late failures never publish bytes',
+    () async {
+      await prepare();
+      final valid = _programEvents();
+      for (final sequence in [
+        valid.skip(1),
+        [valid.first, ...valid],
+        valid.take(2),
+        [...valid, valid.last],
+        [
+          ...valid,
+          _bytes([1]),
+        ],
+        [valid.first, _bytes(List.filled(513, 1)), valid.last],
+        [
+          valid.first,
+          _bytes([1], stderr: true),
+          ...valid.skip(1),
+        ],
+        [...valid.take(valid.length - 1), _exit(1)],
+        valid,
+      ]) {
+        Stream<EnvironmentSystemProgramEvent> source() async* {
+          yield* Stream.fromIterable(sequence);
+          if (identical(sequence, valid)) {
+            throw const EnvironmentFailure(
+              code: 'late',
+              message: 'Late failure',
+              details: {},
+            );
+          }
+        }
+
+        provider.events = source();
+        final outcome = await execute();
+        expect(outcome.disposition, ToolOutcomeDisposition.failure);
+        expect(outcome.hostData, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'pending observation reserves the attempt and retirement fences a late reply',
+    () async {
+      await prepare();
+      final held = Completer<EnvironmentSystemProgramObservation>();
+      provider.observe = () => held.future;
+      final done = expectLater(
+        (await dispatch()).drain<void>(),
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      await provider.observing.future.timeout(_bound);
+      expect(await replay(), 'internal_error');
+      await fixture.registration.close();
+      await done.timeout(_bound);
+      expect(await replay(), 'host_invocation_unavailable');
+      held.complete(_observation());
+      await _records(connection);
+      expect(provider.probes, hasLength(1));
+      expect(provider.launches, isEmpty);
+    },
+  );
+
+  for (final retire in [false, true]) {
+    test(
+      'paused stop ${retire ? 'retires without credit' : 'drains through EOF and excludes siblings'}',
+      () async {
+        await prepare(hold: 'paused');
+        final started = Completer<void>();
+        final cancelled = Completer<void>();
+        final producer = StreamController<EnvironmentSystemProgramEvent>(
+          sync: true,
+          onListen: started.complete,
+          onCancel: cancelled.complete,
+        );
+        addTearDown(() => producer.close().timeout(_bound));
+        provider.events = producer.stream;
+        final result = execute();
+        final stale = retire
+            ? expectLater(result, throwsA(isA<StaleToolBindingException>()))
+            : null;
+        await started.future.timeout(_bound);
+        expect(await replay({'handle': 'owned'}), 'inactive');
+        producer.add(_opened());
+        producer.add(_bytes([0xff, 0]));
+        await barrier('ready', 'paused'); // The accepted stop reply arrived.
+        expect(producer.isPaused, isTrue);
+        expect(provider.stops, ['owned']);
+        expect(await replay({'handle': 'owned'}), 'duplicate');
+        expect(await replay({'handle': 'foreign'}), 'inactive');
+        expect(await replay({'launch': true}), 'internal_error');
+        expect(provider.launches, hasLength(1));
+        if (retire) {
+          await fixture.registration.close();
+          await cancelled.future.timeout(_bound);
+          expect(
+            await replay({'handle': 'owned'}),
+            'host_invocation_unavailable',
+          );
+          expect(connection.isClosed, isFalse);
+          await barrier('release', 'paused');
+          await stale;
+        } else {
+          // The retained client now belongs to a different live invocation.
+          final held = Completer<EnvironmentSystemProgramObservation>();
+          provider.observe = () => held.future;
+          final sibling = execute();
+          await barrier('ready', 'execute:2');
+          expect(await replay({'handle': 'owned'}), 'inactive');
+          held.complete(_observation('incompatible'));
+          expect((await sibling).modelContent, 'incompatible');
+          producer.add(_bytes([1, 0x80]));
+          producer.add(_bytes([0xfe, 10], stderr: true));
+          producer.add(_exit(-9, stopped: true));
+          expect(producer.isPaused, isTrue);
+          await barrier('release', 'paused');
+          await producer.close().timeout(_bound);
+          expect((await result).hostData, {
+            'stdout': [255, 0, 1, 128],
+            'stderr': [254, 10],
+            'exit': -9,
+            'initial': true,
+            'escalation': false,
+          });
+        }
+        expect(provider.stops, ['owned', 'owned']);
+      },
+    );
+  }
+}
+
+EnvironmentSystemProgramObservation _observation([
+  String banner = 'ripgrep 14.1.0\n',
+]) => EnvironmentSystemProgramObservation(
+  observationId: 'observed',
+  result: EnvironmentBufferedProcessResult(
+    exitCode: 0,
+    stdoutBase64: base64Encode(utf8.encode(banner)),
+    stderrBase64: '',
+  ),
+);
+
+class _ObservationProvider extends ModelToolHostProvider
+    implements EnvironmentSystemProgramProvider {
+  _ObservationProvider() : super(ProviderId('dev.adele.environment.host-test'));
+  final probes = <EnvironmentSystemProgramRequest>[];
+  final observing = Completer<void>();
+  Future<EnvironmentSystemProgramObservation> Function() observe = () async =>
+      _observation();
+
+  @override
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    EnvironmentId id,
+    EnvironmentSystemProgramRequest request,
+  ) {
+    expect(id.value, 'additional');
+    expect(request.program, 'rg');
+    probes.add(request);
+    if (!observing.isCompleted) observing.complete();
+    return observe();
+  }
+}
+
+final class _ProgramProvider extends _ObservationProvider
+    implements EnvironmentSystemProgramExecutionProvider {
+  final launches = <EnvironmentSystemProgramExecutionRequest>[];
+  final stops = <String>[];
+  Stream<EnvironmentSystemProgramEvent>? events;
+
+  @override
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    EnvironmentId id,
+    EnvironmentSystemProgramExecutionRequest request,
+  ) {
+    expect(id.value, 'additional');
+    launches.add(request);
+    return events ?? Stream.fromIterable(_programEvents());
+  }
+
+  @override
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(
+    EnvironmentId id,
+    String handle,
+  ) async {
+    expect(id.value, 'additional');
+    stops.add(handle);
+    return stops.length == 1
+        ? EnvironmentSystemProgramStop.accepted
+        : EnvironmentSystemProgramStop.duplicate;
+  }
+}
+
+List<EnvironmentSystemProgramEvent> _programEvents() => [
+  _opened(),
+  _bytes(utf8.encode('a\nb.')),
+  _bytes(utf8.encode('txt\x00nested/source.txt\x00z.txt\x00')),
+  _exit(0),
+];
+
+EnvironmentSystemProgramEvent _opened() => EnvironmentSystemProgramEvent(
+  kind: EnvironmentSystemProgramEventKind.opened,
+  handle: 'owned',
+  stream: null,
+  bytesBase64: null,
+  exitCode: null,
+  stop: null,
+);
+EnvironmentSystemProgramEvent _bytes(List<int> bytes, {bool stderr = false}) =>
+    EnvironmentSystemProgramEvent(
+      kind: EnvironmentSystemProgramEventKind.bytes,
+      handle: null,
+      stream: stderr
+          ? EnvironmentProcessOutputStream.stderr
+          : EnvironmentProcessOutputStream.stdout,
+      bytesBase64: base64Encode(bytes),
+      exitCode: null,
+      stop: null,
+    );
+EnvironmentSystemProgramEvent _exit(int code, {bool stopped = false}) =>
+    EnvironmentSystemProgramEvent(
+      kind: EnvironmentSystemProgramEventKind.completed,
+      handle: null,
+      stream: null,
+      bytesBase64: null,
+      exitCode: code,
+      stop: stopped
+          ? const EnvironmentSystemProgramStopEvidence(
+              initialAccepted: true,
+              escalationAccepted: false,
+            )
+          : null,
+    );

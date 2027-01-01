@@ -12,6 +12,7 @@ Future<ModelToolHostFixture> createModelToolHostFixture({
   ModelToolHostProvider? selectedProvider,
   int identity = 1,
   bool restoredAdditional = false,
+  bool generated = false,
 }) async {
   final ProviderId providerId = ProviderId('dev.adele.environment.host-test');
   final ModelToolHostProvider provider =
@@ -39,8 +40,15 @@ Future<ModelToolHostFixture> createModelToolHostFixture({
     registry: registry,
     extensions: extensions,
     ids: _Ids(identity),
-    providerForBinding: (binding) =>
-        binding.endpointAs<ModelToolHostEndpoint>().provider,
+    providerForBinding: (binding) {
+      final selected = binding.endpointAs<ModelToolHostEndpoint>().provider;
+      return generated
+          ? GeneratedEnvironmentProvider(
+              providerId: selected.providerId,
+              service: EnvironmentProviderServiceAdapter(selected),
+            )
+          : selected;
+    },
   );
   final source = Uri.parse('file:///source');
   final Session session;

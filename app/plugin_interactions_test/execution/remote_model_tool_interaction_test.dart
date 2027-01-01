@@ -116,6 +116,70 @@ void main() {
   );
 
   test(
+    'AOT observed rg reads exact NUL-framed Git Worktree names',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      await File('${fixture.source.path}/decoy.txt').create();
+      for (final name in ['z.txt', 'a\nb.txt']) {
+        await File('${fixture.worktree.path}/$name').create();
+      }
+      await remote.start(
+        RemoteToolBackend.modelToolProbe,
+        arguments: [
+          '${RemoteToolBackend.modelToolProbe.pluginId}.tools',
+          jsonEncode({'systemProgram': true}),
+        ],
+      );
+      final sessionId = fixture.context.sessionId;
+      final catalog = await buildModelToolCatalogForSession(
+        sessionId: sessionId,
+        environmentRuntime: fixture.lifecycle.environmentRuntime,
+        extensions: remote.extensions,
+      );
+      final run = AgentRun(id: RunId('files'), sessionId: sessionId)..start();
+      final resolved =
+          await const ToolInvocationResolver().resolve(
+                invocationId: ToolInvocationId('files'),
+                proposal: ProviderToolProposal(
+                  providerCallId: 'files',
+                  alias: 'probe_files',
+                  arguments: const {},
+                ),
+                tools: catalog.materialize(),
+                sessionId: sessionId,
+                runId: run.id,
+              )
+              as ResolvedToolProposal;
+      final allowed =
+          await const ToolPolicyGate().evaluate(
+                invocation: resolved.invocation,
+                policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+                interruptionId: RunInterruptionId('files'),
+              )
+              as ToolExecutionAllowed;
+      expect(allowed.effects.effects, {ToolEffect.fileRead});
+      expect(allowed.effects.uncertainty, EffectUncertainty.none);
+      final target = allowed.effects.targets.single;
+      expect(target.scope, FileSystemScope.workspace);
+      expect(
+        target.uri.toString(),
+        'adele-environment:/${fixture.process.environmentId.value}/',
+      );
+      final result = await collectToolExecution(
+        run.startToolExecution(allowed).events(),
+      ).timeout(remoteToolBound);
+      expect(result.outcome.modelContent, '3 files');
+      expect(result.outcome.disposition, ToolOutcomeDisposition.success);
+      expect(
+        result.outcome.hostData['stdout'],
+        utf8.encode('a\nb.txt\x00nested/source.txt\x00z.txt\x00'),
+      );
+      run.complete();
+    },
+    skip: stockSearchSkipReason,
+  );
+
+  test(
     'real Command AOT grants process authority only after policy approval and listen',
     () async {
       final fixture = await createCommandFixture(remote);

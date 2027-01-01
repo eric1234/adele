@@ -335,8 +335,10 @@ void main() {
         'authorizedEnvironmentProcess.runBufferedProcess',
         environmentProviderServiceRunBufferedProcessId,
         'authorizedEnvironmentProcess.observeSystemProgram',
+        authorizedEnvironmentSystemProgramServiceObserveSystemProgramId,
         environmentProviderServiceObserveSystemProgramId,
         'authorizedEnvironmentProcess.stopSystemProgram',
+        authorizedEnvironmentSystemProgramServiceStopSystemProgramId,
         environmentProviderServiceStopSystemProgramId,
       ]) {
         final response = await dispatcher.dispatch({
@@ -357,6 +359,7 @@ void main() {
       }
       for (final method in [
         'authorizedEnvironmentProcess.streamSystemProgram',
+        authorizedEnvironmentSystemProgramServiceStreamSystemProgramId,
         environmentProviderServiceStreamSystemProgramId,
       ]) {
         await expectLater(

@@ -120,6 +120,7 @@ remote host services take no authority selectors:
 | Source search | `AuthorizedEnvironmentSearchDescriptionFacet` describes only. `AuthorizedEnvironmentSearchFacet` / `AuthorizedEnvironmentSearchService` grant bounded workspace searches, not discovery of a profile, external searches, arbitrary file reads or command execution. |
 | One authorized search | `AuthorizedEnvironmentSingleFileDiscoveryService.discoverAuthorizedFiles()` or `AuthorizedEnvironmentSingleContentSearchService.searchAuthorizedContent()`. No arguments; one attempt at the fixed query, no read grant. Paths remain relative to the authorized origin. |
 | Direct command | `AuthorizedEnvironmentProcessFacet` / `AuthorizedEnvironmentProcessService`; no shell, buffered execution or terminal. |
+| Observed system program | `AuthorizedEnvironmentSystemProgramService` for an opted-in remote tool: one probe, one matching launch attempt at the workspace root and control of that launch. |
 | Shell command | `AuthorizedEnvironmentShellDescriptionFacet` describes only. `AuthorizedEnvironmentShellFacet` / `AuthorizedEnvironmentShellService` execute; the service cannot discover a profile. |
 | Binary operation | `AuthorizedEnvironmentBufferedProcessService`. Its `capturedIdentity()` checks the live capture without calling the provider or granting reads. |
 
@@ -281,9 +282,10 @@ cancelling the subscriptions.
 `EnvironmentSystemProgramProvider.observeSystemProgram` **executes a program**.
 The provider selects a trusted installation on its own system for a basename
 and literal arguments. Neither installation checks nor output bounds make this
-read-only. Callers with the full provider service can invoke it; no Session or
-Model Tool grant includes it. Pre-policy use would require separate host admission
-of a trusted static probe with no model inputs.
+read-only. Besides full provider access, the separate [remote tool grant](../../docs/architecture/contracts-and-capabilities/operation-authority.md#remote-model-tools)
+allows observation **after authorized dispatch**. This is not catalog discovery
+or part of ordinary Session or Model Tool command access. Pre-policy use would
+require separate host admission of a trusted static probe with no model inputs.
 
 Compare `observationId` with a fresh probe on the same live binding. It reflects
 the installation, request, exit and both pipes, not an executable pin or launch
@@ -295,13 +297,14 @@ byte limits](test/environment_buffered_process_test.dart) and [Git probe](../../
 ## Streamed system program bytes
 
 `EnvironmentSystemProgramExecutionProvider` requires observation support, not
-vice versa. Streaming and stopping require **full provider access**; ordinary
-Session and Model Tool command grants include neither. Pass `streamSystemProgram`
+vice versa. The full provider and the separate system program service support
+streaming and stopping; ordinary command grants include neither. Pass `streamSystemProgram`
 the original probe, expected observation ID, literal payload arguments and
 `workingDirectory`. The single listen triggers a fresh comparison before launch.
 Stdin is closed; there is no shell.
 
-Use `null` for the canonical workspace root or an `EnvironmentDirectDirectory`
+Use `null` for the canonical workspace root (the only choice on the remote grant).
+Full provider callers can also request an `EnvironmentDirectDirectory`
 as for [directory names](#direct-path-inspection). Empty `path` selects the
 stated origin itself. Only the payload changes directory, never the probe.
 Distinguish `system_program_execution_unavailable` from an unsupported explicit

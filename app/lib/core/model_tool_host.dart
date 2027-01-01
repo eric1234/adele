@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:adele_capabilities/adele_capabilities.dart';
-import 'package:adele_contract/adele_contract.dart' show AdeleProtocolException;
+import 'package:adele_contract/adele_contract.dart';
 import 'package:adele_environment/adele_environment.dart';
 import 'package:adele_model_tool/adele_model_tool.dart';
+import 'package:adele_model_tool/remote_model_tool.dart';
 import 'package:adele_plugin_api/adele_plugin_api.dart';
 import 'package:adele_product/adele_product.dart';
 import 'package:agent_kernel/agent_kernel.dart'
@@ -13,11 +14,13 @@ import 'package:agent_kernel/agent_kernel.dart'
         ToolSearchBinding,
         ToolCatalog,
         ToolInvocation;
+import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'product_lifecycle.dart';
 
 part 'model_tool_external_read.dart';
 part 'model_tool_search.dart';
+part 'remote_model_tool_host.dart';
 
 Future<ToolCatalog> buildModelToolCatalogForSession({
   required SessionId sessionId,
@@ -30,6 +33,8 @@ Future<ToolCatalog> buildModelToolCatalogForSession({
   );
   return ModelToolComposer(extensions).materialize(
     context,
+    bindDispatch: (tool) =>
+        tool is _RemoteSystemProgram ? tool._dispatch : null,
     bindSingleFileRead: (binding, tool) async => _SessionSingleFileRead(
       binding,
       (await context._requireEnvironmentFacets()).authority,
