@@ -273,6 +273,12 @@ const List<TestTarget> testTargets = <TestTarget>[
     nativeToml: true,
   ),
   TestTarget(
+    name: 'mcp_backend',
+    path: 'plugins/mcp/packages/backend',
+    executable: 'dart',
+    arguments: <String>['test'],
+  ),
+  TestTarget(
     name: 'command_tools_plugin',
     path: 'plugins/command_tools',
     executable: 'dart',
@@ -678,6 +684,7 @@ analysisTargets = <({String name, String path, bool flutter})>[
     path: 'plugins/search_tools/packages/backend',
     flutter: false,
   ),
+  (name: 'mcp_backend', path: 'plugins/mcp/packages/backend', flutter: false),
   (name: 'command_tools_plugin', path: 'plugins/command_tools', flutter: false),
   (
     name: 'command_tools_contract',
