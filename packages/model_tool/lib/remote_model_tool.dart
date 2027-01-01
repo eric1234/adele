@@ -13,6 +13,7 @@ enum RemoteToolEffect {
   fileRead,
   fileMutation,
   processExecution,
+  externalServiceInvocation,
 }
 
 enum RemoteEffectUncertainty { none, uncertain }

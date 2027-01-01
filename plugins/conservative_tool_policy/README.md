@@ -53,6 +53,7 @@ tool name, arguments, IDs, or descriptive text.
 | Exactly `resourceInspection` | `none` | Allow |
 | Exactly `fileMutation`, regardless of scope | `none` | Ask |
 | Exactly `processExecution` | `none` or `uncertain` | Ask |
+| Exactly `externalServiceInvocation` | `none` or `uncertain` | Ask |
 | Exactly one of `fileRead`, `resourceInspection`, `fileMutation` | `uncertain` | Deny |
 | Any other valid effect set, including empty or mixed sets | `none` or `uncertain` | Deny |
 

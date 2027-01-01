@@ -333,6 +333,7 @@ void main() {
           <String>[],
           ['resourceInspection'],
           ['processExecution'],
+          ['externalServiceInvocation'],
           ['resourceInspection', 'processExecution'],
         ])
           {..._effects, 'effects': nonFiles},
@@ -485,14 +486,17 @@ const _arguments = <String, Object?>{
 
 const _resourceUri = 'environment://captured/lib/a%20b.dart?rev=1#part';
 const _fileUri = 'file:///workspace/lib';
+const _serviceUri = 'https://service.example/query';
 const _targets = <Map<String, Object?>>[
   {'uri': _resourceUri, 'scope': null},
   {'uri': _fileUri, 'scope': 'workspace'},
   {'uri': _fileUri, 'scope': 'external'},
+  {'uri': _serviceUri, 'scope': null},
 ];
 
 const _effects = <String, Object?>{
   'effects': [
+    'externalServiceInvocation',
     'processExecution',
     'fileMutation',
     'fileRead',
@@ -530,6 +534,7 @@ local.ToolAuthorizationRequest _localRequest(
         uri: Uri.parse(_fileUri),
         scope: local.FileSystemScope.external,
       ),
+      local.EffectTarget(uri: Uri.parse(_serviceUri), scope: null),
     ],
     summary: '  Exact effect summary\n',
     uncertainty: uncertainty,

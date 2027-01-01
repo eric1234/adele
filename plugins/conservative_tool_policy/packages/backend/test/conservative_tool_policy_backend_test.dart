@@ -59,6 +59,7 @@ void main() {
     ToolEffect.fileRead,
     ToolEffect.fileMutation,
     ToolEffect.processExecution,
+    ToolEffect.externalServiceInvocation,
   ];
   test('decision matrix covers the complete public effect vocabulary', () {
     expect(effects, ToolEffect.values);
@@ -68,7 +69,7 @@ void main() {
     ]);
   });
 
-  for (var mask = 0; mask < 16; mask++) {
+  for (var mask = 0; mask < 1 << effects.length; mask++) {
     for (final uncertainty in EffectUncertainty.values) {
       test('effect subset $mask with ${uncertainty.name}', () async {
         final selected = [
@@ -94,7 +95,7 @@ void main() {
           (1 || 2, EffectUncertainty.none) =>
             RemoteToolAuthorizationDecision.allow,
           (4, EffectUncertainty.none) ||
-          (8, _) => RemoteToolAuthorizationDecision.ask,
+          (8 || 16, _) => RemoteToolAuthorizationDecision.ask,
           _ => RemoteToolAuthorizationDecision.deny,
         };
         await checkDecision(local, expected);
@@ -324,6 +325,10 @@ void main() {
         {
           ..._effects,
           'effects': ['processExecution'],
+        },
+        {
+          ..._effects,
+          'effects': ['externalServiceInvocation'],
         },
         {..._effects, 'summary': ' \n'},
         {..._effects, 'summary': null},

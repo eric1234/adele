@@ -25,7 +25,8 @@ final class ConservativeToolPolicyBackend
       return RemoteToolAuthorizationDecision.deny;
     }
     final effect = description.effects.single;
-    if (effect == ToolEffect.processExecution) {
+    if (effect == ToolEffect.processExecution ||
+        effect == ToolEffect.externalServiceInvocation) {
       return RemoteToolAuthorizationDecision.ask;
     }
     if (description.uncertainty != EffectUncertainty.none) {

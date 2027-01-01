@@ -38,11 +38,19 @@ void main() {
     summary: workspaceRead.summary,
   );
   final mutation = policyEffects([ToolEffect.fileMutation]);
+  const serviceUri = 'https://service.example/query';
+  final serviceCall = EffectDescription(
+    effects: [ToolEffect.externalServiceInvocation],
+    targets: [EffectTarget(uri: Uri.parse(serviceUri), scope: null)],
+    summary: 'Query the example service.',
+    uncertainty: EffectUncertainty.uncertain,
+  );
   final mixed = policyEffects([ToolEffect.fileRead, ToolEffect.fileMutation]);
   for (final (effects, expected) in [
     (workspaceRead, ToolPolicyDecision.allow),
     (externalRead, ToolPolicyDecision.ask),
     (mutation, ToolPolicyDecision.ask),
+    (serviceCall, ToolPolicyDecision.ask),
     (
       policyEffects([ToolEffect.processExecution], EffectUncertainty.uncertain),
       ToolPolicyDecision.ask,
@@ -62,16 +70,27 @@ void main() {
     );
   }
 
-  test(
-    'default stock: rejecting an external read never starts execution',
-    () async {
+  for (final (effects, label, targetLabel) in [
+    (
+      externalRead,
+      'Read files',
+      'Target (external): ${externalRead.targets.single.uri}',
+    ),
+    (serviceCall, 'Call external service', 'Target: $serviceUri'),
+  ]) {
+    test('default stock: rejecting "$label" never executes', () async {
       await fixture.start();
-      fixture.tool.effects = externalRead;
+      fixture.tool.effects = effects;
       final (controller, runId) = await fixture.runChat();
       expect(controller.stateForRun(runId), RunState.waiting);
       final approval = controller.pendingApproval!;
-      expect(approval.targets.single.uri, externalRead.targets.single.uri);
-      expect(approval.targets.single.scope, FileSystemScope.external);
+      expect(approval.effectLabel, label);
+      expect(approval.summary, effects.summary);
+      expect(approval.uncertainty, effects.uncertainty);
+      expect(approval.targets.single.toJson(), effects.targets.single.toJson());
+      expect(approval.targetLabels, [targetLabel]);
+      expect(approval.hasExternalTargets, effects == externalRead);
+      expect(approval.hasUnsafeAuthorityText, isFalse);
       expect(fixture.tool.executions, 0);
       expect(fixture.channels.modelRequests, hasLength(1));
 
@@ -82,6 +101,11 @@ void main() {
       expect(controller.stateForRun(runId), RunState.completed);
       expect(controller.pendingApproval, isNull);
       final invocation = controller.activityForRun(runId)!.tools.single;
+      expect(invocation.effects!.effects, effects.effects);
+      expect(
+        invocation.effects!.targets.single.toJson(),
+        effects.targets.single.toJson(),
+      );
       expect(
         invocation.outcome!.disposition,
         ToolOutcomeDisposition.userRejected,
@@ -95,11 +119,11 @@ void main() {
         isNot(contains(ToolActivityKind.executionStarted)),
       );
       expect(fixture.tool.executions, 0);
-    },
-  );
+    });
+  }
 
   for (final stock in [StockPolicy.absent, StockPolicy.disabled]) {
-    for (final effects in [externalRead, mutation, mixed]) {
+    for (final effects in [externalRead, mutation, serviceCall, mixed]) {
       test('stock ${stock.name}: normal Chat executes ${effects.effects} '
           'without an approval interruption', () async {
         await fixture.start(stock: stock);

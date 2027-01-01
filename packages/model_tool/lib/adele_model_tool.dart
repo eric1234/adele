@@ -187,7 +187,16 @@ final class ToolArgumentValidationException implements FormatException {
   String toString() => 'ToolArgumentValidationException: $message';
 }
 
-enum ToolEffect { resourceInspection, fileRead, fileMutation, processExecution }
+enum ToolEffect {
+  resourceInspection,
+  fileRead,
+  fileMutation,
+  processExecution,
+
+  /// Intentionally calls a configured external service. This implies neither
+  /// read-only access nor trust in the service, and says nothing about success.
+  externalServiceInvocation,
+}
 
 enum EffectUncertainty { none, uncertain }
 

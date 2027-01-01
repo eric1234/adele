@@ -162,6 +162,7 @@ void main() {
       <ToolEffect>[],
       [ToolEffect.resourceInspection],
       [ToolEffect.processExecution],
+      [ToolEffect.externalServiceInvocation],
     ]) {
       expect(() => describe(effects, [file]), throwsFormatException);
       expect(describe(effects, [other]).targets.single.scope, isNull);

@@ -51,6 +51,7 @@ final class PendingToolApproval {
     [ToolEffect.fileRead] => 'Read files',
     [ToolEffect.fileMutation] => 'Modify files',
     [ToolEffect.processExecution] => 'Run command',
+    [ToolEffect.externalServiceInvocation] => 'Call external service',
     _ => 'Tool effects',
   };
 }

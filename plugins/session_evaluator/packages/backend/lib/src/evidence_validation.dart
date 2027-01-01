@@ -751,6 +751,7 @@ void _effects(String encoded) {
     ...fileEffects,
     'resourceInspection',
     'processExecution',
+    'externalServiceInvocation',
   };
   final effects = value['effects'];
   evidenceRequire(
