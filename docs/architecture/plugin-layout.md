@@ -124,6 +124,14 @@ operation to the frontend. Requests are scoped to the role and site of use:
   Content action must identify an exact sibling action in the same frontend
   before registration. It delegates to that action's owner; it cannot match a
   foreign registration by ID or acquire broader context. See [frontend behavioral operations](contracts-and-capabilities/frontend-backend-access.md#frontend-behavioral-operations).
+- Only `sessionAccessory` accepts `observesRecordTypes`: an optional array of up
+  to 128 distinct record type IDs. Omission or `[]` grants nothing and needs no
+  schema. Each ID must match an exact owned definition in this installation's
+  `recordsSchema`; neither a namespace prefix nor a shared collection suffices.
+  An invalid scope rejects the frontend, not an independent backend or schema.
+  This [invalidation grant](plugin-system/presentation.md#session-semantic-locations)
+  is independent of `backendServices`, backend `consumesRecordTypes` and credential
+  access. A frontend-only installation can declare it.
 - A managed slot may name a credential presentation directly owned by the same
   plugin. Its descriptor must match that exact slot, not an ordinary field
   editor. Its service and unary/stream methods are scoped to the saved record's

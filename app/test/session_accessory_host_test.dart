@@ -146,6 +146,30 @@ void main() {
     },
   );
 
+  testWidgets('empty control remains mounted across host rebuilds', (
+    tester,
+  ) async {
+    final visible = ValueNotifier(false);
+    addTearDown(visible.dispose);
+    final accesses = <SessionAccessoryAccess>[];
+    accessory('example.empty', 0, (access) {
+      accesses.add(access);
+      return ValueListenableBuilder<bool>(
+        valueListenable: visible,
+        builder: (_, show, _) =>
+            show ? const Text('appeared') : const SizedBox.shrink(),
+      );
+    });
+    pane((access) => access.buildSessionAccessoryLocation(location));
+    await tester.pumpWidget(host());
+    await tester.pumpWidget(host());
+    expect(accesses.single.isActive, isTrue);
+    visible.value = true;
+    await tester.pump();
+    expect(find.text('appeared'), findsOneWidget);
+    expect(accesses, hasLength(1));
+  });
+
   testWidgets(
     'departure fences admitted results; B and returning A get fresh access',
     (tester) async {

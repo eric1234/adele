@@ -12,7 +12,13 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('native imports grant no captured Session accessory context', () {
     final String Function() read = readSessionAccessorySessionId;
+    final bool Function(VoidCallback) subscribe =
+        subscribeSessionAccessoryRecordChanges;
+    final void Function(VoidCallback) unsubscribe =
+        unsubscribeSessionAccessoryRecordChanges;
     expect(read, throwsUnsupportedError);
+    expect(() => subscribe(() {}), throwsUnsupportedError);
+    expect(() => unsubscribe(() {}), throwsUnsupportedError);
   });
 
   test('native imports grant no pane selection or copy controls', () {

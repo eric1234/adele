@@ -1999,6 +1999,193 @@ void main() {
     },
   );
 
+  group('Session accessory record observation', () {
+    const api = 'org.example.plugin.api';
+    const limit = PreparedSessionAccessoryPresentation.maxObservedRecordTypes;
+    PreparedSessionAccessoryPresentation accessory(
+      Iterable<RecordTypeId> ids,
+    ) => PreparedSessionAccessoryPresentation(
+      extensionId: ExtensionId('org.example.plugin.selector'),
+      location: 'execution-configuration',
+      order: 1,
+      library: 'package:example_frontend/main.dart',
+      entrypoint: 'buildSelector',
+      observesRecordTypes: ids,
+    );
+    Map<String, Object?> frontend(List<String> ids) => {
+      'artifact': 'frontend.evc',
+      'presentations': [
+        {...accessory([]).toJson(), 'observesRecordTypes': ids},
+      ],
+    };
+    PreparedPluginInstallation construct(
+      PreparedPluginInstallation parsed,
+      Iterable<RecordTypeId> ids, {
+      PreparedRecordsSchema? schema,
+    }) => PreparedPluginInstallation(
+      metadata: parsed.metadata,
+      installationDirectory: parsed.installationDirectory,
+      backendArtifactUri: null,
+      recordsSchema: schema,
+      frontend: PreparedFrontendComponent(
+        artifactUri: parsed.installationDirectory.uri.resolve('frontend.evc'),
+        presentations: [accessory(ids)],
+      ),
+    );
+    PreparedSessionAccessoryPresentation descriptor(
+      PreparedPluginInstallation i,
+    ) =>
+        i.frontend!.presentations.single
+            as PreparedSessionAccessoryPresentation;
+
+    for (final count in [1, 2, limit, limit + 1]) {
+      test(
+        'frontend-only scope of $count at discovery and construction',
+        () async {
+          final ids = [
+            for (var i = count; i > 0; i--) 'org.example.plugin.type-$i',
+          ];
+          await install(
+            'observer',
+            schema: _schema([for (final id in ids) _type(id: id)]),
+            components: {'frontend': frontend(ids)},
+          );
+          final catalog = await PreparedPluginCatalog.discover(root.path);
+          final parsed = catalog.installations.single;
+          expect(parsed.backendArtifactUri, isNull);
+          expect(parsed.backendConsumedRecordTypes, isEmpty);
+          expect(parsed.recordsSchema!.definitions, hasLength(count));
+          final input = ids.map(RecordTypeId.new).toList();
+          PreparedPluginInstallation build() =>
+              construct(parsed, input, schema: parsed.recordsSchema);
+          if (count > limit) {
+            expect(parsed.frontend, isNull);
+            expect(
+              catalog.issues.single.component,
+              PreparedPluginComponent.frontend,
+            );
+            expect(build, throwsFormatException);
+            return;
+          }
+          expect(catalog.issues, isEmpty);
+          final direct = build();
+          input.clear();
+          for (final instance in [parsed, direct]) {
+            final view = descriptor(instance);
+            expect(view.observesRecordTypes, ids.map(RecordTypeId.new));
+            expect(view.observesRecordTypes.clear, throwsUnsupportedError);
+            expect(view.toJson()['observesRecordTypes'], ids);
+            expect(view.backendServices, isEmpty);
+          }
+          expect(
+            () => construct(parsed, [RecordTypeId(ids.first)]),
+            throwsFormatException,
+          );
+        },
+      );
+    }
+
+    test('backend consumption supplies no frontend scope', () async {
+      await install(
+        'consumer',
+        schema: _schema([_type()]),
+        components: {
+          ..._recordConsumer([api]),
+          'frontend': frontend([]),
+        },
+      );
+      final catalog = await PreparedPluginCatalog.discover(root.path);
+      expect(catalog.issues, isEmpty);
+      final parsed = catalog.installations.single;
+      expect(parsed.backendConsumedRecordTypes, [RecordTypeId(api)]);
+      expect(descriptor(parsed).observesRecordTypes, isEmpty);
+      expect(descriptor(construct(parsed, [])).observesRecordTypes, isEmpty);
+    });
+
+    for (final (reason, ids) in [
+      ('duplicate', [api, api]),
+      ('unknown', [api, 'org.example.plugin.unknown']),
+      (
+        'foreign definition in shared collection',
+        ['org.example.plugin.peer.api'],
+      ),
+      (
+        'oversized',
+        ['org.example.plugin.${'x' * PreparedRecordsSchema.maxIdLength}'],
+      ),
+    ]) {
+      test('$reason rejects only the frontend', () async {
+        await install(
+          'owner',
+          schema: _schema([_type()]),
+          components: {
+            ..._recordConsumer([api]),
+            'frontend': frontend(ids),
+          },
+        );
+        await install(
+          'peer',
+          id: 'org.example.plugin.peer',
+          schema: _schema([_type(id: 'org.example.plugin.peer.api')]),
+        );
+        final catalog = await PreparedPluginCatalog.discover(root.path);
+        expect(
+          catalog.issues.single.component,
+          PreparedPluginComponent.frontend,
+        );
+        final parsed = catalog.installations.firstWhere(
+          (i) => i.metadata.id.value == 'org.example.plugin',
+        );
+        final peer = catalog.installations.firstWhere(
+          (i) => !identical(i, parsed),
+        );
+        expect(parsed.frontend, isNull);
+        expect(parsed.backendArtifactUri, isNotNull);
+        expect(catalog.records.definitions, hasLength(2));
+        expect(
+          () => construct(
+            parsed,
+            ids.map(RecordTypeId.new),
+            schema: parsed.recordsSchema,
+          ),
+          throwsFormatException,
+        );
+        expect(
+          () => construct(parsed, [
+            RecordTypeId('org.example.plugin.peer.api'),
+          ], schema: peer.recordsSchema),
+          throwsFormatException,
+        );
+      });
+    }
+
+    for (final missing in [true, false]) {
+      test(
+        '${missing ? 'missing' : 'invalid'} schema gives no observation authority',
+        () async {
+          await install(
+            'owner',
+            declareRecords: !missing,
+            schema: {'invalid': true},
+            components: {
+              ..._components,
+              'frontend': frontend([api]),
+            },
+          );
+          final catalog = await PreparedPluginCatalog.discover(root.path);
+          final parsed = catalog.installations.single;
+          expect(parsed.frontend, isNull);
+          expect(parsed.recordsSchema, isNull);
+          expect(parsed.backendArtifactUri, isNotNull);
+          expect(
+            catalog.issues.map((i) => i.component),
+            contains(PreparedPluginComponent.frontend),
+          );
+        },
+      );
+    }
+  });
+
   group('saved credential presentation', () {
     const id = 'org.example.plugin.status';
     const descriptor = <String, Object?>{

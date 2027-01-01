@@ -879,6 +879,31 @@ void main() {
     }
 
     group('record change notifications', () {
+      test(
+        'close immediately retires only live observers of that owner',
+        () async {
+          final sibling = createOwner(records: records);
+          var closed = 0;
+          void Function() register(GlobalSettingsService service) =>
+              service.observeRecordChanges(
+                recordTypes: {type},
+                onChanged: () => fail('Closure is not an invalidation.'),
+                onOwnerClosed: () => closed++,
+              );
+          register(sibling);
+          register(recordService)();
+          final cancel = register(recordService);
+          final closing = recordService.close();
+          expect(closed, 1);
+          cancel();
+          await closing;
+          await recordService.close();
+          expect(closed, 1);
+          await sibling.close();
+          expect(closed, 2);
+        },
+      );
+
       test('requires a nonempty scope in the subscribing catalog', () async {
         var calls = 0;
         void register(GlobalSettingsService observer, Set<RecordTypeId> types) {

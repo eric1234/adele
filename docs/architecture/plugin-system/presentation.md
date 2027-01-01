@@ -85,6 +85,23 @@ binding. Changing a Model Preset preference is not access to the Run preference
 source. See the [accessory contract](../../../packages/ui/lib/session_accessory.dart)
 and [mount ownership tests](../../../app/test/session_accessory_host_test.dart).
 
+For a [declared record scope](../plugin-layout.md#prepared-frontend-descriptors),
+the host captures the application Settings owner and checks definition identity
+against this installation's prepared snapshot. A mounted accessory, even one
+rendering an empty widget, can subscribe to [record invalidations](../profiles-and-configuration/persistence.md#record-invalidation).
+The first listener starts observation and the last removal cancels it. There is
+no initial event or replay. Matching changes coalesce after a frame for listeners
+registered at the change and still registered at delivery. A failed listener
+retires only its presentation.
+
+The hint means only that saved definitions in scope may have changed. It carries
+no data and grants no read. Obtain fresh state through a separately authorized
+owning service if needed; backend [`currentRecords()`](../profiles-and-configuration/records.md#live-record-observations)
+remains a finite request. Losing the Settings owner, Session attachment,
+registration, generation or presentation fences even pending delivery. Accepted
+exit can retain the frozen Session ID, never observation. No replacement owner
+or later mount inherits a subscription.
+
 ## Native editor primitive
 
 The application owns native editor implementations. A code-editor handle selects

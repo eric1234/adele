@@ -197,7 +197,7 @@ void main() {
     frontends = ApplicationFrontendBootstrap(
       extensions: extensions,
       backends: backends,
-      credentialPresentationSettings: () => service,
+      presentationSettings: () => service,
       loadSettings: backends.settingsForCatalog,
     );
     addTearDown(frontends.close);

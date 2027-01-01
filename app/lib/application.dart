@@ -240,7 +240,7 @@ final class _AdeleApplicationState extends State<AdeleApplication> {
     _frontends = ApplicationFrontendBootstrap(
       extensions: _runtime.extensions,
       backends: _runtime.plugins,
-      credentialPresentationSettings: () => _settings,
+      presentationSettings: () => _settings,
       sessionContext: _sessionContext.context,
       showCommandFeedback: _showCommandFeedback,
       sessionServices: PreparedSessionServices(
