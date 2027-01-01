@@ -14,7 +14,8 @@ import 'package:adele_settings/adele_settings.dart';
 import 'package:adele_settings_host/adele_settings_host.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
-import 'package:flutter/foundation.dart' show ChangeNotifier, ValueListenable;
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, FlutterError, FlutterErrorDetails, ValueListenable;
 import 'package:plugin_runtime/plugin_runtime.dart';
 
 import 'credential_service.dart';
@@ -23,6 +24,7 @@ import 'prepared_settings.dart';
 
 export 'prepared_records.dart' show RecordDiagnosticView, StartupRecordsView;
 
+part 'record_change_observers.dart';
 part 'record_credential_service.dart';
 part 'captured_managed_credentials.dart';
 part 'managed_record_credentials.dart';
@@ -263,6 +265,29 @@ base class GlobalSettingsService {
     unawaited(settled.then((_) => _startupReads.remove(settled)));
   }
 
+  /// Signals acknowledged creates, updates (including no-ops) and deletes from
+  /// any owner of this configuration root and the same collection and type.
+  /// No initial event or replay: read the authoritative state separately.
+  /// Delivery stops on cancellation or close; asynchronous work is not awaited.
+  void Function() observeRecordChanges({
+    required Set<RecordTypeId> recordTypes,
+    required FutureOr<void> Function() onChanged,
+  }) {
+    final scope = {
+      for (final type in recordTypes) type: records.definition(type).collection,
+    };
+    if (_closing != null) throw StateError('The settings service is closed.');
+    if (scope.isEmpty) {
+      throw ArgumentError('Expected at least one record type.');
+    }
+    return _worker._recordObservers.add(
+      _owner,
+      _roots.configurationRoot,
+      scope,
+      onChanged,
+    );
+  }
+
   Future<RecordView> createRecord(
     RecordTypeId type,
     ConfigurationRecordId id,
@@ -272,7 +297,7 @@ base class GlobalSettingsService {
     recordType: type,
     recordId: id,
     recordValues: _captureRecordEdit(values),
-  ).then(_recordView);
+  ).then(_acknowledgeRecord);
 
   /// Replaces the complete known-field set using this owner's exact revision.
   /// A successful no-op also returns a fresh handle.
@@ -283,7 +308,7 @@ base class GlobalSettingsService {
     _Operation.updateRecord,
     expectedRecord: expected,
     recordValues: _captureRecordEdit(values),
-  ).then(_recordView);
+  ).then(_acknowledgeRecord);
 
   // The request can wait behind another write before crossing the isolate
   // boundary. Capture both supported levels at admission, not at dispatch.
@@ -299,8 +324,24 @@ base class GlobalSettingsService {
       });
 
   /// Conditionally deletes the record and retires its edit handle.
-  Future<void> deleteRecord(RecordView expected) =>
-      _enqueue<void>(_Operation.deleteRecord, expectedRecord: expected);
+  Future<void> deleteRecord(RecordView expected) => _enqueue<void>(
+    _Operation.deleteRecord,
+    expectedRecord: expected,
+  ).then((_) => _recordChanged(expected));
+
+  // Only the successful ordinary CRUD continuations signal observers. The
+  // worker has finished the transaction and released its workflow gate.
+  RecordView _acknowledgeRecord(_RecordValues saved) {
+    final view = _recordView(saved);
+    _recordChanged(view);
+    return view;
+  }
+
+  void _recordChanged(RecordView record) => _worker._recordObservers.notify(
+    _roots.configurationRoot,
+    record.collection,
+    record.type,
+  );
 
   String collectionPath(RecordCollectionId collection) => Directory(
     _roots.configurationRoot,
@@ -373,6 +414,7 @@ base class GlobalSettingsService {
   /// The final lease waits for the worker to exit, not merely a stop request.
   Future<void> close() {
     final closing = _closing ??= _close();
+    _worker._recordObservers.removeOwner(_owner);
     _worker._savedRecords.retireWhere((a) => a.owner == _owner);
     return closing;
   }
@@ -697,6 +739,7 @@ final class _SettingsWorker {
   final _exited = Completer<void>();
   final _requests = <int, Completer<Object?>>{};
   final _mutationEpochs = <int, int>{};
+  final _recordObservers = _RecordChangeObservers();
   final _savedRecords = _SavedRecordAuthorities();
   ReceivePort? _events;
   Object? _failure;

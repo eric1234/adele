@@ -173,11 +173,19 @@ void main() {
       File(
         '${roots.configurationRoot}/unscanned',
       ).writeAsStringSync('obstruction');
+      var changes = 0;
+      service.observeRecordChanges(
+        recordTypes: installation.backendConsumedRecordTypes.toSet(),
+        onChanged: () {
+          changes++;
+        },
+      );
       final snapshot = await IOOverrides.runZoned(
         project,
         createFile: (_) => throw StateError('UI file access'),
         createDirectory: (_) => throw StateError('UI directory access'),
       );
+      expect(changes, 0);
       expect(snapshot.diagnostics, isEmpty);
       expect(
         snapshot.records.map(

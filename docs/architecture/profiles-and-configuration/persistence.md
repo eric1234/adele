@@ -116,6 +116,25 @@ Delete, even if another owner writes identical bytes. See the [worker revision
 and cross-owner tests](../../../app/test/core/global_settings_service_test.dart)
 and [conflict, draft and reload cases](../../../app/test/record_settings_dialog_test.dart).
 
+## Record invalidation
+
+After `GlobalSettingsService` acknowledges an ordinary Create, Update or Delete,
+the host signals each matching observer once, including for a successful no-op
+update. This in-memory hint carries no record data. It means a presentation may
+need a [fresh observation](records.md#live-record-observations), not that bytes
+necessarily changed or that a backend [applied the change](configured-instances.md#applying-confirmed-record-changes).
+
+Observers choose declared types from their own catalog. Delivery crosses live
+Settings owners only for the same normalized configuration root, collection
+and type. Registration neither reads nor replays anything. Cancellation and
+owner close stop delivery immediately; an admitted write that succeeds during
+close can still signal other live owners.
+
+The prewrite fence for saved credential presentations can retire authority even
+if persistence later fails. It is not an acknowledgement. Failed or uncertain
+writes, credential-only operations, scalar settings, reads and external edits
+do not signal record observers.
+
 ## Dismissal and shutdown
 
 Closing Settings discards presentation, not an admitted write. Reopening queues
