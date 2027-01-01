@@ -26,7 +26,9 @@ void main() {
       definition.description,
       allOf([
         contains('output or exit status matters independently'),
-        contains('`git status` and `git diff` as separate calls'),
+        contains(
+          '`git status` and `git diff` as separate calls in the same response',
+        ),
         contains('inspect or approve each independently'),
         contains(
           'Keep setup, pipelines and scripts together when needed for one operation',
