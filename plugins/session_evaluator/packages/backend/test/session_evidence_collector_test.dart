@@ -507,8 +507,13 @@ void main() {
     const workspace = {'uri': 'file:///source', 'scope': 'workspace'};
     const external = {'uri': 'file:///source', 'scope': 'external'};
     const unscoped = {'uri': 'urn:example:resource#part', 'scope': null};
+    const serviceTarget = {
+      'uri': 'https://service.example/query',
+      'scope': null,
+    };
     const files = ['fileRead', 'fileMutation'];
     const inspection = ['resourceInspection'];
+    const service = ['externalServiceInvocation'];
     const mixed = ['fileRead', 'processExecution'];
     String describe(List<String> effects, Object? targets) => jsonEncode({
       'effects': effects,
@@ -550,6 +555,7 @@ void main() {
 
     for (final (effects, targets) in [
       (inspection, [unscoped]),
+      (service, [serviceTarget]),
       (mixed, [workspace, unscoped, external]),
       (mixed, <_Row>[]),
     ]) {
@@ -566,6 +572,7 @@ void main() {
     for (final entry in <String, String>{
       'invalid JSON': '{',
       'non-object': '[]',
+      'unknown effect': describe(['unknown'], [serviceTarget]),
       'duplicate effect': describe(['fileRead', 'fileRead'], [workspace]),
       'non-list targets': describe(files, external),
       'legacy URI': withTarget('file:///source'),
@@ -599,6 +606,9 @@ void main() {
         '$effects with a null scope': describe(effects, [workspace, unscoped]),
       },
       'scoped non-file target': describe(inspection, [unscoped, external]),
+      'scoped service target': describe(service, [
+        {...serviceTarget, 'scope': 'external'},
+      ]),
       'scope without effects': describe([], [workspace]),
     }.entries) {
       test('${entry.key} fails before publication', () async {

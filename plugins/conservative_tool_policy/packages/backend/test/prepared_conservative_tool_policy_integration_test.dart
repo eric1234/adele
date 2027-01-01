@@ -24,7 +24,7 @@ void main() {
   });
 
   test(
-    'prepared AOT policy decides all 32 effect and uncertainty combinations',
+    'prepared AOT policy decides all 64 effect and uncertainty combinations',
     () async {
       await fixture.start();
       final binding = fixture.runtime.extensions
@@ -32,7 +32,7 @@ void main() {
           .single;
       final invocation = await fixture.resolve();
       final totals = <String, int>{};
-      expect(ToolEffect.values, hasLength(4));
+      expect(ToolEffect.values, hasLength(5));
       expect(EffectUncertainty.values, hasLength(2));
       for (var mask = 0; mask < 1 << ToolEffect.values.length; mask++) {
         for (final uncertainty in EffectUncertainty.values) {
@@ -52,7 +52,11 @@ void main() {
             [ToolEffect.fileMutation]
                 when uncertainty == EffectUncertainty.none =>
               ToolPolicyDecision.ask,
-            [ToolEffect.processExecution] => ToolPolicyDecision.ask,
+            [
+              ToolEffect.processExecution ||
+                  ToolEffect.externalServiceInvocation,
+            ] =>
+              ToolPolicyDecision.ask,
             _ => ToolPolicyDecision.deny,
           };
           // Compare the actual remote opinion, not a restrictive composed result
@@ -79,7 +83,7 @@ void main() {
           totals.update(actual.name, (n) => n + 1, ifAbsent: () => 1);
         }
       }
-      expect(totals, {'allow': 2, 'ask': 3, 'deny': 27});
+      expect(totals, {'allow': 2, 'ask': 5, 'deny': 57});
       expect(fixture.tool.executions, 0);
       expect(fixture.channels.environmentRequests, 1); // Product setup only.
       expect(fixture.channels.modelRequests, isEmpty);

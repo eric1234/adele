@@ -402,6 +402,7 @@ void main() {
           'workspace',
           'external',
           null,
+          null,
         ]);
         expect(effect.summary, 'Inspect authorized source');
         expect(effect.uncertainty, RemoteEffectUncertainty.uncertain);
@@ -413,11 +414,13 @@ void main() {
           'fileRead',
           'fileMutation',
           'processExecution',
+          'externalServiceInvocation',
         ]);
         expect(wire['targets'], [
           {'uri': 'environment://authorized/lib', 'scope': 'workspace'},
           {'uri': 'environment://authorized/lib', 'scope': 'external'},
           {'uri': 'process:check', 'scope': null},
+          {'uri': 'https://service.example/query', 'scope': null},
         ]);
         expect(effect.toJson(), wire);
         final projected = RemoteEffectDescription.fromJson(wire);
@@ -439,7 +442,7 @@ void main() {
   );
 
   test(
-    'generated and manual description decoders reject malformed targets',
+    'generated and manual decoders reject malformed effects and targets',
     () async {
       const target = {'uri': 'environment:/same', 'scope': 'workspace'};
       const valid = {
@@ -456,6 +459,15 @@ void main() {
         {
           ...valid,
           'effects': ['resourceInspection'],
+        },
+        {
+          ...valid,
+          'effects': ['externalServiceInvocation'],
+        },
+        {
+          ...valid,
+          'effects': ['unknown'],
+          'targets': <Object?>[],
         },
         {...valid, 'targets': <Object?>[]},
         for (final bad in [
@@ -1204,6 +1216,10 @@ final class _Service implements RemoteModelToolService {
               scope: scope,
             ),
           local.EffectTarget(uri: Uri.parse('process:check'), scope: null),
+          local.EffectTarget(
+            uri: Uri.parse('https://service.example/query'),
+            scope: null,
+          ),
         ],
         summary: 'Inspect authorized source',
         uncertainty: local.EffectUncertainty.uncertain,
