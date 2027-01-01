@@ -3006,7 +3006,7 @@ exit "$CLIPPY_EXIT"
       );
     });
 
-    test('discovers remote extension support and stock backend targets', () {
+    test('discovers remote extension support and plugin backend targets', () {
       final workspace = File('pubspec.yaml').readAsStringSync();
       for (final expected in [
         (
@@ -3038,6 +3038,7 @@ exit "$CLIPPY_EXIT"
           name: 'search_tools_backend',
           path: 'plugins/search_tools/packages/backend',
         ),
+        (name: 'mcp_backend', path: 'plugins/mcp/packages/backend'),
         (
           name: 'filesystem_tools_backend',
           path: 'plugins/filesystem_tools/packages/backend',
@@ -4174,6 +4175,7 @@ exit "$CLIPPY_EXIT"
         'filesystem_tools_frontend|flutter|plugins/filesystem_tools/packages/frontend|test',
         'search_tools_plugin|dart|plugins/search_tools|test',
         'search_tools_backend|dart|plugins/search_tools/packages/backend|test',
+        'mcp_backend|dart|plugins/mcp/packages/backend|test',
         'command_tools_plugin|dart|plugins/command_tools|test',
         'command_tools_backend|dart|plugins/command_tools/packages/backend|test',
         'command_tools_contract|dart|plugins/command_tools/packages/contract|test',
