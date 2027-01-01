@@ -8,6 +8,7 @@ import 'package:adele_model_tool/adele_model_tool.dart';
 import 'package:adele_model_tool/remote_model_tool.dart';
 import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 import 'package:adele_product/adele_product.dart' show EnvironmentId;
+import 'package:search_tools_plugin/workspace_glob.dart';
 
 const _countServices = [authorizedEnvironmentProcessServiceId];
 const _programServices = [authorizedEnvironmentSystemProgramServiceId];
@@ -160,13 +161,22 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
 }
 
 final class _Probe implements RemoteModelToolService {
-  _Probe(this.responses, this.options)
-    : hostRequests = AdeleHostRequestMultiplexer(send: responses.send);
+  _Probe(this.responses, this.options);
 
   final SendPort responses;
   final Map<String, Object?> options;
   final records = <Map<String, Object?>>[];
-  final AdeleHostRequestMultiplexer hostRequests;
+  late final hostRequests = AdeleHostRequestMultiplexer(
+    send: (message) {
+      if (workspaceGlob && message['method'] != null) {
+        records.add({
+          'service': message['serviceId'],
+          'method': message['method'],
+        });
+      }
+      responses.send(message);
+    },
+  );
   final ready = <String, Completer<void>>{};
   final releases = <String, Completer<void>>{};
   final routes = <String, List<String>>{};
@@ -181,7 +191,8 @@ final class _Probe implements RemoteModelToolService {
   EnvironmentSystemProgramExecutionRequest? retainedLaunch;
 
   bool get countFile => options['countFile'] == true;
-  bool get program => options['systemProgram'] == true;
+  bool get workspaceGlob => options['workspaceGlob'] == true;
+  bool get program => workspaceGlob || options['systemProgram'] == true;
 
   bool singleFile(String routeId) =>
       routes[routeId]!.contains(authorizedEnvironmentExternalFileReadServiceId);
@@ -388,6 +399,7 @@ final class _Probe implements RemoteModelToolService {
 
   Future<void> operation(Map<String, Object?> record) async {
     records.add(record);
+    if (workspaceGlob) return; // No adversarial pre-policy calls in this mode.
     final token = record['token'] as String?;
     if (record['operation'] != 'execute') {
       record['attempts'] = {
@@ -475,7 +487,26 @@ final class _Probe implements RemoteModelToolService {
         ? 0
         : options['count'] as int? ?? 1;
     final descriptors = [
-      if (program)
+      if (workspaceGlob)
+        RemoteToolDescriptor(
+          toolId: 'probe-glob',
+          toolDescription: 'Compare workspace candidates',
+          modelAlias: 'probe_glob',
+          modelDescription: 'Compare workspace candidates',
+          argumentsSchema: const {
+            'type': 'object',
+            'properties': {
+              'pattern': {'type': 'string'},
+              'limit': {'type': 'integer'},
+              'includeIgnored': {'type': 'boolean'},
+            },
+            'required': ['pattern', 'limit', 'includeIgnored'],
+            'additionalProperties': false,
+          },
+          routeId: 'glob-$generation',
+          executionHostServices: _programServices,
+        )
+      else if (program)
         RemoteToolDescriptor(
           toolId: 'probe-files',
           toolDescription: 'List workspace files',
@@ -608,6 +639,10 @@ final class _Probe implements RemoteModelToolService {
       'arguments': proposedArguments,
     };
     await operation(record);
+    if (workspaceGlob) {
+      _glob(proposedArguments);
+      return RemoteCanonicalToolArguments(snapshot: proposedArguments);
+    }
     if (program) {
       if (proposedArguments.isNotEmpty) {
         throw const RemoteToolArgumentValidationFailure(
@@ -816,6 +851,45 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
       'token': hostInvocationContext,
     };
+    if (workspaceGlob) {
+      await operation(record);
+      final query = _glob(arguments.snapshot);
+      final source = query.candidates(programClient(hostInvocationContext!));
+      RemoteToolExecutionEvent terminal(ToolOutcome outcome) =>
+          RemoteToolExecutionEvent.fromLocal(ToolExecutionTerminal(outcome));
+      yield* source.transform(
+        StreamTransformer.fromHandlers(
+          handleData: (result, sink) => sink.add(
+            terminal(
+              ToolOutcome(
+                disposition: ToolOutcomeDisposition.success,
+                effectCertainty: EffectCertainty.knownOccurred,
+                modelContent: '${result.paths.length} candidates',
+                hostData: {
+                  'paths': result.paths,
+                  'retainedCount': result.paths.length,
+                  'coverage': result.coverage.name,
+                  'truncated': result.truncated,
+                },
+              ),
+            ),
+          ),
+          handleError: (error, _, sink) => sink.add(
+            terminal(
+              ToolOutcome(
+                disposition: ToolOutcomeDisposition.failure,
+                failureKind: ToolFailureKind.domain,
+                effectCertainty: EffectCertainty.uncertain,
+                modelContent: error is WorkspaceGlobFailure
+                    ? error.name
+                    : 'failure',
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (program) {
       final client = retainedProgram = programClient(hostInvocationContext!);
       await operation(record);
@@ -1126,6 +1200,29 @@ final class _Probe implements RemoteModelToolService {
       ),
     );
     await hold('done');
+  }
+
+  WorkspaceGlob _glob(Map<String, Object?> args) {
+    if (args case {
+      'pattern': final String pattern,
+      'limit': final int limit,
+      'includeIgnored': final bool all,
+    } when args.length == 3) {
+      try {
+        return WorkspaceGlob(
+          pattern: pattern,
+          limit: limit,
+          includeIgnored: all,
+        );
+      } on WorkspaceGlobFailure {
+        // Report the same validation failure as for a malformed shape.
+      }
+    }
+    throw const RemoteToolArgumentValidationFailure(
+      code: 'invalid_arguments',
+      message: 'Expected a workspace glob, limit and ignore choice.',
+      details: {},
+    );
   }
 
   Future<ToolOutcome> _files(

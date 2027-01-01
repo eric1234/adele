@@ -180,6 +180,185 @@ void main() {
   );
 
   test(
+    'AOT workspace glob candidates agree with stock on the same Worktree',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      final root = fixture.worktree;
+      await _writeWorkspaceSearchFiles(root);
+      await File('${root.path}/.gitignore').writeAsString('ignored/\n');
+      for (final file in [
+        '${root.path}/.hidden/portable-hidden.txt',
+        '${root.path}/ignored/portable-ignored.txt',
+        '${root.path}/nested/wrong/portable-depth.txt',
+        '${fixture.source.path}/decoy/portable-project.txt',
+      ]) {
+        await File(file).create(recursive: true);
+      }
+      await remote.start(RemoteToolBackend.search);
+      final probe = await remote.start(
+        RemoteToolBackend.modelToolProbe,
+        arguments: [
+          '${RemoteToolBackend.modelToolProbe.pluginId}.tools',
+          jsonEncode({'workspaceGlob': true}),
+        ],
+      );
+      final connection = probe.connection;
+      expect(connection.extensionExposures.single.metadata, {
+        'hostServices': [authorizedEnvironmentSystemProgramServiceId],
+      });
+      final control = connection.channelFor(
+        connection.defaultConfigurationContext,
+        'probe',
+      );
+      final expectedCalls = <String>[];
+      Future<void> checkCalls() async {
+        final records =
+            await control.request('records', {}).timeout(remoteToolBound)
+                as List;
+        final calls = records.cast<Map<Object?, Object?>>().where(
+          (r) => r.containsKey('method'),
+        );
+        expect(calls, [
+          for (final method in expectedCalls)
+            {
+              'service': authorizedEnvironmentSystemProgramServiceId,
+              'method': method,
+            },
+        ]);
+      }
+
+      final sessionId = fixture.context.sessionId;
+      final tools = (await buildModelToolCatalogForSession(
+        sessionId: sessionId,
+        environmentRuntime: fixture.lifecycle.environmentRuntime,
+        extensions: remote.extensions,
+      )).materialize();
+      var nextRun = 0;
+      Future<ToolOutcome> invoke(
+        String alias,
+        Map<String, Object?> args,
+      ) async {
+        final run = AgentRun(
+          id: RunId('compare-${++nextRun}'),
+          sessionId: sessionId,
+        )..start();
+        final invocation = await resolveSearch(
+          tools,
+          sessionId,
+          args,
+          alias: alias,
+          runId: run.id,
+        );
+        const gate = ToolPolicyGate();
+        final pending =
+            await gate.evaluate(
+                  invocation: invocation,
+                  policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+                  interruptionId: RunInterruptionId('approve-$alias'),
+                )
+                as ToolApprovalRequired;
+        final approval = pending.interruption;
+        run.interrupt(approval);
+        expect(approval.effects.effects, {ToolEffect.fileRead});
+        expect(approval.effects.uncertainty, EffectUncertainty.none);
+        final target = approval.effects.targets.single;
+        expect(target.scope, FileSystemScope.workspace);
+        if (alias == 'probe_glob') {
+          expect(approval.canonicalArguments, args);
+          expect(
+            target.uri.toString(),
+            'adele-environment:/${fixture.process.environmentId.value}/',
+          );
+          await checkCalls();
+        }
+        final allowed = gate.approve(
+          run.resolveInterruption(
+            ToolApprovalResolution(
+              interruptionId: approval.id,
+              toolInvocationId: invocation.id,
+              approved: true,
+            ),
+          ),
+        );
+        final result = await collectToolExecution(
+          run.startToolExecution(allowed).events(),
+        ).timeout(remoteToolBound);
+        run.complete();
+        expect(result.progress, isEmpty);
+        expect(
+          result.outcome.disposition,
+          ToolOutcomeDisposition.success,
+          reason: result.outcome.hostDiagnostic,
+        );
+        expect(result.outcome.effectCertainty, EffectCertainty.knownOccurred);
+        return result.outcome;
+      }
+
+      for (final (limit, all, capped) in [
+        (3, false, false),
+        (2, false, true),
+        (4, true, false),
+      ]) {
+        final args = {
+          'pattern': '*/portable-*.txt',
+          'limit': limit,
+          'includeIgnored': all,
+        };
+        final stock = await invoke('glob', args);
+        final candidate = await invoke('probe_glob', args);
+        expectedCalls.addAll([
+          authorizedEnvironmentSystemProgramServiceObserveSystemProgramId,
+          authorizedEnvironmentSystemProgramServiceStreamSystemProgramId,
+          if (capped)
+            authorizedEnvironmentSystemProgramServiceStopSystemProgramId,
+        ]);
+        await checkCalls();
+        final paths = [
+          '.hidden/portable-hidden.txt',
+          if (all) 'ignored/portable-ignored.txt',
+          '~/portable-exact.txt',
+          if (!capped) '~/portable-extra.txt',
+        ];
+        expect(candidate.modelContent, '${paths.length} candidates');
+        expect(candidate.hostData, {
+          'paths': paths,
+          'retainedCount': paths.length,
+          'coverage': capped ? 'matchLimit' : 'complete',
+          'truncated': capped,
+        });
+        // Stock renders literal workspace tilde addresses, not home paths.
+        expect(stock.hostData['matches'], [
+          for (final path
+              in (candidate.hostData['paths']! as List).cast<String>())
+            {'path': path.startsWith('~/') ? './$path' : path, 'kind': 'file'},
+        ]);
+        for (final key in ['retainedCount', 'coverage', 'truncated']) {
+          expect(candidate.hostData[key], stock.hostData[key]);
+        }
+        for (final outcome in [stock, candidate]) {
+          final surfaces = [
+            outcome.modelContent,
+            jsonEncode(outcome.hostData),
+            outcome.hostDiagnostic ?? '',
+          ].join('\n');
+          for (final secret in [
+            'portable-project',
+            'portable-depth',
+            'source.txt',
+            'PRIVATE',
+            'private tail',
+            if (!all) 'portable-ignored',
+            if (capped) 'portable-extra',
+          ]) {
+            expect(surfaces, isNot(contains(secret)));
+          }
+        }
+      }
+    },
+    skip: stockSearchSkipReason,
+  );
+
+  test(
     'real Command AOT grants process authority only after policy approval and listen',
     () async {
       final fixture = await createCommandFixture(remote);
