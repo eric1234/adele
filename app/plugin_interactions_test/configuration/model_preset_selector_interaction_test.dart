@@ -103,6 +103,78 @@ void main() {
     );
 
     testWidgets(
+      'only Agent saves update live, including the first Agent beside a usable Model Preset',
+      (tester) => tester.runAsync(() async {
+        await f.create('edit', {...presetValues, 'name': 'Edit model'});
+        final review = await f.create('review', {
+          ...presetValues,
+          'name': 'Review model',
+        });
+        final pane = SelectorPane(f);
+        await pane.present(tester, graph.session);
+        await waitForText(tester, _defaultPreset);
+        await pumpUntil(
+          tester,
+          () =>
+              f.reads == 2 && find.text('Loading Agents...').evaluate().isEmpty,
+          'both initial observations',
+        );
+        expect(find.textContaining('Agent'), findsNothing);
+        expect(find.text('Refresh'), findsOneWidget);
+        await chooseSelector(
+          tester,
+          _defaultPreset,
+          'Review model',
+          'Model Preset: Review model',
+        );
+        final before = f.reads;
+        await f.settings.updateRecord(review, {
+          ...presetValues,
+          'name': 'Revised model',
+        });
+        await tester.pumpAndSettle();
+        expect(find.text('Model Preset: Review model'), findsOneWidget);
+        await tapText(tester, 'Refresh');
+        await waitForText(tester, 'Model Preset: Revised model');
+        expect(
+          f.reads,
+          before + 1,
+          reason: 'Only the explicit Model Preset refresh reads definitions.',
+        );
+
+        final editor = await f.settings.createRecord(
+          RecordTypeId('$agentConfigurationPluginId.agent'),
+          ConfigurationRecordId('edit'),
+          {'name': 'Editor', 'instructions': 'Edit.'},
+        );
+        await waitForText(tester, _defaultAgent);
+        expect(
+          tester
+              .widgetList<Text>(
+                find.textContaining(RegExp('^(Agent|Model Preset):')),
+              )
+              .map((w) => w.data),
+          [_defaultAgent, 'Model Preset: Revised model'],
+        );
+        expect(find.text('Refresh'), findsOneWidget);
+        await tapText(tester, 'Model Preset: Revised model');
+        await waitForText(tester, 'Edit model');
+        final expanded = f.reads;
+        await f.settings.updateRecord(editor, {
+          'name': 'Copy editor',
+          'instructions': 'Revise.',
+        });
+        await waitForText(tester, 'Agent: Copy editor');
+        expect(f.reads, expanded + 1);
+        expect(find.text('Edit model'), findsOneWidget);
+        await tapText(tester, 'Edit model');
+        await waitForText(tester, _defaultPreset);
+        expect(find.text('Agent: Copy editor'), findsOneWidget);
+        expectNoInference(f, graph);
+      }),
+    );
+
+    testWidgets(
       'navigation fences a pending Model acknowledgement and restores each Session independently',
       (tester) => tester.runAsync(() async {
         await createRecords();

@@ -85,15 +85,23 @@ and [Model Configuration](../../../plugins/model_configuration/packages/backend/
 each store a revision and the selected global record ID, not the definition, a
 strategy change or a live binding. Both support temporary backing. Clearing
 advances the revision so an old writer cannot mistake a cleared choice for an
-untouched Session. Deleting a definition does not enumerate or update Sessions.
+untouched Session. The delete operation itself does not enumerate or update
+Sessions.
 Raw reads never change the selection, even for a deleted ID. Both backends
 support lazy resolution: only a complete catalog can replace a null or deleted
 choice with the first configured record, or clear a deleted final choice.
 Resolution is not a Session creation hook and does not create definitions.
-Each selector resolves on mount, opening choices and normal Refresh. New Run
-preparation resolves independently, even without mounted selectors. Within each
-plugin, the selector and Run contributor share per-Session sequencing for
-resolution, not cached observations. An uncertain write requires a raw read
+
+Both selectors resolve on mount and when opening choices. The mounted Agent
+selector also resolves through its selection service after acknowledged Agent
+[record changes](../profiles-and-configuration/persistence.md#record-invalidation),
+even when a confirmed empty catalog hides the control. These signals do not
+observe selection storage. Model Preset still uses manual Refresh for Settings
+changes.
+
+New Run preparation resolves independently, even without mounted selectors.
+Within each plugin, the selector and Run contributor share per-Session sequencing
+for resolution, not cached observations. An uncertain write requires a raw read
 for reconciliation, not another potentially mutating resolution.
 A separate configuration grant supplies each plugin's definitions. At Run
 preparation, Agent Configuration resolves instructions

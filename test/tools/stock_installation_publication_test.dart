@@ -1428,6 +1428,7 @@ void main() {
           'location': 'execution-configuration',
           'order': 100,
           'backendServices': ['agentSelection'],
+          'observesRecordTypes': ['dev.adele.plugin.agent-configuration.agent'],
         });
         expect(agents.settingsSchema, isNull);
         expect(agents.backendConsumedCapabilities, isEmpty);

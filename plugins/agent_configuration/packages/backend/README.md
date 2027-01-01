@@ -40,9 +40,12 @@ The [selection service](../contract/lib/agent_configuration_contract.dart) expos
 
 Resolution returns the stored snapshot, completeness and choices ordered by
 trimmed full name (record ID if blank) using case-sensitive `String.compareTo`,
-then by ID. Choices contain only IDs and authored names. The selector resolves
-on mount, opening the choices and normal Refresh. It uses only the selection
-service. Deletion does not enumerate Sessions or rewrite their selections.
+then by ID. Choices contain only IDs and authored names. The selector calls
+`resolveSessionSelection` on mount, on opening the choices and after acknowledged
+Agent [record changes](../../../../docs/architecture/profiles-and-configuration/persistence.md#record-invalidation),
+even while hidden. Deletion does not enumerate Sessions or rewrite their
+selections. A mounted selector can reconcile its own Session before the next
+Run. A rename alone does not advance the selection revision.
 
 Run capture calls `resolveSessionSelectionWithDefinition` on the same backend
 instance. This returns the definition from that observation without a second
