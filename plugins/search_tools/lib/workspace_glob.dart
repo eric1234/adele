@@ -7,8 +7,7 @@ import 'package:adele_environment/adele_environment.dart';
 
 import 'src/glob_matcher.dart';
 
-export 'src/glob_matcher.dart'
-    show WorkspaceGlobCandidates, WorkspaceGlobFailure;
+export 'src/glob_matcher.dart' show WorkspaceGlobFailure;
 
 /// A workspace-root query, independent of catalog profiles and launch authority.
 final class WorkspaceGlob {
@@ -37,9 +36,10 @@ final class WorkspaceGlob {
 
   /// Listen only after authorization. Cancelling abandons the walk, unlike
   /// stopping at an extra match, which still requires a clean drain.
-  Stream<WorkspaceGlobCandidates> candidates(
+  Stream<EnvironmentFileDiscoveryResult> discoverFiles(
     AuthorizedEnvironmentSystemProgramService programs,
-  ) => _Walk(this, programs).output.stream;
+    AuthorizedEnvironmentPathInspectionService inspection,
+  ) => _Walk(this, programs, inspection).output.stream;
 }
 
 final _version = EnvironmentSystemProgramRequest(
@@ -67,11 +67,12 @@ Future<String> _observeRipgrep(
 const _budget = Duration(seconds: 30);
 
 final class _Walk {
-  _Walk(this.query, this.programs);
+  _Walk(this.query, this.programs, this.inspection);
 
   final WorkspaceGlob query;
   final AuthorizedEnvironmentSystemProgramService programs;
-  late final output = StreamController<WorkspaceGlobCandidates>(
+  final AuthorizedEnvironmentPathInspectionService inspection;
+  late final output = StreamController<EnvironmentFileDiscoveryResult>(
     onListen: _run,
     onCancel: _close,
   );
@@ -140,7 +141,10 @@ final class _Walk {
       await _drain(events, input);
       _checkLive();
       input.send(null);
-      await _finish(await _receive<WorkspaceGlobCandidates>());
+      final candidates = await _receive<GlobCandidates>();
+      final result = await _verify(candidates);
+      _checkLive();
+      await _finish(result);
     } on EnvironmentFailure catch (error) {
       await _finish(switch (error.code) {
         environmentSystemProgramUnavailableCode ||
@@ -157,6 +161,56 @@ final class _Walk {
     } on Object {
       await _finish(WorkspaceGlobFailure.execution);
     }
+  }
+
+  Future<EnvironmentFileDiscoveryResult> _verify(GlobCandidates hits) async {
+    final request = EnvironmentPathInspectionRequest(
+      origin: EnvironmentFileOrigin.workspace,
+      paths: [...hits.paths, ?hits.extra, ''],
+      excludedComponent: '.git',
+    );
+    _checkLive();
+    final EnvironmentPathInspectionResult result;
+    try {
+      result = request.validateResult(await inspection.inspectPaths(request));
+    } on EnvironmentFailure catch (error) {
+      // Only a retained item can carry a missing-file distinction. Never
+      // expose which item failed or why the private witness was rejected.
+      if (error.details.containsKey('index')) {
+        final index = error.details['index'];
+        if (error.code == 'not_found' &&
+            index is int &&
+            index >= 0 &&
+            index < hits.paths.length) {
+          throw WorkspaceGlobFailure.notFound;
+        }
+        throw WorkspaceGlobFailure.invalidOutput;
+      }
+      throw switch (error.code) {
+        environmentPathInspectionUnavailableCode =>
+          WorkspaceGlobFailure.inspectionUnavailable,
+        'path_inspection_timed_out' => WorkspaceGlobFailure.timedOut,
+        _ => WorkspaceGlobFailure.execution,
+      };
+    } on FormatException {
+      throw WorkspaceGlobFailure.invalidOutput;
+    } finally {
+      // Abandonment fences the unary reply, not the provider's native I/O.
+      _checkLive();
+    }
+    for (final entry in result.entries) {
+      final expected = entry.path.isEmpty
+          ? EnvironmentDirectoryEntryKind.directory
+          : EnvironmentDirectoryEntryKind.file;
+      if (entry.kind != expected) throw WorkspaceGlobFailure.invalidOutput;
+    }
+    return EnvironmentFileDiscoveryResult(
+      paths: hits.paths,
+      limit: query.limit,
+      coverage: hits.extra == null
+          ? EnvironmentFileDiscoveryCoverage.complete
+          : EnvironmentFileDiscoveryCoverage.matchLimit,
+    );
   }
 
   Future<void> _drain(
@@ -221,7 +275,7 @@ final class _Walk {
   Future<void> _finish(Object result) async {
     if (_closing != null) return;
     await _close();
-    if (result is WorkspaceGlobCandidates) {
+    if (result is EnvironmentFileDiscoveryResult) {
       output.add(result);
     } else {
       output.addError(result);

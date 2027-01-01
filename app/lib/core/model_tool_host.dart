@@ -33,8 +33,7 @@ Future<ToolCatalog> buildModelToolCatalogForSession({
   );
   return ModelToolComposer(extensions).materialize(
     context,
-    bindDispatch: (tool) =>
-        tool is _RemoteSystemProgram ? tool._dispatch : null,
+    bindDispatch: (tool) => tool is _RemoteDispatchTool ? tool._dispatch : null,
     bindSingleFileRead: (binding, tool) async => _SessionSingleFileRead(
       binding,
       (await context._requireEnvironmentFacets()).authority,

@@ -11,25 +11,15 @@ enum WorkspaceGlobFailure implements Exception {
   invalidPattern,
   unavailable,
   observationChanged,
+  inspectionUnavailable,
+  notFound,
   invalidOutput,
   execution,
   timedOut,
 }
 
-/// Not a file discovery result. Both the retained names and the witness for
-/// truncation still need direct regular-file inspection and scope revalidation.
-final class WorkspaceGlobCandidates {
-  WorkspaceGlobCandidates._(Set<String> retained, this._extraPath)
-    : paths = List.unmodifiable(retained.toList()..sort());
-
-  final List<String> paths;
-  final String? _extraPath;
-
-  bool get truncated => _extraPath != null;
-  EnvironmentFileDiscoveryCoverage get coverage => truncated
-      ? EnvironmentFileDiscoveryCoverage.matchLimit
-      : EnvironmentFileDiscoveryCoverage.complete;
-}
+/// Internal worker reply, not evidence of file kind or coverage.
+typedef GlobCandidates = ({List<String> paths, String? extra});
 
 /// The worker sees only a pattern, a bound and one stdout chunk at a time.
 void matchPaths((SendPort, String, int) request) {
@@ -105,8 +95,8 @@ final class GlobRecords {
     return false;
   }
 
-  WorkspaceGlobCandidates finish() {
+  GlobCandidates finish() {
     if (_length != 0) throw WorkspaceGlobFailure.invalidOutput;
-    return WorkspaceGlobCandidates._(_retained, _extra);
+    return (paths: _retained.toList()..sort(), extra: _extra);
   }
 }

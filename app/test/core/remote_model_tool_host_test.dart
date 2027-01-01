@@ -589,6 +589,9 @@ void main() {
     'undeclared system program': {
       'wireServices': [authorizedEnvironmentSystemProgramServiceId],
     },
+    'undeclared inspection': {
+      'wireServices': [authorizedEnvironmentPathInspectionServiceId],
+    },
     'undeclared external': {
       'wireServices': [authorizedEnvironmentReadServiceId, _externalService],
     },

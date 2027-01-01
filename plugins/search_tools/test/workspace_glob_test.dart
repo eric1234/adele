@@ -9,6 +9,8 @@ import 'package:test/test.dart';
 typedef _Event = EnvironmentSystemProgramEvent;
 typedef _Stop = EnvironmentSystemProgramStop;
 typedef _Failure = WorkspaceGlobFailure;
+typedef _Kind = EnvironmentDirectoryEntryKind;
+typedef _Reply = EnvironmentPathInspectionResult;
 
 final _opened = _Event(
   kind: EnvironmentSystemProgramEventKind.opened,
@@ -46,7 +48,26 @@ _Event _exit(int code, {bool? term, bool? kill}) => _Event(
         ),
 );
 
-final class _Grant implements AuthorizedEnvironmentSystemProgramService {
+_Reply _reply(
+  List<String> paths, {
+  EnvironmentFileOrigin origin = EnvironmentFileOrigin.workspace,
+  Map<String, _Kind> kinds = const {},
+}) => _Reply(
+  origin: origin,
+  entries: [
+    for (final path in paths)
+      EnvironmentPathInspectionEntry(
+        path: path,
+        kind: kinds[path] ?? (path.isEmpty ? _Kind.directory : _Kind.file),
+        observationId: 'private-id',
+      ),
+  ],
+);
+
+final class _Grant
+    implements
+        AuthorizedEnvironmentSystemProgramService,
+        AuthorizedEnvironmentPathInspectionService {
   _Grant(this.events);
 
   final Stream<_Event> events;
@@ -56,6 +77,23 @@ final class _Grant implements AuthorizedEnvironmentSystemProgramService {
   final stopped = Completer<void>();
   Future<_Stop>? acknowledgement;
   String banner = 'ripgrep 14.1.0\n';
+  final batches = <EnvironmentPathInspectionRequest>[];
+  final inspecting = Completer<void>();
+  FutureOr<_Reply> Function(List<String>) inspect = _reply;
+
+  @override
+  Future<_Reply> inspectPaths(EnvironmentPathInspectionRequest request) async {
+    batches.add(request);
+    inspecting.complete();
+    return inspect(request.paths);
+  }
+
+  void expectBatch(List<String> paths) {
+    final request = batches.single;
+    expect(request.origin, EnvironmentFileOrigin.workspace);
+    expect(request.excludedComponent, '.git');
+    expect(request.paths, paths);
+  }
 
   @override
   Future<EnvironmentSystemProgramObservation> observeSystemProgram(
@@ -119,7 +157,7 @@ void main() {
       final grant = _Grant(const Stream.empty());
       for (final pattern in ['[', '{,src/}*.dart']) {
         await expectLater(
-          WorkspaceGlob(pattern: pattern).candidates(grant).single,
+          WorkspaceGlob(pattern: pattern).discoverFiles(grant, grant).single,
           throwsA(_Failure.invalidPattern),
         );
       }
@@ -140,7 +178,7 @@ void main() {
       final result = WorkspaceGlob(
         pattern: all ? 'src/**/*.dart' : 'src/*.dart',
         includeIgnored: all,
-      ).candidates(grant);
+      ).discoverFiles(grant, grant);
       expect(grant.probes, isEmpty);
       expect((await result.single).paths, [
         if (all) 'src/lib/a.dart',
@@ -176,7 +214,7 @@ void main() {
     () async {
       final bad = _Grant(const Stream.empty())..banner = 'private';
       await expectLater(
-        one.candidates(bad).single,
+        one.discoverFiles(bad, bad).single,
         throwsA(_Failure.unavailable),
       );
       expect(bad.launches, isEmpty);
@@ -190,11 +228,12 @@ void main() {
         ),
       );
       await expectLater(
-        one.candidates(changed).single,
+        one.discoverFiles(changed, changed).single,
         throwsA(_Failure.observationChanged),
       );
       expect(changed.probes, hasLength(1));
       expect(changed.launches, hasLength(1));
+      expect(changed.batches, isEmpty);
     },
   );
 
@@ -214,8 +253,9 @@ void main() {
       );
       final result = await WorkspaceGlob(
         pattern: '**',
-      ).candidates(grant).single;
+      ).discoverFiles(grant, grant).single;
       expect(result.paths, ['~/file', maximum, name]);
+      grant.expectBatch(['~/file', maximum, name, '']);
       expect(() => result.paths.clear(), throwsUnsupportedError);
     },
   );
@@ -247,10 +287,11 @@ void main() {
           ]),
         );
         await expectLater(
-          one.candidates(grant).single,
+          one.discoverFiles(grant, grant).single,
           throwsA(_Failure.invalidOutput),
         );
         expect(grant.stops, isEmpty);
+        expect(grant.batches, isEmpty);
       }
     },
   );
@@ -289,8 +330,15 @@ void main() {
         final result = await WorkspaceGlob(
           pattern: '*.dart',
           limit: 2,
-        ).candidates(grant).single;
+        ).discoverFiles(grant, grant).single;
+        grant.expectBatch([
+          'b.dart',
+          'z.dart',
+          if (capped) 'a-private.dart',
+          '',
+        ]);
         expect(result.paths, ['b.dart', 'z.dart']);
+        expect(result.limit, 2);
         expect(result.coverage.name, capped ? 'matchLimit' : 'complete');
         expect(grant.stops, [if (capped) 'from-opening']);
       }
@@ -313,11 +361,12 @@ void main() {
       ]) {
         final grant = _Grant(Stream.fromIterable([_opened, extra, exit]))
           ..acknowledgement = Future.value(stop);
-        final result = one.candidates(grant).single;
+        final result = one.discoverFiles(grant, grant).single;
         if (success) {
           expect((await result).paths, ['z.dart']);
         } else {
           await expectLater(result, throwsA(_Failure.execution));
+          expect(grant.batches, isEmpty);
         }
         expect(grant.stops, ['from-opening']);
       }
@@ -326,13 +375,14 @@ void main() {
 
   test('exit 1 requires no candidates; signals require our own stop', () async {
     final empty = _Grant(Stream.fromIterable([_opened, _exit(1)]));
-    expect((await one.candidates(empty).single).paths, isEmpty);
+    expect((await one.discoverFiles(empty, empty).single).paths, isEmpty);
+    empty.expectBatch(['']);
     for (final exit in [_exit(1), _exit(-15, term: true), _exit(2)]) {
       final grant = _Grant(
         Stream.fromIterable([_opened, _out('miss\x00'), exit]),
       );
       await expectLater(
-        one.candidates(grant).single,
+        one.discoverFiles(grant, grant).single,
         throwsA(_Failure.execution),
       );
     }
@@ -358,7 +408,7 @@ void main() {
 
         final grant = _Grant(events());
         await expectLater(
-          one.candidates(grant),
+          one.discoverFiles(grant, grant),
           emitsInOrder([
             emitsError(
               end == 'incomplete' ? _Failure.invalidOutput : _Failure.execution,
@@ -367,38 +417,121 @@ void main() {
           ]),
         );
         expect(grant.stops, ['from-opening']);
+        expect(grant.batches, isEmpty);
       }
     },
   );
 
-  test('stop holds credit, then drains and waits for clean EOF', () async {
-    final ack = Completer<_Stop>();
-    final draining = Completer<void>();
-    final atEof = Completer<void>();
-    final release = Completer<void>();
-    Stream<_Event> events() async* {
-      yield _opened;
-      yield extra;
-      draining.complete();
-      yield _out('ignored');
-      yield _exit(-15, term: true);
-      atEof.complete();
-      await release.future;
-    }
+  test(
+    'one full batch checks 100 sorted names, private extra and root',
+    () async {
+      final paths = List.generate(100, (i) => 'item-$i.dart')..sort();
+      final grant = _Grant(
+        Stream.fromIterable([
+          _opened,
+          _out('${paths.reversed.join('\x00')}\x00a-private.dart\x00'),
+          _exit(-15, term: true),
+        ]),
+      );
+      final result = await WorkspaceGlob(
+        pattern: '*.dart',
+      ).discoverFiles(grant, grant).single;
+      grant.expectBatch([...paths, 'a-private.dart', '']);
+      expect(result.paths, paths);
+      expect(result.truncated, isTrue);
+      expect(result.limit, 100);
+    },
+  );
 
-    final grant = _Grant(events())..acknowledgement = ack.future;
-    final seen = <WorkspaceGlobCandidates>[];
-    final done = one.candidates(grant).forEach(seen.add);
-    await grant.stopped.future;
-    expect(draining.isCompleted, isFalse);
-    ack.complete(_Stop.accepted);
-    await atEof.future;
-    expect(seen, isEmpty);
-    release.complete();
-    await done;
-    expect(seen.single.truncated, isTrue);
-    expect(grant.stops, ['from-opening']);
-  });
+  test(
+    'invalid inspection discards every hit and exposes only safe failures',
+    () async {
+      Never failBatch(String code, [int? index]) => throw EnvironmentFailure(
+        code: code,
+        message: 'private error: a-private.dart',
+        details: {'private': 'private-id', 'index': ?index},
+      );
+      for (final (inspect, expected)
+          in <(_Reply Function(List<String>), _Failure)>[
+            ((_) => failBatch('not_found', 0), _Failure.notFound),
+            ((_) => failBatch('not_found', 1), _Failure.invalidOutput),
+            (
+              (_) => failBatch('path_alias_unsupported', 1),
+              _Failure.invalidOutput,
+            ),
+            (
+              (_) => failBatch(environmentPathInspectionUnavailableCode),
+              _Failure.inspectionUnavailable,
+            ),
+            ((_) => failBatch('path_inspection_timed_out'), _Failure.timedOut),
+            ((_) => throw StateError('private'), _Failure.execution),
+            for (final path in ['z.dart', 'a-private.dart', ''])
+              (
+                (paths) => _reply(paths, kinds: {path: _Kind.other}),
+                _Failure.invalidOutput,
+              ),
+            (
+              (paths) => _reply(paths, origin: EnvironmentFileOrigin.home),
+              _Failure.invalidOutput,
+            ),
+            (
+              (paths) => _reply(paths.reversed.toList()),
+              _Failure.invalidOutput,
+            ),
+            ((paths) => _reply(paths.sublist(1)), _Failure.invalidOutput),
+          ]) {
+        final grant = _Grant(
+          Stream.fromIterable([_opened, extra, _exit(-15, term: true)]),
+        )..inspect = inspect;
+        await expectLater(
+          one.discoverFiles(grant, grant),
+          emitsInOrder([emitsError(expected), emitsDone]),
+        );
+        grant.expectBatch(['z.dart', 'a-private.dart', '']);
+        expect(grant.launches, hasLength(1));
+      }
+    },
+  );
+
+  test(
+    'stop holds credit, drains through EOF, then waits for inspection',
+    () async {
+      final ack = Completer<_Stop>();
+      final draining = Completer<void>();
+      final atEof = Completer<void>();
+      final release = Completer<void>();
+      Stream<_Event> events() async* {
+        yield _opened;
+        yield extra;
+        draining.complete();
+        yield _out('ignored');
+        yield _exit(-15, term: true);
+        atEof.complete();
+        await release.future;
+      }
+
+      final held = Completer<_Reply>();
+      final grant = _Grant(events())
+        ..acknowledgement = ack.future
+        ..inspect = (_) => held.future;
+      final seen = <EnvironmentFileDiscoveryResult>[];
+      final done = one.discoverFiles(grant, grant).forEach(seen.add);
+      await grant.stopped.future;
+      expect(draining.isCompleted, isFalse);
+      ack.complete(_Stop.accepted);
+      await atEof.future;
+      expect(seen, isEmpty);
+      expect(grant.batches, isEmpty);
+      release.complete();
+      await grant.inspecting.future;
+      grant.expectBatch(['z.dart', 'a-private.dart', '']);
+      expect(seen, isEmpty);
+      held.complete(_reply(grant.batches.single.paths));
+      await done;
+      expect(seen.single.truncated, isTrue);
+      expect(grant.stops, ['from-opening']);
+    },
+  );
 
   test(
     'abandoning during stop does not await the reply or resume the pipe',
@@ -407,8 +540,8 @@ void main() {
       final events = StreamController<_Event>();
       final grant = _Grant(events.stream)..acknowledgement = ack.future;
       final subscription = one
-          .candidates(grant)
-          .listen((_) => fail('Unexpected candidates'));
+          .discoverFiles(grant, grant)
+          .listen((_) => fail('Unexpected result'));
       events
         ..add(_opened)
         ..add(extra);
@@ -422,10 +555,16 @@ void main() {
     },
   );
 
-  for (final timeout in [false, true]) {
+  for (final (timeout, inspecting) in [
+    (false, false),
+    (true, false),
+    (false, true),
+    (true, true),
+  ]) {
     test(
-      '${timeout ? 'deadline' : 'cancellation'} abandons a paused matcher without another credit',
+      '${timeout ? 'deadline' : 'cancellation'} abandons ${inspecting ? 'inspection' : 'a paused matcher'} without another credit',
       () async {
+        final held = Completer<_Reply>();
         final paused = Completer<void>();
         var resumed = false;
         final events = StreamController<_Event>(
@@ -438,16 +577,16 @@ void main() {
             if (event == extra) paused.complete();
             return event;
           }),
-        );
-        late Timer deadline;
+        )..inspect = (_) => held.future;
+        late final Timer deadline;
         late void Function() expire;
         final errors = <Object>[];
         final done = Completer<void>();
         final subscription = runZoned(
           () => one
-              .candidates(grant)
+              .discoverFiles(grant, grant)
               .listen(
-                (_) => fail('Unexpected candidates'),
+                (_) => fail('Unexpected result'),
                 onError: errors.add,
                 onDone: done.complete,
               ),
@@ -462,11 +601,17 @@ void main() {
             },
           ),
         );
-        events
-          ..add(_opened)
-          ..add(extra);
-        await paused.future.timeout(const Duration(seconds: 3));
-        expect(events.isPaused, isTrue);
+        events.add(_opened);
+        if (inspecting) {
+          events.add(_exit(1));
+          await events.close();
+          await grant.inspecting.future;
+          expect(deadline.isActive, isTrue);
+        } else {
+          events.add(extra);
+          await paused.future.timeout(const Duration(seconds: 3));
+          expect(events.isPaused, isTrue);
+        }
         if (timeout) {
           expire();
           await done.future;
@@ -479,7 +624,18 @@ void main() {
         expect(events.hasListener, isFalse);
         expect(resumed, isFalse);
         expect(grant.stops, isEmpty);
-        await events.close();
+        if (inspecting) {
+          if (timeout) {
+            held.completeError(StateError('private late error'));
+          } else {
+            held.complete(_reply(['']));
+          }
+          await Future<void>.delayed(Duration.zero);
+          expect(errors, [if (timeout) _Failure.timedOut]);
+          grant.expectBatch(['']);
+        } else {
+          await events.close();
+        }
       },
     );
   }

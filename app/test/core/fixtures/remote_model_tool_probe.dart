@@ -12,6 +12,10 @@ import 'package:search_tools_plugin/workspace_glob.dart';
 
 const _countServices = [authorizedEnvironmentProcessServiceId];
 const _programServices = [authorizedEnvironmentSystemProgramServiceId];
+const _globServices = [
+  ..._programServices,
+  authorizedEnvironmentPathInspectionServiceId,
+];
 final _version = EnvironmentSystemProgramRequest(
   program: 'rg',
   arguments: const ['--no-config', '--version'],
@@ -43,7 +47,11 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         serviceId: options['serviceId'] as String? ?? remoteModelToolServiceId,
         configurationContext: configuration,
         metadata: probe.program
-            ? const {'hostServices': _programServices}
+            ? {
+                'hostServices': probe.workspaceGlob
+                    ? _globServices
+                    : _programServices,
+              }
             : probe.countFile
             ? const {'hostServices': _countServices}
             : options.containsKey('metadata')
@@ -248,6 +256,7 @@ final class _Probe implements RemoteModelToolService {
       'shellReplay' => await shellReplay(payload),
       'processReplay' => await processReplay(payload),
       'programReplay' => await programReplay(payload),
+      'inspectionReplay' => await inspectionReplay(payload),
       'searchReplay' => await searchReplay(payload),
       'listenLate' => await listenLate(),
       _ => throw StateError('Unknown probe command ${request['method']}'),
@@ -266,6 +275,36 @@ final class _Probe implements RemoteModelToolService {
       await delayedSearch!.single;
       return 'unexpected success';
     } on AdeleRemoteFailure catch (error) {
+      return error.code;
+    }
+  }
+
+  AuthorizedEnvironmentPathInspectionServiceClient inspectionClient(
+    String token,
+  ) => AuthorizedEnvironmentPathInspectionServiceClient(
+    hostRequests.bind(
+      hostInvocationContext: token,
+      serviceId: authorizedEnvironmentPathInspectionServiceId,
+    ),
+  );
+
+  Future<String> inspectionReplay(Map<String, Object?> payload) async {
+    final request = EnvironmentPathInspectionRequest(
+      origin: EnvironmentFileOrigin.values.byName(
+        payload['origin'] as String? ?? 'workspace',
+      ),
+      paths: const ['~/literal', ''],
+      excludedComponent: 'private',
+    );
+    try {
+      final client = inspectionClient(
+        payload['token'] as String? ?? 'invented-pre-policy',
+      );
+      await client.inspectPaths(request);
+      return 'inspected';
+    } on AdeleRemoteFailure catch (error) {
+      return error.code;
+    } on EnvironmentFailure catch (error) {
       return error.code;
     }
   }
@@ -403,6 +442,8 @@ final class _Probe implements RemoteModelToolService {
     final token = record['token'] as String?;
     if (record['operation'] != 'execute') {
       record['attempts'] = {
+        if (options['inspection'] == true)
+          'inspection': await inspectionReplay({}),
         if (program)
           'program': await programReplay({'token': 'invented-pre-policy'}),
         if (options['external'] == true)
@@ -490,9 +531,9 @@ final class _Probe implements RemoteModelToolService {
       if (workspaceGlob)
         RemoteToolDescriptor(
           toolId: 'probe-glob',
-          toolDescription: 'Compare workspace candidates',
+          toolDescription: 'Discover workspace files',
           modelAlias: 'probe_glob',
-          modelDescription: 'Compare workspace candidates',
+          modelDescription: 'Discover workspace files',
           argumentsSchema: const {
             'type': 'object',
             'properties': {
@@ -504,7 +545,7 @@ final class _Probe implements RemoteModelToolService {
             'additionalProperties': false,
           },
           routeId: 'glob-$generation',
-          executionHostServices: _programServices,
+          executionHostServices: _globServices,
         )
       else if (program)
         RemoteToolDescriptor(
@@ -854,7 +895,10 @@ final class _Probe implements RemoteModelToolService {
     if (workspaceGlob) {
       await operation(record);
       final query = _glob(arguments.snapshot);
-      final source = query.candidates(programClient(hostInvocationContext!));
+      final source = query.discoverFiles(
+        programClient(hostInvocationContext!),
+        inspectionClient(hostInvocationContext),
+      );
       RemoteToolExecutionEvent terminal(ToolOutcome outcome) =>
           RemoteToolExecutionEvent.fromLocal(ToolExecutionTerminal(outcome));
       yield* source.transform(
@@ -864,7 +908,7 @@ final class _Probe implements RemoteModelToolService {
               ToolOutcome(
                 disposition: ToolOutcomeDisposition.success,
                 effectCertainty: EffectCertainty.knownOccurred,
-                modelContent: '${result.paths.length} candidates',
+                modelContent: '${result.paths.length} files',
                 hostData: {
                   'paths': result.paths,
                   'retainedCount': result.paths.length,

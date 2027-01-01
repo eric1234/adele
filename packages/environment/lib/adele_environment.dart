@@ -553,6 +553,9 @@ final class EnvironmentPathInspectionEntry {
   }
 
   final String path;
+
+  /// Direct inspection reports only regular files as `file`, special entries
+  /// as `other`. An alias in any component fails the batch.
   final EnvironmentDirectoryEntryKind kind;
 
   /// Compare unchanged evidence for this path on the same live binding.
@@ -2250,6 +2253,15 @@ abstract interface class AuthorizedEnvironmentProcessService {
   @AdeleMethod('runForegroundProcess')
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentForegroundProcessRequest request,
+  );
+}
+
+/// One bounded workspace metadata attempt. No content or directory listing.
+@AdeleService('authorizedEnvironmentPathInspection')
+abstract interface class AuthorizedEnvironmentPathInspectionService {
+  @AdeleMethod('inspectPaths')
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    EnvironmentPathInspectionRequest request,
   );
 }
 

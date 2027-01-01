@@ -54,6 +54,43 @@ void main() {
     host = bind(backend);
   });
 
+  test(
+    'reverse inspection carries only the batch and preserves failures',
+    () async {
+      final reverse = AuthorizedEnvironmentPathInspectionServiceDispatcher(
+        _Grant(host),
+      );
+      addTearDown(reverse.close);
+      const method = 'authorizedEnvironmentPathInspection.inspectPaths';
+      final client = AuthorizedEnvironmentPathInspectionServiceClient(
+        _Channel((payload) async {
+          expect(payload.keys, ['request']);
+          final response = await reverse.dispatch({
+            ..._envelope(payload),
+            'method': method,
+          });
+          if (response['ok'] != true) {
+            throw _Failure(response['error']! as Map<Object?, Object?>);
+          }
+          return response['payload'];
+        }, method: method),
+      );
+      final result = await client.inspectPaths(
+        _request([_literal, ''], excluded: '.git'),
+      );
+      expect(result.entries.map((entry) => entry.path), [_literal, '']);
+      expect(backend.request.excludedComponent, '.git');
+      await expectLater(
+        client.inspectPaths(_request([_literal, 'missing'])),
+        throwsA(
+          isA<EnvironmentFailure>()
+              .having((e) => e.code, 'code', 'not_found')
+              .having((e) => e.details, 'details', {'index': 1}),
+        ),
+      );
+    },
+  );
+
   test('one call reconstructs immutable ordered literal snapshots', () async {
     final paths = ['', _literal, 'pipe'];
     final request = _request(paths, excluded: ' ?\\ ');
@@ -264,6 +301,16 @@ void main() {
   );
 }
 
+final class _Grant implements AuthorizedEnvironmentPathInspectionService {
+  _Grant(this.provider);
+  final EnvironmentPathInspectionProvider provider;
+
+  @override
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    EnvironmentPathInspectionRequest request,
+  ) => provider.inspectPaths(_id, request);
+}
+
 class _Provider implements EnvironmentProvider {
   @override
   final providerId = ProviderId('dev.adele.fixture');
@@ -338,12 +385,13 @@ Map<String, Object?> _envelope(Map<String, Object?> payload) => {
 };
 
 final class _Channel implements AdeleRequestChannel {
-  _Channel(this.send);
+  _Channel(this.send, {this.method = 'environment.inspectPaths'});
   final Future<Object?> Function(Map<String, Object?>) send;
+  final String method;
 
   @override
   Future<Object?> request(String method, Map<String, Object?> payload) {
-    expect(method, 'environment.inspectPaths');
+    expect(method, this.method);
     return send(payload);
   }
 }

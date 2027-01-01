@@ -207,16 +207,25 @@ while idle or paused, or between a terminal item and outer EOF.
 See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
 and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
 
-**Observed system programs.** An exposure declares `authorizedEnvironmentSystemProgram`
-in `hostServices` and a descriptor requests it alone in `executionHostServices`.
-Observation itself executes a program. Only [Run dispatch](../execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty)
-on listen after Allow or approved Ask grants it, never catalog discovery or the
-public `execute` method. This is a generic process permission. The trusted tool
-validates inputs, chooses safe literal requests, describes their logical effect
+**Observed system programs and direct inspection.** An exposure may declare
+`authorizedEnvironmentSystemProgram`, `authorizedEnvironmentPathInspection` or
+both in `hostServices`. A descriptor can request either declared service or both
+in `executionHostServices`, but no other services alongside them. Only [Run dispatch](../execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty)
+on listen after Allow or approved Ask grants the requested subset, never catalog
+discovery or the public `execute` method.
+
+[Inspection](../../../packages/environment/README.md#direct-path-inspection) permits
+one workspace metadata attempt per invocation, even on failure. It grants no
+program, file content or directory enumeration. The tool chooses the literal
+paths, exclusion and timing. Revocation fences replies, not native I/O.
+
+Observation itself executes a program. This generic process permission does not
+grant inspection. The trusted tool validates inputs, chooses safe literal
+requests, describes their logical effect
 and checks compatibility. Neither the workspace cwd nor the host's comparison
 confines what the program can access.
 
-On the captured Session binding, each invocation gets one bounded observation
+On the captured Session binding, the program grant allows one bounded observation
 and at most one launch attempt with the identical basename, ordered probe argv,
 returned observation ID and `workingDirectory: null`. Failure spends the attempt.
 The provider compares afresh before launch: on Git that means **two probe
