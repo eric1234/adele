@@ -54,7 +54,7 @@ final class ApplicationFrontendBootstrap {
   ApplicationFrontendBootstrap({
     required ExtensionRegistry extensions,
     ApplicationPluginBootstrap? backends,
-    GlobalSettingsService? Function()? credentialPresentationSettings,
+    GlobalSettingsService? Function()? presentationSettings,
     WindowSessionContext? sessionContext,
     void Function(String)? showCommandFeedback,
     PreparedSessionServices? sessionServices,
@@ -64,7 +64,7 @@ final class ApplicationFrontendBootstrap {
     this.loadSettings = PreparedSettingsSnapshot.load,
   }) : _extensions = extensions,
        _backends = backends,
-       _credentialPresentationSettings = credentialPresentationSettings,
+       _presentationSettings = presentationSettings,
        _sessionContext = sessionContext,
        _showCommandFeedback = showCommandFeedback,
        _sessionServices = sessionServices,
@@ -74,7 +74,7 @@ final class ApplicationFrontendBootstrap {
 
   final ExtensionRegistry _extensions;
   final ApplicationPluginBootstrap? _backends;
-  final GlobalSettingsService? Function()? _credentialPresentationSettings;
+  final GlobalSettingsService? Function()? _presentationSettings;
   final WindowSessionContext? _sessionContext;
   final void Function(String)? _showCommandFeedback;
   final PreparedSessionServices? _sessionServices;
@@ -168,8 +168,7 @@ final class ApplicationFrontendBootstrap {
     required Listenable retirement,
     VoidCallback? onMutationAdmitted,
   }) {
-    if (!isActive() ||
-        !identical(service, _credentialPresentationSettings?.call())) {
+    if (!isActive() || !identical(service, _presentationSettings?.call())) {
       return null;
     }
     final binding = resolveSettingsCredentialPresentation(type, slot);
@@ -183,7 +182,7 @@ final class ApplicationFrontendBootstrap {
           isActive() &&
           _state != ApplicationFrontendState.closing &&
           _state != ApplicationFrontendState.closed &&
-          identical(service, _credentialPresentationSettings?.call()),
+          identical(service, _presentationSettings?.call()),
       retirement,
       saved,
       onMutationAdmitted,
@@ -267,6 +266,7 @@ final class ApplicationFrontendBootstrap {
             installation,
             _extensions,
             _backends,
+            _presentationSettings,
             _sessionContext,
             _showCommandFeedback,
             _sessionServices,
@@ -361,6 +361,7 @@ final class InstalledFrontendActivation {
     this.installation,
     this._extensions,
     this._backends,
+    this._presentationSettings,
     this._sessionContext,
     this._showCommandFeedback,
     this._sessionServices,
@@ -370,6 +371,7 @@ final class InstalledFrontendActivation {
   );
 
   final PreparedPluginInstallation installation;
+  final GlobalSettingsService? Function()? _presentationSettings;
   final ExtensionRegistry _extensions;
   final ApplicationPluginBootstrap? _backends;
   final WindowSessionContext? _sessionContext;
@@ -1066,6 +1068,39 @@ final class InstalledFrontendActivation {
         .singleWhere(registration.owns);
   }
 
+  SessionAccessoryRecordObservation? _captureRecordObservation(
+    PreparedSessionAccessoryPresentation descriptor,
+  ) {
+    final lookup = _presentationSettings;
+    if (lookup == null || descriptor.observesRecordTypes.isEmpty) return null;
+    try {
+      final service = lookup();
+      if (service == null) return null;
+      // Discovery checked ownership. Also require the very same definitions
+      // here: a second discovery of identical metadata is a different snapshot.
+      final definitions = installation.recordsSchema!.definitions;
+      final scope = descriptor.observesRecordTypes.toSet();
+      for (final type in scope) {
+        final observed = service.records.definition(type);
+        if (!definitions.any((entry) => identical(entry, observed))) {
+          return null;
+        }
+      }
+      return (
+        isCurrent: () => identical(lookup(), service),
+        subscribe: (changed, closed) => service.observeRecordChanges(
+          recordTypes: scope,
+          onChanged: changed,
+          onOwnerClosed: closed,
+        ),
+      );
+    } on Object {
+      // Missing Settings or an unavailable aggregate cannot grant access, but
+      // neither prevents this accessory from presenting its other controls.
+      return null;
+    }
+  }
+
   void _registerSessionAccessory(
     PreparedFrontend generation,
     PreparedSessionAccessoryPresentation descriptor,
@@ -1100,6 +1135,7 @@ final class InstalledFrontendActivation {
 
           validate();
           final sessionId = access.session.id.value;
+          final observation = _captureRecordObservation(descriptor);
           // Capture absence too. A later backend or remount cannot substitute a
           // different installation, configuration context, or generation.
           final channel = descriptor.backendServices.isEmpty
@@ -1128,6 +1164,7 @@ final class InstalledFrontendActivation {
               late final SessionAccessoryBridge context;
               context = SessionAccessoryBridge(
                 sessionId: sessionId,
+                observation: observation,
                 validateAccess: validate,
                 onEnd: () {
                   mounted.remove(context);

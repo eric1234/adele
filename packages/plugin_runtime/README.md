@@ -53,7 +53,9 @@ conflicts. See [prepared snapshot boundaries](../../docs/architecture/plugin-lay
   follow `_presentation` for a `role` or `_extension` for a behavioral `kind`.
   Check the concrete type's validation and `toJson()` in the
   [catalog tests](test/prepared_plugin_catalog_test.dart). The [record schema tests](test/prepared_records_schema_test.dart)
-  cover saved credential presentations: each must match a managed slot in the same installation.
+  cover same-installation references: saved credential presentations must match
+  managed slots, and a Session accessory's `observesRecordTypes` must match
+  [exact owned definitions](../../docs/architecture/plugin-layout.md#prepared-frontend-descriptors).
 - **Host admission or binding:** The [frontend bootstrap](../../app/lib/frontend/application_frontend_bootstrap.dart),
   not the parser, checks the Command's exact sibling action before registration.
   The [activation tests](../../app/test/prepared_frontend_activation_test.dart) cover

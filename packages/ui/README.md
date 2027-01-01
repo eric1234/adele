@@ -53,6 +53,14 @@ A prepared placing pane needs validated `owningBackend` affinity; an accessory
 does not inherit the pane's services. See the [mount tests](../../app/test/session_accessory_host_test.dart)
 and [Session semantic locations](../../docs/architecture/plugin-system/presentation.md#session-semantic-locations).
 
+With a declared `observesRecordTypes` scope, call
+[`subscribeSessionAccessoryRecordChanges(listener)`](lib/session_accessory_bridge.dart)
+from the interpreted widget. A `false` result means no live subscription. Store
+one zero-argument callback and pass the same object to
+`unsubscribeSessionAccessoryRecordChanges(listener)` in `dispose`. Repeated
+registration or removal is harmless. Notifications can coalesce; they supply no
+initial state, replay or values. Request authoritative state separately.
+
 ### Source File Display
 
 [`DisplaySourceFileContribution` and its resolver](lib/display_source_file.dart)

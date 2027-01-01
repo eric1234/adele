@@ -5,6 +5,7 @@ typedef _RecordObserver = ({
   String root,
   Map<RecordTypeId, RecordCollectionId> scope,
   void Function() notify,
+  void Function()? onOwnerClosed,
 });
 
 /// Root-isolate registrations shared only for the lifetime of one worker.
@@ -16,6 +17,7 @@ final class _RecordChangeObservers {
     String root,
     Map<RecordTypeId, RecordCollectionId> scope,
     FutureOr<void> Function() onChanged,
+    void Function()? onOwnerClosed,
   ) {
     final token = Object();
     _listeners[token] = (
@@ -23,6 +25,7 @@ final class _RecordChangeObservers {
       root: root,
       scope: scope,
       notify: _bind(onChanged),
+      onOwnerClosed: onOwnerClosed == null ? null : _bind(onOwnerClosed),
     );
     return () => _listeners.remove(token);
   }
@@ -43,8 +46,18 @@ final class _RecordChangeObservers {
         }
       });
 
-  void removeOwner(int owner) =>
-      _listeners.removeWhere((_, listener) => listener.owner == owner);
+  void removeOwner(int owner) {
+    final callbacks = <void Function()>[];
+    _listeners.removeWhere((_, listener) {
+      if (listener.owner != owner) return false;
+      if (listener.onOwnerClosed case final callback?) callbacks.add(callback);
+      return true;
+    });
+    // Retire the entire owner before any callback can reenter cancellation.
+    for (final callback in callbacks) {
+      callback();
+    }
+  }
 
   void notify(String root, RecordCollectionId collection, RecordTypeId type) {
     // Don't replay to new listeners. Recheck each token because an earlier

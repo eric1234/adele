@@ -450,6 +450,15 @@ final class PreparedFrontendComponent {
         (e) => e.extensionId,
       ),
     );
+    for (final accessory
+        in presentations.whereType<PreparedSessionAccessoryPresentation>()) {
+      _validateOwnedRecordTypes(
+        accessory.observesRecordTypes,
+        'sessionAccessory.observesRecordTypes',
+        owner,
+        recordsSchema,
+      );
+    }
     final credentials = presentations
         .whereType<PreparedSettingsCredentialPresentation>();
     if (credentials.isEmpty) return;
@@ -879,7 +888,13 @@ final class PreparedSessionAccessoryPresentation
     required super.library,
     required this.entrypoint,
     Iterable<String> backendServices = const [],
-  }) : backendServices = List.unmodifiable(backendServices) {
+    Iterable<RecordTypeId> observesRecordTypes = const [],
+  }) : backendServices = List.unmodifiable(backendServices),
+       observesRecordTypes = _recordTypeIds(
+         observesRecordTypes,
+         'sessionAccessory.observesRecordTypes',
+         maxObservedRecordTypes,
+       ) {
     if (location != 'execution-configuration') {
       throw const FormatException('Unsupported Session accessory location.');
     }
@@ -902,6 +917,10 @@ final class PreparedSessionAccessoryPresentation
   final String entrypoint;
   final List<String> backendServices;
 
+  /// Payload-free invalidations only. Empty grants no observation.
+  final List<RecordTypeId> observesRecordTypes;
+  static const maxObservedRecordTypes = 128;
+
   Map<String, Object?> toJson() => {
     'role': 'sessionAccessory',
     'extensionId': extensionId.value,
@@ -910,6 +929,10 @@ final class PreparedSessionAccessoryPresentation
     'library': library,
     'entrypoint': entrypoint,
     'backendServices': [...backendServices],
+    if (observesRecordTypes.isNotEmpty)
+      'observesRecordTypes': [
+        for (final type in observesRecordTypes) type.value,
+      ],
   };
 }
 
@@ -1745,24 +1768,8 @@ final class PreparedPluginCatalog {
                         .maxBackendConsumedCapabilities,
                   ),
                 );
-                final recordTypes = backend.containsKey('consumesRecordTypes')
-                    ? backend['consumesRecordTypes']
-                    : const <Object?>[];
-                if (recordTypes is! List<Object?>) {
-                  throw const FormatException(
-                    'backend.consumesRecordTypes must be an array.',
-                  );
-                }
                 final consumedRecordTypes = _backendConsumedRecordTypeIds(
-                  recordTypes.map(
-                    (value) => RecordTypeId(
-                      _schemaText(
-                        value,
-                        'backend.consumesRecordTypes entry',
-                        PreparedRecordsSchema.maxIdLength,
-                      ),
-                    ),
-                  ),
+                  _recordTypeEntries(backend, 'consumesRecordTypes', 'backend'),
                   owner: pluginMetadata.id,
                   schema: recordsSchema,
                 );
@@ -2803,6 +2810,7 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
         'library',
         'entrypoint',
         'backendServices',
+        'observesRecordTypes',
       });
       final order = value['order'];
       if (order is! int) {
@@ -2822,6 +2830,11 @@ PreparedPresentationDescriptor _presentation(Object? value, String label) {
         library: text('library'),
         entrypoint: text('entrypoint'),
         backendServices: services.cast<String>(),
+        observesRecordTypes: _recordTypeEntries(
+          value,
+          'observesRecordTypes',
+          label,
+        ),
       );
     case 'mainContent':
       _object(value, label, {
@@ -3190,38 +3203,72 @@ List<RecordTypeId> _backendConsumedRecordTypeIds(
   required PluginId owner,
   required PreparedRecordsSchema? schema,
 }) {
-  final ids = <RecordTypeId>[];
-  final seen = <RecordTypeId>{};
-  final owned = {
-    for (final definition in schema?.definitions ?? <RecordTypeDefinition>[])
-      if (definition.owner == owner) definition.id,
-  };
+  const field = 'backend.consumesRecordTypes';
+  final ids = _recordTypeIds(
+    recordTypes,
+    field,
+    PreparedPluginInstallation.maxBackendConsumedRecordTypes,
+  );
+  _validateOwnedRecordTypes(ids, field, owner, schema);
+  return ids;
+}
+
+Iterable<RecordTypeId> _recordTypeEntries(
+  Map<String, Object?> object,
+  String field,
+  String label,
+) {
+  if (!object.containsKey(field)) return const [];
+  final entries = object[field];
+  if (entries is! List<Object?>) {
+    throw FormatException('$label.$field must be an array.');
+  }
+  return entries.map(
+    (value) => RecordTypeId(
+      _schemaText(
+        value,
+        '$label.$field entry',
+        PreparedRecordsSchema.maxIdLength,
+      ),
+    ),
+  );
+}
+
+List<RecordTypeId> _recordTypeIds(
+  Iterable<RecordTypeId> recordTypes,
+  String field,
+  int limit,
+) {
+  final ids = <RecordTypeId>{};
   for (final id in recordTypes) {
-    if (ids.length ==
-        PreparedPluginInstallation.maxBackendConsumedRecordTypes) {
-      throw const FormatException(
-        'backend.consumesRecordTypes must not exceed '
-        '${PreparedPluginInstallation.maxBackendConsumedRecordTypes} entries.',
-      );
+    if (ids.length == limit) {
+      throw FormatException('$field must not exceed $limit entries.');
     }
-    _schemaText(
-      id.value,
-      'backend.consumesRecordTypes entry',
-      PreparedRecordsSchema.maxIdLength,
-    );
-    if (!seen.add(id)) {
-      throw const FormatException(
-        'backend.consumesRecordTypes must not contain duplicates.',
-      );
+    _schemaText(id.value, '$field entry', PreparedRecordsSchema.maxIdLength);
+    if (!ids.add(id)) {
+      throw FormatException('$field must not contain duplicates.');
     }
-    if (!owned.contains(id)) {
-      throw const FormatException(
-        'backend.consumesRecordTypes must name exact owned recordsSchema definitions.',
-      );
-    }
-    ids.add(id);
   }
   return List.unmodifiable(ids);
+}
+
+void _validateOwnedRecordTypes(
+  List<RecordTypeId> ids,
+  String field,
+  PluginId owner,
+  PreparedRecordsSchema? schema,
+) {
+  if (ids.isEmpty) return;
+  final owned = {
+    for (final definition
+        in schema?.definitions ?? const <RecordTypeDefinition>[])
+      if (definition.owner == owner) definition.id,
+  };
+  if (!owned.containsAll(ids)) {
+    throw FormatException(
+      '$field must name exact owned recordsSchema definitions.',
+    );
+  }
 }
 
 List<PreparedRecordApplyHandler> _recordApplyHandlers(Object? value) {

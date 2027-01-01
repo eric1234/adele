@@ -269,9 +269,11 @@ base class GlobalSettingsService {
   /// any owner of this configuration root and the same collection and type.
   /// No initial event or replay: read the authoritative state separately.
   /// Delivery stops on cancellation or close; asynchronous work is not awaited.
+  /// [onOwnerClosed] synchronously fences queued work for still-live observers.
   void Function() observeRecordChanges({
     required Set<RecordTypeId> recordTypes,
     required FutureOr<void> Function() onChanged,
+    void Function()? onOwnerClosed,
   }) {
     final scope = {
       for (final type in recordTypes) type: records.definition(type).collection,
@@ -285,6 +287,7 @@ base class GlobalSettingsService {
       _roots.configurationRoot,
       scope,
       onChanged,
+      onOwnerClosed,
     );
   }
 

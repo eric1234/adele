@@ -68,6 +68,40 @@ class Probe extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(label + ' ' + captured);
 }
+int changes = 0;
+final listener = () { changes++; };
+final broken = () { throw StateError('private listener failure'); };
+bool listen() => subscribeSessionAccessoryRecordChanges(listener);
+bool listenBroken() => subscribeSessionAccessoryRecordChanges(broken);
+void remove() { unsubscribeSessionAccessoryRecordChanges(listener); }
+int count() => changes;
+
+Widget emptyAccessory() => EmptyProbe();
+class EmptyProbe extends StatefulWidget {
+  @override
+  State<EmptyProbe> createState() => EmptyState();
+}
+class EmptyState extends State<EmptyProbe> {
+  void Function() refresh = () {};
+  int seen = 0;
+  @override
+  void initState() {
+    super.initState();
+    refresh = () { setState(() { seen++; }); };
+    subscribeSessionAccessoryRecordChanges(refresh);
+  }
+  @override
+  Widget build(BuildContext context) {
+    if (seen == 0) return const SizedBox.shrink();
+    return Text('Observed ' + seen.toString());
+  }
+  @override
+  void dispose() {
+    unsubscribeSessionAccessoryRecordChanges(refresh);
+    super.dispose();
+  }
+}
+
 Future<List<dynamic>> query(String service, String occurrence) =>
   settleOwningBackendOperation(requestOwningBackend(service, 'read',
     <String, dynamic>{'sessionId': captured, 'occurrenceId': occurrence}));

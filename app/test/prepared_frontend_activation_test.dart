@@ -18,6 +18,7 @@ import 'package:adele_desktop/frontend/owning_backend_bridge.dart';
 import 'package:adele_desktop/frontend/prepared_console_host.dart';
 import 'package:adele_desktop/frontend/prepared_session_services.dart';
 import 'package:adele_desktop/frontend/session_accessory_bridge.dart';
+import 'package:adele_desktop/frontend/structured_bridge_data.dart';
 import 'package:adele_desktop/frontend/tool_activity_inspection_bridge.dart';
 import 'package:adele_desktop/terminal/environment_terminal_owner.dart';
 import 'package:adele_desktop/terminal/native_adele_runtime.dart';
@@ -75,6 +76,7 @@ import 'package:adele_ui/session_accessory_bridge.dart';
 void initializePanes() { readMainContentContext(); }
 Widget customPane() => Text('Prepared pane');
 Widget buildAccessory() => AccessoryLabel();
+bool trySubscribe() => subscribeSessionAccessoryRecordChanges(() {});
 class AccessoryLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text('Accessory ' + readSessionAccessorySessionId());
@@ -969,7 +971,13 @@ Future<void> delayedCommand() async {
         find.byWidgetPredicate((widget) => widget is $StatelessWidget$bridge),
       );
       expect(find.text('Accessory session'), findsOneWidget);
+      final runtime = (label.widget as $StatelessWidget$bridge).$runtime;
+      Object? subscribe() => copyStructuredBridgeData(
+        runtime.executeLib(_library, 'trySubscribe'),
+      );
+      expect(subscribe(), isFalse);
       owner.retainPresentations();
+      expect(subscribe(), isFalse);
       expect(
         () => contribution.createPresentation(_AccessoryAccess()),
         throwsStateError,

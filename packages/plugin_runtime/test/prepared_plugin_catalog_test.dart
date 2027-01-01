@@ -1858,7 +1858,11 @@ void main() {
             'frontend': _frontend(
               presentations: [
                 _sessionAccessory,
-                {...json, 'extensionId': 'org.example.with-backend'},
+                {
+                  ...json,
+                  'extensionId': 'org.example.with-backend',
+                  'observesRecordTypes': <String>[],
+                },
               ],
             ),
           },
@@ -1878,8 +1882,31 @@ void main() {
         ...json,
         'extensionId': 'org.example.with-backend',
       });
+      expect(parsed.first.observesRecordTypes, isEmpty);
+      expect(parsed.last.observesRecordTypes, isEmpty);
       expect(parsed.last.backendServices.clear, throwsUnsupportedError);
       expect(descriptor.backendServices.clear, throwsUnsupportedError);
+    },
+  );
+
+  test(
+    'record observation field is exclusive to Session accessories',
+    () async {
+      await install(
+        'invalid',
+        _manifest(
+          components: {
+            'frontend': _frontend(
+              presentations: [
+                {..._session, 'observesRecordTypes': <String>[]},
+              ],
+            ),
+          },
+        ),
+      );
+      final catalog = await PreparedPluginCatalog.discover(root.path);
+      expect(catalog.installations.single.frontend, isNull);
+      expect(catalog.issues.single.component, PreparedPluginComponent.frontend);
     },
   );
 
@@ -1892,6 +1919,19 @@ void main() {
       ('order', [null, 1.0, '1', false]),
       ('library', ['accessory.dart', 'package:example/../accessory.dart']),
       ('entrypoint', ['Accessory.build', 'build()', '']),
+      (
+        'observesRecordTypes',
+        [
+          null,
+          'org.example.plugin.api',
+          {},
+          [false],
+          [null],
+          [''],
+          ['bad/id'],
+          ['org.example.plugin.${'a' * PreparedRecordsSchema.maxIdLength}'],
+        ],
+      ),
       (
         'backendServices',
         [
