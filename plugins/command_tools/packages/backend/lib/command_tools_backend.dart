@@ -307,6 +307,10 @@ class _IdentityProcessFacet implements AuthorizedEnvironmentProcessFacet {
   @override
   void validateBinding() =>
       throw StateError('Identity-only facets have no execution binding.');
+
+  @override
+  void Function() onRetire(void Function() observer) =>
+      throw StateError('Identity-only facets have no execution binding.');
 }
 
 final class _OperationProcessFacet extends _IdentityProcessFacet {
@@ -328,6 +332,10 @@ final class _OperationProcessFacet extends _IdentityProcessFacet {
     // The host validates exact authority around every event and settlement.
     // Transported identities never select or renew an execution binding.
   }
+
+  // The desktop observes provider retirement and revokes this reverse client.
+  @override
+  void Function() onRetire(void Function() observer) => () {};
 }
 
 final class _OperationShellFacet implements AuthorizedEnvironmentShellFacet {

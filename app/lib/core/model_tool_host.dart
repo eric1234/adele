@@ -139,7 +139,7 @@ final class _SessionEnvironmentFacets {
   final AuthorizedEnvironmentShellFacet shell;
 }
 
-enum _StreamKind { directProcess, shell, search }
+enum _StreamKind { process, search }
 
 final class _SessionEnvironmentAuthority
     implements AuthorizedEnvironmentFileSystem {
@@ -236,7 +236,7 @@ final class _SessionEnvironmentAuthority
   Stream<EnvironmentProcessEvent> runForegroundProcess(
     EnvironmentForegroundProcessRequest request,
   ) => _performStream(
-    _StreamKind.directProcess,
+    _StreamKind.process,
     () => _materialization.provider.runForegroundProcess(
       _authority.environmentId,
       request,
@@ -301,7 +301,7 @@ final class _SessionEnvironmentAuthority
   Stream<EnvironmentProcessEvent> runShellCommand(
     EnvironmentShellCommandRequest request,
   ) => _performStream(
-    _StreamKind.shell,
+    _StreamKind.process,
     () => _shellProvider.runShellCommand(_authority.environmentId, request),
   );
 
@@ -438,8 +438,6 @@ final class _SessionEnvironmentAuthority
           if (execution != null) {
             execution.validate();
             execution.cancelSearch = (error) => fail(error, StackTrace.current);
-          } else if (kind == _StreamKind.directProcess) {
-            validateBinding();
           } else {
             detachRetirement = onRetire(() {
               fail(
@@ -583,20 +581,13 @@ final class _SessionEnvironmentFileMutationFacet
   ) => _authority.deleteExistingTextFile(relativePath, expectedRevision);
 }
 
-final class _SessionEnvironmentProcessFacet
+final class _SessionEnvironmentProcessFacet extends _SessionEnvironmentFacet
     implements AuthorizedEnvironmentProcessFacet {
-  const _SessionEnvironmentProcessFacet(this._authority);
-
-  final _SessionEnvironmentAuthority _authority;
+  const _SessionEnvironmentProcessFacet(super.authority);
 
   @override
-  SessionId get sessionId => _authority.sessionId;
-
-  @override
-  EnvironmentId get environmentId => _authority.environmentId;
-
-  @override
-  void validateBinding() => _authority.validateBinding();
+  void Function() onRetire(void Function() observer) =>
+      _authority.onRetire(observer);
 
   @override
   Stream<EnvironmentProcessEvent> runForegroundProcess(

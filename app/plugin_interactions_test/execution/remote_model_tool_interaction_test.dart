@@ -38,12 +38,82 @@ void main() {
     RemoteToolBackend.filesystem,
     RemoteToolBackend.command,
     RemoteToolBackend.git,
+    RemoteToolBackend.modelToolProbe,
   ], repository: Directory.current.parent);
   setUpAll(remote.prepare);
   late Link selectedShell;
   setUp(() async {
     selectedShell = await startSelectedShellHost(remote);
   });
+
+  test(
+    'process-only AOT count reads the Git Worktree, not Project source',
+    () async {
+      final fixture = await createCommandFixture(remote);
+      await File('${fixture.source.path}/probe.txt').writeAsString('project\n');
+      await File(
+        '${fixture.worktree.path}/probe.txt',
+      ).writeAsString('one\ntwo\nthree\n');
+      final probe = await remote.start(
+        RemoteToolBackend.modelToolProbe,
+        arguments: [
+          '${RemoteToolBackend.modelToolProbe.pluginId}.tools',
+          jsonEncode({'countFile': true}),
+        ],
+      );
+      expect(probe.connection.extensionExposures.single.metadata, {
+        'hostServices': [authorizedEnvironmentProcessServiceId],
+      });
+      final sessionId = fixture.context.sessionId;
+      final catalog = await buildModelToolCatalogForSession(
+        sessionId: sessionId,
+        environmentRuntime: fixture.lifecycle.environmentRuntime,
+        extensions: remote.extensions,
+      );
+      final run = AgentRun(id: RunId('count'), sessionId: sessionId)..start();
+      for (final (unit, expected) in [('lines', '3'), ('bytes', '14')]) {
+        final resolved =
+            await const ToolInvocationResolver()
+                    .resolve(
+                      invocationId: ToolInvocationId('count-$unit'),
+                      proposal: ProviderToolProposal(
+                        providerCallId: 'call-$unit',
+                        alias: 'probe_count',
+                        arguments: {'unit': unit},
+                      ),
+                      tools: catalog.materialize(),
+                      sessionId: sessionId,
+                      runId: run.id,
+                    )
+                    .timeout(remoteToolBound)
+                as ResolvedToolProposal;
+        final allowed =
+            await const ToolPolicyGate()
+                    .evaluate(
+                      invocation: resolved.invocation,
+                      policy: const FixedToolPolicy(ToolPolicyDecision.allow),
+                      interruptionId: RunInterruptionId('count-$unit'),
+                    )
+                    .timeout(remoteToolBound)
+                as ToolExecutionAllowed;
+        expect(allowed.effects.effects, {ToolEffect.fileRead});
+        expect(allowed.effects.uncertainty, EffectUncertainty.none);
+        final target = allowed.effects.targets.single;
+        expect(target.scope, FileSystemScope.workspace);
+        expect(
+          target.uri.toString(),
+          'adele-environment:/${fixture.process.environmentId.value}/probe.txt',
+        );
+        final result = await collectToolExecution(
+          run.startToolExecution(allowed).events(),
+        ).timeout(remoteToolBound);
+        expect(result.outcome.disposition, ToolOutcomeDisposition.success);
+        expect(result.outcome.modelContent, expected);
+      }
+      run.complete();
+    },
+    skip: !Platform.isLinux ? 'Requires Linux /usr/bin/wc.' : false,
+  );
 
   test(
     'real Command AOT grants process authority only after policy approval and listen',

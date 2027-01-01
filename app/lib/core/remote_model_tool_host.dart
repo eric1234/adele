@@ -293,14 +293,18 @@ final class _ModelToolBinding {
       shell?.environmentId ??
       search?.environmentId;
 
-  void validate() {
+  void validate() => _checkBinding(() {
+    remote.validate();
+    files?.validateBinding();
+    mutations?.validateBinding();
+    process?.validateBinding();
+    shell?.validateBinding();
+    search?.validateBinding();
+  });
+
+  void _checkBinding(void Function() check) {
     try {
-      remote.validate();
-      files?.validateBinding();
-      mutations?.validateBinding();
-      process?.validateBinding();
-      shell?.validateBinding();
-      search?.validateBinding();
+      check();
     } on StaleExtensionBinding catch (error) {
       throw StaleToolBindingException(
         'The remote model-tool contributor generation is stale.',
@@ -315,24 +319,43 @@ final class _ModelToolBinding {
 
   // Observe the enclosing invocation, including periods with no reverse stream.
   void Function() observeRetirement(void Function(Object) invalidate) {
-    void retire() => invalidate(
-      const StaleToolBindingException(
-        'The authorized Environment provider generation retired.',
-        cause: AuthorizedEnvironmentBindingStale(
-          'The authorized Environment provider generation retired.',
-        ),
-      ),
-    );
+    final observers = <void Function()>[];
+    var active = true;
+    void detach() {
+      active = false;
+      while (observers.isNotEmpty) {
+        observers.removeLast()();
+      }
+    }
 
-    final detachShell = shell?.onRetire(retire);
+    void retire() {
+      if (!active) return;
+      active = false;
+      invalidate(
+        const StaleToolBindingException(
+          'The authorized Environment provider generation retired.',
+          cause: AuthorizedEnvironmentBindingStale(
+            'The authorized Environment provider generation retired.',
+          ),
+        ),
+      );
+    }
+
     try {
-      final detachSearch = search?.onRetire(retire);
-      return () {
-        detachSearch?.call();
-        detachShell?.call();
-      };
+      _checkBinding(() {
+        for (final observe in [
+          ?process?.onRetire,
+          ?shell?.onRetire,
+          ?search?.onRetire,
+        ]) {
+          observers.add(observe(retire));
+          // invokeStream detaches even when invalidated during subscription.
+          if (!active) break;
+        }
+      });
+      return detach;
     } on Object {
-      detachShell?.call();
+      detach();
       rethrow;
     }
   }
