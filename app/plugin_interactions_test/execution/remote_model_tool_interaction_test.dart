@@ -569,7 +569,9 @@ void main() {
       expect(firstBody['captureState'], 'complete');
       Iterable<Object?> hits(Map<String, Object?> page) {
         final fields = page['lineFields']! as List;
-        return (page['lines']! as List)
+        final lines = page['lines']! as Map;
+        expect(lines.keys, ['stdout']);
+        return (lines['stdout']! as List)
             .cast<List<Object?>>()
             .where((row) => row[fields.indexOf('kind')] == 'hit')
             .map((row) => row[fields.indexOf('text')]);
@@ -598,7 +600,7 @@ void main() {
         expect(body['captureState'], 'absent');
         expect(body['stop'], 'absent');
         expect(body['exhaustive'], isFalse);
-        expect(body['lines'], isEmpty);
+        expect(body['lines'], const <String, Object?>{});
         expect(body['cursor'], isNull);
         expect(
           missing.outcome.modelContent,

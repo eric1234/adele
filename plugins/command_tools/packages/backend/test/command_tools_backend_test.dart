@@ -258,17 +258,16 @@ void main() {
       expect(first.disposition, RemoteToolOutcomeDisposition.success);
       final firstResult = jsonDecode(first.modelContent) as Map;
       final cursor = firstResult['cursor']! as String;
-      expect(firstResult['lines'], [
-        [
-          'stdout',
-          1,
-          'hit',
-          'hit one',
-          1,
-          0,
-          {'matchStart': 0, 'matchEnd': 3},
+      expect(firstResult['lines'], {
+        'stdout': [
+          [
+            1,
+            'hit',
+            'hit one',
+            {'matchStart': 0, 'matchEnd': 3},
+          ],
         ],
-      ]);
+      });
       expect(firstResult, isNot(contains('storagePages')));
       expect(firstResult, isNot(contains('scannedCodeUnits')));
       expect(first.hostData['storagePages'], greaterThan(0));
@@ -294,17 +293,16 @@ void main() {
       );
       expect(next.disposition, RemoteToolOutcomeDisposition.success);
       final nextResult = jsonDecode(next.modelContent) as Map;
-      expect(nextResult['lines'], [
-        [
-          'stdout',
-          2,
-          'hit',
-          'hit two',
-          1,
-          8,
-          {'matchStart': 0, 'matchEnd': 3},
+      expect(nextResult['lines'], {
+        'stdout': [
+          [
+            2,
+            'hit',
+            'hit two',
+            {'matchStart': 0, 'matchEnd': 3},
+          ],
         ],
-      ]);
+      });
 
       final replacement = RemoteModelToolServiceDispatcher(
         CommandOutputSearchBackend(CommandOutputSearch(fixture.transcripts)),

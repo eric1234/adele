@@ -43,13 +43,13 @@ final class _SearchCommandOutputExecutable implements ToolExecutable {
           '1..256 UTF-16 units, no literal line breaks. Match per line, '
           'excluding LF, CR or CRLF. '
           'before/after default to 3/5 (0..10); maxMatches to 10 (1..10). '
-          'For samples set small explicit context (0/0 for hits only) and '
-          'maxMatches. Read JSON lines by lineFields, numbered from 1 per stream. '
+          'For samples lower maxMatches and context (0/0 for hits only). '
+          'Read lines.stdout and lines.stderr by lineFields (1-based per stream). '
           'Count only hit rows; context may repeat or become a later hit. '
-          'details gives matchStart/matchEnd on hits, excerptOffset, length and '
-          'truncation flags if clipped, terminated:false for unterminated final '
-          'text. Offsets and lengths are UTF-16 units in the original line. '
-          'Clipping is not a search gap. '
+          'Optional details: matchStart/matchEnd on hits, excerptOffset, '
+          'length and truncation flags if clipped, terminated:false for '
+          'unterminated final text. Offsets and lengths are UTF-16 units '
+          'in the original line. Clipping is not a search gap. '
           'Check captureState, termination and exitCode: exhaustive covers only '
           'retained output (committed prefix for failed/interrupted captures), '
           'not command success. Even at reachedEnd, unsearchedLongLines or '
@@ -296,6 +296,10 @@ ToolOutcome _outcome(
         : 'available',
     'cursorTooLarge': cursorTooLarge,
   };
+  final lines = <String, List<List<Object?>>>{};
+  for (final line in result.lines) {
+    (lines[line.stream] ??= []).add(_line(line));
+  }
   final content = _encode({
     ...metadata,
     if (unavailable != null)
@@ -310,17 +314,9 @@ ToolOutcome _outcome(
           'Continuation is unavailable; this is not an exhaustive result. '
           'Start a fresh search with narrower context or a more selective '
           'pattern, not a command rerun.',
-    if (result.lines.isNotEmpty)
-      'lineFields': const [
-        'stream',
-        'lineNumber',
-        'kind',
-        'text',
-        'chunk',
-        'offset',
-        'details',
-      ],
-    'lines': [for (final line in result.lines) _line(line)],
+    if (lines.isNotEmpty)
+      'lineFields': const ['lineNumber', 'kind', 'text', 'details?'],
+    'lines': lines,
     'cursor': cursorTooLarge ? null : result.cursor,
   });
   if (utf8.encode(content).length > maximumCommandOutputSearchModelBytes) {
@@ -341,14 +337,8 @@ ToolOutcome _outcome(
   );
 }
 
-List<Object?> _line(CommandOutputSearchLine line) => [
-  line.stream,
-  line.lineNumber,
-  line.isMatch ? 'hit' : 'context',
-  line.text,
-  line.chunk,
-  line.offset,
-  {
+List<Object?> _line(CommandOutputSearchLine line) {
+  final details = {
     if (line.isMatch) ...{
       'matchStart': line.matchStart,
       'matchEnd': line.matchEnd,
@@ -360,8 +350,14 @@ List<Object?> _line(CommandOutputSearchLine line) => [
       'truncatedAfter': line.truncatedAfter,
     },
     if (!line.terminated) 'terminated': false,
-  },
-];
+  };
+  return [
+    line.lineNumber,
+    line.isMatch ? 'hit' : 'context',
+    line.text,
+    if (details.isNotEmpty) details,
+  ];
+}
 
 // ASCII JSON preserves decoded text without rendering Unicode display controls.
 String _encode(Map<String, Object?> value) =>
