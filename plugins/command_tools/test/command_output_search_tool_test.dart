@@ -68,8 +68,6 @@ void main() {
       final line = lines[index];
       expect(line['stream'], expected.stream);
       expect(line['lineNumber'], expected.lineNumber);
-      expect(line['chunk'], expected.chunk);
-      expect(line['offset'], expected.offset);
       expect(line['text'], expected.text);
       expect(line['kind'], expected.isMatch ? 'hit' : 'context');
       expect(line['matchStart'], expected.matchStart);
@@ -256,6 +254,8 @@ void main() {
         tool.modelDefinition.description,
         allOf(
           contains('CRLF'),
+          contains('lines.stdout'),
+          contains('lines.stderr'),
           contains('lineFields'),
           contains('context may repeat'),
           contains('committed prefix'),
@@ -299,7 +299,7 @@ void main() {
   });
 
   test(
-    'default context, independent pipes, exact S1 locators and escaped text',
+    'default context, independent pipes, optional details and escaped text',
     () async {
       final writer = await _begin(store);
       await _append(
@@ -310,7 +310,6 @@ void main() {
       await writer.seal(_completed(exitCode: 17));
       final outcome = await checkedPage();
       final body = _body(outcome);
-      final lines = _lines(body);
       expect(outcome.disposition, ToolOutcomeDisposition.success);
       expect(outcome.effectCertainty, EffectCertainty.knownOccurred);
       expect(body['pattern'], 'hit');
@@ -326,29 +325,37 @@ void main() {
       expect(body['stop'], 'end');
       expect(body['cursor'], isNull);
       expect(body['continuation'], 'none');
-      expect(
-        lines
-            .where((line) => line['stream'] == 'stdout')
-            .map((line) => line['lineNumber']),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9],
-      );
-      final hit = lines.singleWhere(
-        (line) => line['stream'] == 'stdout' && line['kind'] == 'hit',
-      );
-      expect(hit, {
-        'stream': 'stdout',
-        'lineNumber': 4,
-        'chunk': 1,
-        'offset': 13,
-        'text': 'hit\x1b[31m\x00\x85\u2028\u2029\u{1f600}\u202e\u2066',
-        'excerptOffset': 0,
-        'length': 16,
-        'terminated': true,
-        'kind': 'hit',
-        'matchStart': 0,
-        'matchEnd': 3,
-        'truncatedBefore': false,
-        'truncatedAfter': false,
+      expect(body['lines'], {
+        'stdout': [
+          [1, 'context', 'zero'],
+          [2, 'context', 'one'],
+          [3, 'context', 'two'],
+          [
+            4,
+            'hit',
+            'hit\x1b[31m\x00\x85\u2028\u2029\u{1f600}\u202e\u2066',
+            {'matchStart': 0, 'matchEnd': 3},
+          ],
+          [5, 'context', 'four'],
+          [6, 'context', 'five'],
+          [7, 'context', 'six'],
+          [8, 'context', 'seven'],
+          [9, 'context', 'eight'],
+        ],
+        'stderr': [
+          [
+            1,
+            'hit',
+            'error hit',
+            {'matchStart': 6, 'matchEnd': 9},
+          ],
+          [
+            2,
+            'context',
+            'tail',
+            {'terminated': false},
+          ],
+        ],
       });
       for (final control in [
         '\x00',
@@ -395,27 +402,22 @@ void main() {
         });
         final body = _body(outcome);
         expect(body['matchCount'], pattern == 'WARN' ? 3 : 0);
-        expect(body['lines'], [
+        expect(body['lines'], {
           if (pattern == 'WARN')
-            for (final (n, chunk, offset) in [
-              (1, 1, 0),
-              (114, 6, 2120),
-              (227, 12, 144),
-            ])
-              [
-                'stdout',
-                n,
-                'hit',
-                records[n - 1],
-                chunk,
-                offset,
-                {
-                  'matchStart': 4,
-                  'matchEnd': 8,
-                  if (n == 227) 'terminated': false,
-                },
-              ],
-        ]);
+            'stdout': [
+              for (final n in [1, 114, 227])
+                [
+                  n,
+                  'hit',
+                  records[n - 1],
+                  {
+                    'matchStart': 4,
+                    'matchEnd': 8,
+                    if (n == 227) 'terminated': false,
+                  },
+                ],
+            ],
+        });
         expect(body['unsearchedLongLines'], 0);
         expect(body['regexTimeouts'], 0);
         expect(body['reachedEnd'], isTrue);
@@ -449,7 +451,7 @@ void main() {
   );
 
   test(
-    'compiler diagnostics retain split-line locators and UTF-16 offsets',
+    'compiler diagnostics retain split-line text and UTF-16 match offsets',
     () async {
       final writer = await _begin(store);
       await _append(writer, 'compiling\nlib/main.dart:12:3: Er');
@@ -465,8 +467,11 @@ void main() {
       expect(
         lines
             .where((line) => line['kind'] == 'hit')
-            .map((line) => (line['stream'], line['lineNumber'], line['chunk'])),
-        [('stdout', 2, 1), ('stderr', 1, 2), ('stderr', 2, 4)],
+            .map(
+              (line) =>
+                  (line['stream'], line['lineNumber'], line['matchStart']),
+            ),
+        [('stdout', 2, 20), ('stderr', 1, 18), ('stderr', 2, 600)],
       );
       expect(lines.last['truncatedBefore'], isTrue);
       expect(lines.last['truncatedAfter'], isFalse);
@@ -525,7 +530,7 @@ void main() {
       expect(body['captureState'], 'complete');
       expect(body['stop'], 'end');
       expect(body['exhaustive'], isTrue);
-      expect(body['lines'], isEmpty);
+      expect(body['lines'], const <String, Object?>{});
       await _capture(store, 'not matching\n', run: 'other-run');
       body = _body(await execute(arguments: {'runId': 'other-run'}));
       expect(body['stop'], 'end');
@@ -639,16 +644,15 @@ void main() {
         final first = await checkedPage(query);
         final body = _body(first);
         expect(body['matchCount'], 10);
-        expect(body['lines'], hasLength(after == 6 ? 74 : 10));
+        final lines = _lines(body);
+        expect(lines, hasLength(after == 6 ? 74 : 10));
         final cursor = body['cursor']! as String;
-        // Whole ASCII replies, including cursors. Keep at least 40% savings
-        // over the measured object-per-line replies on this same fixture.
-        final baseBytes = after == 6 ? 20661 : 3580;
+        // Whole replies including cursors, compared with flat seven-field rows
+        // on this fixture. Require 15% savings with context, 5% for hits only.
         expect(
           utf8.encode(first.modelContent).length,
-          lessThan(baseBytes * 0.6),
+          lessThan(after == 6 ? 7573 * 0.85 : 1884 * 0.95),
         );
-        final lines = _lines(body);
         if (after == 6) {
           expect(lines[72]['lineNumber'], 73);
           expect(lines[72]['text'], startsWith('FAILED:'));
@@ -670,16 +674,19 @@ void main() {
   test(
     'cursor continues across invocations and materializations without rereading old hits',
     () async {
-      await _capture(store, 'before\nhit one\nbetween\nhit two\nafter\n');
+      final writer = await _begin(store);
+      await _append(writer, 'before\nhit one\nbetween\nhit two\nafter\n');
+      await _append(writer, 'hit three', stderr: true);
+      await writer.seal(_completed());
       final before = _storedRows(storage);
       var body = _body(await execute(arguments: {'maxMatches': 1}));
-      final hits = <Object?>[];
+      final hits = <(Object?, Object?, Object?)>[];
       while (true) {
-        hits.addAll(
-          _lines(
-            body,
-          ).where((line) => line['kind'] == 'hit').map((line) => line['text']),
-        );
+        for (final line in _lines(body)) {
+          if (line['kind'] == 'hit') {
+            hits.add((line['stream'], line['lineNumber'], line['text']));
+          }
+        }
         if (body['cursor'] == null) break;
         expect(body['continuation'], 'available');
         body = _body(
@@ -693,7 +700,11 @@ void main() {
           ),
         );
       }
-      expect(hits, ['hit one', 'hit two']);
+      expect(hits, [
+        ('stdout', 2, 'hit one'),
+        ('stdout', 4, 'hit two'),
+        ('stderr', 1, 'hit three'),
+      ]);
       expect(body['reachedEnd'], isTrue);
       expect(body['exhaustive'], isTrue);
       expect(_storedRows(storage), before);
@@ -812,7 +823,7 @@ void main() {
         ),
       );
       expect(body['stop'], 'regexLimit');
-      expect(body['lines'], isEmpty);
+      expect(body['lines'], const <String, Object?>{});
       expect(body, isNot(contains('lineFields')));
       expect(body['regexTimeouts'], 1);
       expect(body['exhaustive'], isFalse);
@@ -989,27 +1000,24 @@ ToolExecutionContext _context({
 Map<String, Object?> _body(ToolOutcome outcome) =>
     jsonDecode(outcome.modelContent) as Map<String, Object?>;
 
-const _fields = [
-  'stream',
-  'lineNumber',
-  'kind',
-  'text',
-  'chunk',
-  'offset',
-  'details',
-];
+const _fields = ['lineNumber', 'kind', 'text', 'details?'];
 
 List<Map<String, Object?>> _lines(Map<String, Object?> body) {
-  final rows = (body['lines']! as List).cast<List<Object?>>();
-  if (rows.isEmpty) {
+  final groups = body['lines']! as Map<String, Object?>;
+  if (groups.isEmpty) {
     expect(body, isNot(contains('lineFields')));
     return [];
   }
   final fields = (body['lineFields']! as List).cast<String>();
   expect(fields, _fields);
-  return rows.map((row) {
-    final line = Map<String, Object?>.fromIterables(fields, row);
-    final details = line.remove('details')! as Map<String, Object?>;
+  Map<String, Object?> decode(String stream, List<Object?> row) {
+    final line = Map<String, Object?>.fromIterables(
+      fields.take(row.length),
+      row,
+    );
+    final details =
+        line.remove('details?') as Map<String, Object?>? ?? const {};
+    expect(row, hasLength(details.isEmpty ? 3 : 4));
     expect(
       details.keys,
       unorderedEquals([
@@ -1025,6 +1033,7 @@ List<Map<String, Object?>> _lines(Map<String, Object?> body) {
       ]),
     );
     return {
+      'stream': stream,
       ...line,
       'excerptOffset': 0,
       'length': (line['text']! as String).length,
@@ -1033,7 +1042,15 @@ List<Map<String, Object?>> _lines(Map<String, Object?> body) {
       'terminated': true,
       ...details,
     };
-  }).toList();
+  }
+
+  final lines = <Map<String, Object?>>[];
+  for (final group in groups.entries) {
+    final rows = (group.value! as List).cast<List<Object?>>();
+    expect(rows, isNotEmpty);
+    lines.addAll(rows.map((row) => decode(group.key, row)));
+  }
+  return lines;
 }
 
 List<Object?> _storedRows(CommandTestStorage storage) => [

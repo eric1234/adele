@@ -149,20 +149,17 @@ void main() {
           ]);
           for (final line in lines) {
             expect(line['stream'], 'stdout');
-            expect(line['chunk'], greaterThan(0));
-            expect(line['offset'], greaterThanOrEqualTo(0));
-            expect(
-              line['details'],
-              line['kind'] == 'hit'
-                  ? {
-                      'matchStart': 0,
-                      'matchEnd': retainedOutputDiagnostic.length,
-                    }
-                  : isEmpty,
-            );
+            if (line['kind'] == 'hit') {
+              expect(line['details?'], {
+                'matchStart': 0,
+                'matchEnd': retainedOutputDiagnostic.length,
+              });
+            } else {
+              expect(line, isNot(contains('details?')));
+            }
           }
         } else {
-          expect(body['lines'], isEmpty);
+          expect(body['lines'], const <String, Object?>{});
           expect(body, isNot(contains('lineFields')));
           expect(body['stop'], 'end');
           expect(body['reachedEnd'], isTrue);
@@ -209,11 +206,15 @@ void main() {
 }
 
 Iterable<Map<String, Object?>> _lines(Map<String, Object?> result) sync* {
-  for (final row in (result['lines']! as List).cast<List<Object?>>()) {
-    yield Map<String, Object?>.fromIterables(
-      (result['lineFields']! as List).cast<String>(),
-      row,
-    );
+  final groups = result['lines']! as Map<String, Object?>;
+  for (final group in groups.entries) {
+    final fields = (result['lineFields']! as List).cast<String>();
+    for (final row in (group.value! as List).cast<List<Object?>>()) {
+      yield {
+        'stream': group.key,
+        ...Map<String, Object?>.fromIterables(fields.take(row.length), row),
+      };
+    }
   }
 }
 

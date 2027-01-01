@@ -44,8 +44,11 @@ lines, so each CR progress update is searchable. Storage chunks and output on
 the other pipe split neither lines nor CRLF pairs. Matches, excerpts and lengths
 exclude line endings; ANSI escapes and other text remain literal.
 
-Read each row in `lines` using `lineFields`. Count only `hit` rows, once per
-stream and line number. A `context` row can become a hit on a later page.
+`lines` groups rows by `stdout` then `stderr`, omitting streams with no rows.
+`lineFields` describes each row: `[lineNumber, kind, text, details?]`. The
+last field is omitted when empty. With no rows, `lines` is `{}` and `lineFields`
+is absent. Count only `hit` rows, once per stream and line number. A `context`
+row can become a hit on a later page.
 For a small sample, set `before` and `after` to zero and lower `maxMatches`.
 
 `details` gives the first match's `matchStart` and `matchEnd` on hits. A clipped
