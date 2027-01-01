@@ -207,6 +207,29 @@ while idle or paused, or between a terminal item and outer EOF.
 See the [tool adapter](../../../app/lib/core/remote_model_tool_host.dart)
 and [policy, profile drift, and retirement tests](../../../app/test/core/remote_model_tool_host_test.dart).
 
+**Observed system programs.** An exposure declares `authorizedEnvironmentSystemProgram`
+in `hostServices` and a descriptor requests it alone in `executionHostServices`.
+Observation itself executes a program. Only [Run dispatch](../execution-model/tools-and-authorization.md#execution-outcomes-and-uncertainty)
+on listen after Allow or approved Ask grants it, never catalog discovery or the
+public `execute` method. This is a generic process permission. The trusted tool
+validates inputs, chooses safe literal requests, describes their logical effect
+and checks compatibility. Neither the workspace cwd nor the host's comparison
+confines what the program can access.
+
+On the captured Session binding, each invocation gets one bounded observation
+and at most one launch attempt with the identical basename, ordered probe argv,
+returned observation ID and `workingDirectory: null`. Failure spends the attempt.
+The provider compares afresh before launch: on Git that means **two probe
+executions** including the tool's observation, not a host re-probe or a stock
+search discovery strategy. No refresh, retry or fallback.
+
+Only the invocation that received a valid opening can stop that live handle,
+even with byte credit withheld. Stop leaves the [original stream](../../../packages/environment/README.md#streamed-system-program-bytes)
+open for pending bytes, diagnostics and actual exit through clean EOF. Completion,
+failure or cancellation ends control. The same retirement and outer invocation
+limits apply even when idle or paused; revocation fences late replies without
+proving the child stopped. See the [compiled cases](../../../app/test/core/remote_model_tool_process_cases.dart).
+
 **Single searches.** The exposure may declare either or both single-search
 services alongside dependencies for other tools. Exactly one such service,
 alone in `executionHostServices`, fixes the operation of a `SingleSearchTool`.

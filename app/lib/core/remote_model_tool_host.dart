@@ -1,12 +1,4 @@
-import 'dart:async';
-
-import 'package:adele_contract/adele_contract.dart';
-import 'package:adele_environment/adele_environment.dart';
-import 'package:adele_model_tool/adele_model_tool.dart';
-import 'package:adele_model_tool/remote_model_tool.dart';
-import 'package:adele_plugin_api/adele_plugin_api.dart';
-import 'package:adele_product/adele_product.dart';
-import 'package:plugin_runtime/plugin_runtime.dart';
+part of 'model_tool_host.dart';
 
 /// Adapts transport only; tool multiplicity and collisions remain composer-owned.
 final class RemoteModelToolAdapter
@@ -61,6 +53,7 @@ final _knownHostServices = {
   authorizedEnvironmentSearchServiceId,
   authorizedEnvironmentMutationServiceId,
   authorizedEnvironmentProcessServiceId,
+  authorizedEnvironmentSystemProgramServiceId,
   authorizedEnvironmentShellServiceId,
 };
 
@@ -86,6 +79,15 @@ final class _RemoteModelTools implements ModelToolContribution {
     final process = hostServices.contains(authorizedEnvironmentProcessServiceId)
         ? await context.requireHostService<AuthorizedEnvironmentProcessFacet>()
         : null;
+    // Keep the materialization private. No executable Session service or
+    // provider lookup is exposed to native contributions or catalog callers.
+    _SessionEnvironmentAuthority? programs;
+    if (hostServices.contains(authorizedEnvironmentSystemProgramServiceId)) {
+      if (context is! SessionModelToolHostContext) {
+        throw StateError('System programs require the Session tool host.');
+      }
+      programs = (await context._requireEnvironmentFacets()).authority;
+    }
     final wantsShell = hostServices.contains(
       authorizedEnvironmentShellServiceId,
     );
@@ -112,6 +114,7 @@ final class _RemoteModelTools implements ModelToolContribution {
       ?files,
       ?mutations,
       ?process,
+      ?programs,
       ?shellDescription,
       ?shell,
       ?searchDescription,
@@ -171,6 +174,7 @@ final class _RemoteModelTools implements ModelToolContribution {
       files,
       mutations,
       process,
+      programs,
       shell,
       shellProfile,
       search,
@@ -224,6 +228,14 @@ final class _RemoteModelTools implements ModelToolContribution {
         );
       }
       final operation = _singleSearchOperations[services.singleOrNull];
+      final systemProgram = services.contains(
+        authorizedEnvironmentSystemProgramServiceId,
+      );
+      if (systemProgram && services.length != 1) {
+        throw const ExtensionContractException(
+          'System program execution requires a separate grant.',
+        );
+      }
       final ordinarySearch = services.contains(
         authorizedEnvironmentSearchServiceId,
       );
@@ -253,6 +265,10 @@ final class _RemoteModelTools implements ModelToolContribution {
               operation,
             ),
             null when singleFile => _RemoteSingleFileRead(binding, descriptor),
+            null when systemProgram => _RemoteSystemProgram(
+              binding,
+              descriptor,
+            ),
             null => _RemoteToolExecutable(binding, descriptor),
           },
         ),
@@ -270,6 +286,7 @@ final class _ModelToolBinding {
     this.files,
     this.mutations,
     this.process,
+    this.programs,
     this.shell,
     this.shellProfile,
     this.search,
@@ -281,6 +298,7 @@ final class _ModelToolBinding {
   final AuthorizedEnvironmentFileReadFacet? files;
   final AuthorizedEnvironmentFileMutationFacet? mutations;
   final AuthorizedEnvironmentProcessFacet? process;
+  final _SessionEnvironmentAuthority? programs;
   final AuthorizedEnvironmentShellFacet? shell;
   final EnvironmentShellProfile? shellProfile;
   final AuthorizedEnvironmentSearchFacet? search;
@@ -290,6 +308,7 @@ final class _ModelToolBinding {
       files?.environmentId ??
       mutations?.environmentId ??
       process?.environmentId ??
+      programs?.environmentId ??
       shell?.environmentId ??
       search?.environmentId;
 
@@ -298,6 +317,7 @@ final class _ModelToolBinding {
     files?.validateBinding();
     mutations?.validateBinding();
     process?.validateBinding();
+    programs?.validateBinding();
     shell?.validateBinding();
     search?.validateBinding();
   });
@@ -345,6 +365,7 @@ final class _ModelToolBinding {
       _checkBinding(() {
         for (final observe in [
           ?process?.onRetire,
+          ?programs?.onRetire,
           ?shell?.onRetire,
           ?search?.onRetire,
         ]) {
@@ -526,6 +547,28 @@ final class _RemoteToolExecutable implements ToolExecutable {
   }
 }
 
+/// Only Session composition can bind this entry point to Run dispatch.
+final class _RemoteSystemProgram extends _RemoteToolExecutable {
+  const _RemoteSystemProgram(super.binding, super.descriptor);
+
+  @override
+  Stream<ToolExecutionEvent> execute(
+    CanonicalToolArguments arguments,
+    ToolExecutionContext context,
+  ) => Stream.error(StateError('System programs require authorized dispatch.'));
+
+  Stream<ToolExecutionEvent> _dispatch(
+    ToolInvocation invocation,
+    // Policy already evaluated the plugin's logical effect. It is not a
+    // command specification and does not select the Environment.
+    EffectDescription _,
+  ) => _execute(
+    invocation.arguments,
+    invocation.context,
+    descriptor.executionHostServices,
+  );
+}
+
 /// Only this descriptor participates in the Session's single-file dispatch.
 final class _RemoteSingleFileRead extends _RemoteToolExecutable
     implements SingleFileReadTool {
@@ -649,6 +692,13 @@ final class _ModelToolEnvironmentServices
     if (allowed.contains(authorizedEnvironmentProcessServiceId))
       authorizedEnvironmentProcessServiceId:
           AuthorizedEnvironmentProcessServiceDispatcher(this),
+    if (allowed.contains(authorizedEnvironmentSystemProgramServiceId))
+      // Stop must run while the byte stream is waiting for credit.
+      authorizedEnvironmentSystemProgramServiceId:
+          AuthorizedEnvironmentSystemProgramServiceDispatcher(
+            _SystemProgramGrant(this),
+            concurrent: true,
+          ),
     if (allowed.contains(authorizedEnvironmentShellServiceId))
       authorizedEnvironmentShellServiceId:
           AuthorizedEnvironmentShellServiceDispatcher(this),
@@ -809,7 +859,11 @@ final class _ModelToolEnvironmentServices
     );
   });
 
-  Stream<T> _performStream<T>(Stream<T> Function() operation) {
+  Stream<T> _performStream<T>(
+    Stream<T> Function() operation, {
+    void Function()? onCancel,
+    void Function()? validateDone,
+  }) {
     late final StreamController<T> controller;
     StreamSubscription<T>? subscription;
     Future<void>? cancellation;
@@ -818,6 +872,7 @@ final class _ModelToolEnvironmentServices
 
     Future<void> cancel() {
       terminated = true;
+      onCancel?.call();
       final current = subscription;
       if (current == null) return Future<void>.value();
       final pending = cancellation ??= Future<void>.sync(current.cancel);
@@ -866,6 +921,7 @@ final class _ModelToolEnvironmentServices
               if (terminated) return;
               try {
                 validate();
+                validateDone?.call();
                 terminated = true;
                 unawaited(controller.close());
               } on Object catch (error, stackTrace) {
@@ -888,4 +944,120 @@ final class _ModelToolEnvironmentServices
     );
     return controller.stream;
   }
+}
+
+/// One dispatcher per execution. Neither the observation nor launch ownership
+/// survives on the catalog binding, even for concurrent uses of the same tool.
+final class _SystemProgramGrant
+    implements AuthorizedEnvironmentSystemProgramService {
+  _SystemProgramGrant(this.services);
+
+  final _ModelToolEnvironmentServices services;
+  _SessionEnvironmentAuthority get authority => services.binding.programs!;
+  EnvironmentSystemProgramRequest? _probe;
+  String? _observationId;
+  bool _attempted = false;
+  String? _handle;
+
+  @override
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    EnvironmentSystemProgramRequest request,
+  ) => services.perform(() async {
+    if (_probe != null) throw StateError('Observation already attempted.');
+    _probe = request;
+    final provider = authority._materialization.provider;
+    if (provider is! EnvironmentSystemProgramProvider) {
+      throw const EnvironmentFailure(
+        code: environmentSystemProgramObservationUnavailableCode,
+        message: 'System program observation is unavailable.',
+        details: {},
+      );
+    }
+    final observation = await (provider as EnvironmentSystemProgramProvider)
+        .observeSystemProgram(authority.environmentId, request);
+    services.validate();
+    _observationId = observation.observationId;
+    return observation;
+  });
+
+  EnvironmentSystemProgramExecutionProvider get _execution {
+    if (authority._materialization.provider
+        case final EnvironmentSystemProgramExecutionProvider provider) {
+      return provider;
+    }
+    throw const EnvironmentFailure(
+      code: environmentSystemProgramExecutionUnavailableCode,
+      message: 'System program execution is unavailable.',
+      details: {},
+    );
+  }
+
+  @override
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    EnvironmentSystemProgramExecutionRequest request,
+  ) {
+    services.validate();
+    if (_attempted) {
+      return Stream.error(StateError('Launch already attempted.'));
+    }
+    _attempted = true;
+    var completed = false;
+    return services._performStream(
+      () {
+        final probe = _probe;
+        if (probe == null ||
+            request.expectedObservationId != _observationId ||
+            request.probe.program != probe.program ||
+            request.probe.arguments.length != probe.arguments.length ||
+            probe.arguments.indexed.any(
+              (entry) => request.probe.arguments[entry.$1] != entry.$2,
+            )) {
+          throw const EnvironmentFailure(
+            code: 'system_program_observation_changed',
+            message: 'The launch does not match the observed probe.',
+            details: {},
+          );
+        }
+        if (request.workingDirectory != null) {
+          throw const EnvironmentFailure(
+            code: environmentSystemProgramWorkingDirectoryUnavailableCode,
+            message: 'Only the default workspace root is authorized.',
+            details: {},
+          );
+        }
+        return _execution
+            .streamSystemProgram(authority.environmentId, request)
+            .map((event) {
+              final opening =
+                  event.kind == EnvironmentSystemProgramEventKind.opened;
+              if (completed || opening != (_handle == null)) {
+                throw const AdeleProtocolException(
+                  'Unexpected system program event.',
+                );
+              }
+              if (opening) _handle = event.handle;
+              completed =
+                  event.kind == EnvironmentSystemProgramEventKind.completed;
+              if (completed) _handle = null;
+              return event;
+            });
+      },
+      onCancel: () => _handle = null,
+      validateDone: () {
+        if (!completed) {
+          throw const AdeleProtocolException(
+            'Incomplete system program stream.',
+          );
+        }
+      },
+    );
+  }
+
+  @override
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(String handle) =>
+      services.perform(() async {
+        validateEnvironmentSystemProgramHandle(handle);
+        if (handle != _handle) return EnvironmentSystemProgramStop.inactive;
+        return _execution.stopSystemProgram(authority.environmentId, handle);
+      });
 }

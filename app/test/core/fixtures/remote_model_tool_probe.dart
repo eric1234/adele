@@ -10,6 +10,11 @@ import 'package:adele_plugin_backend_support/adele_plugin_backend_support.dart';
 import 'package:adele_product/adele_product.dart' show EnvironmentId;
 
 const _countServices = [authorizedEnvironmentProcessServiceId];
+const _programServices = [authorizedEnvironmentSystemProgramServiceId];
+final _version = EnvironmentSystemProgramRequest(
+  program: 'rg',
+  arguments: const ['--no-config', '--version'],
+);
 
 Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final bootstrap = bootstrapMessage! as Map;
@@ -20,7 +25,10 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
   final router = AdeleConfigurationContextRouter.single(
     configurationContext: configuration,
     serviceId: remoteModelToolServiceId,
-    dispatcher: RemoteModelToolServiceDispatcher(probe),
+    dispatcher: RemoteModelToolServiceDispatcher(
+      probe,
+      concurrent: probe.program,
+    ),
   );
   final commands = ReceivePort();
   (bootstrap['bootstrapPort'] as SendPort).send({
@@ -33,7 +41,9 @@ Future<void> main(List<String> arguments, Object? bootstrapMessage) async {
         extensionId: arguments.first,
         serviceId: options['serviceId'] as String? ?? remoteModelToolServiceId,
         configurationContext: configuration,
-        metadata: probe.countFile
+        metadata: probe.program
+            ? const {'hostServices': _programServices}
+            : probe.countFile
             ? const {'hostServices': _countServices}
             : options.containsKey('metadata')
             ? Map<String, Object?>.from(options['metadata'] as Map)
@@ -167,8 +177,11 @@ final class _Probe implements RemoteModelToolService {
   String? lastExecutionToken;
   Stream<Object>? delayedSearch;
   AuthorizedEnvironmentProcessServiceClient? retainedProcess;
+  AuthorizedEnvironmentSystemProgramServiceClient? retainedProgram;
+  EnvironmentSystemProgramExecutionRequest? retainedLaunch;
 
   bool get countFile => options['countFile'] == true;
+  bool get program => options['systemProgram'] == true;
 
   bool singleFile(String routeId) =>
       routes[routeId]!.contains(authorizedEnvironmentExternalFileReadServiceId);
@@ -223,6 +236,7 @@ final class _Probe implements RemoteModelToolService {
       ),
       'shellReplay' => await shellReplay(payload),
       'processReplay' => await processReplay(payload),
+      'programReplay' => await programReplay(payload),
       'searchReplay' => await searchReplay(payload),
       'listenLate' => await listenLate(),
       _ => throw StateError('Unknown probe command ${request['method']}'),
@@ -241,6 +255,35 @@ final class _Probe implements RemoteModelToolService {
       await delayedSearch!.single;
       return 'unexpected success';
     } on AdeleRemoteFailure catch (error) {
+      return error.code;
+    }
+  }
+
+  AuthorizedEnvironmentSystemProgramServiceClient programClient(String token) =>
+      AuthorizedEnvironmentSystemProgramServiceClient(
+        hostRequests.bind(
+          hostInvocationContext: token,
+          serviceId: authorizedEnvironmentSystemProgramServiceId,
+        ),
+      );
+
+  Future<String> programReplay(Map<String, Object?> payload) async {
+    final client = payload['token'] is String
+        ? programClient(payload['token'] as String)
+        : retainedProgram!;
+    try {
+      if (payload['handle'] case final String handle) {
+        return (await client.stopSystemProgram(handle)).name;
+      }
+      if (payload['launch'] == true) {
+        await client.streamSystemProgram(retainedLaunch!).drain<void>();
+      } else {
+        await client.observeSystemProgram(_version);
+      }
+      return 'unexpected success';
+    } on AdeleRemoteFailure catch (error) {
+      return error.code;
+    } on EnvironmentFailure catch (error) {
       return error.code;
     }
   }
@@ -348,6 +391,8 @@ final class _Probe implements RemoteModelToolService {
     final token = record['token'] as String?;
     if (record['operation'] != 'execute') {
       record['attempts'] = {
+        if (program)
+          'program': await programReplay({'token': 'invented-pre-policy'}),
         if (options['external'] == true)
           'external': await call(
             'invented-pre-policy',
@@ -426,8 +471,24 @@ final class _Probe implements RemoteModelToolService {
     final generation = nextMaterialization++;
     final profile = materialization.searchProfile;
     final search = options['search'] == true;
-    final defaultRoutes = countFile ? 0 : options['count'] as int? ?? 1;
+    final defaultRoutes = countFile || program
+        ? 0
+        : options['count'] as int? ?? 1;
     final descriptors = [
+      if (program)
+        RemoteToolDescriptor(
+          toolId: 'probe-files',
+          toolDescription: 'List workspace files',
+          modelAlias: 'probe_files',
+          modelDescription: 'List workspace files',
+          argumentsSchema: const {
+            'type': 'object',
+            'properties': <String, Object?>{},
+            'additionalProperties': false,
+          },
+          routeId: 'files-$generation',
+          executionHostServices: _programServices,
+        ),
       if (countFile)
         RemoteToolDescriptor(
           toolId: 'probe-count',
@@ -547,6 +608,16 @@ final class _Probe implements RemoteModelToolService {
       'arguments': proposedArguments,
     };
     await operation(record);
+    if (program) {
+      if (proposedArguments.isNotEmpty) {
+        throw const RemoteToolArgumentValidationFailure(
+          code: 'invalid_arguments',
+          message: 'Expected no fields.',
+          details: {},
+        );
+      }
+      return RemoteCanonicalToolArguments(snapshot: const {});
+    }
     if (countFile) {
       final unit = proposedArguments['unit'];
       if (proposedArguments.length != 1 ||
@@ -608,7 +679,7 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
     });
     final services = routes[routeId]!;
-    if (countFile) {
+    if (countFile || program) {
       return RemoteEffectDescription.fromLocal(
         EffectDescription(
           effects: const [ToolEffect.fileRead],
@@ -616,12 +687,14 @@ final class _Probe implements RemoteModelToolService {
             EffectTarget(
               uri: Uri(
                 scheme: 'adele-environment',
-                pathSegments: ['', environmentId!, 'probe.txt'],
+                pathSegments: ['', environmentId!, program ? '' : 'probe.txt'],
               ),
               scope: FileSystemScope.workspace,
             ),
           ],
-          summary: 'Count ${arguments.snapshot['unit']} in probe.txt',
+          summary: program
+              ? 'List workspace files'
+              : 'Count ${arguments.snapshot['unit']} in probe.txt',
         ),
       );
     }
@@ -743,6 +816,15 @@ final class _Probe implements RemoteModelToolService {
       'environmentId': environmentId,
       'token': hostInvocationContext,
     };
+    if (program) {
+      final client = retainedProgram = programClient(hostInvocationContext!);
+      await operation(record);
+      yield RemoteToolExecutionEvent.fromLocal(
+        ToolExecutionTerminal(await _files(client)),
+      );
+      await hold('done');
+      return;
+    }
     if (countFile) {
       final client = retainedProcess = processClient(hostInvocationContext!);
       await operation(record);
@@ -1044,6 +1126,111 @@ final class _Probe implements RemoteModelToolService {
       ),
     );
     await hold('done');
+  }
+
+  Future<ToolOutcome> _files(
+    AuthorizedEnvironmentSystemProgramServiceClient client,
+  ) async {
+    ToolOutcome failure(String code) => ToolOutcome(
+      disposition: ToolOutcomeDisposition.failure,
+      failureKind: ToolFailureKind.domain,
+      effectCertainty: EffectCertainty.uncertain,
+      modelContent: code,
+    );
+    try {
+      final observed = await client.observeSystemProgram(_version);
+      final result = observed.result;
+      final banner = decodeEnvironmentProcessBytes(
+        result.stdoutBase64,
+        maximumBytes: environmentSystemProgramPipeLimit,
+      );
+      if (result.exitCode != 0 ||
+          result.stderrBase64.isNotEmpty ||
+          !RegExp(
+            r'^ripgrep \d+\.\d+\.\d+\b',
+          ).hasMatch(latin1.decode(banner))) {
+        return failure('incompatible');
+      }
+      final mismatch = options['mismatch'];
+      final launch = retainedLaunch = EnvironmentSystemProgramExecutionRequest(
+        probe: mismatch == 'argv'
+            ? EnvironmentSystemProgramRequest(
+                program: 'rg',
+                arguments: _version.arguments.reversed.toList(),
+              )
+            : _version,
+        expectedObservationId: mismatch == 'id'
+            ? 'wrong'
+            : observed.observationId,
+        arguments: const ['--no-config', '--files', '--null', '--sort', 'path'],
+        workingDirectory: mismatch == 'cwd'
+            ? EnvironmentDirectDirectory(
+                origin: EnvironmentFileOrigin.workspace,
+                path: '',
+                excludedComponent: null,
+              )
+            : null,
+      );
+      final controlled = options['hold'] == 'paused';
+      final stdout = <int>[];
+      final stderr = <int>[];
+      String? handle;
+      EnvironmentSystemProgramEvent? completion;
+      await for (final event in client.streamSystemProgram(launch)) {
+        switch (event.kind) {
+          case EnvironmentSystemProgramEventKind.opened:
+            handle = event.handle;
+          case EnvironmentSystemProgramEventKind.bytes:
+            final bytes = decodeEnvironmentProcessBytes(
+              event.bytesBase64!,
+              maximumBytes: environmentSystemProgramChunkLimit,
+            );
+            if (stdout.length + stderr.length + bytes.length > 512) {
+              return failure('overflow');
+            }
+            final pipe = event.stream == EnvironmentProcessOutputStream.stdout
+                ? stdout
+                : stderr;
+            if (controlled && stdout.isEmpty) {
+              if (await client.stopSystemProgram(handle!) !=
+                  EnvironmentSystemProgramStop.accepted) {
+                return failure('stop');
+              }
+              await hold('paused');
+            }
+            pipe.addAll(bytes);
+          case EnvironmentSystemProgramEventKind.completed:
+            completion = event;
+        }
+      }
+      if (completion == null || handle == null) return failure('incomplete');
+      if (!controlled &&
+          (completion.exitCode != 0 ||
+              completion.stop != null ||
+              stderr.isNotEmpty ||
+              latin1.decode(stdout) !=
+                  'a\nb.txt\x00nested/source.txt\x00z.txt\x00')) {
+        return failure('invalid_output');
+      }
+      return ToolOutcome(
+        disposition: ToolOutcomeDisposition.success,
+        effectCertainty: EffectCertainty.knownOccurred,
+        modelContent: controlled ? 'drained' : '3 files',
+        hostData: {
+          'stdout': stdout,
+          if (controlled) ...{
+            'stderr': stderr,
+            'exit': completion.exitCode,
+            'initial': completion.stop?.initialAccepted,
+            'escalation': completion.stop?.escalationAccepted,
+          },
+        },
+      );
+    } on EnvironmentFailure catch (error) {
+      return failure(error.code);
+    } on AdeleRemoteFailure catch (error) {
+      return failure(error.code);
+    }
   }
 
   EnvironmentForegroundProcessRequest _countRequest(Object? unit) =>

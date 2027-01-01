@@ -2253,6 +2253,24 @@ abstract interface class AuthorizedEnvironmentProcessService {
   );
 }
 
+/// One probe and at most one matching workspace-root launch. Observation
+/// executes a program; this is separate from ordinary command authority.
+@AdeleService('authorizedEnvironmentSystemProgram')
+abstract interface class AuthorizedEnvironmentSystemProgramService {
+  @AdeleMethod('observeSystemProgram')
+  Future<EnvironmentSystemProgramObservation> observeSystemProgram(
+    EnvironmentSystemProgramRequest request,
+  );
+
+  @AdeleMethod('streamSystemProgram')
+  Stream<EnvironmentSystemProgramEvent> streamSystemProgram(
+    EnvironmentSystemProgramExecutionRequest request,
+  );
+
+  @AdeleMethod('stopSystemProgram')
+  Future<EnvironmentSystemProgramStop> stopSystemProgram(String handle);
+}
+
 /// Shell execution over authority already bound by the host invocation context.
 /// No discovery, product identities, or provider selectors cross this service.
 @AdeleService('authorizedEnvironmentShell')

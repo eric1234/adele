@@ -66,6 +66,14 @@ abstract interface class ToolSearchBinding implements ToolFileReadBinding {
   );
 }
 
+/// Host-only entry point retained privately by the catalog, not available via
+/// the public executable even with the original arguments and context.
+typedef ToolDispatch =
+    Stream<ToolExecutionEvent> Function(
+      ToolInvocation invocation,
+      EffectDescription effects,
+    );
+
 /// Generic adapter from public plugin contributions to kernel registrations.
 final class ModelToolComposer {
   const ModelToolComposer(this.registry);
@@ -74,6 +82,7 @@ final class ModelToolComposer {
 
   Future<ToolCatalog> materialize(
     ModelToolHostContext context, {
+    ToolDispatch? Function(ToolExecutable)? bindDispatch,
     Future<ToolFileReadBinding> Function(
       ExtensionBinding<ModelToolContribution>,
       SingleFileReadTool,
@@ -128,6 +137,7 @@ final class ModelToolComposer {
               binding: binding,
               delegate: executable,
               fileRead: fileRead,
+              dispatch: fileRead?.execute ?? bindDispatch?.call(executable),
             ),
           ),
         );
@@ -144,13 +154,16 @@ final class _ExtensionBoundExecutable implements ToolExecutable {
     required ExtensionBinding<ModelToolContribution> binding,
     required ToolExecutable delegate,
     required ToolFileReadBinding? fileRead,
+    required ToolDispatch? dispatch,
   }) : _binding = binding,
        _delegate = delegate,
+       _dispatch = dispatch,
        _fileRead = fileRead;
 
   final ExtensionBinding<ModelToolContribution> _binding;
   final ToolExecutable _delegate;
   final ToolFileReadBinding? _fileRead;
+  final ToolDispatch? _dispatch;
 
   @override
   FutureOr<CanonicalToolArguments> validateAndNormalize(
@@ -211,8 +224,8 @@ Stream<ToolExecutionEvent> dispatchToolExecution(
   EffectDescription effects,
 ) {
   final executable = invocation.tool.executable;
-  if (executable is _ExtensionBoundExecutable && executable._fileRead != null) {
-    return executable._fileRead.execute(invocation, effects);
+  if (executable is _ExtensionBoundExecutable && executable._dispatch != null) {
+    return executable._dispatch(invocation, effects);
   }
   return executable.execute(invocation.arguments, invocation.context);
 }

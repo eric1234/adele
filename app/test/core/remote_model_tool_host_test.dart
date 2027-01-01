@@ -166,6 +166,7 @@ void main() {
   group('remote search', () => _searchCases(start, () => extensions));
   group('remote single-file read', () => _externalReadCases(start));
   group('process-only count', () => _processCases(start));
+  group('observed system program', () => _systemProgramCases(start));
   group('remote single search', () => _singleSearchCases(start));
 
   for (final count in [0, 1, 3]) {
@@ -584,6 +585,9 @@ void main() {
     },
     'undeclared': {
       'wireServices': [authorizedEnvironmentMutationServiceId],
+    },
+    'undeclared system program': {
+      'wireServices': [authorizedEnvironmentSystemProgramServiceId],
     },
     'undeclared external': {
       'wireServices': [authorizedEnvironmentReadServiceId, _externalService],
