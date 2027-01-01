@@ -86,8 +86,9 @@ opted-in native and remote model tools use a separate [one-file execution grant]
 `EnvironmentPathInspectionProvider.inspectPaths` checks 1..128 distinct literal
 paths at one explicit origin (`''` names the origin). It returns ordered kinds
 and opaque comparison IDs without opening targets, listing children or following
-links. Compare only on the same live binding: metadata can miss changes and an
-ID is not a content revision, pin or atomic snapshot. Unsupported operations or
+links. Only regular files are `file`; special entries are `other` and aliases
+fail the batch. Compare only on the same live binding: metadata can miss changes
+and an ID is not a content revision, pin or atomic snapshot. Unsupported operations or
 origins fail with `path_inspection_unavailable`; never retry elsewhere. An item
 failure identifies only its zero-based `index` and invalidates the entire batch.
 See the [contract tests](test/environment_path_inspection_test.dart).
@@ -99,7 +100,8 @@ abandons the listing. Unsupported operations or origins fail with
 `directory_names_unavailable`; overflow fails with `directory_too_large`, never
 truncation. See the [stream tests](test/environment_directory_names_test.dart).
 
-Both operations require **full provider access**, not a read or Tool grant.
+Directory name streaming requires **full provider access**. Workspace inspection
+also has a separate remote Tool grant. Neither comes with ordinary read access.
 `excludedComponent` rejects a whole component after lowercasing before lookup,
 including inside the provider's hidden HOME. It never filters children.
 Git path inspection requires Linux x64 with `statx`. Both Git deadlines are
@@ -121,6 +123,7 @@ remote host services take no authority selectors:
 | One authorized search | `AuthorizedEnvironmentSingleFileDiscoveryService.discoverAuthorizedFiles()` or `AuthorizedEnvironmentSingleContentSearchService.searchAuthorizedContent()`. No arguments; one attempt at the fixed query, no read grant. Paths remain relative to the authorized origin. |
 | Direct command | `AuthorizedEnvironmentProcessFacet` / `AuthorizedEnvironmentProcessService`; no shell, buffered execution or terminal. |
 | Observed system program | `AuthorizedEnvironmentSystemProgramService` for an opted-in remote tool: one probe, one matching launch attempt at the workspace root and control of that launch. |
+| Direct metadata | `AuthorizedEnvironmentPathInspectionService.inspectPaths(request)` for an opted-in remote tool: one workspace batch attempt, no content or enumeration. |
 | Shell command | `AuthorizedEnvironmentShellDescriptionFacet` describes only. `AuthorizedEnvironmentShellFacet` / `AuthorizedEnvironmentShellService` execute; the service cannot discover a profile. |
 | Binary operation | `AuthorizedEnvironmentBufferedProcessService`. Its `capturedIdentity()` checks the live capture without calling the provider or granting reads. |
 

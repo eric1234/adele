@@ -180,7 +180,7 @@ void main() {
   );
 
   test(
-    'AOT workspace glob candidates agree with stock on the same Worktree',
+    'AOT verified workspace glob agrees with stock on the same Worktree',
     () async {
       final fixture = await createCommandFixture(remote);
       final root = fixture.worktree;
@@ -204,7 +204,10 @@ void main() {
       );
       final connection = probe.connection;
       expect(connection.extensionExposures.single.metadata, {
-        'hostServices': [authorizedEnvironmentSystemProgramServiceId],
+        'hostServices': [
+          authorizedEnvironmentSystemProgramServiceId,
+          authorizedEnvironmentPathInspectionServiceId,
+        ],
       });
       final control = connection.channelFor(
         connection.defaultConfigurationContext,
@@ -221,7 +224,11 @@ void main() {
         expect(calls, [
           for (final method in expectedCalls)
             {
-              'service': authorizedEnvironmentSystemProgramServiceId,
+              'service':
+                  method ==
+                      authorizedEnvironmentPathInspectionServiceInspectPathsId
+                  ? authorizedEnvironmentPathInspectionServiceId
+                  : authorizedEnvironmentSystemProgramServiceId,
               'method': method,
             },
         ]);
@@ -294,33 +301,38 @@ void main() {
         return result.outcome;
       }
 
-      for (final (limit, all, capped) in [
-        (3, false, false),
-        (2, false, true),
-        (4, true, false),
+      for (final (limit, all, capped, empty) in [
+        (3, false, false, false),
+        (2, false, true, false),
+        (4, true, false, false),
+        (1, false, false, true),
       ]) {
         final args = {
-          'pattern': '*/portable-*.txt',
+          'pattern': empty ? '*/absent-*.txt' : '*/portable-*.txt',
           'limit': limit,
           'includeIgnored': all,
         };
         final stock = await invoke('glob', args);
-        final candidate = await invoke('probe_glob', args);
+        final verified = await invoke('probe_glob', args);
         expectedCalls.addAll([
           authorizedEnvironmentSystemProgramServiceObserveSystemProgramId,
           authorizedEnvironmentSystemProgramServiceStreamSystemProgramId,
           if (capped)
             authorizedEnvironmentSystemProgramServiceStopSystemProgramId,
+          authorizedEnvironmentPathInspectionServiceInspectPathsId,
         ]);
         await checkCalls();
-        final paths = [
-          '.hidden/portable-hidden.txt',
-          if (all) 'ignored/portable-ignored.txt',
-          '~/portable-exact.txt',
-          if (!capped) '~/portable-extra.txt',
-        ];
-        expect(candidate.modelContent, '${paths.length} candidates');
-        expect(candidate.hostData, {
+        final paths = empty
+            ? <String>[]
+            : [
+                '.hidden/portable-hidden.txt',
+                if (all) 'ignored/portable-ignored.txt',
+                '~/portable-exact.txt',
+                if (!capped) '~/portable-extra.txt',
+              ];
+        expect(verified.modelContent, '${paths.length} files');
+        expect(verified.hostDiagnostic, isNull);
+        expect(verified.hostData, {
           'paths': paths,
           'retainedCount': paths.length,
           'coverage': capped ? 'matchLimit' : 'complete',
@@ -329,13 +341,13 @@ void main() {
         // Stock renders literal workspace tilde addresses, not home paths.
         expect(stock.hostData['matches'], [
           for (final path
-              in (candidate.hostData['paths']! as List).cast<String>())
+              in (verified.hostData['paths']! as List).cast<String>())
             {'path': path.startsWith('~/') ? './$path' : path, 'kind': 'file'},
         ]);
         for (final key in ['retainedCount', 'coverage', 'truncated']) {
-          expect(candidate.hostData[key], stock.hostData[key]);
+          expect(verified.hostData[key], stock.hostData[key]);
         }
-        for (final outcome in [stock, candidate]) {
+        for (final outcome in [stock, verified]) {
           final surfaces = [
             outcome.modelContent,
             jsonEncode(outcome.hostData),

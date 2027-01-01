@@ -466,22 +466,31 @@ void _systemProgramCases(
     String? hold,
     String? mismatch,
     ModelToolHostProvider? generated,
+    ModelToolHostProvider? native,
+    Map<String, Object?>? options,
   }) async {
     provider = _ProgramProvider();
     fixture = await createModelToolHostFixture(
       restoredAdditional: true,
-      selectedProvider: generated ?? provider,
+      selectedProvider: generated ?? native ?? provider,
       generated: generated != null,
     );
     addTearDown(fixture.lifecycle.close);
     connection = (await start(
       registry: fixture.extensions,
-      options: {'systemProgram': true, 'hold': hold, 'mismatch': mismatch},
+      options: {
+        ...?options,
+        if (options == null) 'systemProgram': true,
+        'hold': hold,
+        'mismatch': mismatch,
+      },
     )).connection;
     if (hold != null) addTearDown(() => barrier('release', hold));
-    expect(connection.extensionExposures.single.metadata, {
-      'hostServices': [authorizedEnvironmentSystemProgramServiceId],
-    });
+    if (options == null) {
+      expect(connection.extensionExposures.single.metadata, {
+        'hostServices': [authorizedEnvironmentSystemProgramServiceId],
+      });
+    }
     tools = (await buildModelToolCatalogForSession(
       sessionId: fixture.sessionId,
       environmentRuntime: fixture.runtime,
@@ -492,11 +501,12 @@ void _systemProgramCases(
 
   Future<ToolProposalResolution> resolve([
     Map<String, Object?> args = const {},
+    String alias = 'probe_files',
   ]) => const ToolInvocationResolver().resolve(
     invocationId: ToolInvocationId('files-${next++}'),
     proposal: ProviderToolProposal(
       providerCallId: 'files',
-      alias: 'probe_files',
+      alias: alias,
       arguments: args,
     ),
     tools: tools,
@@ -504,8 +514,11 @@ void _systemProgramCases(
     sessionId: run.sessionId,
   );
 
-  Future<Stream<ToolExecutionEvent>> dispatch() async {
-    final resolved = await resolve() as ResolvedToolProposal;
+  Future<Stream<ToolExecutionEvent>> dispatch({
+    String alias = 'probe_files',
+    Map<String, Object?> args = const {},
+  }) async {
+    final resolved = await resolve(args, alias) as ResolvedToolProposal;
     final allowed = await gate.evaluate(
       invocation: resolved.invocation,
       policy: const FixedToolPolicy(ToolPolicyDecision.allow),
@@ -516,6 +529,237 @@ void _systemProgramCases(
 
   Future<ToolOutcome> execute() async =>
       (await collectToolExecution(await dispatch()).timeout(_bound)).outcome;
+
+  const inspection = authorizedEnvironmentPathInspectionServiceId;
+  const program = authorizedEnvironmentSystemProgramServiceId;
+  const metadataOnly = {
+    'inspection': true,
+    'metadata': {
+      'hostServices': [inspection],
+    },
+    'executionServices': [
+      [inspection],
+    ],
+    'cancellableHold': true,
+  };
+  const split = {
+    'inspection': true,
+    'metadata': {
+      'hostServices': [inspection, program],
+    },
+    'count': 2,
+    'executionServices': [
+      [inspection],
+      [program],
+    ],
+  };
+  const args = {'value': 'probe'};
+  Future<Object?> inspect(Object? token, [String origin = 'workspace']) =>
+      _control(connection, 'inspectionReplay', {
+        'token': token,
+        'origin': origin,
+      });
+
+  // The compiled backend holds execute open while its independent control
+  // channel exercises the actual generated clients on this invocation.
+  Future<({Object? token, Future<void> done})> held({
+    String alias = 'probe_0',
+  }) async {
+    final stream = await dispatch(alias: alias, args: args);
+    final done = stream.drain<void>();
+    await barrier('ready', 'execute');
+    return (token: (await _records(connection)).last['token'], done: done);
+  }
+
+  test(
+    'inspection requires authorized listen and excludes program and reads',
+    () async {
+      await prepare(options: split, hold: 'execute');
+      final invocation =
+          (await resolve(args, 'probe_0') as ResolvedToolProposal).invocation;
+      final pending =
+          await gate.evaluate(
+                invocation: invocation,
+                policy: const FixedToolPolicy(ToolPolicyDecision.ask),
+                interruptionId: RunInterruptionId('inspect'),
+              )
+              as ToolApprovalRequired;
+      run.interrupt(pending.interruption);
+      await expectLater(
+        invocation.tool.executable
+            .execute(invocation.arguments, invocation.context)
+            .drain<void>(),
+        throwsStateError,
+      );
+      final allowed = gate.approve(
+        run.resolveInterruption(
+          ToolApprovalResolution(
+            interruptionId: pending.interruption.id,
+            toolInvocationId: invocation.id,
+            approved: true,
+          ),
+        ),
+      );
+      final events = run.startToolExecution(allowed).events();
+      for (final record in await _records(connection)) {
+        _expectPrePolicyDenied(record);
+        expect(
+          (record['attempts'] as Map)['inspection'],
+          'host_invocation_unavailable',
+        );
+      }
+      expect(provider.inspections, isEmpty);
+      final done = events.drain<void>();
+      await barrier('ready', 'execute');
+      final token = (await _records(connection)).last['token'];
+      expect(await replay({'token': token}), 'service_unavailable');
+      _expectDenied(
+        await _control(connection, 'replay', {'token': token}),
+        'service_unavailable',
+      );
+      expect(await inspect(token), 'inspected');
+      final batch = provider.inspections.single;
+      expect(batch.paths, ['~/literal', '']);
+      expect(batch.excludedComponent, 'private');
+      expect(provider.probes, isEmpty);
+      await barrier('release', 'execute');
+      await done;
+      expect(await inspect(token), 'host_invocation_unavailable');
+    },
+  );
+
+  test('sibling program descriptor grants no inspection', () async {
+    await prepare(options: split, hold: 'execute');
+    final execution = await held(alias: 'probe_1');
+    expect(await inspect(execution.token), 'service_unavailable');
+    expect(provider.inspections, isEmpty);
+    await barrier('release', 'execute');
+    await execution.done;
+  });
+
+  test('inspection cannot be combined with ordinary reads', () async {
+    const mixed = [inspection, authorizedEnvironmentReadServiceId];
+    await expectLater(
+      prepare(
+        options: const {
+          'metadata': {'hostServices': mixed},
+          'executionServices': [mixed],
+        },
+      ),
+      throwsA(isA<ExtensionContractException>()),
+    );
+    expect(provider.inspections, isEmpty);
+    expect(provider.fileEnvironmentIds, isEmpty);
+  });
+
+  for (final origin in ['home', 'filesystemRoot']) {
+    test(
+      'refused $origin inspection spends the attempt without forwarding',
+      () async {
+        await prepare(options: metadataOnly, hold: 'execute');
+        final execution = await held();
+        expect(await inspect(execution.token, origin), 'internal_error');
+        expect(await inspect(execution.token), 'internal_error');
+        expect(provider.inspections, isEmpty);
+        await barrier('release', 'execute');
+        await execution.done;
+      },
+    );
+  }
+
+  for (final proxy in [false, true]) {
+    test('unsupported inspection stays explicit (generated: $proxy)', () async {
+      final unsupported = _ObservationProvider();
+      await prepare(
+        options: metadataOnly,
+        hold: 'execute',
+        generated: proxy ? unsupported : null,
+        native: proxy ? null : unsupported,
+      );
+      final execution = await held();
+      expect(
+        await inspect(execution.token),
+        environmentPathInspectionUnavailableCode,
+      );
+      expect(await inspect(execution.token), 'internal_error');
+      await barrier('release', 'execute');
+      await execution.done;
+    });
+  }
+
+  test('native inspection must echo the exact ordered batch', () async {
+    await prepare(options: metadataOnly, hold: 'execute');
+    provider.inspect = (request) async => _metadata(request.paths.reversed);
+    final execution = await held();
+    expect(await inspect(execution.token), 'internal_error');
+    expect(provider.inspections, hasLength(1));
+    await barrier('release', 'execute');
+    await execution.done;
+  });
+
+  test(
+    'pending inspection reserves once; retirement fences the late reply',
+    () async {
+      await prepare(options: metadataOnly, hold: 'execute');
+      final reply = Completer<EnvironmentPathInspectionResult>();
+      provider.inspect = (_) => reply.future;
+      final execution = await held();
+      final stale = expectLater(
+        execution.done,
+        throwsA(isA<StaleToolBindingException>()),
+      );
+      final pending = inspect(execution.token);
+      await provider.inspecting.future.timeout(_bound);
+      expect(await inspect(execution.token), 'internal_error');
+      await fixture.registration.close();
+      await stale.timeout(_bound);
+      expect(await pending, 'host_invocation_unavailable');
+      reply.complete(_metadata(provider.inspections.single.paths));
+      expect(await inspect(execution.token), 'host_invocation_unavailable');
+      expect(connection.isClosed, isFalse);
+      expect(provider.inspections, hasLength(1));
+    },
+  );
+
+  test(
+    'compiled glob discards vanished files and private indexed failures',
+    () async {
+      await prepare(options: const {'workspaceGlob': true});
+      for (final (index, expected) in [(0, 'notFound'), (1, 'invalidOutput')]) {
+        provider.events = Stream.fromIterable([
+          _opened(),
+          _bytes(utf8.encode('a\nb.txt\x00')),
+          if (index == 1) _bytes(utf8.encode('nested/source.txt\x00')),
+          if (index == 1) _exit(-15, stopped: true) else _exit(0),
+        ]);
+        provider.inspect = (_) async => throw EnvironmentFailure(
+          code: index == 0 ? 'not_found' : 'path_alias_unsupported',
+          message: 'PRIVATE nested/source.txt',
+          details: {'index': index},
+        );
+        final events = await dispatch(
+          alias: 'probe_glob',
+          args: const {'pattern': '**', 'limit': 1, 'includeIgnored': false},
+        );
+        final result = await collectToolExecution(events).timeout(_bound);
+        expect(result.progress, isEmpty);
+        expect(result.outcome.disposition, ToolOutcomeDisposition.failure);
+        expect(result.outcome.modelContent, expected);
+        expect(result.outcome.hostData, isEmpty);
+        expect(result.outcome.hostDiagnostic, isNull);
+        expect(provider.inspections.last.paths, [
+          'a\nb.txt',
+          if (index == 1) 'nested/source.txt',
+          '',
+        ]);
+      }
+      expect(provider.inspections, hasLength(2));
+      expect(
+        jsonEncode(await _records(connection)),
+        isNot(contains('nested/source.txt')),
+      );
+    },
+  );
 
   test('only approved listen admits a probe and one matching launch', () async {
     await prepare(hold: 'done');
@@ -847,8 +1091,43 @@ class _ObservationProvider extends ModelToolHostProvider
   }
 }
 
+EnvironmentPathInspectionResult _metadata(Iterable<String> paths) =>
+    EnvironmentPathInspectionResult(
+      origin: EnvironmentFileOrigin.workspace,
+      entries: [
+        for (final path in paths)
+          EnvironmentPathInspectionEntry(
+            path: path,
+            kind: path.isEmpty
+                ? EnvironmentDirectoryEntryKind.directory
+                : EnvironmentDirectoryEntryKind.file,
+            observationId: 'private-id',
+          ),
+      ],
+    );
+
 final class _ProgramProvider extends _ObservationProvider
-    implements EnvironmentSystemProgramExecutionProvider {
+    implements
+        EnvironmentSystemProgramExecutionProvider,
+        EnvironmentPathInspectionProvider {
+  final inspections = <EnvironmentPathInspectionRequest>[];
+  final inspecting = Completer<void>();
+  Future<EnvironmentPathInspectionResult> Function(
+    EnvironmentPathInspectionRequest,
+  )
+  inspect = (request) async => _metadata(request.paths);
+
+  @override
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    EnvironmentId id,
+    EnvironmentPathInspectionRequest request,
+  ) {
+    expect(id.value, 'additional');
+    inspections.add(request);
+    if (!inspecting.isCompleted) inspecting.complete();
+    return inspect(request);
+  }
+
   final launches = <EnvironmentSystemProgramExecutionRequest>[];
   final stops = <String>[];
   Stream<EnvironmentSystemProgramEvent>? events;

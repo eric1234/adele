@@ -46,14 +46,19 @@ const _singleSearchOperations = {
       ToolSearchOperation.content,
 };
 
+const _dispatchServices = {
+  authorizedEnvironmentSystemProgramServiceId,
+  authorizedEnvironmentPathInspectionServiceId,
+};
+
 final _knownHostServices = {
   ..._singleSearchOperations.keys,
+  ..._dispatchServices,
   authorizedEnvironmentReadServiceId,
   authorizedEnvironmentExternalFileReadServiceId,
   authorizedEnvironmentSearchServiceId,
   authorizedEnvironmentMutationServiceId,
   authorizedEnvironmentProcessServiceId,
-  authorizedEnvironmentSystemProgramServiceId,
   authorizedEnvironmentShellServiceId,
 };
 
@@ -81,12 +86,12 @@ final class _RemoteModelTools implements ModelToolContribution {
         : null;
     // Keep the materialization private. No executable Session service or
     // provider lookup is exposed to native contributions or catalog callers.
-    _SessionEnvironmentAuthority? programs;
-    if (hostServices.contains(authorizedEnvironmentSystemProgramServiceId)) {
+    _SessionEnvironmentAuthority? dispatchAuthority;
+    if (hostServices.any(_dispatchServices.contains)) {
       if (context is! SessionModelToolHostContext) {
-        throw StateError('System programs require the Session tool host.');
+        throw StateError('Authorized dispatch requires the Session tool host.');
       }
-      programs = (await context._requireEnvironmentFacets()).authority;
+      dispatchAuthority = (await context._requireEnvironmentFacets()).authority;
     }
     final wantsShell = hostServices.contains(
       authorizedEnvironmentShellServiceId,
@@ -114,7 +119,7 @@ final class _RemoteModelTools implements ModelToolContribution {
       ?files,
       ?mutations,
       ?process,
-      ?programs,
+      ?dispatchAuthority,
       ?shellDescription,
       ?shell,
       ?searchDescription,
@@ -174,7 +179,7 @@ final class _RemoteModelTools implements ModelToolContribution {
       files,
       mutations,
       process,
-      programs,
+      dispatchAuthority,
       shell,
       shellProfile,
       search,
@@ -228,12 +233,10 @@ final class _RemoteModelTools implements ModelToolContribution {
         );
       }
       final operation = _singleSearchOperations[services.singleOrNull];
-      final systemProgram = services.contains(
-        authorizedEnvironmentSystemProgramServiceId,
-      );
-      if (systemProgram && services.length != 1) {
+      final dispatch = services.any(_dispatchServices.contains);
+      if (dispatch && !services.every(_dispatchServices.contains)) {
         throw const ExtensionContractException(
-          'System program execution requires a separate grant.',
+          'System programs and inspection cannot accompany other grants.',
         );
       }
       final ordinarySearch = services.contains(
@@ -265,10 +268,7 @@ final class _RemoteModelTools implements ModelToolContribution {
               operation,
             ),
             null when singleFile => _RemoteSingleFileRead(binding, descriptor),
-            null when systemProgram => _RemoteSystemProgram(
-              binding,
-              descriptor,
-            ),
+            null when dispatch => _RemoteDispatchTool(binding, descriptor),
             null => _RemoteToolExecutable(binding, descriptor),
           },
         ),
@@ -286,7 +286,7 @@ final class _ModelToolBinding {
     this.files,
     this.mutations,
     this.process,
-    this.programs,
+    this.dispatchAuthority,
     this.shell,
     this.shellProfile,
     this.search,
@@ -298,7 +298,7 @@ final class _ModelToolBinding {
   final AuthorizedEnvironmentFileReadFacet? files;
   final AuthorizedEnvironmentFileMutationFacet? mutations;
   final AuthorizedEnvironmentProcessFacet? process;
-  final _SessionEnvironmentAuthority? programs;
+  final _SessionEnvironmentAuthority? dispatchAuthority;
   final AuthorizedEnvironmentShellFacet? shell;
   final EnvironmentShellProfile? shellProfile;
   final AuthorizedEnvironmentSearchFacet? search;
@@ -308,7 +308,7 @@ final class _ModelToolBinding {
       files?.environmentId ??
       mutations?.environmentId ??
       process?.environmentId ??
-      programs?.environmentId ??
+      dispatchAuthority?.environmentId ??
       shell?.environmentId ??
       search?.environmentId;
 
@@ -317,7 +317,7 @@ final class _ModelToolBinding {
     files?.validateBinding();
     mutations?.validateBinding();
     process?.validateBinding();
-    programs?.validateBinding();
+    dispatchAuthority?.validateBinding();
     shell?.validateBinding();
     search?.validateBinding();
   });
@@ -365,7 +365,7 @@ final class _ModelToolBinding {
       _checkBinding(() {
         for (final observe in [
           ?process?.onRetire,
-          ?programs?.onRetire,
+          ?dispatchAuthority?.onRetire,
           ?shell?.onRetire,
           ?search?.onRetire,
         ]) {
@@ -548,14 +548,14 @@ final class _RemoteToolExecutable implements ToolExecutable {
 }
 
 /// Only Session composition can bind this entry point to Run dispatch.
-final class _RemoteSystemProgram extends _RemoteToolExecutable {
-  const _RemoteSystemProgram(super.binding, super.descriptor);
+final class _RemoteDispatchTool extends _RemoteToolExecutable {
+  const _RemoteDispatchTool(super.binding, super.descriptor);
 
   @override
   Stream<ToolExecutionEvent> execute(
     CanonicalToolArguments arguments,
     ToolExecutionContext context,
-  ) => Stream.error(StateError('System programs require authorized dispatch.'));
+  ) => Stream.error(StateError('This tool requires authorized dispatch.'));
 
   Stream<ToolExecutionEvent> _dispatch(
     ToolInvocation invocation,
@@ -646,6 +646,7 @@ final class _ModelToolEnvironmentServices
         AuthorizedEnvironmentSearchService,
         AuthorizedEnvironmentMutationService,
         AuthorizedEnvironmentProcessService,
+        AuthorizedEnvironmentPathInspectionService,
         AuthorizedEnvironmentShellService {
   _ModelToolEnvironmentServices(
     this.binding, {
@@ -659,6 +660,7 @@ final class _ModelToolEnvironmentServices
   final AuthorizedFileDiscovery? discovery;
   final AuthorizedContentSearch? content;
   PluginHostInvocation? invocation;
+  bool _inspectionAttempted = false;
 
   Map<String, AdeleBackendDispatcher> services(List<String> allowed) => {
     if (allowed.contains(authorizedEnvironmentReadServiceId))
@@ -692,6 +694,12 @@ final class _ModelToolEnvironmentServices
     if (allowed.contains(authorizedEnvironmentProcessServiceId))
       authorizedEnvironmentProcessServiceId:
           AuthorizedEnvironmentProcessServiceDispatcher(this),
+    if (allowed.contains(authorizedEnvironmentPathInspectionServiceId))
+      authorizedEnvironmentPathInspectionServiceId:
+          AuthorizedEnvironmentPathInspectionServiceDispatcher(
+            this,
+            concurrent: true,
+          ),
     if (allowed.contains(authorizedEnvironmentSystemProgramServiceId))
       // Stop must run while the byte stream is waiting for credit.
       authorizedEnvironmentSystemProgramServiceId:
@@ -739,6 +747,29 @@ final class _ModelToolEnvironmentServices
   @override
   Future<EnvironmentDirectoryListing> readDirectory(String relativePath) =>
       perform(() => binding.files!.readDirectory(relativePath));
+
+  @override
+  Future<EnvironmentPathInspectionResult> inspectPaths(
+    EnvironmentPathInspectionRequest request,
+  ) => perform(() async {
+    if (_inspectionAttempted) throw StateError('Inspection already attempted.');
+    _inspectionAttempted = true;
+    if (request.origin != EnvironmentFileOrigin.workspace) {
+      throw StateError('Only workspace inspection is authorized.');
+    }
+    final authority = binding.dispatchAuthority!;
+    if (authority._materialization.provider
+        case final EnvironmentPathInspectionProvider provider) {
+      return request.validateResult(
+        await provider.inspectPaths(authority.environmentId, request),
+      );
+    }
+    throw const EnvironmentFailure(
+      code: environmentPathInspectionUnavailableCode,
+      message: 'Path inspection is unavailable.',
+      details: {},
+    );
+  });
 
   @override
   Stream<EnvironmentFileDiscoveryResult> discoverAuthorizedFiles() =>
@@ -953,7 +984,8 @@ final class _SystemProgramGrant
   _SystemProgramGrant(this.services);
 
   final _ModelToolEnvironmentServices services;
-  _SessionEnvironmentAuthority get authority => services.binding.programs!;
+  _SessionEnvironmentAuthority get authority =>
+      services.binding.dispatchAuthority!;
   EnvironmentSystemProgramRequest? _probe;
   String? _observationId;
   bool _attempted = false;
